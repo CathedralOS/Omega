@@ -70,31 +70,43 @@ public machine act_default_proof_policy_override(
 }
 
 public machine act_modular_proof_plan(
+    declarations_equal: bool8,
     prior_contract_abi_hash: @[u8; 32],
     current_contract_abi_hash: @[u8; 32],
     prior_rows: @[|act_mp|::MachineProofRow],
     current_rows: @[|act_mp|::MachineProofRow],
-    rev_dep_header: @|csr|::CsrHeader,
-    rev_dep_offsets: @[u32],
-    rev_dep_targets: @[u32],
+    abi_rev_header: @|csr|::CsrHeader,
+    abi_rev_offsets: @[u32],
+    abi_rev_targets: @[u32],
+    body_rev_header: @|csr|::CsrHeader,
+    body_rev_offsets: @[u32],
+    body_rev_targets: @[u32],
     probe_header: @mutable |probe|::DirectProbeHeader,
     probe_slots: @mutable [|probe|::DirectProbeSlotU64U32],
     dirty_header: @mutable |marks|::EpochMarksHeader,
     dirty_marks: @mutable [u32],
+    abi_dirty_header: @mutable |marks|::EpochMarksHeader,
+    abi_dirty_marks: @mutable [u32],
     work_stack: @mutable [u32]
 ) -> |act_mp|::ModularProofPlanResult {
     |act_mp|::modular_proof_plan(
+        declarations_equal,
         prior_contract_abi_hash,
         current_contract_abi_hash,
         prior_rows,
         current_rows,
-        rev_dep_header,
-        rev_dep_offsets,
-        rev_dep_targets,
+        abi_rev_header,
+        abi_rev_offsets,
+        abi_rev_targets,
+        body_rev_header,
+        body_rev_offsets,
+        body_rev_targets,
         probe_header,
         probe_slots,
         dirty_header,
         dirty_marks,
+        abi_dirty_header,
+        abi_dirty_marks,
         work_stack
     )
 }

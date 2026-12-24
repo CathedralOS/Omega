@@ -3,12 +3,23 @@
 // `psi_artifact_wire` v2 row-digest helpers with zero bitsets and zero `Unsafe`.
 //
 // Fail-closed contract:
-// - Any contract `abi_hash` mismatch marks every current machine dirty and
-//   returns `MODULAR_DECISION_FULL_RECHECK`.
-// - Any zero, unsorted, or duplicate `machine_id`, malformed reverse-dependency
+// - Any `declarations_equal == false` or contract `abi_hash` mismatch marks every
+//   current machine dirty and returns `MODULAR_DECISION_FULL_RECHECK`.
+// - Any all-zero 32-byte digest (contract or row `abi_hash` / `content_sha256`),
+//   zero, unsorted, or duplicate `machine_id`, malformed `abi_rev` or `body_rev`
 //   CSR range, probe-table overflow, epoch-table under-size, or DFS stack
 //   overflow fails closed by marking every current machine dirty and returning
 //   `MODULAR_DECISION_FULL_RECHECK` with an explicit `MODULAR_ERR_*` code.
+//
+// Two-edge soundness model:
+// - `abi_rev_*` maps `callee_row -> [caller_row, ...]` for proofs that read
+//   only the callee's ABI. These edges expand only from rows whose `abi_hash`
+//   changed (or rows missing from `prior_rows`), or transitively along `abi_rev`.
+// - `body_rev_*` maps `callee_row -> [reader_row, ...]` for proofs that read
+//   the callee's internal body. These edges expand from every dirty row (both
+//   body-only changes and ABI-invalidated rows), keeping body reads fail-closed.
+// - A body-only edit to a leaf machine with no `body_rev` readers rechecks only
+//   that 1 machine (`O(1)` propagation, zero callers invalidated).
 
 use {omega_arena}/csr_table.omg as csr;
 use {omega_arena}/direct_probe.omg as probe;
@@ -25,6 +36,7 @@ public const MODULAR_ERR_PROBE_CAPACITY: u8 = 4u8;
 public const MODULAR_ERR_EPOCH_CAPACITY: u8 = 5u8;
 public const MODULAR_ERR_CSR_INVALID: u8 = 6u8;
 public const MODULAR_ERR_STACK_OVERFLOW: u8 = 7u8;
+public const MODULAR_ERR_ZERO_DIGEST: u8 = 8u8;
 
 public const MODULAR_DECISION_REUSE_ALL: u8 = 0u8;
 public const MODULAR_DECISION_PARTIAL_RECHECK: u8 = 1u8;
@@ -91,6 +103,43 @@ machine digest32_eq(
     w0 && w1 && w2 && w3
 }
 
+machine is_zero_digest32(
+    digest: @[u8; 32]
+) -> bool8 {
+    let w0: u64 = |cb|::u64_from_le_bytes(digest[0u64], digest[1u64], digest[2u64], digest[3u64], digest[4u64], digest[5u64], digest[6u64], digest[7u64]);
+    let w1: u64 = |cb|::u64_from_le_bytes(digest[8u64], digest[9u64], digest[10u64], digest[11u64], digest[12u64], digest[13u64], digest[14u64], digest[15u64]);
+    let w2: u64 = |cb|::u64_from_le_bytes(
+        digest[16u64],
+        digest[17u64],
+        digest[18u64],
+        digest[19u64],
+        digest[20u64],
+        digest[21u64],
+        digest[22u64],
+        digest[23u64]
+    );
+    let w3: u64 = |cb|::u64_from_le_bytes(
+        digest[24u64],
+        digest[25u64],
+        digest[26u64],
+        digest[27u64],
+        digest[28u64],
+        digest[29u64],
+        digest[30u64],
+        digest[31u64]
+    );
+    (w0 | w1 | w2 | w3) == 0u64
+}
+
+machine csr_header_valid_for(
+    header: @|csr|::CsrHeader,
+    offsets: @[u32],
+    targets: @[u32],
+    machine_count: u64
+) -> bool8 {
+    (header.row_count as u64) == machine_count && (header.item_count as u64) <= targets.length && machine_count < offsets.length
+}
+
 machine mark_all_dirty(
     dirty_header: @mutable |marks|::EpochMarksHeader,
     dirty_marks: @mutable [u32],
@@ -136,9 +185,11 @@ machine index_prior_rows(
     transition row_index < prior_rows.length {
         false -> MODULAR_OK,
         true -> {
-            let machine_id: u64 = prior_rows[row_index].machine_id;
+            let row: MachineProofRow = prior_rows[row_index];
+            let machine_id: u64 = row.machine_id;
             transition {
                 machine_id == 0u64 -> MODULAR_ERR_ZERO_MACHINE_ID,
+                is_zero_digest32(@row.abi_hash) || is_zero_digest32(@row.content_sha256) -> MODULAR_ERR_ZERO_DIGEST,
                 row_index > 0u64 && machine_id <= prior_rows[row_index - 1u64].machine_id -> {
                     match machine_id == prior_rows[row_index - 1u64].machine_id {
                         true -> MODULAR_ERR_DUPLICATE_MACHINE,
@@ -161,74 +212,367 @@ machine index_prior_rows(
 data SeedOutcome [copy] {
     status: u8;
     stack_len: u64;
+    abi_seed_count: u64;
 }
 
-machine seed_changed_rows(
+machine seed_changed_rows_two_edge(
     current_rows: @[MachineProofRow],
     prior_rows: @[MachineProofRow],
     probe_header: @|probe|::DirectProbeHeader,
     probe_slots: @[|probe|::DirectProbeSlotU64U32],
     dirty_header: @mutable |marks|::EpochMarksHeader,
     dirty_marks: @mutable [u32],
+    abi_dirty_header: @mutable |marks|::EpochMarksHeader,
+    abi_dirty_marks: @mutable [u32],
     work_stack: @mutable [u32],
     row_index: u64,
-    stack_len: u64
+    stack_len: u64,
+    abi_seed_count: u64
 ) -> SeedOutcome
-    requires current_rows.length <= 4294967295u64 && row_index <= current_rows.length
+    requires current_rows.length <= 4294967295u64 && row_index <= current_rows.length && abi_seed_count <= row_index
     terminates by current_rows.length - row_index {
     transition row_index < current_rows.length {
-        false -> SeedOutcome { status: MODULAR_OK, stack_len: stack_len },
+        false -> SeedOutcome {
+                status: MODULAR_OK,
+                stack_len: stack_len,
+                abi_seed_count: abi_seed_count
+            },
         true -> {
             let cur: MachineProofRow = current_rows[row_index];
             transition {
-                cur.machine_id == 0u64 -> SeedOutcome { status: MODULAR_ERR_ZERO_MACHINE_ID, stack_len: stack_len },
+                cur.machine_id == 0u64 -> SeedOutcome {
+                        status: MODULAR_ERR_ZERO_MACHINE_ID,
+                        stack_len: stack_len,
+                        abi_seed_count: abi_seed_count
+                    },
+                is_zero_digest32(@cur.abi_hash) || is_zero_digest32(@cur.content_sha256) ->
+                    SeedOutcome {
+                        status: MODULAR_ERR_ZERO_DIGEST,
+                        stack_len: stack_len,
+                        abi_seed_count: abi_seed_count
+                    },
                 row_index > 0u64 && cur.machine_id <= current_rows[row_index - 1u64].machine_id -> {
                     let code: u8 = match cur.machine_id == current_rows[row_index - 1u64].machine_id {
                         true -> MODULAR_ERR_DUPLICATE_MACHINE,
                         false -> MODULAR_ERR_UNSORTED_ROWS
                     };
-                    SeedOutcome { status: code, stack_len: stack_len }
+                    SeedOutcome {
+                        status: code,
+                        stack_len: stack_len,
+                        abi_seed_count: abi_seed_count
+                    }
                 },
                 _ -> {
                     let lookup: |probe|::DirectProbeLookupU32 = |probe|::direct_probe_u64_u32_get(probe_header, probe_slots, cur.machine_id);
-                    let unchanged: bool8 = match lookup.found && (lookup.value as u64) < prior_rows.length {
-                        false -> false,
-                        true -> {
-                            let prev: MachineProofRow = prior_rows[lookup.value as u64];
-                            digest32_eq(@cur.abi_hash, @prev.abi_hash) && digest32_eq(@cur.content_sha256, @prev.content_sha256)
-                        }
+                    let abi_changed: bool8 = match lookup.found && (lookup.value as u64) < prior_rows.length {
+                        false -> true,
+                        true -> !digest32_eq(@cur.abi_hash, @prior_rows[lookup.value as u64].abi_hash)
                     };
-                    transition unchanged {
+                    let body_changed: bool8 = match lookup.found && (lookup.value as u64) < prior_rows.length {
+                        false -> true,
+                        true -> !digest32_eq(@cur.content_sha256, @prior_rows[lookup.value as u64].content_sha256)
+                    };
+                    transition !abi_changed && !body_changed {
                         true ->
-                            seed_changed_rows(
+                            seed_changed_rows_two_edge(
                                 current_rows,
                                 prior_rows,
                                 probe_header,
                                 probe_slots,
                                 dirty_header,
                                 dirty_marks,
+                                abi_dirty_header,
+                                abi_dirty_marks,
                                 work_stack,
                                 row_index + 1u64,
-                                stack_len
+                                stack_len,
+                                abi_seed_count
                             ),
                         false -> {
-                            let marked: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(dirty_header, dirty_marks, row_index as u32);
-                            transition {
-                                !marked.ok -> SeedOutcome { status: MODULAR_ERR_EPOCH_CAPACITY, stack_len: stack_len },
-                                stack_len >= work_stack.length -> SeedOutcome { status: MODULAR_ERR_STACK_OVERFLOW, stack_len: stack_len },
-                                _ -> {
-                                    work_stack[stack_len] = row_index as u32;
-                                    seed_changed_rows(
-                                        current_rows,
-                                        prior_rows,
-                                        probe_header,
-                                        probe_slots,
+                            let marked_dirty: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(dirty_header, dirty_marks, row_index as u32);
+                            transition !marked_dirty.ok {
+                                true -> SeedOutcome {
+                                        status: MODULAR_ERR_EPOCH_CAPACITY,
+                                        stack_len: stack_len,
+                                        abi_seed_count: abi_seed_count
+                                    },
+                                false -> {
+                                    transition abi_changed {
+                                        true -> {
+                                            let marked_abi: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(
+                                                abi_dirty_header,
+                                                abi_dirty_marks,
+                                                row_index as u32
+                                            );
+                                            transition !marked_abi.ok {
+                                                true -> SeedOutcome {
+                                                        status: MODULAR_ERR_EPOCH_CAPACITY,
+                                                        stack_len: stack_len,
+                                                        abi_seed_count: abi_seed_count
+                                                    },
+                                                false ->
+                                                    seed_changed_rows_two_edge(
+                                                        current_rows,
+                                                        prior_rows,
+                                                        probe_header,
+                                                        probe_slots,
+                                                        dirty_header,
+                                                        dirty_marks,
+                                                        abi_dirty_header,
+                                                        abi_dirty_marks,
+                                                        work_stack,
+                                                        row_index + 1u64,
+                                                        stack_len,
+                                                        abi_seed_count + 1u64
+                                                    )
+                                            }
+                                        },
+                                        false -> {
+                                            transition abi_seed_count > 0u64 {
+                                                true ->
+                                                    seed_changed_rows_two_edge(
+                                                        current_rows,
+                                                        prior_rows,
+                                                        probe_header,
+                                                        probe_slots,
+                                                        dirty_header,
+                                                        dirty_marks,
+                                                        abi_dirty_header,
+                                                        abi_dirty_marks,
+                                                        work_stack,
+                                                        row_index + 1u64,
+                                                        stack_len,
+                                                        abi_seed_count
+                                                    ),
+                                                false -> {
+                                                    transition stack_len >= work_stack.length {
+                                                        true ->
+                                                            SeedOutcome {
+                                                                status: MODULAR_ERR_STACK_OVERFLOW,
+                                                                stack_len: stack_len,
+                                                                abi_seed_count: abi_seed_count
+                                                            },
+                                                        false -> {
+                                                            work_stack[stack_len] = row_index as u32;
+                                                            seed_changed_rows_two_edge(
+                                                                current_rows,
+                                                                prior_rows,
+                                                                probe_header,
+                                                                probe_slots,
+                                                                dirty_header,
+                                                                dirty_marks,
+                                                                abi_dirty_header,
+                                                                abi_dirty_marks,
+                                                                work_stack,
+                                                                row_index + 1u64,
+                                                                stack_len + 1u64,
+                                                                abi_seed_count
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_marked_rows(
+    marks_header: @|marks|::EpochMarksHeader,
+    marks_array: @[u32],
+    work_stack: @mutable [u32],
+    count: u64,
+    row_index: u64,
+    stack_len: u64
+) -> SeedOutcome
+    requires count <= 4294967295u64 && row_index <= count
+    terminates by count - row_index {
+    transition row_index < count {
+        false -> SeedOutcome {
+                status: MODULAR_OK,
+                stack_len: stack_len,
+                abi_seed_count: 0u64
+            },
+        true -> {
+            transition |marks|::epoch_marks_is_marked(marks_header, marks_array, row_index as u32) {
+                false -> collect_marked_rows(marks_header, marks_array, work_stack, count, row_index + 1u64, stack_len),
+                true -> {
+                    transition stack_len >= work_stack.length {
+                        true -> SeedOutcome {
+                                status: MODULAR_ERR_STACK_OVERFLOW,
+                                stack_len: stack_len,
+                                abi_seed_count: 0u64
+                            },
+                        false -> {
+                            work_stack[stack_len] = row_index as u32;
+                            collect_marked_rows(marks_header, marks_array, work_stack, count, row_index + 1u64, stack_len + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_abi_dependents(
+    abi_rev_targets: @[u32],
+    machine_count: u64,
+    abi_dirty_header: @mutable |marks|::EpochMarksHeader,
+    abi_dirty_marks: @mutable [u32],
+    dirty_header: @mutable |marks|::EpochMarksHeader,
+    dirty_marks: @mutable [u32],
+    work_stack: @mutable [u32],
+    edge_index: u64,
+    edge_end: u64,
+    stack_len: u64
+) -> SeedOutcome
+    requires edge_index <= abi_rev_targets.length
+    terminates by abi_rev_targets.length - edge_index {
+    transition edge_index < edge_end && edge_index < abi_rev_targets.length {
+        false -> SeedOutcome {
+                status: MODULAR_OK,
+                stack_len: stack_len,
+                abi_seed_count: 0u64
+            },
+        true -> {
+            let caller: u32 = abi_rev_targets[edge_index];
+            transition (caller as u64) >= machine_count {
+                true -> SeedOutcome {
+                        status: MODULAR_ERR_CSR_INVALID,
+                        stack_len: stack_len,
+                        abi_seed_count: 0u64
+                    },
+                false -> {
+                    let marked_dirty: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(dirty_header, dirty_marks, caller);
+                    transition !marked_dirty.ok {
+                        true -> SeedOutcome {
+                                status: MODULAR_ERR_EPOCH_CAPACITY,
+                                stack_len: stack_len,
+                                abi_seed_count: 0u64
+                            },
+                        false -> {
+                            let marked_abi: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(abi_dirty_header, abi_dirty_marks, caller);
+                            transition !marked_abi.ok {
+                                true -> SeedOutcome {
+                                        status: MODULAR_ERR_EPOCH_CAPACITY,
+                                        stack_len: stack_len,
+                                        abi_seed_count: 0u64
+                                    },
+                                false -> {
+                                    transition marked_abi.newly_marked {
+                                        false ->
+                                            push_abi_dependents(
+                                                abi_rev_targets,
+                                                machine_count,
+                                                abi_dirty_header,
+                                                abi_dirty_marks,
+                                                dirty_header,
+                                                dirty_marks,
+                                                work_stack,
+                                                edge_index + 1u64,
+                                                edge_end,
+                                                stack_len
+                                            ),
+                                        true -> {
+                                            transition stack_len >= work_stack.length {
+                                                true -> SeedOutcome {
+                                                        status: MODULAR_ERR_STACK_OVERFLOW,
+                                                        stack_len: stack_len,
+                                                        abi_seed_count: 0u64
+                                                    },
+                                                false -> {
+                                                    work_stack[stack_len] = caller;
+                                                    push_abi_dependents(
+                                                        abi_rev_targets,
+                                                        machine_count,
+                                                        abi_dirty_header,
+                                                        abi_dirty_marks,
+                                                        dirty_header,
+                                                        dirty_marks,
+                                                        work_stack,
+                                                        edge_index + 1u64,
+                                                        edge_end,
+                                                        stack_len + 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine propagate_abi_closure(
+    abi_rev_header: @|csr|::CsrHeader,
+    abi_rev_offsets: @[u32],
+    abi_rev_targets: @[u32],
+    machine_count: u64,
+    abi_dirty_header: @mutable |marks|::EpochMarksHeader,
+    abi_dirty_marks: @mutable [u32],
+    dirty_header: @mutable |marks|::EpochMarksHeader,
+    dirty_marks: @mutable [u32],
+    work_stack: @mutable [u32],
+    stack_len: u64,
+    steps_remaining: u64
+) -> u8
+    terminates by steps_remaining {
+    transition stack_len == 0u64 {
+        true -> MODULAR_OK,
+        false -> {
+            transition steps_remaining == 0u64 {
+                true -> MODULAR_ERR_STACK_OVERFLOW,
+                false -> {
+                    let top_index: u64 = stack_len - 1u64;
+                    transition top_index >= work_stack.length {
+                        true -> MODULAR_ERR_STACK_OVERFLOW,
+                        false -> {
+                            let dirty_row: u32 = work_stack[top_index];
+                            let range: |csr|::CsrRowRange = |csr|::csr_row_range(abi_rev_header, abi_rev_offsets, abi_rev_targets.length, dirty_row);
+                            transition !range.valid || range.start > abi_rev_targets.length {
+                                true -> MODULAR_ERR_CSR_INVALID,
+                                false -> {
+                                    let pushed: SeedOutcome = push_abi_dependents(
+                                        abi_rev_targets,
+                                        machine_count,
+                                        abi_dirty_header,
+                                        abi_dirty_marks,
                                         dirty_header,
                                         dirty_marks,
                                         work_stack,
-                                        row_index + 1u64,
-                                        stack_len + 1u64
-                                    )
+                                        range.start,
+                                        range.end,
+                                        top_index
+                                    );
+                                    transition pushed.status != MODULAR_OK {
+                                        true -> pushed.status,
+                                        false ->
+                                            propagate_abi_closure(
+                                                abi_rev_header,
+                                                abi_rev_offsets,
+                                                abi_rev_targets,
+                                                machine_count,
+                                                abi_dirty_header,
+                                                abi_dirty_marks,
+                                                dirty_header,
+                                                dirty_marks,
+                                                work_stack,
+                                                pushed.stack_len,
+                                                steps_remaining - 1u64
+                                            )
+                                    }
                                 }
                             }
                         }
@@ -252,15 +596,27 @@ machine push_dirty_dependents(
     requires edge_index <= rev_dep_targets.length
     terminates by rev_dep_targets.length - edge_index {
     transition edge_index < edge_end && edge_index < rev_dep_targets.length {
-        false -> SeedOutcome { status: MODULAR_OK, stack_len: stack_len },
+        false -> SeedOutcome {
+                status: MODULAR_OK,
+                stack_len: stack_len,
+                abi_seed_count: 0u64
+            },
         true -> {
             let reader: u32 = rev_dep_targets[edge_index];
             transition (reader as u64) >= machine_count {
-                true -> SeedOutcome { status: MODULAR_ERR_CSR_INVALID, stack_len: stack_len },
+                true -> SeedOutcome {
+                        status: MODULAR_ERR_CSR_INVALID,
+                        stack_len: stack_len,
+                        abi_seed_count: 0u64
+                    },
                 false -> {
                     let marked: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(dirty_header, dirty_marks, reader);
                     transition !marked.ok {
-                        true -> SeedOutcome { status: MODULAR_ERR_EPOCH_CAPACITY, stack_len: stack_len },
+                        true -> SeedOutcome {
+                                status: MODULAR_ERR_EPOCH_CAPACITY,
+                                stack_len: stack_len,
+                                abi_seed_count: 0u64
+                            },
                         false -> {
                             transition marked.newly_marked {
                                 false ->
@@ -276,7 +632,11 @@ machine push_dirty_dependents(
                                     ),
                                 true -> {
                                     transition stack_len >= work_stack.length {
-                                        true -> SeedOutcome { status: MODULAR_ERR_STACK_OVERFLOW, stack_len: stack_len },
+                                        true -> SeedOutcome {
+                                                status: MODULAR_ERR_STACK_OVERFLOW,
+                                                stack_len: stack_len,
+                                                abi_seed_count: 0u64
+                                            },
                                         false -> {
                                             work_stack[stack_len] = reader;
                                             push_dirty_dependents(
@@ -385,21 +745,53 @@ machine count_dirty_rows(
     }
 }
 
-// Plans which machines must be re-checked against a prior verified summary.
-// `rev_dep_*` encodes `callee_row -> [caller_or_reader_row, ...]` via `omega_arena/csr_table`.
-// Callers reuse `probe_*`, `dirty_*`, and `work_stack` across builds with O(1) epoch resets.
+machine finalize_plan(
+    dirty_header: @|marks|::EpochMarksHeader,
+    dirty_marks: @[u32],
+    machine_count: u64
+) -> ModularProofPlanResult
+    requires machine_count <= 4294967295u64 {
+    let recheck_count: u64 = count_dirty_rows(dirty_header, dirty_marks, machine_count, 0u64, 0u64);
+    let unchanged_count: u64 = machine_count - recheck_count;
+    let decision: u8 = match recheck_count == 0u64 {
+        true -> MODULAR_DECISION_REUSE_ALL,
+        false ->
+            match unchanged_count == 0u64 {
+                true -> MODULAR_DECISION_FULL_RECHECK,
+                false -> MODULAR_DECISION_PARTIAL_RECHECK
+            }
+    };
+    ModularProofPlanResult {
+        status: MODULAR_OK,
+        decision: decision,
+        machine_count: machine_count,
+        unchanged_count: unchanged_count,
+        recheck_count: recheck_count
+    }
+}
+
+// Plans which machines must be re-checked against a prior verified summary
+// using separate ABI-read (`abi_rev_*`) and body-read (`body_rev_*`) CSR graphs.
+// Callers reuse `probe_*`, `dirty_*`, `abi_dirty_*`, and `work_stack` across
+// builds with O(1) epoch resets.
 public machine modular_proof_plan(
+    declarations_equal: bool8,
     prior_contract_abi_hash: @[u8; 32],
     current_contract_abi_hash: @[u8; 32],
     prior_rows: @[MachineProofRow],
     current_rows: @[MachineProofRow],
-    rev_dep_header: @|csr|::CsrHeader,
-    rev_dep_offsets: @[u32],
-    rev_dep_targets: @[u32],
+    abi_rev_header: @|csr|::CsrHeader,
+    abi_rev_offsets: @[u32],
+    abi_rev_targets: @[u32],
+    body_rev_header: @|csr|::CsrHeader,
+    body_rev_offsets: @[u32],
+    body_rev_targets: @[u32],
     probe_header: @mutable |probe|::DirectProbeHeader,
     probe_slots: @mutable [|probe|::DirectProbeSlotU64U32],
     dirty_header: @mutable |marks|::EpochMarksHeader,
     dirty_marks: @mutable [u32],
+    abi_dirty_header: @mutable |marks|::EpochMarksHeader,
+    abi_dirty_marks: @mutable [u32],
     work_stack: @mutable [u32]
 ) -> ModularProofPlanResult {
     let machine_count: u64 = current_rows.length;
@@ -413,7 +805,9 @@ public machine modular_proof_plan(
                 recheck_count: machine_count
             },
         false -> {
-            transition !|marks|::epoch_marks_clear_and_resize(dirty_header, dirty_marks, machine_count) {
+            let dirty_ready: bool8 = |marks|::epoch_marks_clear_and_resize(dirty_header, dirty_marks, machine_count);
+            let abi_ready: bool8 = |marks|::epoch_marks_clear_and_resize(abi_dirty_header, abi_dirty_marks, machine_count);
+            transition !dirty_ready || !abi_ready {
                 true ->
                     ModularProofPlanResult {
                         status: MODULAR_ERR_EPOCH_CAPACITY,
@@ -423,77 +817,146 @@ public machine modular_proof_plan(
                         recheck_count: machine_count
                     },
                 false -> {
-                    transition machine_count == 0u64 {
-                        true ->
-                            ModularProofPlanResult {
-                                status: MODULAR_OK,
-                                decision: MODULAR_DECISION_REUSE_ALL,
-                                machine_count: 0u64,
-                                unchanged_count: 0u64,
-                                recheck_count: 0u64
-                            },
+                    transition is_zero_digest32(prior_contract_abi_hash) || is_zero_digest32(current_contract_abi_hash) {
+                        true -> full_recheck(MODULAR_ERR_ZERO_DIGEST, dirty_header, dirty_marks, machine_count),
                         false -> {
-                            transition !digest32_eq(prior_contract_abi_hash, current_contract_abi_hash) {
+                            transition !declarations_equal || !digest32_eq(prior_contract_abi_hash, current_contract_abi_hash) {
                                 true -> full_recheck(MODULAR_OK, dirty_header, dirty_marks, machine_count),
                                 false -> {
-                                    transition (rev_dep_header.row_count as u64) != machine_count || (rev_dep_header.item_count as u64) > rev_dep_targets.length {
-                                        true -> full_recheck(MODULAR_ERR_CSR_INVALID, dirty_header, dirty_marks, machine_count),
+                                    transition machine_count == 0u64 {
+                                        true ->
+                                            ModularProofPlanResult {
+                                                status: MODULAR_OK,
+                                                decision: MODULAR_DECISION_REUSE_ALL,
+                                                machine_count: 0u64,
+                                                unchanged_count: 0u64,
+                                                recheck_count: 0u64
+                                            },
                                         false -> {
-                                            |probe|::direct_probe_u64_u32_clear(probe_header, probe_slots);
-                                            let idx_status: u8 = index_prior_rows(prior_rows, probe_header, probe_slots, 0u64);
-                                            transition idx_status != MODULAR_OK {
-                                                true -> full_recheck(idx_status, dirty_header, dirty_marks, machine_count),
+                                            let abi_csr_ok: bool8 = csr_header_valid_for(abi_rev_header, abi_rev_offsets, abi_rev_targets, machine_count);
+                                            let body_csr_ok: bool8 = csr_header_valid_for(body_rev_header, body_rev_offsets, body_rev_targets, machine_count);
+                                            transition !abi_csr_ok || !body_csr_ok {
+                                                true -> full_recheck(MODULAR_ERR_CSR_INVALID, dirty_header, dirty_marks, machine_count),
                                                 false -> {
-                                                    let seeded: SeedOutcome = seed_changed_rows(
-                                                        current_rows,
-                                                        prior_rows,
-                                                        probe_header,
-                                                        @probe_slots[..],
-                                                        dirty_header,
-                                                        dirty_marks,
-                                                        work_stack,
-                                                        0u64,
-                                                        0u64
-                                                    );
-                                                    transition seeded.status != MODULAR_OK {
-                                                        true -> full_recheck(seeded.status, dirty_header, dirty_marks, machine_count),
+                                                    |probe|::direct_probe_u64_u32_clear(probe_header, probe_slots);
+                                                    let idx_status: u8 = index_prior_rows(prior_rows, probe_header, probe_slots, 0u64);
+                                                    transition idx_status != MODULAR_OK {
+                                                        true -> full_recheck(idx_status, dirty_header, dirty_marks, machine_count),
                                                         false -> {
-                                                            let prop_status: u8 = propagate_dirty_closure(
-                                                                rev_dep_header,
-                                                                rev_dep_offsets,
-                                                                rev_dep_targets,
-                                                                machine_count,
+                                                            let seeded: SeedOutcome = seed_changed_rows_two_edge(
+                                                                current_rows,
+                                                                prior_rows,
+                                                                probe_header,
+                                                                @probe_slots[..],
                                                                 dirty_header,
                                                                 dirty_marks,
+                                                                abi_dirty_header,
+                                                                abi_dirty_marks,
                                                                 work_stack,
-                                                                seeded.stack_len,
-                                                                machine_count
+                                                                0u64,
+                                                                0u64,
+                                                                0u64
                                                             );
-                                                            transition prop_status != MODULAR_OK {
-                                                                true -> full_recheck(prop_status, dirty_header, dirty_marks, machine_count),
+                                                            transition seeded.status != MODULAR_OK {
+                                                                true -> full_recheck(seeded.status, dirty_header, dirty_marks, machine_count),
                                                                 false -> {
-                                                                    let recheck_count: u64 = count_dirty_rows(
-                                                                        dirty_header,
-                                                                        @dirty_marks[..],
-                                                                        machine_count,
-                                                                        0u64,
-                                                                        0u64
-                                                                    );
-                                                                    let unchanged_count: u64 = machine_count - recheck_count;
-                                                                    let decision: u8 = match recheck_count == 0u64 {
-                                                                        true -> MODULAR_DECISION_REUSE_ALL,
-                                                                        false ->
-                                                                            match unchanged_count == 0u64 {
-                                                                                true -> MODULAR_DECISION_FULL_RECHECK,
-                                                                                false -> MODULAR_DECISION_PARTIAL_RECHECK
+                                                                    transition seeded.abi_seed_count == 0u64 {
+                                                                        true -> {
+                                                                            let body_status: u8 = propagate_dirty_closure(
+                                                                                body_rev_header,
+                                                                                body_rev_offsets,
+                                                                                body_rev_targets,
+                                                                                machine_count,
+                                                                                dirty_header,
+                                                                                dirty_marks,
+                                                                                work_stack,
+                                                                                seeded.stack_len,
+                                                                                machine_count
+                                                                            );
+                                                                            transition body_status != MODULAR_OK {
+                                                                                true -> full_recheck(body_status, dirty_header, dirty_marks, machine_count),
+                                                                                false -> finalize_plan(dirty_header, @dirty_marks[..], machine_count)
                                                                             }
-                                                                    };
-                                                                    ModularProofPlanResult {
-                                                                        status: MODULAR_OK,
-                                                                        decision: decision,
-                                                                        machine_count: machine_count,
-                                                                        unchanged_count: unchanged_count,
-                                                                        recheck_count: recheck_count
+                                                                        },
+                                                                        false -> {
+                                                                            let abi_seed: SeedOutcome = collect_marked_rows(
+                                                                                abi_dirty_header,
+                                                                                @abi_dirty_marks[..],
+                                                                                work_stack,
+                                                                                machine_count,
+                                                                                0u64,
+                                                                                0u64
+                                                                            );
+                                                                            transition abi_seed.status != MODULAR_OK {
+                                                                                true -> full_recheck(abi_seed.status, dirty_header, dirty_marks, machine_count),
+                                                                                false -> {
+                                                                                    let abi_status: u8 = propagate_abi_closure(
+                                                                                        abi_rev_header,
+                                                                                        abi_rev_offsets,
+                                                                                        abi_rev_targets,
+                                                                                        machine_count,
+                                                                                        abi_dirty_header,
+                                                                                        abi_dirty_marks,
+                                                                                        dirty_header,
+                                                                                        dirty_marks,
+                                                                                        work_stack,
+                                                                                        abi_seed.stack_len,
+                                                                                        machine_count
+                                                                                    );
+                                                                                    transition abi_status != MODULAR_OK {
+                                                                                        true ->
+                                                                                            full_recheck(abi_status, dirty_header, dirty_marks, machine_count),
+                                                                                        false -> {
+                                                                                            let body_seed: SeedOutcome = collect_marked_rows(
+                                                                                                dirty_header,
+                                                                                                @dirty_marks[..],
+                                                                                                work_stack,
+                                                                                                machine_count,
+                                                                                                0u64,
+                                                                                                0u64
+                                                                                            );
+                                                                                            transition body_seed.status != MODULAR_OK {
+                                                                                                true ->
+                                                                                                    full_recheck(
+                                                                                                        body_seed.status,
+                                                                                                        dirty_header,
+                                                                                                        dirty_marks,
+                                                                                                        machine_count
+                                                                                                    ),
+                                                                                                false -> {
+                                                                                                    let body_status: u8 = propagate_dirty_closure(
+                                                                                                        body_rev_header,
+                                                                                                        body_rev_offsets,
+                                                                                                        body_rev_targets,
+                                                                                                        machine_count,
+                                                                                                        dirty_header,
+                                                                                                        dirty_marks,
+                                                                                                        work_stack,
+                                                                                                        body_seed.stack_len,
+                                                                                                        machine_count
+                                                                                                    );
+                                                                                                    transition body_status != MODULAR_OK {
+                                                                                                        true ->
+                                                                                                            full_recheck(
+                                                                                                                body_status,
+                                                                                                                dirty_header,
+                                                                                                                dirty_marks,
+                                                                                                                machine_count
+                                                                                                            ),
+                                                                                                        false ->
+                                                                                                            finalize_plan(
+                                                                                                                dirty_header,
+                                                                                                                @dirty_marks[..],
+                                                                                                                machine_count
+                                                                                                            )
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
