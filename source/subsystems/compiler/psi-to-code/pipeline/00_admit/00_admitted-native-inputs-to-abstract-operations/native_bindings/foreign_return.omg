@@ -31,7 +31,7 @@ public machine project_foreign_return(
             ForeignDeclaration::Structural -> 0
         },
         operation_kind: match {
-            operation.operation_kind != |admitted|::ADMIT_OP_CALL_EXTERNAL || operation.result_field_count != 0 -> |evidence|::UNSUPPORTED,
+            operation.operation_kind != |admitted|::ADMIT_OP_CALL_EXTERNAL || operation.result_field_count != 0u32 -> |evidence|::UNSUPPORTED,
             scalar_type == |admitted|::SCALAR_TYPE_UNIT -> |evidence|::UNIT,
             scalar_type == |admitted|::SCALAR_TYPE_BOOL || |admitted|::is_integer(scalar_type) -> |evidence|::SCALAR,
             _ -> |evidence|::UNSUPPORTED

@@ -13,7 +13,7 @@ public machine project(
     pointer: u64,
     destination: u64
 ) -> bool8 {
-    let empty: [u64; 0] = [];
+    let empty: [u32; 0] = [];
     destination > 0 && destination <= pointer && plan.count <= pointer - destination && transfer(
         plan,
         out,
@@ -30,7 +30,7 @@ public machine returned(
     plan: @|record|::Layout,
     out: @mutable |selected|::SelectedInstructionProgram,
     pointer: u64,
-    sources: @[u64],
+    sources: @[u32],
     scratch: u64
 ) -> bool8 {
     sources.length == plan.count && transfer(plan, out, pointer, sources, 0, scratch, 0, plan.count)
@@ -40,7 +40,7 @@ machine transfer(
     plan: @|record|::Layout,
     out: @mutable |selected|::SelectedInstructionProgram,
     pointer: u64,
-    sources: @[u64],
+    sources: @[u32],
     destination: u64,
     scratch: u64,
     index: u64,
@@ -61,7 +61,7 @@ machine transfer(
             let value: u64 = match {
                 loading -> scratch,
                 index >= sources.length -> |selected|::MAX_SELECTED_VREGS,
-                _ -> |word|::normalize(out, sources[index], |ir|::integer_type(bits, false), @mutable next)
+                _ -> |word|::normalize(out, (sources[index] as u64), |ir|::integer_type(bits, false), @mutable next)
             };
             transition {
                 bytes == 0 || bytes > 8 || offset + bytes > plan.bytes || value >= |selected|::MAX_SELECTED_VREGS -> false,

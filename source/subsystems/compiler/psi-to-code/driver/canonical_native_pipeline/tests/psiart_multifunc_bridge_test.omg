@@ -769,7 +769,7 @@ public machine test_record_identity_returns_the_carrier_and_checks_result_owners
     require_ok(compile_helper(bufs));
     let pair: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
     let projection: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[3];
-    require_ok(pair.arguments.count == 2 && pair.result_field_count == 2);
+    require_ok(pair.arguments.count == 2 && pair.result_field_count == 2u32);
     require_ok(projection.left_value_id == pair.result_value_id +| 1 && projection.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U8);
     let returned: |abstract_ir|::CallArgumentSpan = bufs.bridge_workspace.input_program.blocks[1].returned_fields;
     require_ok(returned.start == 2 && returned.count == 2);

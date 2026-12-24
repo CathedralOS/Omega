@@ -144,6 +144,6 @@ public machine test_foreign_projection()
     let result: |evidence|::ForeignReturnContract = |projection|::project_foreign_return(1, declaration, operation, block, 0, 0);
     require_ok(result.declaration_kind == |evidence|::SCALAR && result.declared_scalar_type == 64 && result.operation_kind == |evidence|::SCALAR
         && result.scalar_value_id == 8 && result.scalar_type == 64 && result.return_kind == |evidence|::SCALAR && result.returned_value == 8);
-    operation.result_field_count = 1;
+    operation.result_field_count = 1u32;
     require_ok(|projection|::project_foreign_return(1, declaration, operation, block, 0, 0).operation_kind == |evidence|::UNSUPPORTED);
 }

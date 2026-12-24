@@ -1271,11 +1271,17 @@ public machine return_fields(
             let count: u64 = locals.homes[place - 1].count;
             transition {
                 count == 1 -> {
-                    mutable value: [u64; 1];
+                    mutable value: [u32; 1];
                     let ok: bool8 = match locals.homes[place - 1].reference {
                         true -> {
-                            value[0] = locals.homes[place - 1].address;
-                            value[0] != 0
+                            let home_address: u64 = locals.homes[place - 1].address;
+                            match home_address != 0u64 && home_address <= 0xffffffffu64 {
+                                false -> false,
+                                true -> {
+                                    value[0] = home_address as u32;
+                                    true
+                                }
+                            }
                         },
                         false -> forward_fields(locals, place, operations, cursor, @mutable value[..])
                     };
@@ -1283,7 +1289,7 @@ public machine return_fields(
                         true ->
                             |ir|::AdmittedBlockInput {
                                 terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
-                                terminator_value_id: value[0],
+                                terminator_value_id: value[0] as u64,
                                 terminator_return_kind: |calls|::RESULT_STRUCTURAL,
                                 ..
                             },
@@ -1450,7 +1456,7 @@ public machine call_arguments(
     in_entry_chain: bool8,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64,
-    values: @mutable [u64]
+    values: @mutable [u32]
 ) -> bool8
     terminates by remaining {
     transition {
@@ -1476,14 +1482,19 @@ machine reference(
     in_entry_chain: bool8,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64,
-    values: @mutable [u64]
+    values: @mutable [u32]
 ) -> bool8 {
     transition {
         values.length == 0 || row.place == 0 || row.place > locals.homes.length -> false,
         row.array_extent != 0 -> {
-            values[0] = locals.homes[row.place - 1].address;
-            row.place <= locals.arrays.length && locals.arrays[row.place - 1].live && row.array_extent == (locals.arrays[row.place - 1].extent as u64)
-                && values[0] != 0
+            let array_address: u64 = locals.homes[row.place - 1].address;
+            transition array_address != 0u64 && array_address <= 0xffffffffu64 {
+                false -> false,
+                true -> {
+                    values[0] = array_address as u32;
+                    row.place <= locals.arrays.length && locals.arrays[row.place - 1].live && row.array_extent == (locals.arrays[row.place - 1].extent as u64)
+                }
+            }
         },
         row.count == 0 -> false,
         row.via != 0 -> {
@@ -1495,8 +1506,14 @@ machine reference(
             transition slot < locals.homes.length && row.count == width {
                 false -> false,
                 true -> {
-                    values[0] = locals.homes[slot].address;
-                    locals.homes[slot].reference && values[0] != 0
+                    let via_address: u64 = locals.homes[slot].address;
+                    transition via_address != 0u64 && via_address <= 0xffffffffu64 {
+                        false -> false,
+                        true -> {
+                            values[0] = via_address as u32;
+                            locals.homes[slot].reference
+                        }
+                    }
                 }
             }
         },
@@ -1514,9 +1531,9 @@ machine reference(
                     };
                     let address: u64 = locals.next_register +| 1;
                     transition {
-                        base == 0 -> false,
+                        base == 0 || base > 0xffffffffu64 -> false,
                         selected.offset == 0 -> {
-                            values[0] = base;
+                            values[0] = base as u32;
                             true
                         },
                         _ -> {
@@ -1524,10 +1541,15 @@ machine reference(
                             transition step.ok {
                                 false -> false,
                                 true -> {
-                                    locals.next_register = address +| 1;
-                                    $cursor = step.next_dest;
-                                    values[0] = address;
-                                    true
+                                    transition address <= 0xffffffffu64 {
+                                        false -> false,
+                                        true -> {
+                                            locals.next_register = address +| 1;
+                                            $cursor = step.next_dest;
+                                            values[0] = address as u32;
+                                            true
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1537,8 +1559,14 @@ machine reference(
         },
         locals.homes[row.place - 1].count != row.count -> false,
         _ -> {
-            values[0] = record_address(locals, row.place, in_entry_chain, operations, cursor);
-            values[0] != 0
+            let rec_address: u64 = record_address(locals, row.place, in_entry_chain, operations, cursor);
+            transition rec_address != 0u64 && rec_address <= 0xffffffffu64 {
+                false -> false,
+                true -> {
+                    values[0] = rec_address as u32;
+                    true
+                }
+            }
         }
     }
 }
@@ -1708,7 +1736,7 @@ machine forward_fields(
     place: u64,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64,
-    values: @mutable [u64]
+    values: @mutable [u32]
 ) -> bool8 {
     walk(locals, place, operations, cursor, values, 0)
 
@@ -1717,7 +1745,7 @@ machine forward_fields(
         place: u64,
         operations: @mutable [|ir|::AdmittedOpInput],
         cursor: @mutable u64,
-        values: @mutable [u64],
+        values: @mutable [u32],
         index: u64
     ) -> bool8
         requires index <= values.length
@@ -1727,9 +1755,11 @@ machine forward_fields(
             false -> {
                 let field: LocalField = field_at(locals, place, index);
                 let value: u64 = operand(locals, field, operations, cursor);
-                values[index] = value;
-                transition value != 0 {
-                    true -> walk(locals, place, operations, cursor, values, index + 1),
+                transition value != 0u64 && value <= 0xffffffffu64 {
+                    true -> {
+                        values[index] = value as u32;
+                        walk(locals, place, operations, cursor, values, index + 1)
+                    },
                     false -> false
                 }
             }
@@ -2962,10 +2992,10 @@ public machine lower(
                 op.right == 0 || op.right > locals.homes.length -> false,
                 op.record_arguments.count != 0 -> {
                     let slot: u64 = op.record_arguments.first as u64;
-                    mutable values: [u64; 1];
+                    mutable values: [u32; 1];
                     op.record_arguments.count == 1 && slot < records.count && slot < records.rows.length && records.rows[slot].place == op.right
                         && reference(op.id, locals, records.rows[slot], in_entry_chain, @mutable out_input.operations[..], @mutable cursor, @mutable values[..])
-                        && bind_reference(locals, op.left, values[0])
+                        && bind_reference(locals, op.left, values[0] as u64)
                 },
                 _ -> {
                     let address: u64 = locals.homes[op.right - 1].address;
