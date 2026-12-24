@@ -337,6 +337,17 @@ public machine validate_exact_macos_package_tree(
     }
 }
 
+machine append_bytes_if_ok(
+    prev: |pi|::EncodeResult,
+    src: @[u8],
+    out_buf: @mutable [u8]
+) -> |pi|::EncodeResult {
+    match prev.ok {
+        false -> prev,
+        true -> append_bytes(src, out_buf, prev.len)
+    }
+}
+
 // Flat iOS `.app` bundle Info.plist per `wiki/spec/build/ios_application.md:27`.
 public machine render_ios_info_plist_bytes(
     application_name: @[u8],
@@ -351,43 +362,14 @@ public machine render_ios_info_plist_bytes(
     let part3_sim: [u8; 371] = "</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n\t<key>CFBundleVersion</key>\n\t<string>1</string>\n\t<key>LSRequiresIPhoneOS</key>\n\t<true/>\n\t<key>MinimumOSVersion</key>\n\t<string>17.0</string>\n\t<key>CFBundleSupportedPlatforms</key>\n\t<array><string>iPhoneSimulator</string></array>\n</dict>\n</plist>\n";
 
     let r0: |pi|::EncodeResult = append_bytes(@part0[..], out_buf, 0u64);
-    match !r0.ok {
-        true -> r0,
-        false -> {
-            let r1: |pi|::EncodeResult = append_bytes(application_name, out_buf, r0.len);
-            match !r1.ok {
-                true -> r1,
-                false -> {
-                    let r2: |pi|::EncodeResult = append_bytes(@part1[..], out_buf, r1.len);
-                    match !r2.ok {
-                        true -> r2,
-                        false -> {
-                            let r3: |pi|::EncodeResult = append_bytes(identifier, out_buf, r2.len);
-                            match !r3.ok {
-                                true -> r3,
-                                false -> {
-                                    let r4: |pi|::EncodeResult = append_bytes(@part2[..], out_buf, r3.len);
-                                    match !r4.ok {
-                                        true -> r4,
-                                        false -> {
-                                            let r5: |pi|::EncodeResult = append_bytes(application_name, out_buf, r4.len);
-                                            match !r5.ok {
-                                                true -> r5,
-                                                false ->
-                                                    match is_simulator {
-                                                        true -> append_bytes(@part3_sim[..], out_buf, r5.len),
-                                                        false -> append_bytes(@part3_dev[..], out_buf, r5.len)
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let r1: |pi|::EncodeResult = append_bytes_if_ok(r0, application_name, out_buf);
+    let r2: |pi|::EncodeResult = append_bytes_if_ok(r1, @part1[..], out_buf);
+    let r3: |pi|::EncodeResult = append_bytes_if_ok(r2, identifier, out_buf);
+    let r4: |pi|::EncodeResult = append_bytes_if_ok(r3, @part2[..], out_buf);
+    let r5: |pi|::EncodeResult = append_bytes_if_ok(r4, application_name, out_buf);
+    match is_simulator {
+        true -> append_bytes_if_ok(r5, @part3_sim[..], out_buf),
+        false -> append_bytes_if_ok(r5, @part3_dev[..], out_buf)
     }
 }
 
@@ -586,6 +568,135 @@ machine pkg_receipt_err(
     }
 }
 
+machine validate_macos_package_inputs(
+    enc: @mutable |de|::DomainDigestEncoder,
+    application_name: @[u8],
+    application_identifier: @[u8],
+    executable_bytes: @[u8],
+    expected_container_digest: [u8; 32],
+    has_signed_code_directory_id: bool8,
+    signed_code_directory_id: @[u8]
+) -> u8 {
+    let actual_container: [u8; 32] = |pi|::executable_container_digest(enc, executable_bytes);
+    match !|pi|::bytes32_eq(actual_container, expected_container_digest) {
+        true -> PKG_PUB_ERR_CONTAINER_COMMITMENT,
+        false ->
+            match !|pwd|::is_valid_application_name(application_name) {
+                true -> PKG_PUB_ERR_INVALID_APP_NAME,
+                false ->
+                    match !has_signed_code_directory_id {
+                        true -> PKG_PUB_ERR_MISSING_CODE_DIRECTORY,
+                        false ->
+                            match !bytes_eq(signed_code_directory_id, application_identifier) {
+                                true -> PKG_PUB_ERR_CODE_DIRECTORY_MISMATCH,
+                                false -> PKG_PUB_OK
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_macos_package_replays_and_trees(
+    application_name: @[u8],
+    executable_bytes: @[u8],
+    rendered_plist: @[u8],
+    staged_plist_replay: @[u8],
+    staged_exec_replay: @[u8],
+    staged_tree_entries: @[PackageTreeEntry],
+    staged_tree_pool: @[u8],
+    installed_tree_entries: @[PackageTreeEntry],
+    installed_tree_pool: @[u8],
+    installed_plist_replay: @[u8],
+    installed_exec_replay: @[u8],
+    path_scratch: @mutable [u8]
+) -> u8 {
+    match !bytes_eq(staged_plist_replay, rendered_plist) || !bytes_eq(staged_exec_replay, executable_bytes) {
+        true -> PKG_PUB_ERR_STAGED_REPLAY_MISMATCH,
+        false ->
+            match !validate_exact_macos_package_tree(application_name, staged_tree_entries, staged_tree_pool, path_scratch) {
+                true -> PKG_PUB_ERR_STAGED_TREE_SHAPE,
+                false ->
+                    match !validate_exact_macos_package_tree(application_name, installed_tree_entries, installed_tree_pool, path_scratch) {
+                        true -> PKG_PUB_ERR_INSTALLED_TREE_SHAPE,
+                        false ->
+                            match !bytes_eq(installed_plist_replay, rendered_plist) {
+                                true -> PKG_PUB_ERR_INSTALLED_PLIST_REPLAY,
+                                false ->
+                                    match !bytes_eq(installed_exec_replay, executable_bytes) {
+                                        true -> PKG_PUB_ERR_INSTALLED_EXEC_REPLAY,
+                                        false -> PKG_PUB_OK
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_installed_macos_identifiers(
+    application_identifier: @[u8],
+    installed_plist_replay: @[u8],
+    has_installed_code_directory_id: bool8,
+    installed_code_directory_id: @[u8]
+) -> u8 {
+    let pid: |pwd|::PlistIdentifierSpan = |pwd|::extract_plist_bundle_identifier(installed_plist_replay);
+    match !pid.found || pid.start_offset > installed_plist_replay.length || pid.byte_length > installed_plist_replay.length - pid.start_offset {
+        true -> PKG_PUB_ERR_INSTALLED_PLIST_NO_ID,
+        false ->
+            match !has_installed_code_directory_id {
+                true -> PKG_PUB_ERR_INSTALLED_EXEC_NO_ID,
+                false -> {
+                    let plist_id_ok: bool8 = bytes_eq(@installed_plist_replay[pid.start_offset..(pid.start_offset + pid.byte_length)], application_identifier);
+                    let sig_id_ok: bool8 = bytes_eq(installed_code_directory_id, application_identifier);
+                    match !plist_id_ok || !sig_id_ok {
+                        true -> PKG_PUB_ERR_INSTALLED_ID_DISAGREEMENT,
+                        false -> PKG_PUB_OK
+                    }
+                }
+            }
+    }
+}
+
+machine issue_macos_package_receipt(
+    enc: @mutable |de|::DomainDigestEncoder,
+    package_root: @[u8],
+    application_name: @[u8],
+    application_identifier: @[u8],
+    executable_bytes: @[u8],
+    expected_container_digest: [u8; 32],
+    rendered_plist: @[u8],
+    path_scratch: @mutable [u8]
+) -> NativePackagePublicationReceipt {
+    let plist_dig: [u8; 32] = |pwd|::package_component_digest(enc, rendered_plist);
+    let exec_dig: [u8; 32] = |pwd|::package_component_digest(enc, executable_bytes);
+    let ev_dig: |pwd|::EvidenceDigestResult = compute_contract_package_evidence(
+        enc,
+        package_root,
+        application_name,
+        application_identifier,
+        expected_container_digest,
+        rendered_plist.length,
+        plist_dig,
+        executable_bytes.length,
+        exec_dig,
+        path_scratch
+    );
+    match !ev_dig.ok {
+        true -> pkg_receipt_err(PKG_PUB_ERR_EVIDENCE_DIGEST),
+        false ->
+            NativePackagePublicationReceipt {
+                status: PKG_PUB_OK,
+                executable_container_digest: expected_container_digest,
+                executable_byte_count: executable_bytes.length,
+                plist_component_byte_count: rendered_plist.length,
+                plist_component_digest: plist_dig,
+                exec_component_byte_count: executable_bytes.length,
+                exec_component_digest: exec_dig,
+                package_evidence_digest: ev_dig.digest,
+                plist_len: rendered_plist.length
+            }
+    }
+}
+
 public machine validate_and_issue_macos_package_publication(
     enc: @mutable |de|::DomainDigestEncoder,
     package_root: @[u8],
@@ -608,122 +719,64 @@ public machine validate_and_issue_macos_package_publication(
     plist_buf: @mutable [u8],
     path_scratch: @mutable [u8]
 ) -> NativePackagePublicationReceipt {
-    let actual_container: [u8; 32] = |pi|::executable_container_digest(enc, executable_bytes);
-    match !|pi|::bytes32_eq(actual_container, expected_container_digest) {
-        true -> pkg_receipt_err(PKG_PUB_ERR_CONTAINER_COMMITMENT),
-        false ->
-            match !|pwd|::is_valid_application_name(application_name) {
-                true -> pkg_receipt_err(PKG_PUB_ERR_INVALID_APP_NAME),
-                false ->
-                    match !has_signed_code_directory_id {
-                        true -> pkg_receipt_err(PKG_PUB_ERR_MISSING_CODE_DIRECTORY),
-                        false ->
-                            match !bytes_eq(signed_code_directory_id, application_identifier) {
-                                true -> pkg_receipt_err(PKG_PUB_ERR_CODE_DIRECTORY_MISMATCH),
-                                false -> {
-                                    let plist_res: |pi|::EncodeResult = render_info_plist_bytes(application_name, application_identifier, plist_buf);
-                                    match !plist_res.ok || plist_res.len > plist_buf.length {
-                                        true -> pkg_receipt_err(PKG_PUB_ERR_PLIST_BUFFER_CAPACITY),
-                                        false ->
-                                            match !bytes_eq(staged_plist_replay, @plist_buf[0u64..plist_res.len]) || !bytes_eq(
-                                                    staged_exec_replay,
-                                                    executable_bytes
-                                                ) {
-                                                true -> pkg_receipt_err(PKG_PUB_ERR_STAGED_REPLAY_MISMATCH),
-                                                false ->
-                                                    match !validate_exact_macos_package_tree(
-                                                            application_name,
-                                                            staged_tree_entries,
-                                                            staged_tree_pool,
-                                                            path_scratch
-                                                        ) {
-                                                        true -> pkg_receipt_err(PKG_PUB_ERR_STAGED_TREE_SHAPE),
-                                                        false ->
-                                                            match !validate_exact_macos_package_tree(
-                                                                    application_name,
-                                                                    installed_tree_entries,
-                                                                    installed_tree_pool,
-                                                                    path_scratch
-                                                                ) {
-                                                                true -> pkg_receipt_err(PKG_PUB_ERR_INSTALLED_TREE_SHAPE),
-                                                                false ->
-                                                                    match !bytes_eq(installed_plist_replay, @plist_buf[0u64..plist_res.len]) {
-                                                                        true -> pkg_receipt_err(PKG_PUB_ERR_INSTALLED_PLIST_REPLAY),
-                                                                        false ->
-                                                                            match !bytes_eq(installed_exec_replay, executable_bytes) {
-                                                                                true -> pkg_receipt_err(PKG_PUB_ERR_INSTALLED_EXEC_REPLAY),
-                                                                                false -> {
-                                                                                    let pid: |pwd|::PlistIdentifierSpan = |pwd|::extract_plist_bundle_identifier(installed_plist_replay);
-                                                                                    match !pid.found || pid.start_offset > installed_plist_replay.length
-                                                                                            || pid.byte_length > installed_plist_replay.length - pid.start_offset {
-                                                                                        true -> pkg_receipt_err(PKG_PUB_ERR_INSTALLED_PLIST_NO_ID),
-                                                                                        false ->
-                                                                                            match !has_installed_code_directory_id {
-                                                                                                true -> pkg_receipt_err(PKG_PUB_ERR_INSTALLED_EXEC_NO_ID),
-                                                                                                false -> {
-                                                                                                    let plist_id_ok: bool8 = bytes_eq(
-                                                                                                        @installed_plist_replay[pid.start_offset..(pid.start_offset + pid.byte_length)],
-                                                                                                        application_identifier
-                                                                                                    );
-                                                                                                    let sig_id_ok: bool8 = bytes_eq(
-                                                                                                        installed_code_directory_id,
-                                                                                                        application_identifier
-                                                                                                    );
-                                                                                                    match !plist_id_ok || !sig_id_ok {
-                                                                                                        true ->
-                                                                                                            pkg_receipt_err(PKG_PUB_ERR_INSTALLED_ID_DISAGREEMENT),
-                                                                                                        false -> {
-                                                                                                            let plist_dig: [u8; 32] = |pwd|::package_component_digest(
-                                                                                                                enc,
-                                                                                                                @plist_buf[0u64..plist_res.len]
-                                                                                                            );
-                                                                                                            let exec_dig: [u8; 32] = |pwd|::package_component_digest(
-                                                                                                                enc,
-                                                                                                                executable_bytes
-                                                                                                            );
-                                                                                                            let ev_dig: |pwd|::EvidenceDigestResult = compute_contract_package_evidence(
-                                                                                                                enc,
-                                                                                                                package_root,
-                                                                                                                application_name,
-                                                                                                                application_identifier,
-                                                                                                                expected_container_digest,
-                                                                                                                plist_res.len,
-                                                                                                                plist_dig,
-                                                                                                                executable_bytes.length,
-                                                                                                                exec_dig,
-                                                                                                                path_scratch
-                                                                                                            );
-                                                                                                            match !ev_dig.ok {
-                                                                                                                true ->
-                                                                                                                    pkg_receipt_err(PKG_PUB_ERR_EVIDENCE_DIGEST),
-                                                                                                                false ->
-                                                                                                                    NativePackagePublicationReceipt {
-                                                                                                                        status: PKG_PUB_OK,
-                                                                                                                        executable_container_digest: expected_container_digest,
-                                                                                                                        executable_byte_count: executable_bytes.length,
-                                                                                                                        plist_component_byte_count: plist_res.len,
-                                                                                                                        plist_component_digest: plist_dig,
-                                                                                                                        exec_component_byte_count: executable_bytes.length,
-                                                                                                                        exec_component_digest: exec_dig,
-                                                                                                                        package_evidence_digest: ev_dig.digest,
-                                                                                                                        plist_len: plist_res.len
-                                                                                                                    }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                                }
+    let input_status: u8 = validate_macos_package_inputs(
+        enc,
+        application_name,
+        application_identifier,
+        executable_bytes,
+        expected_container_digest,
+        has_signed_code_directory_id,
+        signed_code_directory_id
+    );
+    match input_status != PKG_PUB_OK {
+        true -> pkg_receipt_err(input_status),
+        false -> {
+            let plist_res: |pi|::EncodeResult = render_info_plist_bytes(application_name, application_identifier, plist_buf);
+            match !plist_res.ok || plist_res.len > plist_buf.length {
+                true -> pkg_receipt_err(PKG_PUB_ERR_PLIST_BUFFER_CAPACITY),
+                false -> {
+                    let rendered_plist: @[u8] = @plist_buf[0u64..plist_res.len];
+                    let replay_status: u8 = validate_macos_package_replays_and_trees(
+                        application_name,
+                        executable_bytes,
+                        rendered_plist,
+                        staged_plist_replay,
+                        staged_exec_replay,
+                        staged_tree_entries,
+                        staged_tree_pool,
+                        installed_tree_entries,
+                        installed_tree_pool,
+                        installed_plist_replay,
+                        installed_exec_replay,
+                        path_scratch
+                    );
+                    match replay_status != PKG_PUB_OK {
+                        true -> pkg_receipt_err(replay_status),
+                        false -> {
+                            let id_status: u8 = validate_installed_macos_identifiers(
+                                application_identifier,
+                                installed_plist_replay,
+                                has_installed_code_directory_id,
+                                installed_code_directory_id
+                            );
+                            match id_status != PKG_PUB_OK {
+                                true -> pkg_receipt_err(id_status),
+                                false ->
+                                    issue_macos_package_receipt(
+                                        enc,
+                                        package_root,
+                                        application_name,
+                                        application_identifier,
+                                        executable_bytes,
+                                        expected_container_digest,
+                                        rendered_plist,
+                                        path_scratch
+                                    )
                             }
+                        }
                     }
+                }
             }
+        }
     }
 }
