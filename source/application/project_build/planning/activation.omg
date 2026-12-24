@@ -1,4 +1,4 @@
-use {compiler_facade}/build_publication.omg;
+use {compiler_facade}/publication/build_publication.omg;
 use {build_entry}/activation/group_catalog.omg;
 // Reuse the interpreter workspace only after consuming the returned plan.
 use {build_entry}/activation/receiver_inputs.omg as receiver;

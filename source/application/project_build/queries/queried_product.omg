@@ -1,4 +1,4 @@
-use {compiler_facade}/build_publication.omg;
+use {compiler_facade}/publication/build_publication.omg;
 // Join the suspended Build to an admitted Product entry. The caller keeps
 // its Build publication, receiver, authored imports and source acquisition
 // alive throughout. The Product has its own symbol and type workspace.

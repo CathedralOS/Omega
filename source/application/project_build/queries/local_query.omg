@@ -1,4 +1,4 @@
-use {compiler_facade}/build_publication.omg;
+use {compiler_facade}/publication/build_publication.omg;
 // Drive the checked local Product request on the paused Build. The Product
 // is typed separately and retains its own symbol and source IDs. The Build
 // continues to own the artifact, argument bytes, proof settings and VM.

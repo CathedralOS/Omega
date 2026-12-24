@@ -25,7 +25,7 @@ use project_build/planning/project_plan.omg;
 use project_build/diagnostics/source_diagnostics.omg as diagnostics;
 use project_build/inputs/source_path.omg;
 use {backend_target}/target_profile.omg as targets;
-use {compiler_facade}/inspection.omg as publication_api;
+use {compiler_facade}/publication/inspection.omg as publication_api;
 use {cli_inspection}/inspection.omg;
 use {cli_inspection}/metrics/metrics.omg as report_metrics;
 use {cli_inspection}/diagnostics/diagnostics.omg as diag_policy;

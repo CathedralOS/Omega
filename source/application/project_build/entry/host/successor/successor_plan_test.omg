@@ -37,7 +37,7 @@ use {build_host_requests}/workspace_catalogs.omg as paths;
 use {build_host_requests}/dependency_options.omg as options;
 use {wire}/record_views.omg as views;
 use {wire}/codec_bytes.omg as codec;
-use {compiler_facade}/source_imports.omg as imports;
+use {compiler_facade}/source/source_imports.omg as imports;
 use product/service_declarations.omg as services;
 use {build_inputs_build_execution_inputs}/local_sources.omg as local;
 

@@ -2,7 +2,7 @@
 // same parsed roots, validate the whole catalog and use declaration order.
 // Only selection supplies a machine to the target planner.
 use {build_entry}/profiles.omg as discovery;
-use {compiler_facade}/source_declarations.omg as declarations;
+use {compiler_facade}/source/source_declarations.omg as declarations;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/stderr.omg as err;

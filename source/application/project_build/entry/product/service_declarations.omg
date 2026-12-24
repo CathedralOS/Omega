@@ -5,7 +5,7 @@ use host/dependencies/package_closure.omg as packages;
 use host/dependencies/dependency_ceilings.omg as ceilings;
 use product/product_imports.omg as operands;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
-use {compiler_facade}/source_imports.omg as imports;
+use {compiler_facade}/source/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {wire}/record_views.omg as views;

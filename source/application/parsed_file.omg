@@ -1,7 +1,7 @@
 // Both single-file queries inspect the same bytes and syntax page before
 // either is released. Neither resolves imports or evaluates the project.
 use commands/compile/profiles.omg;
-use {compiler_facade}/parse_diagnostics.omg;
+use {compiler_facade}/source/parse_diagnostics.omg;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use read_file.omg as input;
 use filesystem_error.omg as errors;

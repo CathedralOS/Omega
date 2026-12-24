@@ -1,5 +1,5 @@
 use facade.omg as entrypoints;
-use runtime_consent.omg as consent;
+use consent/runtime_consent.omg as consent;
 
 public trait RuntimeConsentTests {
     machine run()

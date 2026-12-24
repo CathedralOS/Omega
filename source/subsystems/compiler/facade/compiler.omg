@@ -2,8 +2,8 @@
 // Source and saved applications use the checked publication and native
 // drivers. Only a produced artifact can establish compilation success.
 
-use request_outcome.omg as outcome;
-use runtime_consent.omg as consent;
+use consent/request_outcome.omg as outcome;
+use consent/runtime_consent.omg as consent;
 use {compiler_build_manifest_planner}/manifest_planner.omg;
 use {build_inputs}/dependency_graph.omg as build_dep_graph;
 use {psi_artifact_codec}/publication/synchronization.omg as psi_sync;

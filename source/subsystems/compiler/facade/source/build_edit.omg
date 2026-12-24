@@ -1,5 +1,5 @@
 use {compiler_source_to_psi}/driver/source_batch/build_edit.omg as driver;
-use source_declarations.omg as declarations;
+use source/source_declarations.omg as declarations;
 
 public data Discovery [copy] {
     case Found(indent_start: u64, indent_len: u64, body_open_end: u64, body_close_start: u64, entry_end_start: u64);

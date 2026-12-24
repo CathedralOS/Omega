@@ -1,5 +1,5 @@
-use {compiler_facade}/source_declarations.omg as pages;
-use {compiler_facade}/build_publication.omg;
+use {compiler_facade}/source/source_declarations.omg as pages;
+use {compiler_facade}/publication/build_publication.omg;
 // Every answer must come from the child's pinned package and the original
 // receiver. Check and retain each Product batch before its pages are reused.
 use project_build/planning/activation.omg;

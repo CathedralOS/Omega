@@ -1,5 +1,5 @@
 use {compiler_source_to_psi}/driver/source_batch/entry/installed_publication.omg as publication_api;
-use {compiler_facade}/build_publication.omg;
+use {compiler_facade}/publication/build_publication.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;

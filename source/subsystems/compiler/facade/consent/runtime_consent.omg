@@ -3,7 +3,7 @@
 // `source-rust/subsystems/compiler/runtime_consent.rs`.
 
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use request_outcome.omg as outcome;
+use consent/request_outcome.omg as outcome;
 
 public const ORDERING_LESS: u8 = 0u8;
 public const ORDERING_EQUAL: u8 = 1u8;

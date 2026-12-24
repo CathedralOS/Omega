@@ -3,7 +3,7 @@ use planning/roster.omg;
 use reporting/comparison_diagnostic.omg as diagnostic;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
-use {compiler_facade}/test_discovery.omg as tests;
+use {compiler_facade}/publication/test_discovery.omg as tests;
 
 public trait RosterTests {
     machine run()
