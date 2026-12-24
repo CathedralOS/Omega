@@ -157,20 +157,6 @@ public machine lp_crash_summary_routes_slices(
     |lp_ref|::crash_summary_routes_slices(state, rows, slots, machine_id, published_mask)
 }
 
-public machine lp_knowledge_init(
-    mk: @mutable |lp_know|::MachineKnowledge
-)
-    ensures !mk.has_shared_body && mk.body_len == 0u64 && mk.phase_len == 0u64 {
-    |lp_know|::mk_init(mk);
-}
-
-public machine lp_knowledge_len(
-    mk: @|lp_know|::MachineKnowledge
-) -> u64
-    ensures result <= 64u64 {
-    |lp_know|::mk_len(mk)
-}
-
 public machine lp_knowledge_slice_init(
 ) -> |lp_know|::MachineKnowledgeSliceState {
     |lp_know|::mk_slice_init()

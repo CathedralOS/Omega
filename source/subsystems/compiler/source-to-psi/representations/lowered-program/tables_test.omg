@@ -7,7 +7,8 @@ use lowered_program.omg as lpe;
 use publication_facts.omg as pub_facts;
 
 public data TablesTestBufs {
-    mk: |kn|::MachineKnowledge;
+    kn_body: [|kn|::KnowledgeRow; 4];
+    kn_phase: [|kn|::KnowledgeRow; 4];
     places: |bnd|::PlaceTable;
     program: |lpir|::LoweredProgram;
 }
@@ -45,33 +46,42 @@ public machine test_machine_knowledge_body_sharing_and_dense_ids(
 )
     satisfies TablesTests::run
     crashes? Trap {
-    |kn|::mk_init(@mutable bufs.mk);
-    require_true(|kn|::mk_is_empty(@bufs.mk));
+    let st0: |kn|::MachineKnowledgeSliceState = |kn|::mk_slice_init();
+    require_true(|kn|::mk_slice_len(st0) == 0u64);
 
     let r1: |kn|::KnowledgeRow = |kn|::KnowledgeRow { kind: 1u8, subject_id: 10u64, proposition_id: 100u64 };
     let r2: |kn|::KnowledgeRow = |kn|::KnowledgeRow { kind: 2u8, subject_id: 20u64, proposition_id: 200u64 };
     let r3: |kn|::KnowledgeRow = |kn|::KnowledgeRow { kind: 3u8, subject_id: 30u64, proposition_id: 300u64 };
 
-    require_true(|kn|::mk_push(@mutable bufs.mk, r1) == 1u64);
-    require_true(|kn|::mk_push(@mutable bufs.mk, r2) == 2u64);
-    require_true(|kn|::mk_share_body(@mutable bufs.mk));
+    let p1: |kn|::KnowledgePushSliceResult = |kn|::mk_slice_push(st0, 4u64, @mutable bufs.kn_phase[..], r1);
+    require_true(p1.id == 1u64);
+    let p2: |kn|::KnowledgePushSliceResult = |kn|::mk_slice_push(p1.state, 4u64, @mutable bufs.kn_phase[..], r2);
+    require_true(p2.id == 2u64);
+    let sh1: |kn|::KnowledgeShareSliceResult = |kn|::mk_slice_share_body(p2.state, @mutable bufs.kn_body[..], @bufs.kn_phase[..]);
+    require_true(sh1.ok);
     // Re-sharing fails closed
-    require_true(!|kn|::mk_share_body(@mutable bufs.mk));
-    require_true(bufs.mk.body_len == 2u64 && bufs.mk.phase_len == 0u64);
+    require_true(!|kn|::mk_slice_share_body(sh1.state, @mutable bufs.kn_body[..], @bufs.kn_phase[..]).ok);
+    require_true(sh1.state.body_len == 2u64 && sh1.state.phase_len == 0u64);
 
     // Phase append keeps dense ID 3 across shared body prefix
-    require_true(|kn|::mk_push(@mutable bufs.mk, r3) == 3u64);
-    require_true(|kn|::mk_len(@bufs.mk) == 3u64);
-    require_true(|kn|::mk_get(@bufs.mk, 1u64).row.subject_id == 10u64);
-    require_true(|kn|::mk_get(@bufs.mk, 2u64).row.subject_id == 20u64);
-    require_true(|kn|::mk_get(@bufs.mk, 3u64).row.subject_id == 30u64);
-    require_true(!|kn|::mk_get(@bufs.mk, 0u64).found && !|kn|::mk_get(@bufs.mk, 4u64).found);
+    let p3: |kn|::KnowledgePushSliceResult = |kn|::mk_slice_push(sh1.state, 4u64, @mutable bufs.kn_phase[..], r3);
+    require_true(p3.id == 3u64);
+    require_true(|kn|::mk_slice_len(p3.state) == 3u64);
+    require_true(|kn|::mk_slice_get(p3.state, @bufs.kn_body[..], @bufs.kn_phase[..], 1u64).row.subject_id == 10u64);
+    require_true(|kn|::mk_slice_get(p3.state, @bufs.kn_body[..], @bufs.kn_phase[..], 2u64).row.subject_id == 20u64);
+    require_true(|kn|::mk_slice_get(p3.state, @bufs.kn_body[..], @bufs.kn_phase[..], 3u64).row.subject_id == 30u64);
+    require_true(!|kn|::mk_slice_get(p3.state, @bufs.kn_body[..], @bufs.kn_phase[..], 0u64).found && !|kn|::mk_slice_get(
+        p3.state,
+        @bufs.kn_body[..],
+        @bufs.kn_phase[..],
+        4u64
+    ).found);
 
     // Mutation in both body prefix and phase tail
-    require_true(|kn|::mk_set(@mutable bufs.mk, 1u64, r3));
-    require_true(|kn|::mk_set(@mutable bufs.mk, 3u64, r1));
-    require_true(|kn|::mk_get(@bufs.mk, 1u64).row.subject_id == 30u64);
-    require_true(|kn|::mk_get(@bufs.mk, 3u64).row.subject_id == 10u64);
+    require_true(|kn|::mk_slice_set(p3.state, @mutable bufs.kn_body[..], @mutable bufs.kn_phase[..], 1u64, r3));
+    require_true(|kn|::mk_slice_set(p3.state, @mutable bufs.kn_body[..], @mutable bufs.kn_phase[..], 3u64, r1));
+    require_true(|kn|::mk_slice_get(p3.state, @bufs.kn_body[..], @bufs.kn_phase[..], 1u64).row.subject_id == 30u64);
+    require_true(|kn|::mk_slice_get(p3.state, @bufs.kn_body[..], @bufs.kn_phase[..], 3u64).row.subject_id == 10u64);
 }
 
 public machine test_place_projection_interning_order_and_snapshot_rules(
@@ -800,7 +810,6 @@ public machine test_sealed_primitives_and_intrinsic_decls(
 )
     satisfies TablesTests::run
     crashes? Trap {
-    |kn|::mk_init(@mutable bufs.mk);
     mutable bindings: |pub_facts|::Primitives;
     bindings.sealed_primitives.entries[0u64] = |pub_facts|::SealedPrimitiveEntry {
         symbol: 101u32,

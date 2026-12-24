@@ -1,8 +1,5 @@
 // Closed obligation table and classification for lowered-program checking, ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/obligations.rs`.
-
-public const OBL_MAX_ROWS: u64 = 128u64;
-
 // ProgramPoint kinds (matching `tables/mod.rs::ProgramPoint`).
 public const PT_BLOCK_ENTRY: u8 = 0u8;
 public const PT_AFTER_OPERATION: u8 = 1u8;
@@ -78,11 +75,6 @@ public data ObligationRow [copy] {
     // Auxiliary ID (parent loan id for LENDER_LOAN, or published ObligationId for NormalGuarantee).
     aux_id: u64;
     created_at: ProgramPoint;
-}
-
-public data ObligationTable {
-    len: u64;
-    rows: [ObligationRow; 128];
 }
 
 // True for the five conserved resource kinds every edge must account for exactly once.
@@ -211,45 +203,4 @@ public machine obligation_slice_count_preceding(
         false -> rows.length
     };
     obligation_slice_count_preceding_loop(rows, 0u64, limit, 0u64)
-}
-
-public machine obligation_table_init(
-    tbl: @mutable ObligationTable
-) {
-    tbl.len = 0u64;
-}
-
-// Appends an obligation row and returns its 1-based ObligationId, or 0 if full or invalid kind.
-public machine obligation_table_push(
-    tbl: @mutable ObligationTable,
-    row: ObligationRow
-) -> u64 {
-    let res: ObligationPushSliceResult = obligation_slice_push(@mutable tbl.rows[..], tbl.len, row);
-    match res.id == 0u64 {
-        true -> 0u64,
-        false -> {
-            tbl.len = res.next_len;
-            res.id
-        }
-    }
-}
-
-public machine obligation_table_get(
-    tbl: @ObligationTable,
-    obligation_id: u64,
-    out: @mutable ObligationRow
-) -> bool8 {
-    obligation_slice_get(@tbl.rows[..], tbl.len, obligation_id, out)
-}
-
-public machine obligation_table_count_conserved(
-    tbl: @ObligationTable
-) -> u64 {
-    obligation_slice_count_conserved(@tbl.rows[..], tbl.len)
-}
-
-public machine obligation_table_count_preceding(
-    tbl: @ObligationTable
-) -> u64 {
-    obligation_slice_count_preceding(@tbl.rows[..], tbl.len)
 }

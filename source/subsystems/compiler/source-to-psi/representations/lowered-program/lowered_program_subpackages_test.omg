@@ -108,9 +108,8 @@ public machine test_wired_all_lowered_program_modules()
     assert_true(!|sub|::lp_unproved_cause_is_incomplete(255u8));
 
     // 3. proofs/knowledge.omg
-    mutable mk: |lp_know|::MachineKnowledge = zero_value::<|lp_know|::MachineKnowledge>();
-    |sub|::lp_knowledge_init(@mutable mk);
-    assert_true(|sub|::lp_knowledge_len(@mk) == 0u64);
+    let mk_state: |lp_know|::MachineKnowledgeSliceState = |sub|::lp_knowledge_slice_init();
+    assert_true(mk_state.body_len == 0u64 && mk_state.phase_len == 0u64 && !mk_state.has_shared_body);
 
     // 4. proofs/obligations.omg
     assert_true(!|sub|::lp_obligation_kind_is_conserved(255u8));
