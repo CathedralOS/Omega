@@ -155,21 +155,28 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
     let mut protected_address_op_slots: Vec<(
         semantic_vocabulary::OperationId,
         LocalStorageSlotId,
-    )> = if has_calls {
-        function
-            .memory_accesses
-            .iter()
-            .filter_map(|ma| match (ma.role, ma.origin) {
+    )> = Vec::new();
+    let mut protected_block_address_insts = StampSet::new();
+    if has_calls {
+        for ma in &function.memory_accesses {
+            if ma.byte_offset != 0 {
+                continue;
+            }
+            match (ma.role, ma.origin) {
                 (
                     SelectedMemoryAccessRole::AddressLocal { slot },
                     selected_instructions::SelectedMemoryAccessOrigin::Operation(op),
-                ) if ma.byte_offset == 0 => Some((op, slot)),
-                _ => None,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+                ) => protected_address_op_slots.push((op, slot)),
+                (
+                    SelectedMemoryAccessRole::AddressLocal { .. },
+                    selected_instructions::SelectedMemoryAccessOrigin::Block(_),
+                ) => {
+                    protected_block_address_insts.insert(ma.instruction.0);
+                }
+                _ => {}
+            }
+        }
+    }
     if protected_address_op_slots.len() > 1 {
         if !protected_address_op_slots.is_sorted() {
             protected_address_op_slots.sort_unstable();
@@ -229,6 +236,9 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
     }
 
     let is_protected_addr_slot = |inst: &SelectedInstruction, slot: FrameStorageSlotId| {
+        if protected_block_address_insts.contains(inst.id.0) {
+            return true;
+        }
         let FrameStorageSlotId::Local(local) = slot else {
             return false;
         };

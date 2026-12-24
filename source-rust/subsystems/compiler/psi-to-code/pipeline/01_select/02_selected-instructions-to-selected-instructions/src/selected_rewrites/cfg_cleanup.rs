@@ -868,23 +868,23 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
     }
     // Only Stage 09's `StructuralBlockParameter` view descriptors and `NormalizedForeignCall`
     // results match `SelectedMemoryAccessOrigin::Block(owner)` against `block.source_block()`.
-    let mut block_origin_memory_access_blocks: Vec<semantic_vocabulary::BlockId> =
-        function
-            .memory_accesses
-            .iter()
-            .filter_map(|access| match (access.origin, access.role) {
-                (
-                    selected_instructions::SelectedMemoryAccessOrigin::Block(owner),
-                    selected_instructions::SelectedMemoryAccessRole::AddressLocal {
-                        slot:
-                            selected_instructions::LocalStorageSlotId::StructuralBlockParameter {
-                                ..
-                            },
-                    },
-                ) => Some(owner),
-                _ => None,
-            })
-            .collect();
+    let mut block_origin_memory_access_blocks: Vec<semantic_vocabulary::BlockId> = function
+        .memory_accesses
+        .iter()
+        .filter_map(|access| match (access.origin, access.role) {
+            (
+                selected_instructions::SelectedMemoryAccessOrigin::Block(owner),
+                selected_instructions::SelectedMemoryAccessRole::AddressLocal {
+                    slot:
+                        selected_instructions::LocalStorageSlotId::StructuralBlockParameter { .. }
+                        | selected_instructions::LocalStorageSlotId::StructuralParameter { .. }
+                        | selected_instructions::LocalStorageSlotId::Structural { .. }
+                        | selected_instructions::LocalStorageSlotId::Inlined { .. },
+                },
+            ) => Some(owner),
+            _ => None,
+        })
+        .collect();
     if block_origin_memory_access_blocks.len() > 1 {
         if !block_origin_memory_access_blocks.is_sorted() {
             block_origin_memory_access_blocks.sort_unstable();

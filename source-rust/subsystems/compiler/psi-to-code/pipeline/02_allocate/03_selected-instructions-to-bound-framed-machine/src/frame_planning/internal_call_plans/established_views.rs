@@ -83,16 +83,20 @@ pub(super) fn block_location(
     block: BlockId,
     place: PlaceId,
 ) -> Result<StructuralSourceLocation, Error> {
-    let invalid = || Error::Mismatch("block view differs from current descriptor custody");
+    let invalid = |detail: &'static str| Error::Mismatch(detail);
     let parameter = selected
         .structural_block_parameter(block, place)
-        .ok_or_else(invalid)?;
-    let signature = selected.structural.as_ref().ok_or_else(invalid)?;
+        .ok_or_else(|| {
+            invalid("block view differs from current descriptor custody: missing block parameter")
+        })?;
+    let signature = selected.structural.as_ref().ok_or_else(|| {
+        invalid("block view differs from current descriptor custody: missing structural signature")
+    })?;
     let access = terminal_semantics::descriptor_parameter_access(
         parameter,
         signature.structural_types.iter(),
     )
-    .ok_or_else(invalid)?;
+    .ok_or_else(|| invalid("block view differs from current descriptor custody: missing descriptor parameter access"))?;
     let owned_transfer = argument.access == StructuralAccess::Owned
         && parameter.access == StructuralAccess::Owned
         && terminal_semantics::descriptor_value_transfer_matches(
@@ -114,9 +118,15 @@ pub(super) fn block_location(
                     terminal_psi::reading_borrow_pair_pattern!()
                 )
             ))
-        || !(parameter.qualifications.is_empty() || access == StructuralAccess::SharedBorrow)
     {
-        return Err(invalid());
+        return Err(invalid(
+            "block view differs from current descriptor custody: place, type, or access mismatch",
+        ));
+    }
+    if !(parameter.qualifications.is_empty() || access == StructuralAccess::SharedBorrow) {
+        return Err(invalid(
+            "block view differs from current descriptor custody: non-shared qualified parameter",
+        ));
     }
     // A block parameter may share the slot of the parameter every incoming
     // edge passes to it; its block entry addresses the slot it lives in.
@@ -126,7 +136,11 @@ pub(super) fn block_location(
         .iter()
         .filter_map(|access| match access.role {
             SelectedMemoryAccessRole::AddressLocal {
-                slot: slot @ LocalStorageSlotId::StructuralBlockParameter { .. },
+                slot:
+                    slot @ (LocalStorageSlotId::StructuralBlockParameter { .. }
+                    | LocalStorageSlotId::StructuralParameter { .. }
+                    | LocalStorageSlotId::Structural { .. }
+                    | LocalStorageSlotId::Inlined { .. }),
             } if access.origin == origin && access.place == place => Some(slot),
             SelectedMemoryAccessRole::ReadReturnedView { .. }
             | SelectedMemoryAccessRole::ReadByteSpan { .. }
@@ -151,9 +165,13 @@ pub(super) fn block_location(
             | SelectedMemoryAccessRole::WriteOutgoing { .. }
             | SelectedMemoryAccessRole::AddressOutgoing { .. } => None,
         });
-    let slot = homes.next().ok_or_else(invalid)?;
+    let slot = homes.next().ok_or_else(|| {
+        invalid("block view differs from current descriptor custody: no AddressLocal home")
+    })?;
     if homes.next().is_some() {
-        return Err(invalid());
+        return Err(invalid(
+            "block view differs from current descriptor custody: multiple AddressLocal homes",
+        ));
     }
     local_location(source, selected, argument, slot, origin)
 }
