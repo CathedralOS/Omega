@@ -228,7 +228,7 @@ machine retain_machine_length_param(
         && program.locals[id - 1u64].type_id == |tside|::TYPE_U64;
     transition valid {
         false -> false,
-        true -> append_length_identity(program, machine_index, row.sym_id, parameter, false, 0u32)
+        true -> append_length_identity(program, machine_index, row.sym_id, parameter, 0u32, false, 0u32)
     }
 }
 
@@ -248,21 +248,75 @@ machine retain_machine_length_field(
         true -> typed.member_fields[input],
         false -> 0u32
     };
-    let ok: bool8 = input_receiver > 0u64 && input_receiver <= input && input_receiver <= tables.expressions.nodes.length && input_receiver <= resolved.expr_syms.length
+    let base_ok: bool8 = input_receiver > 0u64 && input_receiver <= input && input_receiver <= tables.expressions.nodes.length && input_receiver <= resolved.expr_syms.length
         && input_receiver <= resolved.result_owner.length && input_receiver_handle.generation == tables.text.sources[0].generation && resolved.result_owner[input_receiver - 1u64] == 0u32
-        && (tables.expressions.nodes[input_receiver - 1u64] in |exprs|::ExpressionNode::Name) && source_field != 0u32 && (source_field as u64) <= prepared.sym_field_offset.length;
-    transition ok {
+        && source_field != 0u32 && (source_field as u64) <= prepared.sym_field_offset.length;
+    transition base_ok {
         false -> false,
-        true -> {
-            let parameter: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[input_receiver - 1u64]);
-            let id: u64 = parameter as u64;
-            let valid: bool8 = id > 0u64 && id <= program.locals.length && id <= (program.local_count as u64) && program.locals[id - 1u64].is_param
-                && (!program.locals[id - 1u64].is_mutable || |tside|::type_kind(@typed.pool, program.locals[id - 1u64].type_id as u32) == |tside|::TY_KIND_REFERENCE);
-            transition valid {
-                false -> false,
-                true -> append_length_identity(program, machine_index, row.sym_id, parameter, true, |pside|::get_sym_field_offset(prepared, source_field))
+        true ->
+            match tables.expressions.nodes[input_receiver - 1u64] {
+                |exprs|::ExpressionNode::Name { .. } -> {
+                    let parameter: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[input_receiver - 1u64]);
+                    let id: u64 = parameter as u64;
+                    let valid: bool8 = id > 0u64 && id <= program.locals.length && id <= (program.local_count as u64) && program.locals[id - 1u64].is_param
+                        && (!program.locals[id - 1u64].is_mutable || |tside|::type_kind(@typed.pool, program.locals[id - 1u64].type_id as u32) == |tside|::TY_KIND_REFERENCE);
+                    transition valid {
+                        false -> false,
+                        true ->
+                            append_length_identity(
+                                program,
+                                machine_index,
+                                row.sym_id,
+                                parameter,
+                                0u32,
+                                true,
+                                |pside|::get_sym_field_offset(prepared, source_field)
+                            )
+                    }
+                },
+                |exprs|::ExpressionNode::Member { slot as outer_slot } -> {
+                    let outer_idx: u64 = outer_slot as u64;
+                    let outer_field: u32 = match input_receiver - 1u64 < typed.member_fields.length {
+                        true -> typed.member_fields[input_receiver - 1u64],
+                        false -> 0u32
+                    };
+                    let outer_recv_h: |rel|::PageHandle = match outer_idx < tables.expressions.member_expressions.length {
+                        true -> tables.expressions.member_expressions[outer_idx].receiver,
+                        false -> |rel|::PageHandle { .. }
+                    };
+                    let outer_recv: u64 = outer_recv_h.arena_index as u64;
+                    let outer_off: u32 = match outer_field != 0u32 && (outer_field as u64) <= prepared.sym_field_offset.length {
+                        true -> |pside|::get_sym_field_offset(prepared, outer_field),
+                        false -> 4294967295u32
+                    };
+                    let nested_ok: bool8 = outer_off < 4294967295u32 && outer_recv > 0u64 && outer_recv < input_receiver && outer_recv <= tables.expressions.nodes.length
+                        && outer_recv <= resolved.expr_syms.length && outer_recv <= resolved.result_owner.length && outer_recv_h.generation == tables.text.sources[0].generation
+                        && resolved.result_owner[outer_recv - 1u64] == 0u32 && (tables.expressions.nodes[outer_recv - 1u64] in |exprs|::ExpressionNode::Name);
+                    transition nested_ok {
+                        false -> false,
+                        true -> {
+                            let parameter: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[outer_recv - 1u64]);
+                            let id: u64 = parameter as u64;
+                            let valid: bool8 = id > 0u64 && id <= program.locals.length && id <= (program.local_count as u64) && program.locals[id - 1u64].is_param
+                                && (!program.locals[id - 1u64].is_mutable || |tside|::type_kind(@typed.pool, program.locals[id - 1u64].type_id as u32) == |tside|::TY_KIND_REFERENCE);
+                            transition valid {
+                                false -> false,
+                                true ->
+                                    append_length_identity(
+                                        program,
+                                        machine_index,
+                                        row.sym_id,
+                                        parameter,
+                                        outer_off + 1u32,
+                                        true,
+                                        |pside|::get_sym_field_offset(prepared, source_field)
+                                    )
+                            }
+                        }
+                    }
+                },
+                _ -> false
             }
-        }
     }
 }
 
@@ -271,6 +325,7 @@ machine append_length_identity(
     machine_index: u64,
     owner_sym: u32,
     parameter: u32,
+    outer_field_one_based: u32,
     source_has_field: bool8,
     source_position: u32
 ) -> bool8 {
@@ -284,7 +339,7 @@ machine append_length_identity(
             program.result_field_identities[slot] = |ir|::ResultFieldIdentity {
                 owner: machine_index,
                 parameter: parameter,
-                position: 0u32,
+                position: outer_field_one_based,
                 source_has_field: source_has_field,
                 source_position: source_position,
                 result_is_length: true

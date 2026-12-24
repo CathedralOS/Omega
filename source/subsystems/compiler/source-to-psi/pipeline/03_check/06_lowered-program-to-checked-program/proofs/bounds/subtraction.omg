@@ -179,6 +179,212 @@ machine subtracts_remainder(
     }
 }
 
+// Tighten an exact `OP_SUB(a, b)` interval using dominating branches that
+// compare an equivalent `OP_SUB(a', b')` expression against a singleton constant
+// (e.g. `value_id - base_id < SPAN` tightens a subsequent `let off = value_id - base_id`).
+public machine tighten_by_branch(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
+    inst: |ir|::LoweredInst,
+    branches: @[|bounds|::Branch],
+    dominators: @|check_workspace|::Dominators,
+    base: |checks|::Interval
+) -> |checks|::Interval {
+    transition !base.known || inst.op != |ir|::OP_SUB || inst.imm_u64 != 0u64 {
+        true -> base,
+        false -> scan_sub_bounds(program, facts, verdict, history, inst, branches, dominators, 0u64, base)
+    }
+
+    machine const_of(
+        verdict: @|checks|::CheckedProgramVerdict,
+        val: u32
+    ) -> |checks|::Interval {
+        let id: u64 = val as u64;
+        match id > 0u64 && id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, id - 1u64) {
+            true -> |checks|::value_range_at(verdict, id - 1u64),
+            false -> |checks|::Interval { .. }
+        }
+    }
+
+    machine matches_same_sub(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        cand: u32,
+        target: |ir|::LoweredInst
+    ) -> bool8 {
+        let cid: u64 = |bounds|::unique_immutable_init(program, cand) as u64;
+        transition cid == 0u64 || cid > program.insts.length {
+            true -> false,
+            false -> {
+                let row: |ir|::LoweredInst = program.insts[cid - 1u64];
+                row.op == |ir|::OP_SUB && row.imm_u64 == target.imm_u64 && row.type_id == target.type_id && same_sub_expr(
+                    program,
+                    facts,
+                    history,
+                    row.arg_a,
+                    target.arg_a
+                ) && same_sub_expr(program, facts, history, row.arg_b, target.arg_b)
+            }
+        }
+    }
+
+    machine apply_cmp(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projection|::History,
+        target: |ir|::LoweredInst,
+        op: u8,
+        lhs: u32,
+        rhs: u32,
+        yes: bool8,
+        cur: |checks|::Interval
+    ) -> |checks|::Interval {
+        let l_is_sub: bool8 = matches_same_sub(program, facts, history, lhs, target);
+        let r_is_sub: bool8 = !l_is_sub && matches_same_sub(program, facts, history, rhs, target);
+        let c_val: u32 = match l_is_sub {
+            true -> rhs,
+            false -> lhs
+        };
+        let c_iv: |checks|::Interval = match l_is_sub || r_is_sub {
+            true -> const_of(verdict, c_val),
+            false -> |checks|::Interval { .. }
+        };
+        transition (!l_is_sub && !r_is_sub) || !c_iv.known || c_iv.minimum != c_iv.maximum {
+            true -> cur,
+            false -> {
+                let k: i128 = c_iv.minimum;
+                let ord: |bounds|::Order = |bounds|::order(op, yes, l_is_sub);
+                let new_max: i128 = match {
+                    !ord.greater && !ord.equal && ord.less && k > cur.minimum -> k -% 1i128,
+                    !ord.greater && ord.equal -> k,
+                    _ -> cur.maximum
+                };
+                let new_min: i128 = match {
+                    !ord.less && !ord.equal && ord.greater && k < cur.maximum -> k +% 1i128,
+                    !ord.less && ord.equal -> k,
+                    _ -> cur.minimum
+                };
+                let hi: i128 = match new_max < cur.maximum {
+                    true -> new_max,
+                    false -> cur.maximum
+                };
+                let lo: i128 = match new_min > cur.minimum {
+                    true -> new_min,
+                    false -> cur.minimum
+                };
+                match lo <= hi {
+                    true -> |checks|::Interval { known: true, minimum: lo, maximum: hi },
+                    false -> cur
+                }
+            }
+        }
+    }
+
+    machine worklist_sub(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projection|::History,
+        target: |ir|::LoweredInst,
+        ids: @mutable [u32],
+        dirs: @mutable [bool8],
+        count: u64,
+        cur: |checks|::Interval,
+        fuel: u64
+    ) -> |checks|::Interval
+        requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 {
+            true -> cur,
+            false -> {
+                let top: u64 = count - 1u64;
+                let raw: u32 = |bounds|::unique_immutable_init(program, ids[top]);
+                let want_true: bool8 = dirs[top];
+                let rid: u64 = raw as u64;
+                transition rid == 0u64 || rid > program.insts.length {
+                    true -> worklist_sub(program, facts, verdict, history, target, ids, dirs, top, cur, fuel - 1u64),
+                    false -> {
+                        let row: |ir|::LoweredInst = program.insts[rid - 1u64];
+                        transition {
+                            row.op == |ir|::OP_LOG_NOT -> {
+                                ids[top] = row.arg_a;
+                                dirs[top] = !want_true;
+                                worklist_sub(program, facts, verdict, history, target, ids, dirs, count, cur, fuel - 1u64)
+                            },
+                            ((want_true && row.op == |ir|::OP_LOG_AND) || (!want_true && row.op == |ir|::OP_LOG_OR)) && top + 2u64 <= 16u64 -> {
+                                ids[top] = row.arg_a;
+                                dirs[top] = want_true;
+                                ids[top + 1u64] = row.arg_b;
+                                dirs[top + 1u64] = want_true;
+                                worklist_sub(program, facts, verdict, history, target, ids, dirs, top + 2u64, cur, fuel - 1u64)
+                            },
+                            _ -> {
+                                let tightened: |checks|::Interval = apply_cmp(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    history,
+                                    target,
+                                    row.op,
+                                    row.arg_a,
+                                    row.arg_b,
+                                    want_true,
+                                    cur
+                                );
+                                worklist_sub(program, facts, verdict, history, target, ids, dirs, top, tightened, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_sub_bounds(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projection|::History,
+        target: |ir|::LoweredInst,
+        branches: @[|bounds|::Branch],
+        dominators: @|check_workspace|::Dominators,
+        slot: u64,
+        cur: |checks|::Interval
+    ) -> |checks|::Interval
+        requires slot <= branches.length
+        terminates by branches.length - slot {
+        transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
+            true -> cur,
+            false -> {
+                let b: |bounds|::Branch = branches[slot];
+                let yes: bool8 = |bounds|::has_block(@dominators.positive, slot);
+                let no: bool8 = |bounds|::has_block(@dominators.negative, slot);
+                let next_iv: |checks|::Interval = match yes != no {
+                    false -> cur,
+                    true ->
+                        match (yes && b.op == |ir|::OP_LOG_AND) || (!yes && b.op == |ir|::OP_LOG_OR) {
+                            true -> {
+                                mutable ids: [u32; 16];
+                                mutable dirs: [bool8; 16];
+                                ids[0] = b.left_value;
+                                dirs[0] = yes;
+                                ids[1] = b.right_value;
+                                dirs[1] = yes;
+                                worklist_sub(program, facts, verdict, history, target, @mutable ids[..], @mutable dirs[..], 2u64, cur, 32u64)
+                            },
+                            false -> apply_cmp(program, facts, verdict, history, target, b.op, b.left_value, b.right_value, yes, cur)
+                        }
+                };
+                scan_sub_bounds(program, facts, verdict, history, target, branches, dominators, slot + 1u64, next_iv)
+            }
+        }
+    }
+}
+
 // Parameter comparisons distinguish a scalar from a collection's length.
 data Subject [copy] {
     local: u32;

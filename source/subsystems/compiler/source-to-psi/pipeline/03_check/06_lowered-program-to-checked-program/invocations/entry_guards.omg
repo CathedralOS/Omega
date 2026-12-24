@@ -2003,7 +2003,15 @@ machine same_difference_operand(
                 true -> |bounds|::stable_collection_local(program, facts, target_row.arg_a),
                 false -> 0u32
             };
-            same_scalar_operand(program, facts, verdict, candidate, target) || (cand_col != 0u32 && cand_col == target_col)
+            let same_bin: bool8 = cand_init != 0u32 && target_init != 0u32 && (cand_row.op == |ir|::OP_SUB || cand_row.op == |ir|::OP_ADD) && cand_row.op == target_row.op
+                && cand_row.type_id == target_row.type_id && cand_row.imm_u64 == target_row.imm_u64 && same_scalar_operand(
+                program,
+                facts,
+                verdict,
+                cand_row.arg_a,
+                target_row.arg_a
+            ) && same_scalar_operand(program, facts, verdict, cand_row.arg_b, target_row.arg_b);
+            same_scalar_operand(program, facts, verdict, candidate, target) || (cand_col != 0u32 && cand_col == target_col) || same_bin
         },
         true -> {
             let target_col: u32 = |bounds|::stable_collection_local(program, facts, target);
