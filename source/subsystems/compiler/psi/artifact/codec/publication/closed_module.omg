@@ -97,7 +97,8 @@ public machine load_account_open(
                 limit: limits.max_input_bytes,
                 actual: input_bytes
             },
-        _ -> LoadOpenResult {
+        false ->
+            LoadOpenResult {
                 status: LOAD_OK,
                 account: LoadAccount { limit: limits.work_units, used: 0u64 },
                 limit: limits.work_units,
@@ -115,7 +116,7 @@ public machine load_account_charge(
             account.used = account.used + units;
             LOAD_OK
         },
-        _ -> LOAD_ERR_WORK_EXHAUSTED
+        false -> LOAD_ERR_WORK_EXHAUSTED
     }
 }
 
@@ -136,9 +137,9 @@ public machine digest32_eq(
             true ->
                 match a[i] == b[i] {
                     true -> scan(a, b, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -166,9 +167,9 @@ public machine invocation_scope_eq(
         true ->
             match a.has_scope {
                 true -> valid_scope(a) && a.owner_token == b.owner_token,
-                _ -> true
+                false -> true
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -267,9 +268,9 @@ public machine closed_same_program(
                         @b_bytes[b.semantic_start..b.semantic_start + b.semantic_len],
                         0u64
                     ),
-                _ -> false
+                false -> false
             },
-        _ -> false
+        false -> false
     }
 
     machine bytes_eq_range(
@@ -289,17 +290,17 @@ public machine closed_same_program(
                         i + 24u64
                     ) {
                     true -> bytes_eq_range(x, y, i + 32u64),
-                    _ -> false
+                    false -> false
                 },
             x.length >= 8u64 && i <= x.length - 8u64 ->
                 match |byte_obs|::load_u64_le(x, i) == |byte_obs|::load_u64_le(y, i) {
                     true -> bytes_eq_range(x, y, i + 8u64),
-                    _ -> false
+                    false -> false
                 },
             i < x.length ->
                 match x[i] == y[i] {
                     true -> bytes_eq_range(x, y, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
             _ -> true
         }
@@ -352,10 +353,10 @@ machine admit_prepared(
                             prep_ok: true
                         }
                     },
-                _ -> ClosedTransitionResult { status: CLOSED_ERR_PREP_FAILED, module: m }
+                false -> ClosedTransitionResult { status: CLOSED_ERR_PREP_FAILED, module: m }
             }
         },
-        _ ->
+        false ->
             ClosedTransitionResult {
                 status: CLOSED_OK,
                 module: ClosedTerminalModuleMeta {
@@ -377,7 +378,7 @@ public machine require_portable_scope(
 ) -> u8 {
     match closed_is_portable(m) {
         true -> CLOSED_OK,
-        _ -> CLOSED_ERR_NOT_PORTABLE
+        false -> CLOSED_ERR_NOT_PORTABLE
     }
 }
 
@@ -386,7 +387,7 @@ public machine require_invocation_scope(
 ) -> u8 {
     match m.invocation.has_scope && valid_scope(m.invocation) {
         true -> CLOSED_OK,
-        _ -> CLOSED_ERR_REQUIRES_INVOCATION
+        false -> CLOSED_ERR_REQUIRES_INVOCATION
     }
 }
 

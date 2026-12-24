@@ -15,7 +15,7 @@ use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_vocabulary.omg as vocabulary;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_projection.omg as projection;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publisher;
-use {psi_artifact_codec}/publication/entry_signatures.omg as signatures;
+use {psi_artifact_codec}/publication/sections/entry_signatures.omg as signatures;
 
 // The contract inventory and its calling vocabulary page can be reused
 // when several targets select policies from the same installed sources.

@@ -11,13 +11,13 @@ using the existing Omega wire and codec encoders.
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;
-use publication/program_interfaces.omg as interfaces;
-use publication/provider_selections.omg as selections;
-use publication/provider_candidates.omg as candidates;
-use publication/recursive_calls.omg;
-use publication/entry_signatures.omg;
+use publication/sections/program_interfaces.omg as interfaces;
+use publication/providers/provider_selections.omg as selections;
+use publication/providers/provider_candidates.omg as candidates;
+use publication/machines/recursive_calls.omg;
+use publication/sections/entry_signatures.omg;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
-use publication/calling_policy_requests.omg as policies;
+use publication/providers/calling_policy_requests.omg as policies;
 use {psi_application_identity}/encoding.omg as identity;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {omega_record_storage}/limits.omg as record_limits;
@@ -45,15 +45,15 @@ use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
 use envelope.omg;
-use publication/contract_checks.omg;
-use publication/identity_table.omg;
-use publication/input_identities.omg;
-use publication/machine_graph.omg;
-use publication/operation_evidence.omg;
-use publication/publication_lists.omg;
-use publication/publication_provenance.omg;
-use publication/target_records.omg;
-use publication/semantic_sections.omg;
+use publication/sections/contract_checks.omg;
+use publication/identities/identity_table.omg;
+use publication/identities/input_identities.omg;
+use publication/machines/machine_graph.omg;
+use publication/machines/operation_evidence.omg;
+use publication/sections/publication_lists.omg;
+use publication/sections/publication_provenance.omg;
+use publication/providers/target_records.omg;
+use publication/sections/semantic_sections.omg;
 
 // A published machine needs one slot in the wire module's calling and
 // identity tables. Keep publication and inspection on the same budget.
@@ -1003,7 +1003,7 @@ machine clear_digest(
             target [byte_index] = 0u8;
             clear_digest(target, byte_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1035,7 +1035,7 @@ public machine push_name_bytes(
             input.name_len = start + text.length;
             start
         },
-        _ -> {
+        false -> {
             input.exhausted = true;
             CANONICAL_MAX_NAMES
         }
@@ -1435,7 +1435,7 @@ machine is_valid_scalar_wire(
 ) -> bool8 {
     transition scalar.tag == |places|::SCALAR_CALLABLE {
         true -> false,
-        _ -> {
+        false -> {
             mutable tmp: [u8; 16];
             mutable wr: |decl_wire|::WireWriter = |decl_wire|::writer_new();
             |places|::encode_scalar_type_wire(@mutable wr, @mutable tmp[..], scalar) == |decl_err|::CODEC_OK
@@ -1505,7 +1505,7 @@ public machine push_boundary_scalar_param(
             input.boundary_scalar_param_count = sidx + 1u64;
             true
         },
-        _ -> {
+        false -> {
             _ = has_room(input, sidx, CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS);
             false
         }
@@ -1524,7 +1524,7 @@ public machine push_boundary_scalar_spec_param(
             input.boundary_scalar_param_count = sidx + 1u64;
             true
         },
-        _ -> {
+        false -> {
             _ = has_room(input, sidx, CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS);
             false
         }
@@ -1662,7 +1662,7 @@ public machine push_root_reach_dep_sorted(
         let cl: u64 = cur.req_name_len;
         transition cs <= input.name_len && cl <= input.name_len - cs {
             true -> |publication_lists|::bytes_equal(@input.name_pool[ns..ns + nl], @input.name_pool[cs..cs + cl], 0u64),
-            _ -> false
+            false -> false
         }
     }
 
@@ -1677,7 +1677,7 @@ public machine push_root_reach_dep_sorted(
         terminates by input.root_reach_dep_count - idx {
         transition idx == input.root_reach_dep_count {
             true -> idx,
-            _ -> {
+            false -> {
                 let cur: PublishedRootReachDependencySpec = input.root_reach_deps[idx];
                 let cs: u64 = cur.req_name_start;
                 let cl: u64 = cur.req_name_len;
@@ -1688,7 +1688,7 @@ public machine push_root_reach_dep_sorted(
                         let existing: @[u8] = @input.name_pool[cs..cs + cl];
                         transition |publication_lists|::bytes_equal(target, existing, 0u64) || |publication_lists|::bytes_less_than(target, existing, 0u64) {
                             true -> idx,
-                            _ -> find_insert_slot(input, ns, nl, idx + 1u64)
+                            false -> find_insert_slot(input, ns, nl, idx + 1u64)
                         }
                     }
                 }
@@ -1712,7 +1712,7 @@ public machine push_root_reach_dep_sorted(
                 input.root_reach_dep_bounds[dst_first + offset] = input.boundary_service_ids[src_first + offset];
                 copy_dep_bounds(input, src_first, dst_first, count, offset + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1728,7 +1728,7 @@ public machine push_root_reach_dep_sorted(
                 input.root_reach_deps[idx] = input.root_reach_deps[idx - 1u64];
                 shift_deps_right(input, pos, idx - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1820,7 +1820,7 @@ machine scalar_spelling(
         scalar_type.tag == |places|::SCALAR_INTEGER && scalar_type.width > 0 && (scalar_type.width <= 64 || scalar_type.width == 128) -> {
             match scalar_type.signed {
                 true -> |identity|::append(output, writer, "i"),
-                _ -> |identity|::append(output, writer, "u")
+                false -> |identity|::append(output, writer, "u")
             };
             |identity|::decimal(output, writer, scalar_type.width as u64);
         },
@@ -3663,7 +3663,7 @@ public machine canonical_push_evidence_seal(
     transition machine_id == 0u64 || obligation_id == 0u64 || payload.length == 0u64 || seal_idx >= CANONICAL_MAX_EVIDENCE_SEALS || payload_off > CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES
             || payload.length > CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES - payload_off {
         true -> false,
-        _ -> {
+        false -> {
             let copied: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable input.evidence_payload_bytes[..], payload_off, payload);
             transition copied.ok {
                 false -> false,
@@ -3865,7 +3865,7 @@ machine encode_publication(
     let header_len: u64 = |envelope|::ENVELOPE_HEADER_BYTES_NO_DEBUG;
     transition !prepared || out.length < header_len {
         true -> fail,
-        _ -> {
+        false -> {
             scratch.calls.count = 0;
             let seen_limit: u64 = match input.machine_count <= scratch.calls.seen.length {
                 true -> input.machine_count,
@@ -3875,7 +3875,7 @@ machine encode_publication(
             let sem_res: |codec_bytes|::WriteResult = |semantic_sections|::encode_semantic_module(input, scratch, @mutable out[header_len..]);
             transition !sem_res.ok || sem_res.next_pos > out.length - header_len {
                 true -> fail,
-                _ -> {
+                false -> {
                     let sem_len: u64 = sem_res.next_pos;
                     mutable enc: |digest|::DomainDigestEncoder;
                     |digest|::dde_init(@mutable enc, "psi-terminal-semantic-fingerprint\0");
@@ -3888,7 +3888,7 @@ machine encode_publication(
                     let opt_enc: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(opt);
                     transition opt_enc.len > opt_enc.bytes.length {
                         true -> fail,
-                        _ -> {
+                        false -> {
                             |pub_entry|::pub_init(@mutable scratch.metadata, false);
                             transition input.machine_count > CANONICAL_MAX_MACHINES || !|publication_provenance|::publish_provenance(
                                     input,
@@ -3897,7 +3897,7 @@ machine encode_publication(
                                     @mutable scratch.prov_bfs
                                 ) || !|interfaces|::write_owners(@input.interfaces, @scratch.schema_keys, @scratch.calling_keys, @mutable scratch.metadata) {
                                 true -> fail,
-                                _ -> {
+                                false -> {
                                     mutable writer: |record_writer|::RecordWriter;
                                     |record_writer|::rw_init(@mutable writer, |record_limits|::record_limits_default());
                                     let meta_st: |record_limits|::RecordStatus = |pub_entry|::pub_write(
@@ -3907,7 +3907,7 @@ machine encode_publication(
                                     );
                                     transition meta_st.code != |record_limits|::REC_OK || writer.pos > CANONICAL_MAX_META_BYTES {
                                         true -> fail,
-                                        _ -> {
+                                        false -> {
                                             let ev_res: |codec_bytes|::WriteResult = |operation_evidence|::encode_operation_evidence_section(
                                                 input,
                                                 @fp,
@@ -3915,7 +3915,7 @@ machine encode_publication(
                                             );
                                             transition !ev_res.ok || ev_res.next_pos > CANONICAL_MAX_EVIDENCE_BYTES {
                                                 true -> fail,
-                                                _ -> {
+                                                false -> {
                                                     let ev_len: u64 = ev_res.next_pos;
                                                     let pub_enc: |envelope|::EnvelopeEncodeResult = |envelope|::encode_publication_section(
                                                         @scratch.meta_bytes[0u64..writer.pos],
@@ -3925,7 +3925,7 @@ machine encode_publication(
                                                     );
                                                     transition pub_enc.status != |envelope|::ENV_OK || pub_enc.written > CANONICAL_MAX_PUB_BYTES {
                                                         true -> fail,
-                                                        _ -> {
+                                                        false -> {
                                                             let art: |envelope|::EnvelopeEncodeResult = |envelope|::envelope_seal_no_debug(
                                                                 sem_len,
                                                                 @opt_enc.bytes[0u64..opt_enc.len],
@@ -3940,7 +3940,7 @@ machine encode_publication(
                                                                         fingerprint: fp,
                                                                         optimization_mask: |loading|::opt_exec_selection_mask(@opt)
                                                                     },
-                                                                _ -> fail
+                                                                false -> fail
                                                             }
                                                         }
                                                     }

@@ -1,10 +1,10 @@
 use codec_test.omg as fixture;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use publication/canonical_publish.omg as canon;
-use publication/contract_checks.omg;
-use publication/machine_graph.omg;
-use publication/machine_signatures.omg;
-use publication/recursive_calls.omg;
+use publication/sections/contract_checks.omg;
+use publication/machines/machine_graph.omg;
+use publication/machines/machine_signatures.omg;
+use publication/machines/recursive_calls.omg;
 
 public trait PublicationScratchReuseTests {
     machine run(

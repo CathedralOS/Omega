@@ -5,7 +5,7 @@ use {lowered_program_names}/publication_facts.omg as symbols;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
-use {psi_artifact_codec}/publication/provider_candidates.omg as candidates;
+use {psi_artifact_codec}/publication/providers/provider_candidates.omg as candidates;
 use production/storage_types.omg as storage;
 use production/machines/machine_order.omg as order;
 use production/providers/selected_providers.omg as selected;

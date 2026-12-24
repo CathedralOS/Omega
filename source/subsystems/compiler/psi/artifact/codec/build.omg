@@ -9,8 +9,8 @@ use inspection/callable_inputs_test.omg as forwarded;
 use inspection/call_components_test.omg as chains;
 use inspection/module_psi_report_test.omg as mrtest;
 use publication/synchronization_test.omg as synctest;
-use publication/provider_selections_test.omg as selected;
-use publication/provider_candidates_test.omg as candidates;
+use publication/providers/provider_selections_test.omg as selected;
+use publication/providers/provider_candidates_test.omg as candidates;
 use publication/scratch_reuse_test.omg as scratch_reuse;
 use publication/byte_access_test.omg as byte_access;
 

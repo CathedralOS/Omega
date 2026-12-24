@@ -1,0 +1,534 @@
+// side_table_lowering::attach_provider_contracts and native_services::complete_receiver.
+// One closed receiver, with no applied parents or open service effects.
+// The method list stays in declaration order. The receiver's requirement
+// list is a separate ordering of the very same surface-local identities.
+use {psi_service_surface}/commitment.omg;
+use {psi_service_surface}/service_surface.omg as service;
+use {psi_service_surface}/identities.omg as ids;
+use {wire}/hashes/digest_encoder.omg as digest;
+use {wire}/codec_bytes.omg as bytes;
+use {psi_publication_records}/published_entry.omg as owners;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
+use {psi_wire_service_schema_wire}/schema/schema_header.omg as schema;
+use {psi_wire_service_schema_wire}/methods/receiver.omg;
+use {psi_wire_service_schema_wire}/methods/service_method.omg as method;
+use {psi_wire_service_schema_wire}/methods/method_body.omg as body;
+use publication/canonical_publish.omg as canon;
+use publication/sections/publication_lists.omg as lists;
+
+public data Method [copy] {
+    boundary: u64;
+    requirement: |commitment|::TextSpan;
+    first: u64;
+    count: u64;
+    result: |commitment|::TextSpan;
+    may_suspend: bool8;
+    may_block: bool8;
+    terminates_guarantee: bool8;
+}
+
+// A provider declaration owns its spellings until the schema is emitted.
+// Each method starts a new parameter span in declaration order.
+public data Declaration {
+    text: [u8; |ids|::MAX_PROVIDER_POOL_BYTES];
+    used: u64;
+    methods: [Method; |ids|::MAX_PROVIDER_IDENTITIES];
+    count: u64;
+    // Each parameter consumes at least one spelling byte in text.
+    parameters: [|commitment|::TextSpan; |ids|::MAX_PROVIDER_POOL_BYTES];
+    arity: u64;
+    indices: [u32; |ids|::MAX_PROVIDER_POOL_BYTES];
+}
+
+public machine reset(
+    work: @mutable Declaration
+) {
+    work.used = 0;
+    work.count = 0;
+    work.arity = 0;
+}
+
+public machine begin_method(
+    work: @mutable Declaration,
+    owner: @[u8],
+    label: @[u8],
+    contract: Method,
+    result: @[u8]
+) -> bool8 {
+    let index: u64 = work.count;
+    let start: u64 = work.used;
+    transition {
+        index >= work.methods.length || owner.length == 0 || label.length == 0 -> false,
+        _ -> {
+            let prefix: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], start, owner);
+            let sep: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], prefix.next_pos, "::");
+            let end: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], sep.next_pos, label);
+            let output: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], end.next_pos, result);
+            transition prefix.ok && sep.ok && end.ok && output.ok && end.next_pos > start {
+                false -> false,
+                true -> {
+                    work.methods[index] = Method {
+                        boundary: contract.boundary,
+                        may_suspend: contract.may_suspend,
+                        may_block: contract.may_block,
+                        terminates_guarantee: contract.terminates_guarantee,
+                        requirement: |commitment|::TextSpan { start: start, len: end.next_pos - start },
+                        first: work.arity,
+                        result: |commitment|::TextSpan { start: end.next_pos, len: result.length },
+                        ..
+                    };
+                    work.count = index + 1;
+                    work.used = output.next_pos;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine append_parameter(
+    work: @mutable Declaration,
+    spelling: @[u8]
+) -> bool8 {
+    let index: u64 = work.arity;
+    let start: u64 = work.used;
+    let count: u64 = work.count;
+    transition {
+        count == 0 || count > work.methods.length || index >= work.parameters.length || spelling.length == 0 -> false,
+        _ -> {
+            let next: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], start, spelling);
+            transition next.ok {
+                false -> false,
+                true -> {
+                    work.parameters[index] = |commitment|::TextSpan { start: start, len: spelling.length };
+                    work.methods[count - 1].count = work.methods[count - 1].count +| 1;
+                    work.arity = index + 1;
+                    work.used = next.next_pos;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine publish_fused(
+    input: @mutable |canon|::CanonicalPublishInput,
+    target: @[u8],
+    owner: @[u8],
+    key: [u8; 32],
+    provider: @[u8],
+    work: @mutable Declaration,
+    encoded: @mutable [u8]
+) -> bool8 {
+    transition {
+        work.arity > work.parameters.length || work.arity > work.indices.length || work.used > work.text.length || work.count > work.methods.length -> false,
+        _ -> {
+            let used: u64 = encode(
+                encoded,
+                owner,
+                key,
+                @work.text[..work.used],
+                @work.parameters[..work.arity],
+                @mutable work.indices[..],
+                @work.methods[..work.count]
+            );
+            transition {
+                used == 0 || used > encoded.length -> false,
+                _ ->
+                    |canon|::append_fused_provider(input, target, owner, @encoded[..used], provider, |owners|::custody_package(key)) && retain_sources(
+                        input,
+                        @work.text[..work.used],
+                        @work.parameters[..work.arity],
+                        @work.methods[..work.count],
+                        0
+                    )
+            }
+        }
+    }
+}
+
+// Use the same declaration spelling for the service method and the
+// checked callable. A sibling without an application has no boundary ID.
+machine retain_sources(
+    input: @mutable |canon|::CanonicalPublishInput,
+    text: @[u8],
+    parameters: @[|commitment|::TextSpan],
+    methods: @[Method],
+    index: u64
+) -> bool8
+    requires index <= methods.length
+    terminates by methods.length - index {
+    transition {
+        index == methods.length -> true,
+        !retain_source(input, text, parameters, methods[index]) -> false,
+        _ -> retain_sources(input, text, parameters, methods, index + 1)
+    }
+
+    machine retain_source(
+        input: @mutable |canon|::CanonicalPublishInput,
+        text: @[u8],
+        parameters: @[|commitment|::TextSpan],
+        row: Method
+    ) -> bool8 {
+        let slot: u64 = row.boundary -| 1;
+        transition {
+            row.boundary == 0 -> true,
+            slot >= input.boundary_machine_count || slot >= input.boundary_machines.length -> false,
+            _ -> {
+                let boundary: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
+                let first: u64 = row.first;
+                let count: u64 = row.count;
+                transition {
+                    boundary.id != row.boundary || boundary.source.present || boundary.param_order_count != count -> false,
+                    first > parameters.length || count > parameters.length - first -> false,
+                    !retain_parameters(input, boundary.first_param_order, text, @parameters[first..first + count], 0) -> false,
+                    _ -> store_source(input, text, row, slot, boundary.source)
+                }
+            }
+        }
+    }
+
+    machine store_source(
+        input: @mutable |canon|::CanonicalPublishInput,
+        text: @[u8],
+        row: Method,
+        slot: u64,
+        source: |canon|::PublishedBoundarySource
+    ) -> bool8 {
+        let requirement: |wire|::ByteSpan = save(input, view(text, row.requirement));
+        let name: @[u8] = match row.result.len == 0 {
+            true -> "unit",
+            false -> view(text, row.result)
+        };
+        let result: |wire|::ByteSpan = save(input, name);
+        transition {
+            slot >= input.boundary_machines.length || requirement.len == 0 || result.len == 0 -> false,
+            _ -> {
+                input.boundary_machines[slot].source = |canon|::PublishedBoundarySource {
+                    present: true,
+                    execution: source.execution,
+                    package_key: source.package_key,
+                    path: source.path,
+                    requirement: requirement,
+                    result: result,
+                    may_suspend: row.may_suspend,
+                    may_block: row.may_block
+                };
+                input.boundary_machines[slot].unconditional_termination = input.boundary_machines[slot].unconditional_termination || row.terminates_guarantee;
+                true
+            }
+        }
+    }
+
+    machine save(
+        input: @mutable |canon|::CanonicalPublishInput,
+        value: @[u8]
+    ) -> |wire|::ByteSpan {
+        let start: u64 = |canon|::push_name_bytes(input, value);
+        transition start < |canon|::CANONICAL_MAX_NAMES {
+            true -> |wire|::ByteSpan { start: start, len: value.length },
+            false -> |wire|::ByteSpan { .. }
+        }
+    }
+
+    machine retain_parameters(
+        input: @mutable |canon|::CanonicalPublishInput,
+        first: u64,
+        text: @[u8],
+        types: @[|commitment|::TextSpan],
+        i: u64
+    ) -> bool8
+        requires i <= types.length
+        terminates by types.length - i {
+        transition i == types.length {
+            true -> true,
+            false -> {
+                let coordinate: |wire|::ByteSpan = save(input, view(text, types[i]));
+                let slot: u64 = first +| i;
+                transition {
+                    coordinate.len == 0 || slot >= input.boundary_param_order_count || slot >= input.boundary_parameter_types.length -> false,
+                    _ -> {
+                        input.boundary_parameter_types[slot] = coordinate;
+                        retain_parameters(input, first, text, types, i + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine view(
+    text: @[u8],
+    span: |commitment|::TextSpan
+) -> @[u8] {
+    let start: u64 = span.start;
+    let size: u64 = span.len;
+    transition {
+        start > text.length || size > text.length - start -> @text[..0],
+        _ -> @text[start..start + size]
+    }
+}
+
+machine identity(
+    table: @|ids|::ProviderIdentityTable,
+    id: u32
+) -> @[u8] {
+    let span: |ids|::ProviderIdentitySpan = |ids|::provider_table_span(table, |ids|::ProviderIdentityId { raw: id });
+    let start: u64 = span.start;
+    let size: u64 = span.len;
+    transition {
+        start > table.pool.length || size > table.pool.length - start -> @table.pool[..0],
+        _ -> @table.pool[start..start + size]
+    }
+}
+
+machine insert(
+    table: @|ids|::ProviderIdentityTable,
+    order: @mutable [u32],
+    index: u64,
+    id: u32
+) -> bool8
+    terminates by index {
+    transition {
+        index >= order.length || id == 0 -> false,
+        index != 0 && order[index - 1] == id -> false,
+        index != 0 && |lists|::bytes_less_than(identity(table, id), identity(table, order[index - 1]), 0) -> {
+            order[index] = order[index - 1];
+            insert(table, order, index - 1, id)
+        },
+        _ -> {
+            order[index] = id;
+            true
+        }
+    }
+}
+
+machine collect(
+    text: @[u8],
+    parameters: @[|commitment|::TextSpan],
+    parameter_ids: @mutable [u32],
+    table: @mutable |ids|::ProviderIdentityTable,
+    index: u64
+) -> bool8
+    requires index <= parameters.length
+    terminates by parameters.length - index {
+    transition {
+        index == parameters.length -> true,
+        index >= parameter_ids.length -> false,
+        _ -> {
+            let value: @[u8] = view(text, parameters[index]);
+            let id: |ids|::ProviderIdentityId = |ids|::provider_table_intern(table, value);
+            parameter_ids[index] = id.raw;
+            transition {
+                value.length == 0 || id.raw == 0 -> false,
+                _ -> collect(text, parameters, parameter_ids, table, index + 1)
+            }
+        }
+    }
+}
+
+machine intern(
+    text: @[u8],
+    parameters: @[|commitment|::TextSpan],
+    parameter_ids: @mutable [u32],
+    methods: @[Method],
+    table: @mutable |ids|::ProviderIdentityTable,
+    order: @mutable [u32],
+    index: u64
+) -> bool8
+    requires index <= methods.length
+    terminates by methods.length - index {
+    transition {
+        index == methods.length -> true,
+        _ -> {
+            let row: Method = methods[index];
+            let start: u64 = row.first;
+            let count: u64 = row.count;
+            let requirement: @[u8] = view(text, row.requirement);
+            let id: |ids|::ProviderIdentityId = |ids|::provider_table_intern(table, requirement);
+            transition {
+                requirement.length == 0 || !insert(table, order, index, id.raw) -> false,
+                start > parameters.length || count > parameters.length - start || count > 4294967295 -> false,
+                start > parameter_ids.length || count > parameter_ids.length - start -> false,
+                !collect(text, @parameters[start..start + count], @mutable parameter_ids[start..start + count], table, 0) -> false,
+                _ -> {
+                    let result: @[u8] = view(text, row.result);
+                    transition {
+                        result.length != row.result.len -> false,
+                        result.length != 0 && |ids|::provider_table_intern(table, result).raw == 0 -> false,
+                        _ -> intern(text, parameters, parameter_ids, methods, table, order, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_methods(
+    output: @mutable [u8],
+    offset: u64,
+    root: @|receiver|::Receiver,
+    table: @|ids|::ProviderIdentityTable,
+    text: @[u8],
+    parameters: @[|commitment|::TextSpan],
+    parameter_ids: @[u32],
+    methods: @[Method],
+    index: u64
+) -> u64
+    requires index <= methods.length
+    terminates by methods.length - index {
+    transition {
+        index == methods.length -> offset,
+        _ -> {
+            let next: u64 = write_method(output, offset, root, table, text, parameters, parameter_ids, methods[index]);
+            transition next == 0 {
+                true -> 0,
+                false -> write_methods(output, next, root, table, text, parameters, parameter_ids, methods, index + 1)
+            }
+        }
+    }
+}
+
+// Only the output cursor crosses iterations. Finish borrowing this method's
+// requirement, parameter IDs and signature before advancing to the next row.
+machine write_method(
+    output: @mutable [u8],
+    offset: u64,
+    root: @|receiver|::Receiver,
+    table: @|ids|::ProviderIdentityTable,
+    text: @[u8],
+    parameters: @[|commitment|::TextSpan],
+    parameter_ids: @[u32],
+    row: Method
+) -> u64 {
+    let start: u64 = row.first;
+    let count: u64 = row.count;
+    let requirement: @[u8] = view(text, row.requirement);
+    let split: |service|::OwnerNameSplit = |service|::split_nominated_entry_requirement(requirement);
+    transition {
+        !split.ok || split.owner_end > requirement.length || split.name_start >= requirement.length -> 0,
+        !|lists|::bytes_equal(@requirement[..split.owner_end], identity(table, root.trait_name), 0) -> 0,
+        start > parameters.length || count > parameters.length - start || count > 4294967295 -> 0,
+        start > parameter_ids.length || count > parameter_ids.length - start -> 0,
+        _ -> {
+            let value: @[u8] = view(text, row.result);
+            let result: u32 = match value.length == 0 {
+                true -> 0,
+                false -> |ids|::provider_table_find(table, value).raw
+            };
+            let name: @[u8] = match value.length == 0 {
+                true -> "unit",
+                false -> value
+            };
+            mutable encoder: |digest|::DomainDigestEncoder;
+            let signature: |commitment|::DeclaredTypeSignatureResult = |commitment|::declared_type_signature(
+                @mutable encoder,
+                @parameters[start..start + count],
+                text,
+                name
+            );
+            let header: |method|::Header = |method|::Header {
+                completion: |method|::COMPLETION_NORMAL_RETURN,
+                has_owner_package: root.has_trait_package,
+                owner_package: root.trait_package,
+                requirement_identity: |ids|::provider_table_find(table, requirement).raw,
+                parameter_count: count as u32,
+                declared_type_signature: signature.digest
+            };
+            let head: |wire|::WireCursor = |method|::encode_header(
+                output,
+                offset,
+                @header,
+                @requirement[split.name_start..],
+                @requirement[..split.owner_end],
+                @parameter_ids[start..start + count]
+            );
+            transition {
+                !signature.ok || head.code != |wire|::OK -> 0,
+                _ -> {
+                    let next: |wire|::WireCursor = |body|::encode_closed_fields(
+                        output,
+                        head.offset,
+                        result,
+                        row.may_suspend,
+                        row.may_block,
+                        0,
+                        row.terminates_guarantee
+                    );
+                    transition next.code == |wire|::OK {
+                        false -> 0,
+                        true -> next.offset
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode(
+    output: @mutable [u8],
+    owner: @[u8],
+    package_key: [u8; 32],
+    text: @[u8],
+    parameters: @[|commitment|::TextSpan],
+    parameter_ids: @mutable [u32],
+    methods: @[Method]
+) -> u64 {
+    mutable table: |ids|::ProviderIdentityTable;
+    |ids|::provider_table_init(@mutable table);
+    let name: |ids|::ProviderIdentityId = |ids|::provider_table_intern(@mutable table, owner);
+    mutable order: [u32; |ids|::MAX_PROVIDER_IDENTITIES];
+    mutable spans: [|wire|::ByteSpan; |ids|::MAX_PROVIDER_IDENTITIES];
+    let n: u64 = methods.length;
+    transition {
+        owner.length == 0 || name.raw == 0 || n == 0 || n > order.length -> 0,
+        !intern(text, parameters, parameter_ids, methods, @mutable table, @mutable order[..], 0) -> 0,
+        table.count > spans.length || table.pool_len > table.pool.length || !fill(@table, @mutable spans[..table.count], 0) -> 0,
+        _ -> {
+            let present: bool8 = |wire|::package_has_identity(@package_key);
+            let header: |schema|::Header = |schema|::Header {
+                trait_name: name.raw,
+                has_trait_package: present,
+                trait_package: package_key,
+                receiver_count: 1,
+                ..
+            };
+            let first: |wire|::WireCursor = |schema|::encode_surface(output, 0, @header, @table.pool[..table.pool_len], @spans[..table.count]);
+            let root: |receiver|::Receiver = |receiver|::Receiver {
+                application: name.raw,
+                trait_name: name.raw,
+                has_trait_package: present,
+                trait_package: package_key
+            };
+            transition {
+                first.code != |wire|::OK -> 0,
+                _ -> {
+                    let empty: @[u32] = @order[..0];
+                    let receiver_end: |wire|::WireCursor = |receiver|::encode(output, first.offset, @root, empty, empty, @order[..n]);
+                    let entries: |wire|::WireCursor = |wire|::write_u32_le(output, receiver_end.offset, n as u32);
+                    transition receiver_end.code == |wire|::OK && entries.code == |wire|::OK {
+                        true -> write_methods(output, entries.offset, @root, @table, text, parameters, parameter_ids, methods, 0),
+                        false -> 0
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill(
+    table: @|ids|::ProviderIdentityTable,
+    spans: @mutable [|wire|::ByteSpan],
+    index: u64
+) -> bool8
+    requires index <= spans.length
+    terminates by spans.length - index {
+    transition {
+        index == spans.length -> true,
+        index >= table.starts.length || index >= table.lens.length -> false,
+        _ -> {
+            spans[index] = |wire|::ByteSpan { start: table.starts[index], len: table.lens[index] };
+            fill(table, spans, index + 1)
+        }
+    }
+}
