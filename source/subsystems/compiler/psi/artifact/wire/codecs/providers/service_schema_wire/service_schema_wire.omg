@@ -1153,21 +1153,16 @@ public machine spans_equal_loop(
     rem: u64
 ) -> bool8
     terminates by rem {
-    match rem == 0u64 {
-        true -> true,
-        false ->
-            match a_pos >= buf.length {
-                true -> false,
-                false ->
-                    match b_pos >= buf.length {
-                        true -> false,
-                        false ->
-                            match buf[a_pos] == buf[b_pos] {
-                                false -> false,
-                                true -> spans_equal_loop(buf, a_pos + 1u64, b_pos + 1u64, rem - 1u64)
-                            }
-                    }
-            }
+    transition {
+        rem == 0u64 -> true,
+        rem >= 8u64 && a_pos <= buf.length && 8u64 <= buf.length - a_pos && b_pos <= buf.length && 8u64 <= buf.length - b_pos ->
+            match |observation|::load_u64_le(buf, a_pos) == |observation|::load_u64_le(buf, b_pos) {
+                false -> false,
+                true -> spans_equal_loop(buf, a_pos + 8u64, b_pos + 8u64, rem - 8u64)
+            },
+        a_pos >= buf.length || b_pos >= buf.length -> false,
+        buf[a_pos] != buf[b_pos] -> false,
+        _ -> spans_equal_loop(buf, a_pos + 1u64, b_pos + 1u64, rem - 1u64)
     }
 }
 

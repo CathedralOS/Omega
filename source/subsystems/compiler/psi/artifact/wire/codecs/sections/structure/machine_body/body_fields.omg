@@ -24,6 +24,9 @@ public machine decode_machine_fields(
     descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    dense_ops: @mutable [|evidence|::OperationWord],
+    sparse_ops: @mutable [|prefix|::IdentitySlot],
+    sparse_sealed: @mutable [u64],
     goals: @mutable [|evidence|::GoalLink],
     values: @mutable [|evidence|::ValueSlot],
     edges: @mutable [u64],
@@ -46,7 +49,23 @@ public machine decode_machine_fields(
                     let attachment_result: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
                     match attachment_result.status != |codec|::CODEC_OK {
                         true -> attachment_result.status,
-                        false -> decode_machine_header_collections(reader, bytes, scope, formals, descriptors, keys, sites, goals, values, edges, summary)
+                        false ->
+                            decode_machine_header_collections(
+                                reader,
+                                bytes,
+                                scope,
+                                formals,
+                                descriptors,
+                                keys,
+                                sites,
+                                dense_ops,
+                                sparse_ops,
+                                sparse_sealed,
+                                goals,
+                                values,
+                                edges,
+                                summary
+                            )
                     }
                 }
             }
@@ -62,6 +81,9 @@ machine decode_machine_header_collections(
     descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    dense_ops: @mutable [|evidence|::OperationWord],
+    sparse_ops: @mutable [|prefix|::IdentitySlot],
+    sparse_sealed: @mutable [u64],
     goals: @mutable [|evidence|::GoalLink],
     values: @mutable [|evidence|::ValueSlot],
     edges: @mutable [u64],
@@ -105,6 +127,9 @@ machine decode_machine_header_collections(
                                                 descriptors,
                                                 keys,
                                                 sites,
+                                                dense_ops,
+                                                sparse_ops,
+                                                sparse_sealed,
                                                 goals,
                                                 values,
                                                 edges,
@@ -130,6 +155,9 @@ machine decode_machine_content_and_blocks(
     descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    dense_ops: @mutable [|evidence|::OperationWord],
+    sparse_ops: @mutable [|prefix|::IdentitySlot],
+    sparse_sealed: @mutable [u64],
     goals: @mutable [|evidence|::GoalLink],
     values: @mutable [|evidence|::ValueSlot],
     edges: @mutable [u64],
@@ -160,7 +188,22 @@ machine decode_machine_content_and_blocks(
                             };
                             // Field 12: blocks
                             summary.blocks_start = reader.offset;
-                            decode_blocks_list(reader, bytes, scope, formals, descriptors, keys, sites, goals, values, edges, summary)
+                            decode_blocks_list(
+                                reader,
+                                bytes,
+                                scope,
+                                formals,
+                                descriptors,
+                                keys,
+                                sites,
+                                dense_ops,
+                                sparse_ops,
+                                sparse_sealed,
+                                goals,
+                                values,
+                                edges,
+                                summary
+                            )
                         }
                     }
                 }
@@ -762,6 +805,9 @@ machine decode_blocks_list(
     descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    dense_ops: @mutable [|evidence|::OperationWord],
+    sparse_ops: @mutable [|prefix|::IdentitySlot],
+    sparse_sealed: @mutable [u64],
     goals: @mutable [|evidence|::GoalLink],
     values: @mutable [|evidence|::ValueSlot],
     edges: @mutable [u64],
@@ -772,7 +818,24 @@ machine decode_blocks_list(
         true -> block_count.status,
         false -> {
             summary.block_count = block_count.value;
-            decode_block_rows(reader, bytes, scope, formals, descriptors, keys, sites, goals, values, edges, summary, block_count.value, 0u64)
+            decode_block_rows(
+                reader,
+                bytes,
+                scope,
+                formals,
+                descriptors,
+                keys,
+                sites,
+                dense_ops,
+                sparse_ops,
+                sparse_sealed,
+                goals,
+                values,
+                edges,
+                summary,
+                block_count.value,
+                0u64
+            )
         }
     }
 }
@@ -785,6 +848,9 @@ machine decode_block_rows(
     descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    dense_ops: @mutable [|evidence|::OperationWord],
+    sparse_ops: @mutable [|prefix|::IdentitySlot],
+    sparse_sealed: @mutable [u64],
     goals: @mutable [|evidence|::GoalLink],
     values: @mutable [|evidence|::ValueSlot],
     edges: @mutable [u64],
@@ -802,7 +868,24 @@ machine decode_block_rows(
             let block_status: u8 = match {
                 block.status != |codec|::CODEC_OK -> block.status,
                 block.value <= previous_block -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                _ -> decode_block_contents(reader, bytes, scope, formals, descriptors, keys, sites, goals, values, edges, summary, is_entry)
+                _ ->
+                    decode_block_contents(
+                        reader,
+                        bytes,
+                        scope,
+                        formals,
+                        descriptors,
+                        keys,
+                        sites,
+                        dense_ops,
+                        sparse_ops,
+                        sparse_sealed,
+                        goals,
+                        values,
+                        edges,
+                        summary,
+                        is_entry
+                    )
             };
             match block_status != |codec|::CODEC_OK {
                 true -> block_status,
@@ -815,6 +898,9 @@ machine decode_block_rows(
                         descriptors,
                         keys,
                         sites,
+                        dense_ops,
+                        sparse_ops,
+                        sparse_sealed,
                         goals,
                         values,
                         edges,
@@ -835,6 +921,9 @@ machine decode_block_contents(
     descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    dense_ops: @mutable [|evidence|::OperationWord],
+    sparse_ops: @mutable [|prefix|::IdentitySlot],
+    sparse_sealed: @mutable [u64],
     goals: @mutable [|evidence|::GoalLink],
     values: @mutable [|evidence|::ValueSlot],
     edges: @mutable [u64],
@@ -873,6 +962,9 @@ machine decode_block_contents(
                         descriptors,
                         keys,
                         sites,
+                        dense_ops,
+                        sparse_ops,
+                        sparse_sealed,
                         goals,
                         values,
                         operation_count.value
@@ -1062,6 +1154,9 @@ machine decode_operation_rows(
     descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    dense_ops: @mutable [|evidence|::OperationWord],
+    sparse_ops: @mutable [|prefix|::IdentitySlot],
+    sparse_sealed: @mutable [u64],
     goals: @mutable [|evidence|::GoalLink],
     values: @mutable [|evidence|::ValueSlot],
     remaining_operations: u64
@@ -1070,11 +1165,42 @@ machine decode_operation_rows(
     match remaining_operations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let operation_status: u8 = decode_single_operation(reader, bytes, selected, edges, scope, formals, descriptors, keys, sites, goals, values);
+            let operation_status: u8 = decode_single_operation(
+                reader,
+                bytes,
+                selected,
+                edges,
+                scope,
+                formals,
+                descriptors,
+                keys,
+                sites,
+                dense_ops,
+                sparse_ops,
+                sparse_sealed,
+                goals,
+                values
+            );
             match operation_status != |codec|::CODEC_OK {
                 true -> operation_status,
                 false ->
-                    decode_operation_rows(reader, bytes, selected, edges, scope, formals, descriptors, keys, sites, goals, values, remaining_operations - 1u64)
+                    decode_operation_rows(
+                        reader,
+                        bytes,
+                        selected,
+                        edges,
+                        scope,
+                        formals,
+                        descriptors,
+                        keys,
+                        sites,
+                        dense_ops,
+                        sparse_ops,
+                        sparse_sealed,
+                        goals,
+                        values,
+                        remaining_operations - 1u64
+                    )
             }
         }
     }
@@ -1090,6 +1216,9 @@ machine decode_single_operation(
     descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    dense_ops: @mutable [|evidence|::OperationWord],
+    sparse_ops: @mutable [|prefix|::IdentitySlot],
+    sparse_sealed: @mutable [u64],
     goals: @mutable [|evidence|::GoalLink],
     values: @mutable [|evidence|::ValueSlot]
 ) -> u8 {
@@ -1128,7 +1257,7 @@ machine decode_single_operation(
         false -> result_status
     };
     match keys.length > 0 && kind_status == |codec|::CODEC_OK {
-        true -> |evidence|::observe_operation(sites, operation.value, matched_before),
+        true -> |evidence|::observe_operation(sites, dense_ops, sparse_ops, sparse_sealed, operation.value, matched_before),
         false -> {}
     };
     match kind_status == |codec|::CODEC_OK {

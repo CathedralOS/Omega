@@ -1539,8 +1539,8 @@ public machine distinct_call_sites(
 // Resolve the call and all its continuations with the same actuals.
 public machine call_at(
     bytes: @[u8],
-    caller: ScalarBodyResult,
-    callee: ScalarBodyResult,
+    caller: @ScalarBodyResult,
+    callee: @ScalarBodyResult,
     table: @ScalarBlocks,
     params: @[ScalarValue],
     ops: @[ScalarOperation],

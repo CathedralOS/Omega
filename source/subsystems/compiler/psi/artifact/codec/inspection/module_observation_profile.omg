@@ -7,6 +7,7 @@
 // (`classification.rs`, `derive.rs`, `wire.rs`, `observation_profile.rs`) 1:1
 // with zero heap allocations and zero `crashes?`.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
@@ -1819,13 +1820,18 @@ machine bytes_equal_loop(
     requires a.length == b.length
     requires idx <= a.length
     terminates by a.length - idx {
-    transition idx < a.length {
-        false -> true,
-        true ->
+    transition {
+        a.length >= 8u64 && idx <= a.length - 8u64 ->
+            match |byte_obs|::load_u64_le(a, idx) == |byte_obs|::load_u64_le(b, idx) {
+                false -> false,
+                true -> bytes_equal_loop(a, b, idx + 8u64)
+            },
+        idx < a.length ->
             match a[idx] == b[idx] {
                 false -> false,
                 true -> bytes_equal_loop(a, b, idx + 1u64)
-            }
+            },
+        _ -> true
     }
 }
 

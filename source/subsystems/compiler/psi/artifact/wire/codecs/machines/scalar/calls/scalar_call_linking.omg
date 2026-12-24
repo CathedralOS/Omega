@@ -244,8 +244,8 @@ machine call_route(
 // Resolve the call and all its continuations with the same actuals.
 public machine call_at(
     bytes: @[u8],
-    caller: |scalar|::ScalarBodyResult,
-    callee: |scalar|::ScalarBodyResult,
+    caller: @|scalar|::ScalarBodyResult,
+    callee: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
@@ -255,18 +255,17 @@ public machine call_at(
     recursive: bool8
 ) -> bool8 {
     mutable none: [|prelude|::Coercion; 0];
-    let block: u64 = |scalar|::operation_block(table, @caller, op_index, caller.block_count);
+    let block: u64 = |scalar|::operation_block(table, caller, op_index, caller.block_count);
     transition {
         !caller.ok || !callee.ok || block >= |scalar|::MAX_BLOCKS -> false,
         op_index >= caller.operation_count || op_index >= ops.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
             false,
         recursive && !forwards_result(table.rows[block], @table.record_results, ops, ops[op_index], op_index) -> false,
-        !call_result(ops[op_index], @callee) -> false,
-        ops[op_index].has_binding && !|callbacks|::matches(@|callbacks|::get_selection(@table.selections, ops[op_index].selection_slot), @callee) -> false,
+        !call_result(ops[op_index], callee) -> false,
+        ops[op_index].has_binding && !|callbacks|::matches(@|callbacks|::get_selection(@table.selections, ops[op_index].selection_slot), callee) -> false,
         ops[op_index].constant != (callee.crash_mask as u64) -> false,
         !|inputs|::matches(@table.records, ops[op_index].record_arguments, callee.layout.parameters.span) -> false,
-        !projected_loans(bytes, @caller, @callee, @table.records, ops[op_index].record_arguments, recursive, ops[op_index].record_arguments.count as u64) ->
-            false,
+        !projected_loans(bytes, caller, callee, @table.records, ops[op_index].record_arguments, recursive, ops[op_index].record_arguments.count as u64) -> false,
         !|frames|::covers_call(@table.records, ops[op_index].record_arguments, caller.layout.parameters.span, caller.frame, callee.frame, @caller.layout.first[..]) ->
             false,
         !matching_record_results(@caller.layout, |scalar|::get_record_result(@table.record_results, ops[op_index].record_result_slot), @callee.layout, callee.record_result) ->
@@ -275,9 +274,9 @@ public machine call_at(
             false,
         ops[op_index].requirements.count != callee.requirements.count -> false,
         (ops[op_index].has_binding || ops[op_index].invoke_no_normal) && !|crash_routes|::unconditional(callee.routes) -> false,
-        !call_route(callee.routes.trap, |crash_routes|::get_route(@table.routes, ops[op_index].route_slot).trap, 1, table, @caller, @callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
+        !call_route(callee.routes.trap, |crash_routes|::get_route(@table.routes, ops[op_index].route_slot).trap, 1, table, caller, callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
             false,
-        !call_route(callee.routes.abort, |crash_routes|::get_route(@table.routes, ops[op_index].route_slot).abort, 2, table, @caller, @callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
+        !call_route(callee.routes.abort, |crash_routes|::get_route(@table.routes, ops[op_index].route_slot).abort, 2, table, caller, callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
             false,
         _ ->
             argument_types(
@@ -286,7 +285,7 @@ public machine call_at(
                 table,
                 block,
                 params,
-                @caller,
+                caller,
                 ops,
                 op_index,
                 expected,
@@ -295,7 +294,7 @@ public machine call_at(
                 0
             ) && proves_call(
                 table,
-                @caller,
+                caller,
                 block,
                 arguments,
                 @params[..caller.parameter_count],

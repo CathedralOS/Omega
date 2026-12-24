@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use codecs/layout/record_inputs.omg as inputs;
 use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use {psi_declaration_encoding}/declarations/invocations.omg;
@@ -329,6 +330,11 @@ machine same(
     terminates by left {
     transition {
         left == 0 -> true,
+        left >= 8u64 && a <= bytes.length && 8u64 <= bytes.length - a && b <= bytes.length && 8u64 <= bytes.length - b ->
+            match |byte_obs|::load_u64_le(bytes, a) != |byte_obs|::load_u64_le(bytes, b) {
+                true -> false,
+                false -> same(bytes, a + 8u64, b + 8u64, left - 8u64)
+            },
         a >= bytes.length || b >= bytes.length || bytes[a] != bytes[b] -> false,
         _ -> same(bytes, a + 1, b + 1, left - 1)
     }

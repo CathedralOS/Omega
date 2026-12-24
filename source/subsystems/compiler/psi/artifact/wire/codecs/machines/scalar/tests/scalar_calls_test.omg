@@ -464,15 +464,15 @@ public machine test_call_compares_all_structural_result_fields_in_declaration_or
     ops[0].result.scalar_type = |body|::unit_result_type();
     mutable args: [u64; 1];
     mutable params: [|body|::ScalarValue; 1];
-    |fixtures|::require_true(|body|::call_at("", caller, callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
+    |fixtures|::require_true(|body|::call_at("", @caller, @callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
     callee.layout.fields[1] = |body|::unsigned_type(32);
-    |fixtures|::require_true(!|body|::call_at("", caller, callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
+    |fixtures|::require_true(!|body|::call_at("", @caller, @callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
     callee.layout.fields[1] = caller.layout.fields[3];
     callee.record_result.count = 1;
-    |fixtures|::require_true(!|body|::call_at("", caller, callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
+    |fixtures|::require_true(!|body|::call_at("", @caller, @callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
     callee.record_result.count = 2;
     blocks.record_results.rows[0].first = 63;
-    |fixtures|::require_true(!|body|::call_at("", caller, callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
+    |fixtures|::require_true(!|body|::call_at("", @caller, @callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
 }
 
 // The two canonical requirements from unsigned_64bit_bitwise_and_mask_bound
@@ -577,20 +577,20 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
     };
     ops[4].result.scalar_type = |body|::unit_result_type();
     mutable args: [u64; 3] = [5, 4, 1];
-    |fixtures|::require_true(|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    |fixtures|::require_true(|body|::call_at(@requirements[..], @caller, @callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
     // A weaker comparison, an ambiguous transfer, the opposite branch
     // and an extra incoming jump each leave part of the obligation open.
     ops[0].constant = 39;
-    |fixtures|::require_true(!|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    |fixtures|::require_true(!|body|::call_at(@requirements[..], @caller, @callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
     ops[0].constant = 40;
     args[1] = 5;
-    |fixtures|::require_true(!|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    |fixtures|::require_true(!|body|::call_at(@requirements[..], @caller, @callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
     args[1] = 4;
     rows.rows[1].exit = |body|::ScalarExit::Conditional { condition: 6, when_true: no, when_false: yes };
-    |fixtures|::require_true(!|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    |fixtures|::require_true(!|body|::call_at(@requirements[..], @caller, @callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
     rows.rows[1].exit = |body|::ScalarExit::Conditional { condition: 6, when_true: yes, when_false: no };
     rows.rows[3].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 6, target: 3,.. } };
-    |fixtures|::require_true(!|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    |fixtures|::require_true(!|body|::call_at(@requirements[..], @caller, @callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
 }
 
 // Extend the checked tick fixture with the same service in the optional
@@ -714,12 +714,12 @@ public machine test_calls_preserve_scalar_qualifications_in_both_directions()
     ops[0].argument_count = 1;
     ops[0].result = |body|::ScalarValue { id: 4, scalar_type: word };
     let args: [u64; 1] = [1];
-    |fixtures|::require_true(|body|::call_at("", caller, callee, @blocks, @actual[..], @ops[..], @formal[..], @args[..], 0, false));
+    |fixtures|::require_true(|body|::call_at("", @caller, @callee, @blocks, @actual[..], @ops[..], @formal[..], @args[..], 0, false));
     formal[0].scalar_type.qualifications = 0;
-    |fixtures|::require_true(!|body|::call_at("", caller, callee, @blocks, @actual[..], @ops[..], @formal[..], @args[..], 0, false));
+    |fixtures|::require_true(!|body|::call_at("", @caller, @callee, @blocks, @actual[..], @ops[..], @formal[..], @args[..], 0, false));
     formal[0].scalar_type = word;
     ops[0].result.scalar_type.qualifications = 38;
-    |fixtures|::require_true(!|body|::call_at("", caller, callee, @blocks, @actual[..], @ops[..], @formal[..], @args[..], 0, false));
+    |fixtures|::require_true(!|body|::call_at("", @caller, @callee, @blocks, @actual[..], @ops[..], @formal[..], @args[..], 0, false));
     mutable output: [u8; 20];
     |fixtures|::require_true(|body|::write_value_decl(@mutable output[..], 0, actual[0]).ok && output[12] == 37);
 }

@@ -4,6 +4,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/artifact/wire/src/
 // observation_profile/{model.rs, derive.rs, wire.rs, observation_profile.rs}` 1:1.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use loading_and_sections.omg as wire;
 
 // "omega.terminal.observation-profile.v2" (37 bytes).
@@ -121,13 +122,18 @@ machine domain_matches(
     ) -> bool8
         requires buf.length >= OBS_DOMAIN_LEN && expected.length >= OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
         terminates by OBS_DOMAIN_LEN - byte_index {
-        transition byte_index < OBS_DOMAIN_LEN {
-            true ->
+        transition {
+            byte_index <= OBS_DOMAIN_LEN - 8u64 ->
+                match |byte_obs|::load_u64_le(buf, byte_index) != |byte_obs|::load_u64_le(expected, byte_index) {
+                    true -> false,
+                    false -> cmp(buf, expected, byte_index + 8u64)
+                },
+            byte_index < OBS_DOMAIN_LEN ->
                 match buf[byte_index] != expected[byte_index] {
                     true -> false,
                     false -> cmp(buf, expected, byte_index + 1u64)
                 },
-            false -> true
+            _ -> true
         }
     }
 }
@@ -139,12 +145,16 @@ machine copy_domain(
 )
     requires dst.length == OBS_DOMAIN_LEN && src.length >= OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
     terminates by OBS_DOMAIN_LEN - byte_index {
-    transition byte_index < OBS_DOMAIN_LEN {
-        true -> {
+    transition {
+        byte_index <= OBS_DOMAIN_LEN - 8u64 -> {
+            |byte_obs|::store_u64_le(dst, byte_index, |byte_obs|::load_u64_le(src, byte_index));
+            copy_domain(dst, src, byte_index + 8u64)
+        },
+        byte_index < OBS_DOMAIN_LEN -> {
             dst[byte_index] = src[byte_index];
             copy_domain(dst, src, byte_index + 1u64)
         },
-        false -> {}
+        _ -> {}
     }
 }
 
@@ -155,12 +165,19 @@ machine copy_fp_out(
 )
     requires dst.length == 32u64 && byte_index <= 32u64
     terminates by 32u64 - byte_index {
-    transition byte_index < 32u64 {
-        true -> {
+    transition {
+        byte_index == 0u64 -> {
+            let src_slice: @[u8] = @src[..];
+            |byte_obs|::store_u64_le(dst, 0u64, |byte_obs|::load_u64_le(src_slice, 0u64));
+            |byte_obs|::store_u64_le(dst, 8u64, |byte_obs|::load_u64_le(src_slice, 8u64));
+            |byte_obs|::store_u64_le(dst, 16u64, |byte_obs|::load_u64_le(src_slice, 16u64));
+            |byte_obs|::store_u64_le(dst, 24u64, |byte_obs|::load_u64_le(src_slice, 24u64));
+        },
+        byte_index < 32u64 -> {
             dst[byte_index] = src[byte_index];
             copy_fp_out(dst, src, byte_index + 1u64)
         },
-        false -> {}
+        _ -> {}
     }
 }
 
@@ -171,12 +188,19 @@ machine copy_fp_in(
 )
     requires src.length == 32u64 && byte_index <= 32u64
     terminates by 32u64 - byte_index {
-    transition byte_index < 32u64 {
-        true -> {
+    transition {
+        byte_index == 0u64 -> {
+            let dst_slice: @mutable [u8] = @mutable dst[..];
+            |byte_obs|::store_u64_le(dst_slice, 0u64, |byte_obs|::load_u64_le(src, 0u64));
+            |byte_obs|::store_u64_le(dst_slice, 8u64, |byte_obs|::load_u64_le(src, 8u64));
+            |byte_obs|::store_u64_le(dst_slice, 16u64, |byte_obs|::load_u64_le(src, 16u64));
+            |byte_obs|::store_u64_le(dst_slice, 24u64, |byte_obs|::load_u64_le(src, 24u64));
+        },
+        byte_index < 32u64 -> {
             dst[byte_index] = src[byte_index];
             copy_fp_in(dst, src, byte_index + 1u64)
         },
-        false -> {}
+        _ -> {}
     }
 }
 

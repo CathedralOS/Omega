@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use lower/freeze_types.omg;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use lower/positivity.omg;
@@ -2052,14 +2053,18 @@ machine bytes_eq_literal(
     ) -> bool8
         requires left.length == right.length && index <= left.length
         terminates by left.length - index {
-        transition index < left.length {
-            false -> true,
-            true -> {
-                transition left[index] == right[index] {
+        transition {
+            left.length >= 8u64 && index <= left.length - 8u64 ->
+                match |byte_obs|::load_u64_le(left, index) == |byte_obs|::load_u64_le(right, index) {
+                    true -> step(left, right, index + 8u64),
+                    false -> false
+                },
+            index < left.length ->
+                match left[index] == right[index] {
                     true -> step(left, right, index + 1u64),
                     false -> false
-                }
-            }
+                },
+            _ -> true
         }
     }
 }

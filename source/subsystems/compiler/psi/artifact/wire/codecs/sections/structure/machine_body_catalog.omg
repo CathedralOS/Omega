@@ -3,6 +3,7 @@
 // cleanly at field 13 `contract`).
 // Submodules (`machine_body/`): `leaf_primitives.omg`, `content_and_cleanup.omg`, `terminators_and_exit.omg`, `operation_kinds.omg`, `body_fields.omg`.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {psi_declaration_encoding}/wire.omg;
 use codecs/values/semantic_prefix.omg as prefix;
 use verification/operation_evidence.omg as evidence;
@@ -121,6 +122,8 @@ public machine decode_machine_body_prefix_reader(
     mutable formals: [|contracts|::CallableContractRow; 1];
     mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
     mutable edges: [u64; 1];
+    mutable empty_dense: [|evidence|::OperationWord; 1];
+    mutable empty_sparse_sealed: [u64; 1];
     decode_body_with_sites(
         reader,
         bytes,
@@ -132,6 +135,9 @@ public machine decode_machine_body_prefix_reader(
         @descriptors[..0],
         @empty[..0],
         @mutable sites,
+        @mutable empty_dense[..0],
+        @mutable empty[..0],
+        @mutable empty_sparse_sealed[..0],
         @mutable goals[..0],
         @mutable values[..0]
     )
@@ -148,6 +154,9 @@ public machine decode_body_with_sites(
     descriptors: @[|contracts|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    dense_ops: @mutable [|evidence|::OperationWord],
+    sparse_ops: @mutable [|prefix|::IdentitySlot],
+    sparse_sealed: @mutable [u64],
     goals: @mutable [|evidence|::GoalLink],
     values: @mutable [|evidence|::ValueSlot]
 ) -> u8 {
@@ -160,7 +169,22 @@ public machine decode_body_with_sites(
     mutable summary: MachineBodyRow = zero_machine_body_row();
     summary.start = start_offset;
     summary.selected = DescriptorSpan { start: first_edge, end: first_edge };
-    let status: u8 = |mb_fields|::decode_machine_fields(reader, bytes, scope, formals, descriptors, keys, sites, goals, values, edges, @mutable summary);
+    let status: u8 = |mb_fields|::decode_machine_fields(
+        reader,
+        bytes,
+        scope,
+        formals,
+        descriptors,
+        keys,
+        sites,
+        dense_ops,
+        sparse_ops,
+        sparse_sealed,
+        goals,
+        values,
+        edges,
+        @mutable summary
+    );
     match status == |codec|::CODEC_OK {
         true -> {
             summary.blocks_end = reader.offset;
@@ -632,12 +656,31 @@ machine sync_copy_bytes(
 )
     requires dst_offset <= dst.length, src.length <= dst.length - dst_offset, idx <= src.length
     terminates by src.length - idx {
-    transition idx < src.length {
-        true -> {
-            dst[dst_offset + idx] = src[idx];
-            sync_copy_bytes(dst, dst_offset, src, idx + 1u64)
-        },
-        false -> {}
+    copy_words(@mutable dst[dst_offset..dst_offset + src.length], src, idx)
+
+    machine copy_words(
+        target: @mutable [u8],
+        source: @[u8],
+        pos: u64
+    )
+        requires target.length == source.length && pos <= source.length
+        terminates by source.length - pos {
+        transition {
+            source.length >= 16u64 && pos <= source.length - 16u64 -> {
+                |byte_obs|::store_u64_le(target, pos, |byte_obs|::load_u64_le(source, pos));
+                |byte_obs|::store_u64_le(target, pos + 8u64, |byte_obs|::load_u64_le(source, pos + 8u64));
+                copy_words(target, source, pos + 16u64)
+            },
+            source.length >= 8u64 && pos <= source.length - 8u64 -> {
+                |byte_obs|::store_u64_le(target, pos, |byte_obs|::load_u64_le(source, pos));
+                copy_words(target, source, pos + 8u64)
+            },
+            pos < source.length -> {
+                target [pos] = source[pos];
+                copy_words(target, source, pos + 1u64)
+            },
+            _ -> {}
+        }
     }
 }
 
