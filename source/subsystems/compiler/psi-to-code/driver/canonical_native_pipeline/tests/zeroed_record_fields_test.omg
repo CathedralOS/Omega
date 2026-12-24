@@ -2212,9 +2212,10 @@ public machine test_projected_read_uses_the_program_operation_limit(
     mutable locals: |places|::LocalFields;
     let capacity: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
     let start: u64 = capacity - 1;
+    let empty_args: [u64; 0] = [];
     let established: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
-        @bufs.bridge_workspace.arguments[..],
+        @empty_args[..],
         @mutable locals,
         bufs.bridge_workspace.operations[0],
         |scalar_body|::RuntimeIndex { .. },
@@ -2227,7 +2228,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
     bufs.bridge_workspace.operations[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
     let last: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
-        @bufs.bridge_workspace.arguments[..],
+        @empty_args[..],
         @mutable locals,
         bufs.bridge_workspace.operations[1],
         |scalar_body|::RuntimeIndex { .. },
@@ -2240,7 +2241,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
     require_ok(bufs.bridge_workspace.input_program.operations[start].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.bridge_workspace.input_program.operations[start].result_value_id == |abstract_ir|::MAX_ABSTRACT_VREGS - 1);
     let over: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
-        @bufs.bridge_workspace.arguments[..],
+        @empty_args[..],
         @mutable locals,
         bufs.bridge_workspace.operations[1],
         |scalar_body|::RuntimeIndex { .. },
@@ -2253,7 +2254,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
     bufs.bridge_workspace.operations[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS;
     let invalid: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
-        @bufs.bridge_workspace.arguments[..],
+        @empty_args[..],
         @mutable locals,
         bufs.bridge_workspace.operations[1],
         |scalar_body|::RuntimeIndex { .. },

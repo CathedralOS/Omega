@@ -14,6 +14,8 @@ use {backend_wasm}/emit.omg as wasm;
 use canonical_native_pipeline.omg as pipeline;
 use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as bridge;
 use {backend_target}/target_profile.omg as profiles;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine failed(
     profile: u8,
@@ -125,13 +127,13 @@ public data ModuleWorkspace {
     plan: |ir|::AbstractOperationProgram;
     parameters: [|scalar|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];
     operations: [|scalar|::ScalarOperation; |canonical_publish|::CANONICAL_MAX_OPS];
-    arguments: [u64; |ir|::BACKEND_MAX_ARGS];
 }
 
-machine inspect(
+machine inspect_with_args(
     artifact: @[u8],
     limits: |closed_module|::PsiLoadLimits,
     mode: |wasm|::CoreEntry,
+    arguments: @mutable [u64],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     inspection: @mutable |scalar_inspection|::InspectionWorkspace,
     workspace: @mutable ModuleWorkspace
@@ -151,7 +153,7 @@ machine inspect(
             target,
             @mutable workspace.parameters[..],
             @mutable workspace.operations[..],
-            @mutable workspace.arguments[..],
+            arguments,
             true,
             ids,
             inspection
@@ -167,7 +169,7 @@ machine inspect(
                 imports,
                 @mutable workspace.parameters[..],
                 @mutable workspace.operations[..],
-                @mutable workspace.arguments[..],
+                arguments,
                 @mutable workspace.input
             );
             match !lowered.ok || |front|::admit(@workspace.input, @mutable workspace.plan) != |ir|::ADMIT_OK {
@@ -175,6 +177,33 @@ machine inspect(
                 false -> |wasm|::WASM_COMPILE_OK
             }
         }
+    }
+}
+
+machine inspect(
+    artifact: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    mode: |wasm|::CoreEntry,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    inspection: @mutable |scalar_inspection|::InspectionWorkspace,
+    workspace: @mutable ModuleWorkspace
+) -> u8
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u64>(|ir|::BACKEND_MAX_ARGS) {
+        |dyn|::CreateOutcome::Failed -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
+        |dyn|::CreateOutcome::Ok { buffer as raw } ->
+            match |dyn|::resize_zeroed::<u64>(move raw, |ir|::BACKEND_MAX_ARGS) {
+                |dyn|::GrowOutcome::Failed { buffer as kept } -> {
+                    |dyn|::release::<u64>(move kept);
+                    |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ready } -> {
+                    mutable arguments_buf: |dyn|::DynamicBuffer<u64> = move ready;
+                    let status: u8 = inspect_with_args(artifact, limits, mode, |dyn|::as_mut_slice::<u64>(@mutable arguments_buf), ids, inspection, workspace);
+                    |dyn|::release::<u64>(move arguments_buf);
+                    status
+                }
+            }
     }
 }
 
@@ -186,7 +215,8 @@ public machine compile_module(
     inspection: @mutable |scalar_inspection|::InspectionWorkspace,
     workspace: @mutable ModuleWorkspace,
     output: @mutable [u8]
-) -> |wasm|::CompiledWasmModule {
+) -> |wasm|::CompiledWasmModule
+    reaches |vm|::OsPageMemory {
     let status: u8 = inspect(artifact, limits, mode, ids, inspection, workspace);
     let name: @[u8] = match mode {
         |wasm|::CoreEntry::Function -> "main",
@@ -209,7 +239,8 @@ public machine compile_component(
     workspace: @mutable ModuleWorkspace,
     component: @mutable [u8],
     wit: @mutable [u8]
-) -> |wasm|::CompiledWasmComponent {
+) -> |wasm|::CompiledWasmComponent
+    reaches |vm|::OsPageMemory {
     let status: u8 = inspect(artifact, limits, |wasm|::CoreEntry::Component { surface: |wasm|::ComponentExport::Function }, ids, inspection, workspace);
     transition status == |wasm|::WASM_COMPILE_OK {
         false -> |wasm|::CompiledWasmComponent { status: status, .. },
