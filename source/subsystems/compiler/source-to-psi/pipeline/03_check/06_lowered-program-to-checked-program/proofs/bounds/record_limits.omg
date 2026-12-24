@@ -198,7 +198,7 @@ machine reads_field(
     owner_local: u32,
     field: u32
 ) -> bool8 {
-    let row: |ir|::LoweredInst = instruction(program, value);
+    let row: |ir|::LoweredInst = instruction(program, |bounds|::unique_immutable_init(program, value));
     field != 0 && row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0 && row.type_id == |types|::TYPE_U64 && row.arg_b == field - 1 && |bounds|::stable_local(
         program,
         row.arg_a
@@ -448,10 +448,11 @@ machine measured(
     limit: Limit,
     high: u32
 ) -> bool8 {
-    let row: |ir|::LoweredInst = instruction(program, high);
+    let unwrapped_high: u32 = |bounds|::unique_immutable_init(program, high);
+    let row: |ir|::LoweredInst = instruction(program, unwrapped_high);
     let len_id: u32 = match limit.offset == 0 {
-        true -> high,
-        false -> row.arg_a
+        true -> unwrapped_high,
+        false -> |bounds|::unique_immutable_init(program, row.arg_a)
     };
     let length: |ir|::LoweredInst = instruction(program, len_id);
     let len_slot: u64 = len_id as u64;
@@ -463,7 +464,7 @@ machine measured(
         verdict,
         len_slot - 1u64
     ) && |checks|::value_range_at(verdict, len_slot - 1u64).minimum >= 0i128 && |checks|::value_range_at(verdict, len_slot - 1u64).maximum <= limit.min_upper;
-    let id: u64 = high as u64;
+    let id: u64 = unwrapped_high as u64;
     match limit.length {
         false -> limit.upper != 0u32 && row.type_id == |types|::TYPE_U64 && |bounds|::stable_local(program, high) == limit.upper,
         true ->
@@ -800,15 +801,24 @@ public machine proves(
         terminates by depth {
         transition {
             matches_atom(program, verdict, limit, op, left_val, right_val, yes, no) -> true,
-            !yes || no || op != |ir|::OP_LOG_AND || depth == 0u64 -> false,
-            _ -> {
+            depth == 0u64 -> false,
+            yes && !no && op == |ir|::OP_LOG_AND -> {
                 let first: |ir|::LoweredInst = instruction(program, left_val);
                 let second: |ir|::LoweredInst = instruction(program, right_val);
                 transition matches_atom(program, verdict, limit, second.op, second.arg_a, second.arg_b, true, false) {
                     true -> true,
                     false -> matches_conjunct(program, verdict, limit, first.op, first.arg_a, first.arg_b, true, false, depth - 1u64)
                 }
-            }
+            },
+            !yes && no && op == |ir|::OP_LOG_OR -> {
+                let first: |ir|::LoweredInst = instruction(program, left_val);
+                let second: |ir|::LoweredInst = instruction(program, right_val);
+                transition matches_atom(program, verdict, limit, second.op, second.arg_a, second.arg_b, false, true) {
+                    true -> true,
+                    false -> matches_conjunct(program, verdict, limit, first.op, first.arg_a, first.arg_b, false, true, depth - 1u64)
+                }
+            },
+            _ -> false
         }
     }
 
