@@ -641,7 +641,7 @@ machine forwarded_boundary_params_loop(
             let step_status: u64 = match mapped.found {
                 true -> {
                     let caller: LookupU64 = find_binder(caller_binders, mapped.value, 0u64);
-                    transition {
+                    match {
                         !caller.found || caller.value >= caller_binders.length || !caller_binders[caller.value].is_machine -> STATUS_ERR_MISSING_CALLER_BINDER,
                         axis_flag(caller_binders[caller.value].upper, axis) -> {
                             record_binder(dependency, output, mapped.value);
@@ -694,13 +694,13 @@ machine boundary_calls_axis_loop(
                         },
                         true -> {
                             let row: ForwardedBoundaryCallRow = forwarded_boundaries[forwarded.value];
-                            transition {
+                            match {
                                 row.dep_base > boundary_deps.length || axis >= boundary_deps.length - row.dep_base -> STATUS_ERR_MISSING_FORWARDED_APP,
                                 row.binding_start > boundary_bindings.length -> STATUS_ERR_MISSING_FORWARDED_APP,
                                 _ -> {
                                     let dep: ContractDepSlice = boundary_deps[row.dep_base + axis];
                                     let remaining_bindings: @[ForwardedBindingRow] = @boundary_bindings[row.binding_start..];
-                                    transition {
+                                    match {
                                         dep.concrete -> {
                                             dependency.concrete = true;
                                             STATUS_OK
@@ -709,7 +709,7 @@ machine boundary_calls_axis_loop(
                                         dep.start > boundary_dep_params.length -> STATUS_ERR_MISSING_FORWARDED_APP,
                                         _ -> {
                                             let remaining_params: @[u64] = @boundary_dep_params[dep.start..];
-                                            transition dep.len > remaining_params.length {
+                                            match dep.len > remaining_params.length {
                                                 true -> STATUS_ERR_MISSING_FORWARDED_APP,
                                                 false ->
                                                     forwarded_boundary_params_loop(
