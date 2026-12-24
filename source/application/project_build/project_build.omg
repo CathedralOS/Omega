@@ -5883,113 +5883,340 @@ machine build_returned_product(
     mutable app_request: |planner|::BuildPlanRequest = plan_request;
     app_request.run_tests = false;
     app_request.compare_tests = false;
-    let admission: |local|::Admission = admit_application(
-        app_request,
-        outcome,
-        @project.execution,
-        @emission.publication,
-        directory.target,
-        @mutable project.bound
-    );
-    let test_outcome: TestGroupOutcome = match testing {
-        false -> TestGroupOutcome::Empty,
-        true -> {
-            let budget: u64 = |test_schedule|::resolve_test_work_budget(request.has_psi_work_budget, request.psi_work_budget);
-            let build: RegisteredBuild = RegisteredBuild {
-                command: SourceCommand::Build { verbose: request.verbose },
-                display_path: display_path,
-                logical_path: logical_path,
-                prefix: prefix,
-                root: root,
-                target: directory.target,
-                work_budget: budget,
-                request: plan_request,
-                outcome: outcome
-            };
-            blocks? build_registered_test_groups(
-                request.compare_tests,
-                build,
-                @project.build_inputs,
-                workspace,
-                inventory,
-                @mutable project.execution,
-                emission,
-                directory,
-                @mutable project.children,
-                @mutable project.child,
-                slabs,
-                @mutable project.bound
-            )
-        }
+    let is_named_package: bool8 = match outcome {
+        |plan_core|::BuildInputResult::Activation { result,.. } ->
+            match result {
+                |initial|::Invocation::Completed { destination,.. } ->
+                    match destination {
+                        |returned|::Destination::Named { length,.. } ->
+                            |applied|::product_kind(destination) == |planner|::PRODUCT_KIND_PACKAGE && length > 0 && length <= project.execution.product_text.length,
+                        _ -> false
+                    },
+                _ -> false
+            },
+        _ -> false
     };
     transition {
-        test_outcome in TestGroupOutcome::Failed -> false,
-        testing && project.execution.dependencies.host.roots.committed == 0 -> {
-            report_test_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, "");
-            true
-        },
-        _ -> {
-            // Discard only test source capture. Admission belongs
-            // to the Build activation and survives this reset.
-            match test_outcome {
-                TestGroupOutcome::Completed { .. } -> |bound|::begin(@mutable project.bound),
-                _ -> {}
-            };
-            let ready: bool8 = blocks? prepare_after_admission(
-                SourceCommand::Build { verbose: request.verbose },
+        plan_request.check_only && !app_request.is_successor && !testing && is_named_package && project.execution.dependencies.host.roots.committed == 0 ->
+            blocks? check_package_with_dependencies(
+                project,
+                workspace,
+                emission,
+                slabs,
                 display_path,
+                root,
                 logical_path,
+                prefix,
+                inventory,
+                directory,
+                outcome,
+                app_request,
+                request.verbose
+            ),
+        _ -> {
+            let admission: |local|::Admission = admit_application(
                 app_request,
                 outcome,
-                @project.build_inputs,
-                @slabs.root,
-                @workspace.parsed,
-                @mutable project.execution,
-                admission,
-                inventory,
-                prefix,
+                @project.execution,
+                @emission.publication,
                 directory.target,
-                @mutable project.children,
-                root,
-                @mutable project.child,
-                @mutable slabs.child,
-                @mutable slabs.query,
                 @mutable project.bound
             );
-            transition {
-                !ready -> false,
-                plan_request.check_only -> {
-                    transition request.verify && project.bound.machine_id != 0 {
-                        true ->
-                            match |executable|::verify_checked_bound_application(
-                                    @project.bound.checked,
-                                    project.bound.slot,
-                                    |bound|::name(@project.bound),
-                                    project.bound.machine_id,
-                                    emission
-                                ) {
-                                true -> true,
-                                false -> failure("omega: Psi semantic verification failed")
-                            },
-                        false -> true
-                    }
-                },
-                _ -> {
-                    let bound_slot: |targets|::EntrySlotInfo = project.bound.slot;
-                    let published: bool8 = blocks? emit_source(
-                        project,
+            let test_outcome: TestGroupOutcome = match testing {
+                false -> TestGroupOutcome::Empty,
+                true -> {
+                    let budget: u64 = |test_schedule|::resolve_test_work_budget(request.has_psi_work_budget, request.psi_work_budget);
+                    let build: RegisteredBuild = RegisteredBuild {
+                        command: SourceCommand::Build { verbose: request.verbose },
+                        display_path: display_path,
+                        logical_path: logical_path,
+                        prefix: prefix,
+                        root: root,
+                        target: directory.target,
+                        work_budget: budget,
+                        request: plan_request,
+                        outcome: outcome
+                    };
+                    blocks? build_registered_test_groups(
+                        request.compare_tests,
+                        build,
+                        @project.build_inputs,
                         workspace,
+                        inventory,
+                        @mutable project.execution,
                         emission,
                         directory,
-                        bound_slot,
-                        request.mode in |compile|::ProjectBuildModeKind::EmitPsi
-                    );
-                    match testing && published {
-                        true -> report_test_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, ""),
-                        false -> {}
-                    };
-                    published
+                        @mutable project.children,
+                        @mutable project.child,
+                        slabs,
+                        @mutable project.bound
+                    )
                 }
+            };
+            transition {
+                test_outcome in TestGroupOutcome::Failed -> false,
+                testing && project.execution.dependencies.host.roots.committed == 0 -> {
+                    report_test_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, "");
+                    true
+                },
+                _ -> {
+                    // Discard only test source capture. Admission belongs
+                    // to the Build activation and survives this reset.
+                    match test_outcome {
+                        TestGroupOutcome::Completed { .. } -> |bound|::begin(@mutable project.bound),
+                        _ -> {}
+                    };
+                    let ready: bool8 = blocks? prepare_after_admission(
+                        SourceCommand::Build { verbose: request.verbose },
+                        display_path,
+                        logical_path,
+                        app_request,
+                        outcome,
+                        @project.build_inputs,
+                        @slabs.root,
+                        @workspace.parsed,
+                        @mutable project.execution,
+                        admission,
+                        inventory,
+                        prefix,
+                        directory.target,
+                        @mutable project.children,
+                        root,
+                        @mutable project.child,
+                        @mutable slabs.child,
+                        @mutable slabs.query,
+                        @mutable project.bound
+                    );
+                    transition {
+                        !ready -> false,
+                        plan_request.check_only -> {
+                            transition request.verify && project.bound.machine_id != 0 {
+                                true ->
+                                    match |executable|::verify_checked_bound_application(
+                                            @project.bound.checked,
+                                            project.bound.slot,
+                                            |bound|::name(@project.bound),
+                                            project.bound.machine_id,
+                                            emission
+                                        ) {
+                                        true -> true,
+                                        false -> failure("omega: Psi semantic verification failed")
+                                    },
+                                false -> true
+                            }
+                        },
+                        _ -> {
+                            let bound_slot: |targets|::EntrySlotInfo = project.bound.slot;
+                            let published: bool8 = blocks? emit_source(
+                                project,
+                                workspace,
+                                emission,
+                                directory,
+                                bound_slot,
+                                request.mode in |compile|::ProjectBuildModeKind::EmitPsi
+                            );
+                            match testing && published {
+                                true -> report_test_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, ""),
+                                false -> {}
+                            };
+                            published
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Check a Package product whose Build registered dependencies (and optionally
+// services, providers, or natives) without requiring an executable entry.
+machine check_package_with_dependencies(
+    project: @mutable Project,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    emission: @mutable |executable|::Workspace,
+    slabs: @mutable |slab_views|::ProjectSlabs,
+    display_path: @[u8],
+    root: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    directory: @|output|::Directory,
+    outcome: |plan_core|::BuildInputResult,
+    request: |planner|::BuildPlanRequest,
+    verbose: bool8
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let command: SourceCommand = SourceCommand::Build { verbose: verbose };
+    let length: u64 = project.build_inputs.source_length;
+    let pending: u64 = |installed|::pending(@project.execution.dependencies);
+    transition {
+        pending != 0 && !blocks? acquire_children(command, display_path, outcome, @project.build_inputs, @mutable project.execution, @mutable project.children, directory.target, root, @mutable project.child, @mutable slabs.child, @mutable slabs.query) ->
+            false,
+        length == 0 || length > project.build_inputs.pool.length -> fail_child(command, display_path, "missing local Build source for Package check"),
+        project.execution.dependencies.query_serial != 0 ->
+            fail_child(command, display_path, "Build inputs still require package and provider admission (pending root Build query)"),
+        _ -> {
+            let entries: |planner|::EntryDeclarations = |plan_core|::entered_declarations(
+                @project.build_inputs.pool[..length],
+                @workspace.parsed,
+                project.build_inputs.entered_machine
+            );
+            mutable stage: |planner|::BuildPlanRequest = request;
+            stage.base_directory_depth = enclosing_depth(root);
+            let plan: |local|::PlanResult = match outcome {
+                |plan_core|::BuildInputResult::Activation { result,.. } ->
+                    |local|::plan_test_package(
+                        entries,
+                        logical_path,
+                        stage,
+                        directory.target,
+                        result,
+                        @project.execution.product_text[..],
+                        @project.execution.dependencies.host,
+                        @mutable project.child.candidates,
+                        @mutable project.bound.planning
+                    ),
+                _ -> |local|::PlanResult::Refused
+            };
+            let first_service: u64 = project.child.query.inputs.packages.ceilings.count;
+            let closure_status: |packages|::Status = match plan in |local|::PlanResult::NeedsPackages {
+                true ->
+                    |packages|::finish_checked_package(
+                        @mutable project.child.query.inputs.packages,
+                        root,
+                        @project.execution.dependencies.host,
+                        @project.child.candidates,
+                        @mutable project.bound.planning.validated
+                    ),
+                false -> |packages|::Status::Unavailable
+            };
+            let registered: bool8 = closure_status in |packages|::Status::Closed && |packages|::readable(@project.child.query.inputs.packages);
+            transition plan {
+                |local|::PlanResult::InvalidDependencies { reason } -> fail_child(command, display_path, |plan_core|::child_reason(reason)),
+                |local|::PlanResult::Invalid { status } -> fail_child(command, display_path, |planner|::plan_status_message(status)),
+                |local|::PlanResult::NeedsPackages -> {
+                    transition {
+                        closure_status in |packages|::Status::Cycle -> fail_child(command, display_path, "cyclic package dependency"),
+                        closure_status in |packages|::Status::Capacity -> fail_child(command, display_path, "package dependencies exceed hosted storage"),
+                        !registered && project.child.query.inputs.packages.requires_admission ->
+                            fail_child(command, display_path, |packages|::admission_reason_message(project.child.query.inputs.packages.admission_reason)),
+                        !registered -> fail_child(command, display_path, "invalid package dependency graph"),
+                        !|build_sources|::capture_services(@project.build_inputs, @workspace.parsed.roots, @mutable project.child.query.inputs.packages, first_service) ->
+                            fail_child(command, display_path, "invalid dependency service import"),
+                        _ -> {
+                            match !project.product.absent && project.product.path_len == 0 {
+                                true -> blocks? |subject|::retain(inventory, prefix, @mutable project.product),
+                                false -> {}
+                            };
+                            transition {
+                                project.product.absent -> true,
+                                _ -> {
+                                    let span: |custody|::TextSpan = project.product.source.files[0].source;
+                                    let used: u64 = project.product.source.used;
+                                    let end: u64 = project.product.path_len;
+                                    let prefix_len: u64 = project.product.prefix_len;
+                                    let start: u64 = span.start;
+                                    let len: u64 = span.len;
+                                    let total: u64 = start +| len;
+                                    transition {
+                                        prefix_len >= end || end > project.product.path.length || used > project.product.bytes.length ->
+                                            fail_child(command, display_path, "invalid Product path"),
+                                        start > used || len > used - start || start > total || total > used ->
+                                            fail_child(command, display_path, "invalid Product source"),
+                                        _ -> {
+                                            let author: |custody|::SourceFile = |custody|::SourceFile {
+                                                has_package_identity: true,
+                                                package_identity: |packages|::identity(@project.child.query.inputs.packages, 0),
+                                                ..
+                                            };
+                                            let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
+                                                entries: |build_sources|::Entries::Empty,
+                                                inputs: @project.build_inputs,
+                                                frozen: false,
+                                                author: author,
+                                                access: |build_sources|::Access::Application {
+                                                    registered: true,
+                                                    library: |bundled_view|::View {
+                                                        snapshot: match project.children.opened {
+                                                            true -> project.children.library,
+                                                            false -> |toolchain|::Snapshot::Unavailable
+                                                        },
+                                                        bytes: @project.children.bytes[..],
+                                                        records: @project.children.audit.records[..]
+                                                    }
+                                                }
+                                            };
+                                            transition prefix_len < end && end <= project.product.path.length && start <= total && total <= project.product.bytes.length {
+                                                false -> fail_child(command, display_path, "invalid Product source"),
+                                                true -> {
+                                                    let path: @[u8] = @project.product.path[..end];
+                                                    let source: @[u8] = @project.product.bytes[start..total];
+                                                    mutable roots: |planner|::EntryDeclarations;
+                                                    transition !parse_source(command, path, source, @mutable project.bound.checked.parsed, @mutable roots) {
+                                                        true -> false,
+                                                        false -> {
+                                                            let check: |plan_core|::SourceCheck = blocks? check_product_with_prior(
+                                                                origin,
+                                                                source,
+                                                                @path[prefix_len..],
+                                                                @path[..prefix_len],
+                                                                inventory,
+                                                                true,
+                                                                false,
+                                                                "",
+                                                                |targets|::profile_target_name(directory.target),
+                                                                @mutable project.child.query.inputs,
+                                                                @mutable slabs.query,
+                                                                @mutable project.bound.checked
+                                                            );
+                                                            project.bound.slot.owner = directory.target;
+                                                            transition check {
+                                                                |plan_core|::SourceCheck::Finished { outcome as checked_outcome,.. } -> {
+                                                                    let problem: @[u8] = source_check_error(checked_outcome);
+                                                                    transition {
+                                                                        problem.length != 0 ->
+                                                                            report_check_failure(check, path, "", @project.bound.checked, problem),
+                                                                        _ -> {
+                                                                            // A Package product has no unique executable entry machine;
+                                                                            // entry-rooted reach ceilings are checked when an Application binds it.
+                                                                            |usage|::warn(prefix, @project.bound);
+                                                                            true
+                                                                        }
+                                                                    }
+                                                                },
+                                                                |plan_core|::SourceCheck::ImportedResolution { source_id, refusal } ->
+                                                                    report_imported_resolution(
+                                                                        command,
+                                                                        @path[..prefix_len],
+                                                                        @project.child.query.inputs,
+                                                                        @project.bound.checked,
+                                                                        source_id,
+                                                                        refusal
+                                                                    ),
+                                                                |plan_core|::SourceCheck::PageCapacity ->
+                                                                    fail_child(command, display_path, "Product sources exceed hosted storage"),
+                                                                |plan_core|::SourceCheck::PageAllocationFailed { pages } ->
+                                                                    report_page_allocation(command, path, pages),
+                                                                |plan_core|::SourceCheck::InvalidImports ->
+                                                                    fail_child(command, display_path, "cannot resolve the selected local Product sources"),
+                                                                _ -> fail_child(command, display_path, "could not check the selected source")
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> fail_child(command, display_path, "invalid package manifest for Product check")
             }
         }
     }

@@ -110,19 +110,36 @@ public machine find_retained_member(
     workspace: @Workspace,
     name: @[u8],
     index: u64
-) -> |member|::VerifiedMember
-    terminates by workspace.retained_member_count -| index {
+) -> |member|::VerifiedMember {
     transition {
         !workspace.verified_ready || workspace.retained_member_count > workspace.retained_members.length || workspace.retained_name_used > workspace.retained_names.length ->
             |member|::VerifiedMember::Missing,
-        index >= workspace.retained_member_count -> |member|::VerifiedMember::Missing,
+        _ ->
+            find_retained_in_slices(
+                @workspace.retained_members[..workspace.retained_member_count],
+                @workspace.retained_names[..workspace.retained_name_used],
+                name,
+                index
+            )
+    }
+}
+
+machine find_retained_in_slices(
+    members: @[RetainedMember],
+    names: @[u8],
+    name: @[u8],
+    index: u64
+) -> |member|::VerifiedMember
+    terminates by members.length -| index {
+    transition {
+        index >= members.length -> |member|::VerifiedMember::Missing,
         _ -> {
-            let entry: RetainedMember = workspace.retained_members[index];
-            let matches: bool8 = entry.name_len == name.length && entry.name_offset <= workspace.retained_name_used && entry.name_len <= workspace.retained_name_used - entry.name_offset
-                && name_bytes_equal(@workspace.retained_names[entry.name_offset..entry.name_offset + entry.name_len], name, 0u64);
+            let entry: RetainedMember = members[index];
+            let matches: bool8 = entry.name_len == name.length && entry.name_offset <= names.length && entry.name_len <= names.length - entry.name_offset
+                && name_bytes_equal(@names[entry.name_offset..entry.name_offset + entry.name_len], name, 0u64);
             match matches {
                 true -> entry.member,
-                false -> find_retained_member(workspace, name, index + 1u64)
+                false -> find_retained_in_slices(members, names, name, index + 1u64)
             }
         }
     }
@@ -264,12 +281,22 @@ machine collect_range(
                                 true -> {}
                             };
                             let verified: |member|::VerifiedLibrary = workspace.verified;
+                            let retained_count: u64 = match workspace.retained_member_count <= workspace.retained_members.length {
+                                true -> workspace.retained_member_count,
+                                false -> 0u64
+                            };
+                            let retained_used: u64 = match workspace.retained_name_used <= workspace.retained_names.length {
+                                true -> workspace.retained_name_used,
+                                false -> 0u64
+                            };
                             let staged: Result = stage(
                                 host,
                                 first,
                                 end - first,
                                 @identity,
                                 @verified,
+                                @workspace.retained_members[..retained_count],
+                                @workspace.retained_names[..retained_used],
                                 @workspace.bytes[..used],
                                 @workspace.audit.records[..entries],
                                 @workspace.catalog[..],
@@ -346,6 +373,8 @@ machine stage(
     total: u64,
     library: @[u8; 32],
     verified: @|member|::VerifiedLibrary,
+    retained_members: @[RetainedMember],
+    retained_names: @[u8],
     bytes: @[u8],
     entries: @[|member|::Entry],
     catalog_index: @[|catalog|::Entry],
@@ -368,12 +397,23 @@ machine stage(
             let identity: u64 = host.issued[request].marker.opaque_identity;
             let kind: u64 = host.issued[request].marker.structural_type;
             let limits: |member|::Limits = |member|::Limits { entries: MAX_MEMBERS, bytes: 268435456, depth: 64 };
-            let acquired: |bundled|::Acquisition = |bundled|::acquire_verified(
+            let retained: |member|::VerifiedMember = match request < host.dependencies.length && host.used <= host.text.length {
+                true -> {
+                    let span: |views|::FieldSpan = host.dependencies[request].locator;
+                    match span.length > 0u64 && span.offset <= host.used && span.length <= host.used - span.offset {
+                        true -> find_retained_in_slices(retained_members, retained_names, @host.text[span.offset..span.offset + span.length], 0u64),
+                        false -> |member|::VerifiedMember::Missing
+                    }
+                },
+                false -> |member|::VerifiedMember::Missing
+            };
+            let acquired: |bundled|::Acquisition = |bundled|::acquire_retained_verified(
                 host,
                 identity,
                 kind,
                 library,
                 verified,
+                retained,
                 bytes,
                 entries,
                 limits,
@@ -397,7 +437,21 @@ machine stage(
                                 content: content,
                                 entry: entry
                             };
-                            stage(host, first, total, library, verified, bytes, entries, catalog_index, batch, index + 1, start + count)
+                            stage(
+                                host,
+                                first,
+                                total,
+                                library,
+                                verified,
+                                retained_members,
+                                retained_names,
+                                bytes,
+                                entries,
+                                catalog_index,
+                                batch,
+                                index + 1,
+                                start + count
+                            )
                         }
                     }
                 },
