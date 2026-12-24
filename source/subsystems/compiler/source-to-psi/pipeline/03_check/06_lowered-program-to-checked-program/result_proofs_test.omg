@@ -7285,3 +7285,191 @@ public machine test_boundary_call_diff_field_order_mutated_refuses()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
 }
+
+// Single-use local holding a reference returned from a call (`let s = as_mut(@mutable scratch)`)
+// passed alongside an earlier fresh borrow (`use_two(@x, s)`), followed by `release(move scratch)`:
+//   mode 0 (positive): single use of `s`, non-reference return -> ADMITS
+//   mode 1 (negative): second load of `s` after `use_two` -> REFUSES LOAN_CONFLICT
+//   mode 2 (negative): `use_two` returns a reference (escaping borrow) -> REFUSES LOAN_CONFLICT
+machine build_deferred_single_use_local_loan_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |fixture_types|::seed(@mutable program.types);
+    let box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 85u32, 0u32, 0u32);
+    let mut_box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, box_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+    let shared_u64_ty: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |types|::TY_KIND_REFERENCE,
+        |types|::TYPE_U64,
+        |types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let mut_u64_ty: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |types|::TY_KIND_REFERENCE,
+        |types|::TYPE_U64,
+        |types|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    program.types.sym_types[85] = test_type_u16(box_ty);
+    |ir|::init_lowered_program(program);
+    |ir|::set_record_at(program, 84u64, |ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    program.types.sym_types[207] = test_type_u16(|types|::TYPE_U64);
+    program.fields[0] = |ir|::SourceField { symbol: 208u32, type_id: |types|::TYPE_U64, .. };
+    program.field_count = 1u64;
+
+    // Machine 0 (`as_mut`, sym 1050): (b: @mutable Box) -> @mutable u64
+    let m0_b: u32 = |ir|::append_local(program, 1050u32, mut_box_ty, true, false);
+    let b0: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, mut_box_ty, m0_b, 0u32, 0u64);
+    let lb0: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, mut_box_ty, m0_b, 0u32, 0u64);
+    let f0: u32 = |ir|::append_inst(program, b0, |ir|::OP_FIELD_READ, |types|::TYPE_U64, lb0, 0u32, 0u64);
+    let r0: u32 = |ir|::append_inst(program, b0, |ir|::OP_BORROW, mut_u64_ty, f0, |types|::REF_ACCESS_MUTABLE, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, r0, 0u32, 0u32, 0u32);
+
+    // Machine 1 (`use_two`, sym 1051): (a: @u64, s: @mutable u64) -> u64 (or @mutable u64 in mode 2)
+    let m1_a: u32 = |ir|::append_local(program, 1051u32, shared_u64_ty, true, false);
+    let m1_s: u32 = |ir|::append_local(program, 1052u32, mut_u64_ty, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, shared_u64_ty, m1_a, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, mut_u64_ty, m1_s, 0u32, 0u64);
+    let m1_ret: u32 = match mode == 2u8 {
+        true -> |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, mut_u64_ty, m1_s, 0u32, 0u64),
+        false -> |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64)
+    };
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, m1_ret, 0u32, 0u32, 0u32);
+
+    // Machine 2 (`release`, sym 1053): (b: Box) -> u64
+    let m2_b: u32 = |ir|::append_local(program, 1053u32, box_ty, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b2, |ir|::OP_PARAM, box_ty, m2_b, 0u32, 0u64);
+    let z2: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, z2, 0u32, 0u32, 0u32);
+
+    // Machine 3 (`caller`, sym 1054): (x: u64, init: Box) -> u64
+    let m3_x: u32 = |ir|::append_local(program, 1054u32, |types|::TYPE_U64, true, false);
+    let m3_init: u32 = |ir|::append_local(program, 1055u32, box_ty, true, false);
+    let m3_scratch: u32 = |ir|::append_local(program, 1056u32, box_ty, false, true);
+    let m3_s: u32 = |ir|::append_local(program, 1057u32, mut_u64_ty, false, false);
+    let b3: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b3, |ir|::OP_PARAM, |types|::TYPE_U64, m3_x, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b3, |ir|::OP_PARAM, box_ty, m3_init, 0u32, 0u64);
+    let linit: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, box_ty, m3_init, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b3, |ir|::OP_STORE_LOCAL, box_ty, m3_scratch, linit, 0u64);
+    let lscr0: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, box_ty, m3_scratch, 0u32, 0u64);
+    let bscr: u32 = |ir|::append_inst(program, b3, |ir|::OP_BORROW, mut_box_ty, lscr0, |types|::REF_ACCESS_MUTABLE, 0u64);
+    let a0: u32 = program.arg_count as u32;
+    _ = |ir|::append_arg(program, bscr);
+    let s_raw: u32 = |ir|::append_inst(program, b3, |ir|::OP_CALL, mut_u64_ty, 1050u32, a0, 1u64);
+    _ = |ir|::append_inst(program, b3, |ir|::OP_STORE_LOCAL, mut_u64_ty, m3_s, s_raw, 0u64);
+    let lx: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_x, 0u32, 0u64);
+    let bx: u32 = |ir|::append_inst(program, b3, |ir|::OP_BORROW, shared_u64_ty, lx, |types|::REF_ACCESS_SHARED, 0u64);
+    let ls0: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, mut_u64_ty, m3_s, 0u32, 0u64);
+    let a1: u32 = program.arg_count as u32;
+    _ = |ir|::append_arg(program, bx);
+    _ = |ir|::append_arg(program, ls0);
+    let call_ret_ty: u32 = match mode == 2u8 {
+        true -> mut_u64_ty,
+        false -> |types|::TYPE_U64
+    };
+    _ = |ir|::append_inst(program, b3, |ir|::OP_CALL, call_ret_ty, 1051u32, a1, 2u64);
+    let lscr1: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, box_ty, m3_scratch, 0u32, 0u64);
+    let bscr2: u32 = |ir|::append_inst(program, b3, |ir|::OP_BORROW, mut_box_ty, lscr1, |types|::REF_ACCESS_MUTABLE, 0u64);
+    let a2: u32 = program.arg_count as u32;
+    _ = |ir|::append_arg(program, bscr2);
+    let rel: u32 = |ir|::append_inst(program, b3, |ir|::OP_CALL, mut_u64_ty, 1050u32, a2, 1u64);
+    let zret: u32 = |ir|::append_inst(program, b3, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    match mode == 1u8 {
+        true -> {
+            _ = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, mut_u64_ty, m3_s, 0u32, 0u64);
+        },
+        false -> {}
+    };
+    |ir|::set_block_terminator(program, b3, |ir|::TERM_RETURN, zret, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1050u32,
+        spec_id: 1050u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32,
+        return_type: mut_u64_ty,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 1051u32,
+        spec_id: 1051u32,
+        param_start: 1u32,
+        param_count: 2u32,
+        local_start: 1u32,
+        local_count: 2u32,
+        return_type: call_ret_ty,
+        entry_block: b1,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[2] = |ir|::LoweredMachine {
+        sym_id: 1053u32,
+        spec_id: 1053u32,
+        param_start: 3u32,
+        param_count: 1u32,
+        local_start: 3u32,
+        local_count: 1u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b2,
+        block_start: 2u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[3] = |ir|::LoweredMachine {
+        sym_id: 1054u32,
+        spec_id: 1054u32,
+        param_start: 4u32,
+        param_count: 2u32,
+        local_start: 4u32,
+        local_count: 4u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b3,
+        block_start: 3u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 4u32;
+}
+
+public machine test_deferred_single_use_local_loan_admits()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_deferred_single_use_local_loan_program(@mutable program, 0u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_deferred_single_use_local_loan_reused_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_deferred_single_use_local_loan_program(@mutable program, 1u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
+
+public machine test_deferred_single_use_local_loan_escaping_return_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_deferred_single_use_local_loan_program(@mutable program, 2u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
