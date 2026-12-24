@@ -166,7 +166,7 @@ impl Problem {
 #[test]
 fn paper_figure_three_removes_the_shared_literal_overlap() {
     let tile = |bytes, children: &[usize]| Choice {
-        name: String::new(),
+        name: std::sync::Arc::from(""),
         bytes: Some(bytes),
         children: children.to_vec(),
     };
@@ -195,7 +195,7 @@ fn paper_figure_three_removes_the_shared_literal_overlap() {
 #[test]
 fn noltis_intrusive_u32_handles_forty_eight_classes() {
     let tile = |bytes, children: &[usize]| Choice {
-        name: String::new(),
+        name: std::sync::Arc::from(""),
         bytes: Some(bytes),
         children: children.to_vec(),
     };
@@ -310,7 +310,7 @@ impl<const WIDTH: usize> Case<WIDTH> {
                     .map(|child| child.0 as usize)
                     .collect();
                 choices.push(Choice {
-                    name: format!("{node:?}"),
+                    name: std::sync::Arc::from(format!("{node:?}")),
                     bytes: Some(byte_cost::node_bytes(&graph, rows, node).unwrap()),
                     children,
                 });

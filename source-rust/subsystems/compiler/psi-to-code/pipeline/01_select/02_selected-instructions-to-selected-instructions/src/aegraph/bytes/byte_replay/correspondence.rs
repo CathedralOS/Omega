@@ -175,11 +175,15 @@ fn check_shared_operands(
             .get(*left)
             .ok_or(Invalid("missing operand class"))?;
         if leaves != [(*first, 0), (*second, 0)]
-            || forms.iter().filter(|form| form.name == "input~0").count() != 2
+            || forms
+                .iter()
+                .filter(|form| form.name.as_ref() == "input~0")
+                .count()
+                != 2
             || scalar_literal_cost(premises.flags, bits).is_some_and(|(_, latency)| {
                 !forms
                     .iter()
-                    .any(|form| form.name == format!("Const({bits})~{latency}"))
+                    .any(|form| form.name.as_ref() == format!("Const({bits})~{latency}"))
             })
         {
             return Err(Invalid("incomplete shared operand alternatives"));
@@ -386,7 +390,7 @@ fn evaluate(
     for choices in &graph.classes {
         let mut source = None;
         for choice in choices {
-            if choice.name.starts_with("input~") || choice.name == "vector~0" {
+            if choice.name.starts_with("input~") || choice.name.as_ref() == "vector~0" {
                 if !choice.children.is_empty() {
                     return Err(Invalid("input has children"));
                 }
@@ -628,11 +632,12 @@ fn verify_kept_copies(
                 .ok_or(Invalid("unproved copy literal cost"))?;
             if pick != "1"
                 || choices.first().is_none_or(|choice| {
-                    choice.name != format!("Const({bits})~{latency}") || choice.bytes != Some(price)
+                    choice.name.as_ref() != format!("Const({bits})~{latency}")
+                        || choice.bytes != Some(price)
                 })
                 || choices[1..]
                     .iter()
-                    .any(|choice| choice.name != "input~0" || choice.bytes != Some(0))
+                    .any(|choice| choice.name.as_ref() != "input~0" || choice.bytes != Some(0))
             {
                 return Err(Invalid("wrong copy pick or literal"));
             }

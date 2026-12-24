@@ -52,7 +52,7 @@ pub(super) fn check(
     let mut sources = leaves.iter();
     for (index, class) in region.classes.iter().enumerate() {
         for choice in class {
-            if choice.name != "input~0" {
+            if choice.name.as_ref() != "input~0" {
                 continue;
             }
             let &(source, _) = sources.next().ok_or(Invalid("missing binary input"))?;

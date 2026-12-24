@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 
 #[derive(Debug, Clone)]
 struct Candidate {
-    key: String,      // 5-part site coordinate (`machine.block.start.len.digest`).
+    key: Arc<str>,    // 5-part site coordinate (`machine.block.start.len.digest`).
     width: usize,     // Instruction count of the input region.
     input_bytes: u64, // Encoded byte cost of the input region before rewriting.
     saving: u64,      // Strict positive byte reduction (`before - after`).
@@ -47,7 +47,7 @@ impl Screen {
                     Reverse(candidate.copies),
                     candidate.saving,
                     machine_id(&candidate),
-                    candidate.key.as_str(),
+                    candidate.key.as_ref(),
                 );
                 if self.literal.as_ref().is_none_or(|prior| {
                     cand_rank
@@ -55,14 +55,14 @@ impl Screen {
                             Reverse(prior.copies),
                             prior.saving,
                             machine_id(prior),
-                            prior.key.as_str(),
+                            prior.key.as_ref(),
                         )
                 }) {
                     self.literal = Some(candidate.clone());
                 }
             }
             fn copy_key(row: &Candidate) -> (Reverse<usize>, u64, &str) {
-                (Reverse(row.copies), row.saving, row.key.as_str())
+                (Reverse(row.copies), row.saving, row.key.as_ref())
             }
             if self.copies.len() < 3 || copy_key(&candidate) < copy_key(&self.copies[2]) {
                 self.copies.push(candidate);
@@ -88,8 +88,11 @@ impl Screen {
             .chain(&self.literal)
             .chain(copies)
         {
-            if !keys.contains(&candidate.key) {
-                keys.push(candidate.key.clone());
+            if !keys
+                .iter()
+                .any(|existing: &String| existing.as_str() == candidate.key.as_ref())
+            {
+                keys.push(candidate.key.as_ref().to_owned());
                 if keys.len() == 3 {
                     break;
                 }
@@ -134,7 +137,7 @@ pub(super) fn observe(
     {
         screen.consider(
             Candidate {
-                key: key.to_owned(),
+                key: Arc::from(key),
                 width: input.len(),
                 input_bytes: before,
                 saving: before - after,
@@ -194,7 +197,7 @@ impl GraphScreen {
         }));
         let mut trial = Trial::parse("observe")?;
         trial.capture = capture.clone();
-        trial.mode = if chains { "chain-screen" } else { "screen" }.to_owned();
+        trial.mode = if chains { "chain-screen" } else { "screen" };
         trial.screen = Some(screen.clone());
         let scope = worker_budget::begin_experiment(Arc::new(trial))?;
         Some(Self {
@@ -330,7 +333,7 @@ mod tests {
         for copies in 0..=4 {
             screen.consider(
                 Candidate {
-                    key: copies.to_string(),
+                    key: Arc::from(copies.to_string()),
                     width: copies + 2,
                     input_bytes: 24,
                     saving: 4,

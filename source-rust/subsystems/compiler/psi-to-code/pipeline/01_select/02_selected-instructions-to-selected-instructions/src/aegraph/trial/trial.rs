@@ -112,7 +112,7 @@ impl GraphComparison {
 fn record(key: &str, update: impl FnOnce(&mut Observation)) {
     if let Some(trial) = worker_budget::experiment::<Trial>()
         && let Some(rows) = &trial.comparison
-        && let Some(index) = trial.sites.iter().position(|site| site == key)
+        && let Some(index) = trial.sites.iter().position(|site| site.as_ref() == key)
         && let Ok(mut rows) = rows.lock()
     {
         update(&mut rows[index]);
@@ -121,8 +121,8 @@ fn record(key: &str, update: impl FnOnce(&mut Observation)) {
 
 #[derive(Debug)]
 struct Trial {
-    mode: String, // Treatment mode ("observe", "keep", "alternative", "heuristic", "exact", "revisit", "extended", "lookback", "screen", "chain-screen", "chain").
-    sites: Vec<String>, // Canonical 5-part coordinates; empty means apply `mode` to every site.
+    mode: &'static str, // Treatment mode ("observe", "keep", "alternative", "heuristic", "exact", "revisit", "extended", "lookback", "screen", "chain-screen", "chain").
+    sites: Vec<Arc<str>>, // Canonical 5-part coordinates; empty means apply `mode` to every site.
     keep_mask: usize, // Bit `index` set => `sites[index]` is forced to `"keep"` regardless of `mode`.
     screen: Option<Arc<Mutex<screen::Screen>>>, // Active shortlist collector during discovery runs.
     comparison: Option<Mutex<Vec<Observation>>>, // 1:1 with `sites` during `GraphComparison`.
@@ -133,21 +133,18 @@ struct Trial {
 impl Trial {
     fn parse(value: &str) -> Option<Self> {
         let mut fields = value.split(',');
-        let mode = fields.next()?;
-        if !matches!(
-            mode,
-            "alternative"
-                | "observe"
-                | "keep"
-                | "heuristic"
-                | "exact"
-                | "revisit"
-                | "extended"
-                | "lookback"
-        ) {
-            return None;
-        }
-        let sites = fields.map(str::to_owned).collect::<Vec<_>>();
+        let mode: &'static str = match fields.next()? {
+            "alternative" => "alternative",
+            "observe" => "observe",
+            "keep" => "keep",
+            "heuristic" => "heuristic",
+            "exact" => "exact",
+            "revisit" => "revisit",
+            "extended" => "extended",
+            "lookback" => "lookback",
+            _ => return None,
+        };
+        let sites = fields.map(Arc::from).collect::<Vec<Arc<str>>>();
         if mode == "alternative" && sites.is_empty() {
             return None;
         }
@@ -164,7 +161,7 @@ impl Trial {
             }
         }
         Some(Self {
-            mode: mode.to_owned(),
+            mode,
             sites,
             keep_mask: 0,
             screen: None,
@@ -175,7 +172,7 @@ impl Trial {
     }
 
     fn applies(&self, key: &str) -> bool {
-        self.sites.is_empty() || self.sites.iter().any(|site| site == key)
+        self.sites.is_empty() || self.sites.iter().any(|site| site.as_ref() == key)
     }
 }
 
@@ -185,8 +182,8 @@ pub fn begin_graph_trial(value: &str) -> Option<worker_budget::Experiment> {
 }
 
 pub(super) struct Decision {
-    key: String,  // 5-part coordinate: `machine.block.start.len.digest`.
-    mode: String, // Effective mode for this site after `keep_mask` and `sites` filtering.
+    key: Arc<str>,      // 5-part coordinate: `machine.block.start.len.digest`.
+    mode: &'static str, // Effective mode for this site after `keep_mask` and `sites` filtering.
     width: usize, // Original region instruction count; distinguishes full-region (`local`) from sub-region proposals.
 }
 
@@ -219,24 +216,26 @@ impl Decision {
             digest.finish()
         );
         let mode = if trial.sites.iter().enumerate().any(|(index, site)| {
-            trial.keep_mask != 0 && site == &key && trial.keep_mask & (1 << index) != 0
+            trial.keep_mask != 0
+                && site.as_ref() == key.as_str()
+                && trial.keep_mask & (1 << index) != 0
         }) {
             "keep"
         } else if trial.applies(&key) {
-            trial.mode.as_str()
+            trial.mode
         } else {
             "observe"
         };
         Some(Self {
-            key,
-            mode: mode.to_owned(),
+            key: Arc::from(key),
+            mode,
             width: region.len(),
         })
     }
 
     pub(super) fn model(&self, mut model: TargetCostModel) -> TargetCostModel {
         let search = &mut model.search;
-        match self.mode.as_str() {
+        match self.mode {
             "heuristic" | "exact" | "revisit" => {
                 search.exact = self.mode == "exact";
                 search.revisit = self.mode == "revisit";
@@ -254,7 +253,7 @@ impl Decision {
         input: &[SelectedInstruction],
         selected: Option<&[SelectedInstruction]>,
     ) {
-        if matches!(self.mode.as_str(), "screen" | "chain-screen")
+        if matches!(self.mode, "screen" | "chain-screen")
             && let Some(output) = selected
         {
             screen::observe(&self.key, arch, input, output);
@@ -286,7 +285,7 @@ impl Decision {
         let before = byte_cost::sequence_bytes(arch, original);
         let after = byte_cost::sequence_bytes(arch, replacement);
         let mut promote = false;
-        if matches!(self.mode.as_str(), "chain-screen" | "chain")
+        if matches!(self.mode, "chain-screen" | "chain")
             && local
             && !improved
             && before.is_some()
@@ -356,9 +355,9 @@ mod tests {
                 }
                 assert!(GraphComparison::begin(&[first], 2).is_none());
                 let comparison = GraphComparison::begin(&[first, second], 1).unwrap();
-                let decision = |key: &str, mode: &str| Decision {
+                let decision = |key: &str, mode: &'static str| Decision {
                     key: key.into(),
-                    mode: mode.into(),
+                    mode,
                     width: 0,
                 };
                 let kept = decision(first, "keep");

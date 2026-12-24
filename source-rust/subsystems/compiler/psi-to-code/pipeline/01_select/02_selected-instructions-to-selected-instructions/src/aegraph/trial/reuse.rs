@@ -40,7 +40,7 @@ pub struct GraphReuse {
 }
 
 impl GraphReuse {
-    pub(super) fn prepare(&mut self, sites: &[String]) {
+    pub(super) fn prepare(&mut self, sites: &[std::sync::Arc<str>]) {
         // Recompute the entire machine for every named decision. A single
         // machine may occur in several bodies or graph passes.
         let mut excluded: Vec<u64> = sites
@@ -280,10 +280,10 @@ mod tests {
 
         // Duplicate and unsorted site exclusions remove only matching machines and sort rows.
         cache.prepare(&[
-            "5.0.0.1.7".to_string(),
-            "99.0.0.1.7".to_string(),
-            "5.1.0.2.9".to_string(),
-            "malformed".to_string(),
+            std::sync::Arc::from("5.0.0.1.7"),
+            std::sync::Arc::from("99.0.0.1.7"),
+            std::sync::Arc::from("5.1.0.2.9"),
+            std::sync::Arc::from("malformed"),
         ]);
         let machines: Vec<u64> = cache
             .rows

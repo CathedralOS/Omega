@@ -6,11 +6,11 @@ use std::process::{Command, Stdio};
 
 #[derive(Default)]
 pub(crate) struct Batch {
-    statements: Vec<String>, // Deduplicated Lean `example` obligations piped to `lean --stdin`.
-    changed: usize,          // Copy-only regions where emitted instructions differ from incoming.
-    rewrites: usize,         // Copy-only `rewrite` regions proved `Optimal` (not just `Preserves`).
-    outside: usize,          // Regions outside the selected Lean scope (non-scalar or non-copy).
-    words: usize,            // Non-copy scalar regions delegated to `word_kernel::statement`.
+    statements: Vec<std::sync::Arc<str>>, // Deduplicated Lean `example` obligations piped to `lean --stdin`.
+    changed: usize, // Copy-only regions where emitted instructions differ from incoming.
+    rewrites: usize, // Copy-only `rewrite` regions proved `Optimal` (not just `Preserves`).
+    outside: usize, // Regions outside the selected Lean scope (non-scalar or non-copy).
+    words: usize,   // Non-copy scalar regions delegated to `word_kernel::statement`.
 }
 
 fn pure(kind: &str) -> bool {
@@ -100,9 +100,10 @@ impl Batch {
                 matches!((mode, *emitted), (Some("keep"), "="))
                     || (mode == Some("rewrite") && *emitted != "=")
             );
-            self.statements.push(super::word_kernel::statement(
-                &incoming, live, constants, emitted, dead,
-            ));
+            self.statements
+                .push(std::sync::Arc::from(super::word_kernel::statement(
+                    &incoming, live, constants, emitted, dead,
+                )));
             self.words += 1;
             return;
         }
@@ -118,9 +119,9 @@ impl Batch {
         self.changed += usize::from(before != after);
         // A fresh register above the u32 inventory cannot be dead or
         // written by either program. Prove the perturbed program fails.
-        self.statements.push(format!(
+        self.statements.push(std::sync::Arc::from(format!(
             "example : {property} {before} {after} {dead:?} := {proof} _ _ _ (by decide +kernel)\nexample : accepts {before} ({after} ++ [⟨4294967296,.input 0⟩]) {dead:?} = false := by decide +kernel"
-        ));
+        )));
     }
 
     pub(crate) fn finish(mut self, regions: usize, require_all: bool) {
@@ -138,7 +139,7 @@ impl Batch {
             .stdin(Stdio::piped())
             .spawn()
             .expect("Lean 4 required on PATH");
-        fn emit(statements: &[String], output: &mut impl std::io::Write) {
+        fn emit(statements: &[std::sync::Arc<str>], output: &mut impl std::io::Write) {
             writeln!(
                 output,
                 "{}\n{}\nopen CopyKernel",

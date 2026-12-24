@@ -82,9 +82,9 @@ impl Value {
 
 #[derive(PartialEq)]
 enum Symbol {
-    VectorZero,                     // Distinct 128-bit zero atom so it never aliases scalar 0.
-    Input(u32),                     // External virtual register ID.
-    Select(String, Value, Value), // (canonical_condition, true_arm, false_arm) after arm normalization.
+    VectorZero, // Distinct 128-bit zero atom so it never aliases scalar 0.
+    Input(u32), // External virtual register ID.
+    Select(std::sync::Arc<str>, Value, Value), // (canonical_condition, true_arm, false_arm) after arm normalization.
     Unary(&'static str, u8, Value), // ("not"|"mask"|"sign"|"logical"|"arithmetic", width_or_shift, inner).
     Binary(&'static str, Value, Value), // ("and"|"or"|"xor", min_operand, max_operand) in sorted order.
 }
@@ -392,7 +392,11 @@ impl Algebra {
                     } else {
                         (left.clone(), otherwise)
                     };
-                    return Ok(self.intern(Symbol::Select(canonical.to_owned(), taken, other)));
+                    return Ok(self.intern(Symbol::Select(
+                        std::sync::Arc::from(canonical),
+                        taken,
+                        other,
+                    )));
                 }
                 let operation = match name {
                     "WrappingAddI64" | "Add(_,_)" => return left.clone().sum(right.clone()),

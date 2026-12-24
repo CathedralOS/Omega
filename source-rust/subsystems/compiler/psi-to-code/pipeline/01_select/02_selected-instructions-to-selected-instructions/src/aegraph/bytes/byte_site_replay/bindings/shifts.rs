@@ -91,7 +91,7 @@ fn input_class(choices: &Graph, operands: &str, source: usize) -> Option<usize> 
             if action.name.starts_with("vector~") {
                 return None;
             }
-            if action.name == "input~0" {
+            if action.name.as_ref() == "input~0" {
                 let register = leaves.next()?.parse::<usize>().ok()?;
                 if register == source {
                     if child.is_some() || class.len() != 1 {
@@ -204,7 +204,7 @@ fn pair(choices: &Graph, child: usize, shift: u32, required_root: Option<usize>)
             });
             if !additions
                 .next()
-                .is_some_and(|form| form.name == "Add(_,_)~1" && form.bytes == Some(4))
+                .is_some_and(|form| form.name.as_ref() == "Add(_,_)~1" && form.bytes == Some(4))
                 || additions.next().is_some()
             {
                 return Some(false);
@@ -216,9 +216,9 @@ fn pair(choices: &Graph, child: usize, shift: u32, required_root: Option<usize>)
             || shifts.next().is_some()
             || products.next().is_some()
             || action.bytes != Some(shift_bytes)
-            || action.name != format!("{shift_name}~1")
+            || action.name.as_ref() != format!("{shift_name}~1")
             || multiply.is_some_and(|form| {
-                form.bytes != Some(product_bytes) || form.name != format!("{product}~3")
+                form.bytes != Some(product_bytes) || form.name.as_ref() != format!("{product}~3")
             })
         {
             return Some(false);
@@ -269,7 +269,7 @@ impl Producer {
         let (child, producer) = producers.next()?;
         if producers.next().is_some()
             || graph.classes[child].len() != 1
-            || producer.name != format!("{}{})~1", self.prefix, self.amount)
+            || producer.name.as_ref() != format!("{}{})~1", self.prefix, self.amount)
             || producer.bytes != Some(self.bytes)
             || producer.children != [leaf]
             || child == leaf
@@ -331,7 +331,9 @@ fn folded_zero(
     let checked = region.checked?;
     let input_only = graph.classes.iter().all(|class| match class.as_slice() {
         [action] => {
-            action.name == "input~0" && action.bytes == Some(0) && action.children.is_empty()
+            action.name.as_ref() == "input~0"
+                && action.bytes == Some(0)
+                && action.children.is_empty()
         }
         _ => false,
     });
@@ -450,7 +452,7 @@ fn nested_shift(
             let mut found = None;
             for (index, class) in graph.classes.iter().enumerate() {
                 for action in class {
-                    if action.name == name
+                    if action.name.as_ref() == name
                         && (action.children == children
                             || (site.kind == "BitwiseAndI64"
                                 && action.children == [children[1], children[0]]))

@@ -6,11 +6,11 @@ use std::fmt::Write;
 
 #[derive(Default)]
 pub(super) struct Capture {
-    graph: Option<String>, // Serialized decisions, cutoffs, outputs, and alpha-renamed class table.
+    graph: Option<std::sync::Arc<str>>, // Serialized decisions, cutoffs, outputs, and alpha-renamed class table.
     pub(super) exact_positions: Vec<usize>, // Sorted indices of original exact-arithmetic rows in the region.
     exact_origins: Vec<usize>, // Ordinals into `exact_positions` carried onto emitted exact rows.
-    incoming: String, // Encoded scalar class, live units, constants, and original instruction witness.
-    leaves: String,   // Comma-separated external virtual register IDs in table visit order.
+    incoming: Option<std::sync::Arc<str>>, // Encoded scalar class, live units, constants, and original instruction witness.
+    leaves: Option<std::sync::Arc<str>>, // Comma-separated external virtual register IDs in table visit order.
     pub(super) joined: bool, // True when a cross-separator lookback fold won, suppressing local lineage.
 }
 
@@ -105,19 +105,19 @@ impl Capture {
         live: &[RegisterUnitId],
         scalar: RegisterClassId,
     ) {
-        self.incoming = format!("{}!{:?}!", scalar.0, live).replace(' ', "");
+        let mut incoming = format!("{}!{:?}!", scalar.0, live).replace(' ', "");
         for source in original.iter().flat_map(SelectedInstruction::vreg_uses) {
             if let Some(value) = constants[source.0 as usize] {
-                write!(self.incoming, "{}={value},", source.0).unwrap();
+                write!(incoming, "{}={value},", source.0).unwrap();
             }
         }
-        self.incoming.push('!');
-        self.incoming
-            .push_str(&instructions(arch, original, totals));
+        incoming.push('!');
+        incoming.push_str(&instructions(arch, original, totals));
+        self.incoming = Some(std::sync::Arc::from(incoming));
     }
 
     pub(super) fn empty(&mut self) {
-        self.graph = Some("empty/ empty".into());
+        self.graph = Some(std::sync::Arc::from("empty/ empty"));
     }
 
     pub(super) fn record(
@@ -152,6 +152,7 @@ impl Capture {
         let mut cursor = 0;
         let mut eligible = true;
         let mut cutoffs = String::new();
+        let mut leaves = self.leaves.as_deref().unwrap_or_default().to_owned();
         while cursor < pending.len() {
             if cursor != 0 {
                 decisions.push(',');
@@ -196,7 +197,7 @@ impl Capture {
                         .live_out_vregs
                         .partition_point(|&(_, position)| position < last);
                     write!(cutoffs, ",{cutoff}").unwrap();
-                    write!(self.leaves, "{},", source.0).unwrap();
+                    write!(leaves, "{},", source.0).unwrap();
                 }
                 if position != 0 {
                     table.push(';');
@@ -219,11 +220,16 @@ impl Capture {
             }
             cursor += 1;
         }
+        if !leaves.is_empty() {
+            self.leaves = Some(std::sync::Arc::from(leaves));
+        }
         if !eligible {
             decisions = "!".into();
         }
         if !outputs.is_empty() {
-            self.graph = Some(format!("{decisions}/{cutoffs} {outputs} {table}"));
+            self.graph = Some(std::sync::Arc::from(format!(
+                "{decisions}/{cutoffs} {outputs} {table}"
+            )));
         }
     }
 
@@ -261,7 +267,11 @@ impl Capture {
         }
         let width = original.len();
         let retained = rewrite.map_or_else(|| "=".into(), |rows| instructions(arch, rows, &[]));
-        let witness = format!("{}!{}!{retained}", self.incoming, self.leaves);
+        let witness = format!(
+            "{}!{}!{retained}",
+            self.incoming.as_deref().unwrap_or_default(),
+            self.leaves.as_deref().unwrap_or_default()
+        );
         let lineage = self.lineage(rewrite.is_some());
         let row = self.row(arch, original, rewrite);
         eprintln!("DAGBYTES5 {arch:?} {visit} {block} {start} {width} {lineage} {witness} {row}");

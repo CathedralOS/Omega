@@ -440,12 +440,12 @@ fn encoded_vector_copy_bytes(arch: &str) -> Option<u32> {
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Visit {
-    key: String, // Canonical serialized DAG (`roots classes`); primary sort key for grouping.
-    before: Option<u32>, // Encoded bytes of the incoming region before rewriting.
-    cutoffs: String, // Leading-comma list of last-use root cutoffs per external leaf.
-    plan: String, // Comma-separated choice indices per class (`!` if ineligible).
-    after: Option<u32>, // Encoded bytes of the retained region (equals `before` when kept).
-    rewritten: bool, // True for `rewrite` records, false for `keep`.
+    key: std::sync::Arc<str>, // Canonical serialized DAG (`roots classes`); primary sort key for grouping.
+    before: Option<u32>,      // Encoded bytes of the incoming region before rewriting.
+    cutoffs: std::sync::Arc<str>, // Leading-comma list of last-use root cutoffs per external leaf.
+    plan: std::sync::Arc<str>, // Comma-separated choice indices per class (`!` if ineligible).
+    after: Option<u32>,       // Encoded bytes of the retained region (equals `before` when kept).
+    rewritten: bool,          // True for `rewrite` records, false for `keep`.
 }
 
 fn compare_retained(
@@ -698,7 +698,7 @@ impl Corpus {
             }
             let mut costs = Vec::with_capacity(group.len());
             for same in group.chunk_by(|left, right| left.plan == right.plan) {
-                let encoded = &same[0].plan;
+                let encoded = same[0].plan.as_ref();
                 if encoded == "!" {
                     costs.extend(std::iter::repeat_n(Err("ineligible_plan"), same.len()));
                     continue;
