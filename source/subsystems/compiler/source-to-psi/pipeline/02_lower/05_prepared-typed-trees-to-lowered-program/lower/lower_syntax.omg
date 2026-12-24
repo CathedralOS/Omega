@@ -3638,6 +3638,16 @@ machine finish_lower_expr(
                                                         },
                                                         |prelude_lower|::is_synthetic_build_prelude_constant(resolved, typed, sym, expr_ty) ->
                                                             |prelude_lower|::emit_prelude_constant(resolved, typed, program, block_id, expr_ty, sym),
+                                                        kind == |rside|::KIND_MATHEMATICAL_DEFINITION -> {
+                                                            |lpir|::record_refusal(
+                                                                program,
+                                                                |lpir|::LOWER_REFUSAL_MATHEMATICAL_BINDING,
+                                                                span_start,
+                                                                span_end,
+                                                                sym
+                                                            );
+                                                            |lpir|::VALUE_NONE
+                                                        },
                                                         kind == |rside|::KIND_STATE || kind == |rside|::KIND_TRAIT || is_callable_type_param || (kind == |rside|::KIND_CONSTANT && sym > 0u32 && ((sym - 1u32) as u64) < |rside|::MAX_SYMBOLS && resolved.symbol_decl_index[(sym - 1u32) as u64] == |rside|::NO_ROOT_DECLARATION) ->
                                                             |lpir|::VALUE_NONE,
                                                         _ -> {
@@ -7120,7 +7130,53 @@ machine lower_instance(
                     |machines|::ClauseKind::Invokes -> {},
                     |machines|::ClauseKind::Suspends -> {},
                     |machines|::ClauseKind::Blocks -> {},
-                    |machines|::ClauseKind::CallbackDelegation { .. } -> {}
+                    |machines|::ClauseKind::CallbackDelegation { axis, mapped } -> {
+                        let valid_axis: bool8 = axis == |machines|::DELEGATED_AXIS_SUSPENDS || axis == |machines|::DELEGATED_AXIS_BLOCKS || axis == |machines|::DELEGATED_AXIS_CRASH_TRAP
+                            || axis == |machines|::DELEGATED_AXIS_CRASH_ABORT || axis == |machines|::DELEGATED_AXIS_TERMINATES;
+                        let fact_start: u64 = clause.facts.start.arena_index as u64;
+                        let fact_count_u64: u64 = clause.facts.count as u64;
+                        let facts_ok: bool8 = !mapped || fact_count_u64 == 0u64 || (fact_start > 0u64 && (page.fact_count as u64) <= page.facts.length
+                            && fact_start - 1u64 <= page.fact_count as u64 && fact_count_u64 <= (page.fact_count as u64) - (fact_start - 1u64)
+                            && fact_count_u64 <= 65535u64);
+                        let is_source_backed: bool8 = clause.binding.kind == |ids|::IDENT_KIND_SOURCE_BACKED;
+                        let is_owned: bool8 = clause.binding.kind == |ids|::IDENT_KIND_OWNED;
+                        let bind_start: u32 = match is_source_backed {
+                            true -> clause.binding.source_span.span.start,
+                            false -> clause.binding.owned_start as u32
+                        };
+                        let bind_len: u32 = match is_source_backed {
+                            true -> clause.binding.source_span.span.end -| clause.binding.source_span.span.start,
+                            false -> clause.binding.owned_len as u32
+                        };
+                        match {
+                            machine_id == 0u32 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, machine_sym),
+                            !valid_axis -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_POLICY, 0u64, 0u64, machine_sym),
+                            (!is_source_backed && !is_owned) || bind_len == 0u32 ->
+                                |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, machine_sym),
+                            !facts_ok -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, machine_sym),
+                            _ -> {
+                                let appended: bool8 = |lpir|::append_callback_delegation(
+                                    program,
+                                    |lpir|::LoweredCallbackDelegation {
+                                        machine_id: machine_id,
+                                        binding_start: bind_start,
+                                        binding_len: bind_len,
+                                        fact_count: match mapped && fact_count_u64 <= 65535u64 {
+                                            true -> fact_count_u64 as u16,
+                                            false -> 0u16
+                                        },
+                                        axis: axis,
+                                        mapped: mapped
+                                    },
+                                    machine_sym
+                                );
+                                match appended {
+                                    true -> {},
+                                    false -> {}
+                                };
+                            }
+                        };
+                    }
                 };
                 lower_contracts(source, tables, resolved, typed, prepared, page, slot + 1, remaining - 1, machine_id, machine_sym, parameters, program)
             }

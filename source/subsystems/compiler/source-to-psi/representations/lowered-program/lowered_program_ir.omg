@@ -191,6 +191,7 @@ public const LOWER_REFUSAL_INVALID_POLICY: u8 = 8u8;
 public const LOWER_REFUSAL_MACHINE_SUPPLY: u8 = 9u8;
 public const LOWER_REFUSAL_SUSPENSION_POSITION: u8 = 10u8;
 public const LOWER_REFUSAL_INTEGER_LANDING: u8 = 11u8;
+public const LOWER_REFUSAL_MATHEMATICAL_BINDING: u8 = 12u8;
 
 public data LoweredMachine [copy] {
     sym_id: u32;
@@ -457,6 +458,16 @@ public data LowerRefusal [copy] {
 // One lowered row per written crash clause on the file's ClausePage.
 // A guarded route is a possible callee effect, never a blanket permission.
 public const MAX_CRASH_ROUTES: u64 = 4096u64;
+public const MAX_CALLBACK_DELEGATIONS: u64 = 256u64;
+
+public data LoweredCallbackDelegation [copy] {
+    machine_id: u32;
+    binding_start: u32;
+    binding_len: u32;
+    fact_count: u16;
+    axis: u8;
+    mapped: bool8;
+}
 public const CRASH_TRAP: u32 = 1;
 public const CRASH_ABORT: u32 = 2;
 
@@ -1045,6 +1056,8 @@ public data LoweredProgram {
     native_binding_bytes: [u8; MAX_NATIVE_BINDING_BYTES];
     native_binding_bytes_used: u64;
     crash_route_count: u64;
+    callback_delegations: [LoweredCallbackDelegation; MAX_CALLBACK_DELEGATIONS];
+    callback_delegation_count: u64;
     // Epoch-stamped FIFO per-machine crash-route chain (`(epoch << 16) | (slot + 1)`).
     crash_route_first: [u32; MAX_LOWERED_MACHINES];
     crash_route_last: [u32; MAX_LOWERED_MACHINES];
@@ -2239,6 +2252,7 @@ machine init_lowered_program_with_extents(
     program.field_count = 0;
     program.case_count = 0;
     program.crash_route_count = 0;
+    program.callback_delegation_count = 0u64;
     program.boundary_crash_count = 0;
     program.boundary_crash_indexed_count = 0u64;
     program.requirement_crash_ceiling_count = 0;
@@ -3046,6 +3060,25 @@ machine index_appended_crash_route(
             program.crash_route_indexed_count = slot + 1u64;
         },
         _ -> rebuild_crash_route_index(program)
+    }
+}
+
+public machine append_callback_delegation(
+    program: @mutable LoweredProgram,
+    row: LoweredCallbackDelegation,
+    related_symbol: u32
+) -> bool8 {
+    let slot: u64 = program.callback_delegation_count;
+    transition slot < MAX_CALLBACK_DELEGATIONS {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
+            false
+        },
+        true -> {
+            program.callback_delegations[slot] = row;
+            program.callback_delegation_count = slot + 1u64;
+            true
+        }
     }
 }
 
