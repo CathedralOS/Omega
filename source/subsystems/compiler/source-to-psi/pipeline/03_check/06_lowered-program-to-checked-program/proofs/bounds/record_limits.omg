@@ -746,7 +746,7 @@ public machine proves(
         false -> |bounds|::stable_local(program, upper_arg)
     };
     let has_min_upper: bool8 = upper_len_iv.known && upper_len_iv.minimum >= 0i128 && upper_len_iv.maximum >= upper_len_iv.minimum;
-    let ty: u32 = instruction(program, upper_arg).type_id;
+    let ty: u32 = instruction(program, upper_arg).type_id as u32;
     let access: u32 = |types|::type_data_b(@facts.pool, ty);
     let valid: bool8 = match length {
         true ->

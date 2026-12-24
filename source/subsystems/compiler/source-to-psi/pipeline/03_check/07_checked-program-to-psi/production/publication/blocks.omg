@@ -200,7 +200,7 @@ machine translate_machine_blocks(
                                             ),
                                         unit ->
                                             source == |lowered_ir|::VALUE_NONE || |value_bindings|::is_unit_scalar(ty) || ((source as u64) <= program.insts.length
-                                                && |typed_table|::is_erased_data_type(typed, program.insts[(source as u64) -| 1].type_id)),
+                                                && |typed_table|::is_erased_data_type(typed, program.insts[(source as u64) -| 1].type_id as u32)),
                                         _ -> value != 0 && |scalar_body|::same_type(ty, shape.carrier)
                                     };
                                     transition valid && |cleanup|::return_discards(
@@ -432,12 +432,13 @@ machine translate_machine_blocks(
                                 },
                                 term_kind == |lowered_ir|::TERM_CRASH -> {
                                     let crash_cause: u8 = match (lowered_block.term_val_a == |lowered_ir|::CRASH_TRAP) {
-    true -> |crash_routes|::CRASH_CAUSE_TRAP,
-    false -> match (lowered_block.term_val_a == |lowered_ir|::CRASH_ABORT) {
-    true -> |crash_routes|::CRASH_CAUSE_ABORT,
-    false -> 0u8
-}
-};
+                                        true -> |crash_routes|::CRASH_CAUSE_TRAP,
+                                        false ->
+                                            match (lowered_block.term_val_a == |lowered_ir|::CRASH_ABORT) {
+                                                true -> |crash_routes|::CRASH_CAUSE_ABORT,
+                                                false -> 0u8
+                                            }
+                                    };
                                     transition crash_cause == 0u8 {
                                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_CFG),
                                         false -> {

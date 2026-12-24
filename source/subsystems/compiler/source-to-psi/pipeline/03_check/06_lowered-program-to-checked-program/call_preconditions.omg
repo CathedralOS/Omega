@@ -510,7 +510,7 @@ machine check_preconditions(
                             true -> {
                                 let collection_kind: u8 = |lowered_types|::type_kind(
                                     @facts.pool,
-                                    |lowered_types|::reference_carrier(@facts.pool, program.insts[slot].type_id)
+                                    |lowered_types|::reference_carrier(@facts.pool, program.insts[slot].type_id as u32)
                                 );
                                 match collection_kind == |lowered_types|::TY_KIND_SLICE || collection_kind == |lowered_types|::TY_KIND_ARRAY {
                                     true -> value,
@@ -560,8 +560,8 @@ machine check_preconditions(
                 let formal: u32 = program.locals[parameter].type_id;
                 match |lowered_types|::type_kind(@facts.pool, formal) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(@facts.pool, formal) == |lowered_types|::REF_ACCESS_MUTABLE {
                     true -> {
-                        match slot < program.insts.length && |lowered_types|::type_kind(@facts.pool, program.insts[slot].type_id) == |lowered_types|::TY_KIND_REFERENCE
-                                && |lowered_types|::type_data_b(@facts.pool, program.insts[slot].type_id) == |lowered_types|::REF_ACCESS_MUTABLE {
+                        match slot < program.insts.length && |lowered_types|::type_kind(@facts.pool, program.insts[slot].type_id as u32) == |lowered_types|::TY_KIND_REFERENCE
+                                && |lowered_types|::type_data_b(@facts.pool, program.insts[slot].type_id as u32) == |lowered_types|::REF_ACCESS_MUTABLE {
                             true -> {},
                             false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, actual)
                         };

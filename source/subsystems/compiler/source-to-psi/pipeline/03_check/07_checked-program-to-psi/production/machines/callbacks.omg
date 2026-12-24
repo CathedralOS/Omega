@@ -95,7 +95,7 @@ machine named(
         definition.op != |ir|::OP_MACHINE_VALUE || definition.selection != 0 || definition.imm_u64 != 0 -> 0,
         id == 0 || id > program.machines.length || program.machines[id - 1].sym_id != definition.arg_b -> 0,
         symbol == 0 || symbol > typed.sym_types.length -> 0,
-        signature(typed, definition.type_id) == 0 || signature(typed, definition.type_id) != typed.sym_types[symbol - 1] -> 0,
+        signature(typed, definition.type_id as u32) == 0 || signature(typed, definition.type_id as u32) != typed.sym_types[symbol - 1] -> 0,
         _ -> definition.arg_a
     }
 }
@@ -168,14 +168,14 @@ public machine collect(
                     }
                 },
                 false ->
-                    match (inst.op == |ir|::OP_STORE_LOCAL && signature(typed, inst.type_id) != 0) {
+                    match (inst.op == |ir|::OP_STORE_LOCAL && signature(typed, inst.type_id as u32) != 0) {
                         true -> {
                             let local: u64 = inst.arg_a as u64;
                             let value: u64 = inst.arg_b as u64;
                             match {
                                 local == 0 || local > bindings.target.length || local > program.local_count as u64 || bindings.target [local - 1] != 0 -> false,
                                 value == 0 || value > slot || program.locals[local - 1].is_mutable || program.locals[local - 1].is_param -> false,
-                                signature(typed, inst.type_id) != signature(typed, program.insts[value - 1].type_id) -> false,
+                                signature(typed, inst.type_id as u32) != signature(typed, program.insts[value - 1].type_id as u32) -> false,
                                 _ -> {
                                     let target: u32 = named(typed, program, program.insts[value - 1]);
                                     bindings.target [local - 1] = target;
@@ -243,7 +243,7 @@ machine bind_arguments(
                     };
                     transition {
                         target == 0 || (bindings.target [formal] != 0 && bindings.target [formal] != target) -> false,
-                        signature(typed, source.type_id) != signature(typed, program.locals[formal].type_id) -> false,
+                        signature(typed, source.type_id as u32) != signature(typed, program.locals[formal].type_id) -> false,
                         !accepts_target(typed, program, program.locals[formal], target) -> false,
                         _ -> {
                             bindings.target [formal] = target;

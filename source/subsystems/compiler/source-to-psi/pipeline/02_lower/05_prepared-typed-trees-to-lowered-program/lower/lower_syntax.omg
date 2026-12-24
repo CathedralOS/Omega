@@ -2833,10 +2833,10 @@ machine land_integer_destination(
         true -> {
             let slot: u64 = (value_id - 1) as u64;
             let inst: |lpir|::LoweredInst = program.insts[slot];
-            match inst.type_id == original && (inst.op == |lpir|::OP_CONST_INT || inst.op == |lpir|::OP_CONST_UINT) {
+            match destination <= 65535u32 && inst.type_id as u32 == original && (inst.op == |lpir|::OP_CONST_INT || inst.op == |lpir|::OP_CONST_UINT) {
                 false -> original,
                 true -> {
-                    program.insts[slot].type_id = destination;
+                    program.insts[slot].type_id = destination as u16;
                     destination
                 }
             }
@@ -3656,9 +3656,10 @@ machine finish_lower_expr(
                                         false -> |lpir|::append_inst(program, block_id, |lpir|::OP_BORROW, expr_ty, target_val, expression.access as u32, 0u64),
                                         true ->
                                             match {
-                                                (expression.access == 0 || expression.access == 1) && program.insts[id - 1].type_id == expr_ty -> target_val,
-                                                expression.access == 1 && window_mutable_upgrade_matches(typed, program.insts[id - 1].type_id, expr_ty) -> {
-                                                    program.insts[id - 1].type_id = expr_ty;
+                                                (expression.access == 0 || expression.access == 1) && program.insts[id - 1].type_id as u32 == expr_ty ->
+                                                    target_val,
+                                                expr_ty <= 65535u32 && expression.access == 1 && window_mutable_upgrade_matches(typed, program.insts[id - 1].type_id as u32, expr_ty) -> {
+                                                    program.insts[id - 1].type_id = expr_ty as u16;
                                                     target_val
                                                 },
                                                 _ -> {
@@ -5127,7 +5128,7 @@ machine fold_fact(
             transition {
                 term == 0 || term > program.inst_count || index_of_term > program.insts.length ->
                     |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-                !|tside|::is_boolean_type(@typed.pool, program.insts[index_of_term - 1].type_id) ->
+                !|tside|::is_boolean_type(@typed.pool, program.insts[index_of_term - 1].type_id as u32) ->
                     |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, 0),
                 _ -> {
                     let combined: u32 = match prior == 0 {

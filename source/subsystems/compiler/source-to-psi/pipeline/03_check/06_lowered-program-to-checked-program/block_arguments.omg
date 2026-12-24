@@ -79,7 +79,7 @@ machine check_block_param_types(
                             let incoming_slot: u64 = (incoming_id as u64) -| 1u64;
                             match pred_blk.terminator_kind == |lpir|::TERM_JUMP && incoming_id != 0u32 && incoming_slot < program.insts.length {
                                 true -> {
-                                    let incoming_ty: u32 = program.insts[incoming_slot].type_id;
+                                    let incoming_ty: u32 = program.insts[incoming_slot].type_id as u32;
                                     match expected_ty != |lowered_types|::TYPE_NONE && incoming_ty != |lowered_types|::TYPE_NONE && !|lowered_types|::types_compatible(
                                             @facts.pool,
                                             expected_ty,

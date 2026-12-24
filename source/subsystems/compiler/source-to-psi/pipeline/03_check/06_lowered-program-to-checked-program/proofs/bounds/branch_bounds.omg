@@ -116,8 +116,8 @@ machine before_widening(
             transition {
                 cast.op != |ir|::OP_CAST || cast.imm_u64 != 0 || cast.selection != 0 || cast.arg_b != 0 || source == 0 || source >= id -> value,
                 _ -> {
-                    let from: u32 = program.insts[source - 1].type_id;
-                    let to: u32 = cast.type_id;
+                    let from: u32 = program.insts[source - 1].type_id as u32;
+                    let to: u32 = cast.type_id as u32;
                     let width: u32 = |types|::type_data_b(@program.types.pool, from);
                     let target: u32 = |types|::type_data_b(@program.types.pool, to);
                     transition |types|::type_kind(@program.types.pool, from) == |types|::TY_KIND_INT && |types|::type_kind(@program.types.pool, to) == |types|::TY_KIND_INT
@@ -197,14 +197,14 @@ machine affine_term(
                     }
                 },
                 (inst.op == |ir|::OP_ADD || inst.op == |ir|::OP_SUB) && slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot] -> {
-                    let inst_ty: u32 = unwrap_integer_carrier(facts, inst.type_id);
+                    let inst_ty: u32 = unwrap_integer_carrier(facts, inst.type_id as u32);
                     let a_idx: u64 = inst.arg_a as u64;
                     let b_idx: u64 = inst.arg_b as u64;
                     transition inst_ty != |types|::TYPE_NONE && a_idx > 0u64 && a_idx <= (program.inst_count as u64) && a_idx <= program.insts.length
                             && b_idx > 0u64 && b_idx <= (program.inst_count as u64) && b_idx <= program.insts.length && unwrap_integer_carrier(
                             facts,
-                            program.insts[a_idx - 1u64].type_id
-                        ) == inst_ty && unwrap_integer_carrier(facts, program.insts[b_idx - 1u64].type_id) == inst_ty {
+                            program.insts[a_idx - 1u64].type_id as u32
+                        ) == inst_ty && unwrap_integer_carrier(facts, program.insts[b_idx - 1u64].type_id as u32) == inst_ty {
                         false -> fallback,
                         true -> {
                             let b_const: SingletonConst = exact_singleton(verdict, inst.arg_b);
@@ -271,7 +271,7 @@ machine operand_with_mode(
         true -> {
             let slot: u64 = index - 1;
             let inst: |ir|::LoweredInst = program.insts[slot];
-            let raw_ty: u32 = inst.type_id;
+            let raw_ty: u32 = inst.type_id as u32;
             let raw_kind: u8 = |types|::type_kind(@facts.pool, raw_ty);
             let ty: u32 = match raw_kind == |types|::TY_KIND_POLICY_INTEGER || raw_kind == |types|::TY_KIND_CONST_INTEGER {
                 true -> |types|::type_data_a(@facts.pool, raw_ty),
@@ -422,7 +422,7 @@ public machine widening_cast_source_local(
                         true -> 0u32,
                         false -> {
                             let src_ty: u32 = unwrap_integer_carrier(facts, program.locals[src - 1u64].type_id);
-                            let dst_ty: u32 = unwrap_integer_carrier(facts, inst.type_id);
+                            let dst_ty: u32 = unwrap_integer_carrier(facts, inst.type_id as u32);
                             let src_int: bool8 = |types|::type_kind(@facts.pool, src_ty) == |types|::TY_KIND_INT;
                             let dst_int: bool8 = |types|::type_kind(@facts.pool, dst_ty) == |types|::TY_KIND_INT;
                             let src_signed: bool8 = |types|::type_data_a(@facts.pool, src_ty) != 0u32;
@@ -550,7 +550,8 @@ machine against_literal(
         false -> BooleanOperand { .. },
         true -> {
             let literal: |ir|::LoweredInst = program.insts[id - 1];
-            transition literal.op == |ir|::OP_CONST_BOOL && literal.imm_u64 <= 1 && |types|::is_boolean_type(@facts.pool, literal.type_id) && literal.type_id == program.insts[peer - 1].type_id {
+            transition literal.op == |ir|::OP_CONST_BOOL && literal.imm_u64 <= 1 && |types|::is_boolean_type(@facts.pool, literal.type_id as u32)
+                    && literal.type_id == program.insts[peer - 1].type_id {
                 true -> BooleanOperand {
                         value: other as u64,
                         inverted: (literal.imm_u64 == 0) != unequal
@@ -620,7 +621,7 @@ machine comparison(
                 _ -> BooleanOperand { .. }
             };
             transition {
-                !|types|::is_boolean_type(@facts.pool, test.type_id) -> Branch { .. },
+                !|types|::is_boolean_type(@facts.pool, test.type_id as u32) -> Branch { .. },
                 inner.value > 0 && inner.value < condition -> {
                     transition inner.inverted {
                         true -> comparison(program, facts, verdict, inner.value, no, yes),
@@ -728,14 +729,14 @@ machine unwrap_exact_sub(
             let inst: |ir|::LoweredInst = program.insts[slot];
             transition {
                 inst.op == |ir|::OP_SUB && (inst.imm_u64 == 0u64 || inst.imm_u64 == 3u64) && slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot] -> {
-                    let inst_ty: u32 = unwrap_integer_carrier(facts, inst.type_id);
+                    let inst_ty: u32 = unwrap_integer_carrier(facts, inst.type_id as u32);
                     let a_idx: u64 = inst.arg_a as u64;
                     let b_idx: u64 = inst.arg_b as u64;
                     match inst_ty != |types|::TYPE_NONE && a_idx > 0u64 && a_idx <= (program.inst_count as u64) && a_idx <= program.insts.length
                             && b_idx > 0u64 && b_idx <= (program.inst_count as u64) && b_idx <= program.insts.length && unwrap_integer_carrier(
                             facts,
-                            program.insts[a_idx - 1u64].type_id
-                        ) == inst_ty && unwrap_integer_carrier(facts, program.insts[b_idx - 1u64].type_id) == inst_ty {
+                            program.insts[a_idx - 1u64].type_id as u32
+                        ) == inst_ty && unwrap_integer_carrier(facts, program.insts[b_idx - 1u64].type_id as u32) == inst_ty {
                         true -> index,
                         false -> 0u64
                     }
@@ -1000,10 +1001,10 @@ machine stable_subject(
         _ -> {
             let base: |ir|::LoweredInst = program.insts[subject - 1];
             let source: u64 = base.arg_a as u64;
-            let kind: u8 = |types|::type_kind(@facts.pool, base.type_id);
+            let kind: u8 = |types|::type_kind(@facts.pool, base.type_id as u32);
             transition {
-                kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, base.type_id) != |types|::REF_ACCESS_SHARED ->
-                    (projected || scalar_copy) && unmodified && |types|::type_data_b(@facts.pool, base.type_id) == |types|::REF_ACCESS_MUTABLE
+                kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, base.type_id as u32) != |types|::REF_ACCESS_SHARED ->
+                    (projected || scalar_copy) && unmodified && |types|::type_data_b(@facts.pool, base.type_id as u32) == |types|::REF_ACCESS_MUTABLE
                         && source > 0 && source <= program.locals.length && program.locals[source - 1].is_param && loaded_local(program, subject as u32) == base.arg_a,
                 base.op == |ir|::OP_FIELD_READ && base.imm_u64 == 0 && source < subject -> stable_subject(program, facts, source, unmodified, true, scalar_copy),
                 (base.op == |ir|::OP_CALL || base.op == |ir|::OP_BOUNDARY_CALL || base.op == |ir|::OP_INDIRECT_CALL || base.op == |ir|::OP_CASE_INIT || base.op == |ir|::OP_STRUCT_INIT || base.op == |ir|::OP_BLOCK_PARAM) && (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) ->
@@ -1037,11 +1038,11 @@ public machine payload_case(
         read.imm_u64 == 0 || read.imm_u64 > |types|::MAX_SYMBOLS || subject == 0 || subject > program.insts.length -> 0,
         _ -> {
             let base: |ir|::LoweredInst = program.insts[subject - 1];
-            let ty: u32 = |types|::reference_carrier(@facts.pool, base.type_id);
+            let ty: u32 = |types|::reference_carrier(@facts.pool, base.type_id as u32);
             transition {
                 // A scalar copy ends its observation at the read. The exact
                 // tested parameter must still be unchanged at this point.
-                !stable_subject(program, facts, subject, unmodified, false, |types|::is_boolean_type(@facts.pool, read.type_id) || (read.type_id >= |types|::TYPE_U8 && read.type_id <= |types|::TYPE_I64)) ->
+                !stable_subject(program, facts, subject, unmodified, false, |types|::is_boolean_type(@facts.pool, read.type_id as u32) || (read.type_id >= |types|::TYPE_U8 && read.type_id <= |types|::TYPE_I64)) ->
                     0,
                 tested(branches, negative, read.arg_a, read.imm_u64, negative.limit) -> 0,
                 tested(branches, positive, read.arg_a, read.imm_u64, positive.limit) -> read.imm_u64 as u32,
@@ -1281,7 +1282,12 @@ machine fixed_field(
     right: |ir|::LoweredInst
 ) -> bool8 {
     left.op == |ir|::OP_FIELD_READ && right.op == left.op && left.type_id == right.type_id && left.imm_u64 == right.imm_u64 && left.arg_b == right.arg_b
-        && |types|::type_kind(@program.types.pool, left.type_id) == |types|::TY_KIND_INT && same_record(program, left.arg_a, right.arg_a, program.insts.length)
+        && |types|::type_kind(@program.types.pool, left.type_id as u32) == |types|::TY_KIND_INT && same_record(
+        program,
+        left.arg_a,
+        right.arg_a,
+        program.insts.length
+    )
 
     machine same_record(
         program: @|ir|::LoweredProgram,
@@ -1296,7 +1302,7 @@ machine fixed_field(
             _ -> {
                 let a: |ir|::LoweredInst = program.insts[left - 1];
                 let b: |ir|::LoweredInst = program.insts[right - 1];
-                let kind: u8 = |types|::type_kind(@program.types.pool, a.type_id);
+                let kind: u8 = |types|::type_kind(@program.types.pool, a.type_id as u32);
                 let local: u64 = loaded_local(program, left) as u64;
                 transition {
                     a.type_id != b.type_id || (kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE) -> false,

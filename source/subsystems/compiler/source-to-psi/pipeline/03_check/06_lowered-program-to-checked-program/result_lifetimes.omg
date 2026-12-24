@@ -118,7 +118,7 @@ machine scan_ref_args(
         false -> {
             let arg: u32 = args[index];
             let arg_slot: u64 = (arg as u64) -| 1u64;
-            let is_ref: bool8 = arg > 0u32 && arg_slot < program.insts.length && |types|::type_kind(@program.types.pool, program.insts[arg_slot].type_id) == |types|::TY_KIND_REFERENCE;
+            let is_ref: bool8 = arg > 0u32 && arg_slot < program.insts.length && |types|::type_kind(@program.types.pool, program.insts[arg_slot].type_id as u32) == |types|::TY_KIND_REFERENCE;
             transition {
                 is_ref && !push_source(program, work, arg) -> false,
                 _ -> scan_ref_args(program, args, work, index + 1u64, found_ref || is_ref)

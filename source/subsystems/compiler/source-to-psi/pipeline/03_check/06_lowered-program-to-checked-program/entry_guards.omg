@@ -62,7 +62,7 @@ machine actual(
                 false -> 0,
                 true -> {
                     let value: u32 = program.args[at];
-                    match |types|::accepts_call_argument(@program.types, program.locals[local - 1].type_id, instruction(program, value).type_id) {
+                    match |types|::accepts_call_argument(@program.types, program.locals[local - 1].type_id, instruction(program, value).type_id as u32) {
                         true -> value,
                         false -> 0
                     }
@@ -217,7 +217,7 @@ machine edge_conjunct(
             let first: |ir|::LoweredInst = instruction(program, left);
             let second: |ir|::LoweredInst = instruction(program, right);
             transition {
-                !|types|::is_boolean_type(@facts.pool, first.type_id) || !|types|::is_boolean_type(@facts.pool, second.type_id) -> false,
+                !|types|::is_boolean_type(@facts.pool, first.type_id as u32) || !|types|::is_boolean_type(@facts.pool, second.type_id as u32) -> false,
                 proved_on_edge(program, history, verdict, call, guard, second.op, second.arg_a, second.arg_b) -> true,
                 _ -> edge_conjunct(program, facts, history, verdict, call, guard, first.op, first.arg_a, first.arg_b, depth - 1)
             }
@@ -1170,7 +1170,7 @@ public machine admits(
                 let first_read: |ir|::LoweredInst = instruction(program, left);
                 let second_read: |ir|::LoweredInst = instruction(program, right);
                 let receiver: u32 = |bounds|::stable_local(program, first_read.arg_a);
-                let ty: u32 = instruction(program, first_read.arg_a).type_id;
+                let ty: u32 = instruction(program, first_read.arg_a).type_id as u32;
                 left != 0 && right != 0 && first_read.type_id == guard.carrier && second_read.type_id == guard.carrier && (within(verdict, left, first_max)
                     || within(verdict, right, second_max) || (first_read.op == |ir|::OP_FIELD_READ && second_read.op == |ir|::OP_FIELD_READ && first_read.imm_u64 == 0
                     && second_read.imm_u64 == 0 && receiver != 0 && receiver == |bounds|::stable_local(program, second_read.arg_a) && |types|::type_kind(
@@ -1343,7 +1343,7 @@ public machine admits(
                 let first: |ir|::LoweredInst = instruction(program, left);
                 let second: |ir|::LoweredInst = instruction(program, right);
                 transition {
-                    !|types|::is_boolean_type(@facts.pool, first.type_id) || !|types|::is_boolean_type(@facts.pool, second.type_id) -> false,
+                    !|types|::is_boolean_type(@facts.pool, first.type_id as u32) || !|types|::is_boolean_type(@facts.pool, second.type_id as u32) -> false,
                     edge_atom_not_equal(program, history, verdict, call, carrier, subject, expected, second.op, second.arg_a, second.arg_b, true) -> true,
                     _ ->
                         edge_proves_not_equal(
@@ -1884,7 +1884,7 @@ machine difference_arg_ok(
     subject: |ir|::GuardSubject,
     arg: u32
 ) -> bool8 {
-    let ty: u32 = instruction(program, arg).type_id;
+    let ty: u32 = instruction(program, arg).type_id as u32;
     let kind: u8 = |types|::type_kind(@facts.pool, |types|::reference_carrier(@facts.pool, ty));
     subject.field == 0 && arg != 0 && match subject.is_length {
         true -> carrier == |types|::TYPE_U64 && (kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY),
@@ -2657,7 +2657,7 @@ machine unwrap_u64_address_cast(
 ) -> u32 {
     let row: |ir|::LoweredInst = instruction(program, value);
     let is_addr_u64: bool8 = row.op == |ir|::OP_CAST && (row.type_id == |types|::TYPE_ADDRESS || row.type_id == |types|::TYPE_U64);
-    let src_ty: u32 = instruction(program, row.arg_a).type_id;
+    let src_ty: u32 = instruction(program, row.arg_a).type_id as u32;
     match is_addr_u64 && (src_ty == |types|::TYPE_ADDRESS || src_ty == |types|::TYPE_U64) {
         true -> row.arg_a,
         false -> value
@@ -2677,7 +2677,7 @@ machine no_wrap_operand_interval(
             transition known_range.known {
                 true -> known_range,
                 false -> {
-                    let ty: u32 = program.insts[idx - 1u64].type_id;
+                    let ty: u32 = program.insts[idx - 1u64].type_id as u32;
                     match {
                         ty == |types|::TYPE_U8 -> |checks|::Interval { known: true, minimum: 0i128, maximum: 255i128 },
                         ty == |types|::TYPE_U16 -> |checks|::Interval { known: true, minimum: 0i128, maximum: 65535i128 },
@@ -2835,7 +2835,7 @@ machine edge_proves_no_wrap(
             let first: |ir|::LoweredInst = instruction(program, edge_left);
             let second: |ir|::LoweredInst = instruction(program, edge_right);
             transition {
-                !|types|::is_boolean_type(@facts.pool, first.type_id) || !|types|::is_boolean_type(@facts.pool, second.type_id) -> false,
+                !|types|::is_boolean_type(@facts.pool, first.type_id as u32) || !|types|::is_boolean_type(@facts.pool, second.type_id as u32) -> false,
                 edge_atom_no_wrap(program, verdict, left_val, left_local, right_val, right_local, second.op, second.arg_a, second.arg_b, true) -> true,
                 _ ->
                     edge_proves_no_wrap(
@@ -3211,7 +3211,7 @@ machine field_origin_of(
             let row: |ir|::LoweredInst = program.insts[slot];
             match {
                 row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_a > 0u32 && ((row.arg_a - 1u32) as u64) < program.insts.length && row.arg_b < 4294967295u32 -> {
-                    let rec_ty: u32 = program.insts[(row.arg_a - 1u32) as u64].type_id;
+                    let rec_ty: u32 = program.insts[(row.arg_a - 1u32) as u64].type_id as u32;
                     RecordFieldOrigin {
                         valid: rec_ty != 0u32 && receiver_is_immutable(program, row.arg_a, 4u64),
                         rec_val: row.arg_a,

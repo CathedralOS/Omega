@@ -97,7 +97,7 @@ machine emit_array(
         id == 0 || id > workspace.input.structural_types.length -> 0,
         _ -> {
             let array: |canonical_publish|::PublishedStructuralTypeSpec = workspace.input.structural_types[id - 1];
-            let element: u32 = |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, inst.type_id));
+            let element: u32 = |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, inst.type_id as u32));
             let storage: u64 = match |storage|::scalar_field(typed, element) {
                 true -> 0,
                 false -> array.target_type

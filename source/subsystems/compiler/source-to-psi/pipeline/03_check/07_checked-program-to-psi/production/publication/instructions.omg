@@ -46,8 +46,8 @@ machine erased_data_inst(
             )
         },
         opcode == |lowered_ir|::OP_PARAM || opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_STRUCT_INIT || opcode == |lowered_ir|::OP_CASE_INIT || opcode == |lowered_ir|::OP_CAST || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_DEREF || opcode == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
-            |typed_table|::is_erased_data_type(typed, instruction.type_id),
-        opcode == |lowered_ir|::OP_CALL && |typed_table|::is_erased_data_type(typed, instruction.type_id) -> {
+            |typed_table|::is_erased_data_type(typed, instruction.type_id as u32),
+        opcode == |lowered_ir|::OP_CALL && |typed_table|::is_erased_data_type(typed, instruction.type_id as u32) -> {
             let callee: u64 = |lowered_ir|::find_machine_by_spec(program, instruction.arg_a) as u64;
             let effects: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(program, callee, 0, |crash_routes|::DeclaredCrashes { .. });
             callee > 0 && callee <= program.machines.length && !effects.invalid && effects.mask == 0u8 && program.reach.counts[callee - 1] == 0
@@ -137,13 +137,13 @@ machine emit_block_ops(
             match {
                 erased_data_inst(typed, program, instruction, local_start, local_count) ->
                     emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, state, workspace),
-                (opcode == |lowered_ir|::OP_MACHINE_VALUE || opcode == |lowered_ir|::OP_PARAM || opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL) && |callbacks|::signature(typed, instruction.type_id) != 0 -> {
+                (opcode == |lowered_ir|::OP_MACHINE_VALUE || opcode == |lowered_ir|::OP_PARAM || opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL) && |callbacks|::signature(typed, instruction.type_id as u32) != 0 -> {
                     transition |callbacks|::erased_operand(program, @workspace.callbacks, instruction, local_start, local_count) {
                         true -> emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, state, workspace),
                         false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND)
                     }
                 },
-                opcode == |lowered_ir|::OP_BORROW && workspace.needs_value[inst_slot] && |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE && |storage|::scalar_referent(typed, |typed_table|::type_data_a(@typed.pool, instruction.type_id)) -> {
+                opcode == |lowered_ir|::OP_BORROW && workspace.needs_value[inst_slot] && |typed_table|::type_kind(@typed.pool, instruction.type_id as u32) == |typed_table|::TY_KIND_REFERENCE && |storage|::scalar_referent(typed, |typed_table|::type_data_a(@typed.pool, instruction.type_id as u32)) -> {
                     let next: |block_state|::MachineBlockState = |scalar_homes|::lend_integer(
                         typed,
                         program,
@@ -159,7 +159,7 @@ machine emit_block_ops(
                         true -> emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
                     }
                 },
-                (opcode == |lowered_ir|::OP_DEREF && |place_uses|::observes_place(program, inst_slot)) || ((opcode == |lowered_ir|::OP_DEREF || opcode == |lowered_ir|::OP_CAST) && |projection|::nominal(@typed.pool, |typed_table|::reference_carrier(@typed.pool, instruction.type_id))) -> {
+                (opcode == |lowered_ir|::OP_DEREF && |place_uses|::observes_place(program, inst_slot)) || ((opcode == |lowered_ir|::OP_DEREF || opcode == |lowered_ir|::OP_CAST) && |projection|::nominal(@typed.pool, |typed_table|::reference_carrier(@typed.pool, instruction.type_id as u32))) -> {
                     let next: |block_state|::MachineBlockState = |places|::emit_place(
                         resolved,
                         typed,
@@ -196,7 +196,7 @@ machine emit_block_ops(
                                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                                 false -> {
                                     workspace.val_remap[inst_slot] = read.value;
-                                    workspace.val_types[inst_slot] = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+                                    workspace.val_types[inst_slot] = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
                                     mutable updated: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
                                         state,
                                         read.next_op,
@@ -222,7 +222,7 @@ machine emit_block_ops(
                 },
                 opcode == |lowered_ir|::OP_FIELD_READ && instruction.imm_u64 != 0 && (|checked_verdict|::payload_case_at(verdict, inst_slot) as u64) != instruction.imm_u64 ->
                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
-                |place_uses|::establishes_storage(opcode) || |place_uses|::storage_query(opcode) || opcode == |lowered_ir|::OP_BYTE_PREDICATE || opcode == |lowered_ir|::OP_COLLECTION_LENGTH || opcode == |lowered_ir|::OP_COLLECTION_WINDOW || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || (opcode == |lowered_ir|::OP_CAST && !|storage|::value_scalar(|storage|::scalar_type_for_type_id(typed, instruction.type_id))) || |place_uses|::projects_place(opcode) || opcode == |lowered_ir|::OP_INDEX_READ || opcode == |lowered_ir|::OP_INDEX_WRITE || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
+                |place_uses|::establishes_storage(opcode) || |place_uses|::storage_query(opcode) || opcode == |lowered_ir|::OP_BYTE_PREDICATE || opcode == |lowered_ir|::OP_COLLECTION_LENGTH || opcode == |lowered_ir|::OP_COLLECTION_WINDOW || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || (opcode == |lowered_ir|::OP_CAST && !|storage|::value_scalar(|storage|::scalar_type_for_type_id(typed, instruction.type_id as u32))) || |place_uses|::projects_place(opcode) || opcode == |lowered_ir|::OP_INDEX_READ || opcode == |lowered_ir|::OP_INDEX_WRITE || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id as u32) || |typed_table|::type_kind(@typed.pool, instruction.type_id as u32) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id as u32) == |typed_table|::TY_KIND_REFERENCE)) -> {
                     let next: |block_state|::MachineBlockState = |places|::emit_place(
                         resolved,
                         typed,
@@ -296,7 +296,7 @@ machine emit_block_ops(
                                     let local_type: |scalar_body|::ScalarType = workspace.local_types[local_slot];
                                     transition local_value == 0u64 || !|storage|::value_scalar(local_type) || (local_type.width == 128u16 && !|scalar_body|::same_type(
                                             local_type,
-                                            |storage|::scalar_type_for_type_id(typed, instruction.type_id)
+                                            |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32)
                                         )) {
                                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                                         false -> {
@@ -327,7 +327,7 @@ machine emit_block_ops(
                 opcode == |lowered_ir|::OP_CONST_FLOAT -> {
                     let target: u64 = workspace.input.op_count;
                     let index: u64 = workspace.input.struct_op_count;
-                    let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+                    let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
                     let valid_f32: bool8 = instruction.arg_a == 0u32 && carrier.width == 32u16 && instruction.imm_u64 <= 4294967295u64;
                     let valid_f64: bool8 = instruction.arg_a == 1u32 && carrier.width == 64u16;
                     transition {
@@ -378,9 +378,9 @@ machine emit_block_ops(
                         }
                     }
                 },
-                opcode == |lowered_ir|::OP_CONST_INTEGER128 || ((opcode == |lowered_ir|::OP_CONST_UINT || opcode == |lowered_ir|::OP_CONST_INT) && |typed_table|::type_data_b(@typed.pool, instruction.type_id) == 128u32) -> {
+                opcode == |lowered_ir|::OP_CONST_INTEGER128 || ((opcode == |lowered_ir|::OP_CONST_UINT || opcode == |lowered_ir|::OP_CONST_INT) && |typed_table|::type_data_b(@typed.pool, instruction.type_id as u32) == 128u32) -> {
                     let target: u64 = workspace.input.op_count;
-                    let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+                    let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
                     transition {
                         target >= |canonical_publish|::CANONICAL_MAX_OPS -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                         carrier.width != 128u16 || !|storage|::value_scalar(carrier) ->
@@ -419,13 +419,13 @@ machine emit_block_ops(
                         }
                     }
                 },
-                opcode == |lowered_ir|::OP_BLOCK_PARAM && offset == 0 && (|projection|::owned_call_type(@typed.pool, instruction.type_id) || |joins|::exclusive_integer(typed, instruction.type_id)) -> {
+                opcode == |lowered_ir|::OP_BLOCK_PARAM && offset == 0 && (|projection|::owned_call_type(@typed.pool, instruction.type_id as u32) || |joins|::exclusive_integer(typed, instruction.type_id as u32)) -> {
                     let block: u64 = (workspace.input.blocks.count -| state.first_block) +| 1;
                     let place: |projection|::Place = |joins|::parameter(
                         resolved,
                         typed,
                         program,
-                        instruction.type_id,
+                        instruction.type_id as u32,
                         block,
                         @mutable workspace.storage_types,
                         @mutable workspace.input
@@ -446,7 +446,7 @@ machine emit_block_ops(
                 },
                 opcode == |lowered_ir|::OP_BLOCK_PARAM -> {
                     let param_slot: u64 = workspace.input.blocks.param_count;
-                    let param_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+                    let param_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
                     transition !|storage|::value_scalar(param_type) {
                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
                         false -> {
@@ -721,7 +721,7 @@ machine emit_block_ops(
                         resolved,
                         typed,
                         program,
-                        instruction.type_id,
+                        instruction.type_id as u32,
                         @mutable workspace.storage_types,
                         @mutable workspace.input
                     );
@@ -844,7 +844,7 @@ machine emit_block_ops(
                             );
                             let released: u64 = after -| next.next_op_id;
                             transition ((borrowed || registration) && workspace.value_places[inst_slot].id == 0) || after == 0 || released > state.pending_views
-                                    || (released != 0 && |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE) {
+                                    || (released != 0 && |typed_table|::type_kind(@typed.pool, instruction.type_id as u32) == |typed_table|::TY_KIND_REFERENCE) {
                                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                                 false -> {
                                     next.pending_views = match borrowed || registration {
@@ -873,7 +873,7 @@ machine emit_block_ops(
                 opcode == |lowered_ir|::OP_CAST -> {
                     let source_value: u64 = |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], instruction.arg_a);
                     let source_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
-                    let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+                    let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
                     transition source_value == 0u64 || !|storage|::value_scalar(source_type) || (instruction.imm_u64 != 0u64 && (|checked_verdict|::literal_domain_at(
                             verdict,
                             inst_slot
@@ -1004,7 +1004,7 @@ machine emit_block_ops(
                     let right_value: u64 = |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], instruction.arg_b);
                     let left_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
                     let right_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
-                    let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+                    let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
                     transition {
                         target_slot >= |canonical_publish|::CANONICAL_MAX_OPS || struct_idx >= workspace.input.struct_ops.length ->
                             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
@@ -1082,7 +1082,7 @@ machine emit_block_ops(
                             transition scalar_kind == 0u8 {
                                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
                                 false -> {
-                                    let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+                                    let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
                                     transition !|storage|::value_scalar(result_scalar_type) {
                                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
                                         false -> {

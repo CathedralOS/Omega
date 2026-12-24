@@ -61,7 +61,7 @@ machine indirect_args_match(
                         false -> false,
                         true -> {
                             let formal_ty: u32 = facts.pool.args[p_idx];
-                            let actual_ty: u32 = program.insts[actual_slot].type_id;
+                            let actual_ty: u32 = program.insts[actual_slot].type_id as u32;
                             transition |lowered_types|::runtime_types_compatible(facts, formal_ty, actual_ty) {
                                 false -> false,
                                 true -> indirect_args_match(program, facts, param_start, arg_start, offset + 1u64, count)
@@ -108,7 +108,7 @@ machine valid_float_operation(
                 _ -> float_ty
             };
             let valid_result: bool8 = match key >= 58 && key < 68 {
-                true -> inst.type_id == |lowered_types|::TYPE_BOOL || |lowered_types|::boolean_width(@facts.pool, inst.type_id) == 8,
+                true -> inst.type_id == |lowered_types|::TYPE_BOOL || |lowered_types|::boolean_width(@facts.pool, inst.type_id as u32) == 8,
                 false -> inst.type_id == float_ty
             };
             let arity: u64 = match {
@@ -190,15 +190,15 @@ machine byte_word_width(
         read && value != 0 -> 0,
         !read && (inst.op != |lpir|::OP_BYTE_WORD_WRITE || inst.type_id != |lowered_types|::TYPE_UNIT || value == 0 || value > program.insts.length) -> 0,
         _ -> {
-            let loan: u32 = program.insts[source - 1].type_id;
+            let loan: u32 = program.insts[source - 1].type_id as u32;
             let view: u32 = |lowered_types|::reference_carrier(@facts.pool, loan);
             let access: u32 = match read {
                 true -> |lowered_types|::REF_ACCESS_SHARED,
                 false -> |lowered_types|::REF_ACCESS_MUTABLE
             };
             let word: u32 = match {
-                read -> inst.type_id,
-                value > 0 && value <= program.insts.length -> program.insts[value - 1].type_id,
+                read -> inst.type_id as u32,
+                value > 0 && value <= program.insts.length -> program.insts[value - 1].type_id as u32,
                 _ -> |lowered_types|::TYPE_NONE
             };
             transition {
@@ -272,7 +272,7 @@ machine valid_record_projection(
     transition {
         receiver == 0 || receiver >(program.inst_count as u64) || receiver > program.insts.length -> false,
         _ -> {
-            let ty: u32 = |lowered_types|::reference_carrier(@facts.pool, program.insts[receiver - 1].type_id);
+            let ty: u32 = |lowered_types|::reference_carrier(@facts.pool, program.insts[receiver - 1].type_id as u32);
             let kind: u8 = |lowered_types|::type_kind(@facts.pool, ty);
             let owner: u32 = |lowered_types|::type_data_a(@facts.pool, ty);
             transition kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
@@ -312,17 +312,19 @@ machine valid_record_projection(
                                         facts.sym_types[id - 1] != field.type_id -> false,
                                         _ -> {
                                             let expected: u32 = |lowered_types|::applied_field_type(facts, ty, field.symbol);
-                                            let recv_ty: u32 = program.insts[receiver - 1].type_id;
+                                            let recv_ty: u32 = program.insts[receiver - 1].type_id as u32;
                                             let borrowed_read: bool8 = inst.op == |lpir|::OP_FIELD_READ && |lowered_types|::type_kind(@facts.pool, recv_ty) == |lowered_types|::TY_KIND_REFERENCE
-                                                && |lowered_types|::type_kind(@facts.pool, inst.type_id) == |lowered_types|::TY_KIND_REFERENCE
-                                                && (|lowered_types|::type_data_b(@facts.pool, inst.type_id) == |lowered_types|::REF_ACCESS_SHARED
-                                                || |lowered_types|::type_data_b(@facts.pool, inst.type_id) == |lowered_types|::type_data_b(@facts.pool, recv_ty))
-                                                && |lowered_types|::runtime_types_compatible(
+                                                && |lowered_types|::type_kind(@facts.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE
+                                                && (|lowered_types|::type_data_b(@facts.pool, inst.type_id as u32) == |lowered_types|::REF_ACCESS_SHARED
+                                                || |lowered_types|::type_data_b(@facts.pool, inst.type_id as u32) == |lowered_types|::type_data_b(
+                                                @facts.pool,
+                                                recv_ty
+                                            )) && |lowered_types|::runtime_types_compatible(
                                                 facts,
                                                 expected,
-                                                |lowered_types|::type_data_a(@facts.pool, inst.type_id)
+                                                |lowered_types|::type_data_a(@facts.pool, inst.type_id as u32)
                                             );
-                                            |lowered_types|::runtime_types_compatible(facts, expected, inst.type_id) || borrowed_read
+                                            |lowered_types|::runtime_types_compatible(facts, expected, inst.type_id as u32) || borrowed_read
                                         }
                                     }
                                 }
@@ -342,14 +344,14 @@ machine valid_case_test(
 ) -> bool8 {
     let subject: u64 = inst.arg_a as u64;
     transition {
-        !|lowered_types|::is_boolean_type(@facts.pool, inst.type_id) || inst.arg_b != 0 || inst.imm_u64 == 0 || inst.imm_u64 > |lowered_types|::MAX_SYMBOLS ->
+        !|lowered_types|::is_boolean_type(@facts.pool, inst.type_id as u32) || inst.arg_b != 0 || inst.imm_u64 == 0 || inst.imm_u64 > |lowered_types|::MAX_SYMBOLS ->
             false,
         subject == 0 || subject >(program.inst_count as u64) || subject > program.insts.length -> false,
         _ ->
             |lowered_types|::case_matches_subject(
                 facts,
                 inst.imm_u64 as u32,
-                |lowered_types|::reference_carrier(@facts.pool, program.insts[subject - 1].type_id)
+                |lowered_types|::reference_carrier(@facts.pool, program.insts[subject - 1].type_id as u32)
             )
     }
 }
@@ -420,8 +422,8 @@ machine valid_case_init(
         variant == 0 || variant > |lowered_types|::MAX_SYMBOLS -> false,
         limit > |lpir|::MAX_LOWERED_ARGS || base > |lpir|::MAX_LOWERED_ARGS || count > |lpir|::MAX_LOWERED_ARGS - base || base + count > limit -> false,
         !|lowered_types|::is_variant(facts, variant as u32) || inst.arg_b != |lowered_types|::variant_arity_at(facts, variant - 1) -> false,
-        !|lowered_types|::case_matches_subject(facts, variant as u32, inst.type_id) -> false,
-        inst.type_id != facts.sym_types[variant - 1] && !|lowered_types|::valid_data_application(facts, inst.type_id) -> false,
+        !|lowered_types|::case_matches_subject(facts, variant as u32, inst.type_id as u32) -> false,
+        inst.type_id != facts.sym_types[variant - 1] && !|lowered_types|::valid_data_application(facts, inst.type_id as u32) -> false,
         _ ->
             match |lpir|::payload_for(program, |lowered_types|::variant_owner_at(facts, variant - 1), variant as u32) {
                 |lpir|::SourceRecord::Fields { first, count as arity } ->
@@ -429,7 +431,7 @@ machine valid_case_init(
                         program,
                         facts,
                         base,
-                        ArgumentTypes::Payload { receiver: inst.type_id, first: first as u64 },
+                        ArgumentTypes::Payload { receiver: inst.type_id as u32, first: first as u64 },
                         count,
                         0
                     ),
@@ -567,7 +569,7 @@ machine arguments_match(
             transition {
                 slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
                 _ -> {
-                    let actual: u32 = program.insts[slot].type_id;
+                    let actual: u32 = program.insts[slot].type_id as u32;
                     // Only a parameter can borrow the argument for the duration
                     // of a call. A constructor stores the supplied field.
                     let accepted: bool8 = match expected {
@@ -614,7 +616,7 @@ machine valid_literal(
     let end: u64 = (inst.arg_a as u64) + (inst.arg_b as u64);
     inst.imm_u64 == 0 && end <= program.literal_count && program.literal_count <= program.literal_bytes.length && |lowered_types|::accepts_byte_literal(
         @facts.pool,
-        inst.type_id,
+        inst.type_id as u32,
         inst.arg_b as u64
     )
 }
@@ -839,12 +841,12 @@ machine byte_field_qualification(
 ) -> bool8 {
     let source: u64 = inst.arg_a as u64;
     let domain: u64 = inst.imm_u64;
-    let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, inst.type_id);
+    let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, inst.type_id as u32);
     let carrier_kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
     transition {
         source == 0u64 || source > slot || slot >= program.insts.length || inst.arg_b != 0u32 || block_local_slot >= workspace.dominators.length -> false,
         domain == 0u64 || domain > |lowered_types|::MAX_SYMBOLS || domain > facts.sym_types.length -> false,
-        |lowered_types|::type_kind(@facts.pool, inst.type_id) != |lowered_types|::TY_KIND_REFERENCE || |lowered_types|::type_data_b(@facts.pool, inst.type_id) != |lowered_types|::REF_ACCESS_SHARED ->
+        |lowered_types|::type_kind(@facts.pool, inst.type_id as u32) != |lowered_types|::TY_KIND_REFERENCE || |lowered_types|::type_data_b(@facts.pool, inst.type_id as u32) != |lowered_types|::REF_ACCESS_SHARED ->
             false,
         (carrier_kind != |lowered_types|::TY_KIND_SLICE && carrier_kind != |lowered_types|::TY_KIND_ARRAY) || |lowered_types|::type_data_a(@facts.pool, carrier) != |lowered_types|::TYPE_U8 ->
             false,
@@ -873,7 +875,7 @@ machine field_implies(
         true -> false,
         false -> {
             let recv: |lpir|::LoweredInst = program.insts[recv_id - 1u64];
-            let recv_ty: u32 = recv.type_id;
+            let recv_ty: u32 = recv.type_id as u32;
             let recv_is_shared: bool8 = (recv.op == |lpir|::OP_PARAM || recv.op == |lpir|::OP_LOAD_LOCAL) && |lowered_types|::type_kind(@facts.pool, recv_ty) == |lowered_types|::TY_KIND_REFERENCE
                 && |lowered_types|::type_data_b(@facts.pool, recv_ty) == |lowered_types|::REF_ACCESS_SHARED;
             let record_ty: u32 = |lowered_types|::type_data_a(@facts.pool, recv_ty);
@@ -1016,7 +1018,7 @@ machine trace_byte_predicates(
                         required,
                         remaining - 1u32
                     ),
-                row.op == |lpir|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 == 0u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current && is_byte_collection_view(facts, row.type_id) ->
+                row.op == |lpir|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 == 0u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current && is_byte_collection_view(facts, row.type_id as u32) ->
                     trace_byte_predicates(
                         program,
                         facts,
@@ -1095,14 +1097,14 @@ machine literal_qualification(
         source == 0 || source > slot || source > program.insts.length || inst.arg_b != 0 -> false,
         domain == 0 || domain > |lowered_types|::MAX_SYMBOLS || domain > facts.sym_types.length -> false,
         program.insts[source - 1].type_id != inst.type_id -> false,
-        facts.sym_types[domain - 1] != |lowered_types|::reference_carrier(@facts.pool, inst.type_id) -> false,
+        facts.sym_types[domain - 1] != |lowered_types|::reference_carrier(@facts.pool, inst.type_id as u32) -> false,
         _ -> {
             let unwrapped: u64 = unwrap_literal_source(program, verdict, source, slot);
             transition unwrapped == 0 || unwrapped > slot || unwrapped > program.insts.length {
                 true -> false,
                 false -> {
                     let literal: |lpir|::LoweredInst = program.insts[unwrapped - 1];
-                    let literal_carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, literal.type_id);
+                    let literal_carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, literal.type_id as u32);
                     let literal_kind: u8 = |lowered_types|::type_kind(@facts.pool, literal_carrier);
                     let type_ok: bool8 = match unwrapped == source {
                         true -> literal.type_id == inst.type_id,
@@ -1350,7 +1352,7 @@ machine valid_machine_value(
 ) -> bool8 {
     let id: u64 = |lpir|::find_machine_by_spec(program, inst.arg_a) as u64;
     let symbol: u64 = inst.arg_b as u64;
-    let signature: u32 = inst.type_id;
+    let signature: u32 = inst.type_id as u32;
     transition {
         id == 0 || id > program.machines.length || symbol == 0 || symbol > facts.sym_types.length || inst.imm_u64 != 0 -> false,
         facts.sym_types[symbol - 1] != signature || |lowered_types|::type_kind(@facts.pool, signature) != |lowered_types|::TY_KIND_MACHINE -> false,

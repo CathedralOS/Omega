@@ -653,7 +653,7 @@ machine known_nan(
     transition {
         value.type_id != |types|::TYPE_F32 && value.type_id != |types|::TYPE_F64 -> false,
         value.op == |ir|::OP_CONST_FLOAT -> |value_origins|::float_const_is_nan(value),
-        value.op == |ir|::OP_DIV -> zero(program, value.arg_a, value.type_id) && zero(program, value.arg_b, value.type_id),
+        value.op == |ir|::OP_DIV -> zero(program, value.arg_a, value.type_id as u32) && zero(program, value.arg_b, value.type_id as u32),
         origin != 0 && origin < id && remaining > 0 -> known_nan(program, block, origin, remaining - 1),
         _ -> false
     }

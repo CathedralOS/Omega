@@ -47,14 +47,14 @@ machine emit_projection(
     let valid: bool8 = |projection|::trace(typed, program, @workspace.storage_types, @workspace.input, @workspace.value_places[..], target_slot, @mutable path);
     let root: u64 = path.root;
     transition {
-        membership && (inst.arg_a == 0 || subject >= slot || inst.arg_b != 0 || !|scalar_body|::is_boolean(|storage|::scalar_type_for_type_id(typed, inst.type_id))) ->
+        membership && (inst.arg_a == 0 || subject >= slot || inst.arg_b != 0 || !|scalar_body|::is_boolean(|storage|::scalar_type_for_type_id(typed, inst.type_id as u32))) ->
             invalid,
         !valid || (!membership && path.count == 0) || root >= program.insts.length || root >= workspace.value_places.length -> invalid,
         _ -> {
             let place: u64 = |projection|::projected_root(@workspace.input, workspace.value_places[root], @mutable path);
-            let source: u32 = program.insts[root].type_id;
-            let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id);
-            let bytes: bool8 = |views|::shared_bytes(@typed.pool, inst.type_id);
+            let source: u32 = program.insts[root].type_id as u32;
+            let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id as u32);
+            let bytes: bool8 = |views|::shared_bytes(@typed.pool, inst.type_id as u32);
             let stored: u64 = match write && bytes {
                 true -> |place_uses|::byte_view_source(program, workspace, slot, inst),
                 false -> |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], inst.arg_b)
@@ -62,7 +62,7 @@ machine emit_projection(
             let target: u64 = workspace.input.op_count;
             let index: u64 = workspace.input.struct_op_count;
             let first: u64 = workspace.input.path_seg_count;
-            let aggregate: bool8 = |projection|::owned_call_type(@typed.pool, inst.type_id);
+            let aggregate: bool8 = |projection|::owned_call_type(@typed.pool, inst.type_id as u32);
             let member: u64 = match {
                 membership -> |constructors|::case_identity(typed, program, @workspace.storage_types, @workspace.input, inst),
                 aggregate -> 0,
@@ -74,9 +74,9 @@ machine emit_projection(
                 false -> path.count -| 1
             };
             transition {
-                !write && !membership && place == 0 && program.insts[root].op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && |storage|::scalar_field(typed, inst.type_id) ->
+                !write && !membership && place == 0 && program.insts[root].op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && |storage|::scalar_field(typed, inst.type_id as u32) ->
                     |view_reads|::emit_element_view(typed, verdict, program, root, state, workspace, slot, @path),
-                write && !membership && place == 0 && program.insts[root].op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && |storage|::scalar_field(typed, inst.type_id) ->
+                write && !membership && place == 0 && program.insts[root].op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && |storage|::scalar_field(typed, inst.type_id as u32) ->
                     |view_writes|::emit_projected_element_view_write(typed, verdict, program, root, slot, @path, state, workspace),
                 !write && !membership && place == 0 && program.insts[root].op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && !workspace.needs_value[slot] && aggregate ->
                     state,
@@ -85,12 +85,12 @@ machine emit_projection(
                 !write && workspace.value_places[root].access == |declaration|::ACCESS_WRITE_ONLY_BORROW -> invalid,
                 !write && !membership && |place_uses|::observes_place(program, slot) ->
                     |place_updates|::observe_projection(slot, place, workspace.value_places[root].access, @path, state, workspace),
-                !write && aggregate -> |place_uses|::capture_field(inst.type_id, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace),
-                !write && (bytes || |views|::shared_byte_list(@typed.pool, inst.type_id)) ->
-                    |place_uses|::capture_field(inst.type_id, |declaration|::ACCESS_SHARED_BORROW, slot, place, @path, state, workspace),
-                !write && |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_REFERENCE && |projection|::nominal(@typed.pool, |typed_table|::type_data_a(@typed.pool, inst.type_id)) ->
-                    |view_reads|::emit_reference_field(typed, inst.type_id, slot, place, @path, state, workspace),
-                !aggregate && !bytes && !|storage|::scalar_field(typed, inst.type_id) ->
+                !write && aggregate -> |place_uses|::capture_field(inst.type_id as u32, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace),
+                !write && (bytes || |views|::shared_byte_list(@typed.pool, inst.type_id as u32)) ->
+                    |place_uses|::capture_field(inst.type_id as u32, |declaration|::ACCESS_SHARED_BORROW, slot, place, @path, state, workspace),
+                !write && |typed_table|::type_kind(@typed.pool, inst.type_id as u32) == |typed_table|::TY_KIND_REFERENCE && |projection|::nominal(@typed.pool, |typed_table|::type_data_a(@typed.pool, inst.type_id as u32)) ->
+                    |view_reads|::emit_reference_field(typed, inst.type_id as u32, slot, place, @path, state, workspace),
+                !aggregate && !bytes && !|storage|::scalar_field(typed, inst.type_id as u32) ->
                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || (|typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE && |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_WRITE_ONLY)) && !|place_uses|::writable_record_root(program, program.insts[root], place, workspace) ->
                     invalid,
@@ -227,10 +227,10 @@ machine is_fixed_byte_window_recast(
             transition {
                 window.op != |lowered_ir|::OP_COLLECTION_WINDOW || source == 0 || source > slot || window.arg_b == 0 || window.imm_u64 == 0 -> false,
                 cast.op != |lowered_ir|::OP_CAST || (cast.arg_a as u64) != next_slot || cast.arg_b != 0 || cast.imm_u64 != 0 || cast.selection != 0 -> false,
-                |typed_table|::type_kind(@typed.pool, cast.type_id) != |typed_table|::TY_KIND_REFERENCE -> false,
-                !|projection|::nominal(@typed.pool, |typed_table|::type_data_a(@typed.pool, cast.type_id)) -> false,
+                |typed_table|::type_kind(@typed.pool, cast.type_id as u32) != |typed_table|::TY_KIND_REFERENCE -> false,
+                !|projection|::nominal(@typed.pool, |typed_table|::type_data_a(@typed.pool, cast.type_id as u32)) -> false,
                 _ -> {
-                    let array_ty: u32 = program.insts[source - 1].type_id;
+                    let array_ty: u32 = program.insts[source - 1].type_id as u32;
                     |typed_table|::type_kind(@typed.pool, array_ty) == |typed_table|::TY_KIND_ARRAY && |typed_table|::type_data_a(@typed.pool, array_ty) == |typed_table|::TYPE_U8
                         && |typed_table|::array_length(@typed.pool, array_ty) in |typed_table|::FixedArrayLength::Literal
                 }
@@ -256,14 +256,14 @@ machine emit_fixed_byte_window_recast(
     let source_id: u64 = window.arg_a as u64;
     let start_id: u64 = window.arg_b as u64;
     let end_id: u64 = window.imm_u64;
-    let referent: u32 = |typed_table|::type_data_a(@typed.pool, cast.type_id);
-    let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, cast.type_id));
+    let referent: u32 = |typed_table|::type_data_a(@typed.pool, cast.type_id as u32);
+    let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, cast.type_id as u32));
     transition {
         source_id == 0 || source_id > window_slot || start_id == 0 || start_id > window_slot || end_id == 0 || end_id > window_slot -> invalid,
         access != |declaration|::ACCESS_SHARED_BORROW && access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
         _ -> {
             let source_place: |projection|::Place = workspace.value_places[source_id - 1];
-            let array_ty: u32 = program.insts[source_id - 1].type_id;
+            let array_ty: u32 = program.insts[source_id - 1].type_id as u32;
             let extent: u64 = match |typed_table|::array_length(@typed.pool, array_ty) {
                 |typed_table|::FixedArrayLength::Literal { value } -> value,
                 _ -> 0
@@ -372,7 +372,7 @@ machine materialize_constructor_references(
                 transition arg_id == 0 || arg_id > slot || arg_slot >= program.insts.length || arg_slot >= workspace.value_places.length {
                     true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                     false -> {
-                        let arg_ty: u32 = program.insts[arg_slot].type_id;
+                        let arg_ty: u32 = program.insts[arg_slot].type_id as u32;
                         let key: u64 = (arg_ty as u64) -| 1;
                         transition |typed_table|::type_kind(@typed.pool, arg_ty) == |typed_table|::TY_KIND_REFERENCE && arg_ty != 0 && key < workspace.storage_types.ids.length {
                             false -> walk(typed, program, slot, first, offset + 1, count, state, workspace),
@@ -478,7 +478,7 @@ machine emit_place(
     let transfer: u32 = match {
         |checked_verdict|::moved_into_argument_at(verdict, slot) != 0u32 -> |checked_verdict|::moved_into_argument_at(verdict, slot),
         |checked_verdict|::moved_into_local_at(verdict, slot) != 0u32 -> |checked_verdict|::moved_into_local_at(verdict, slot),
-        inst.op == |lowered_ir|::OP_FIELD_READ && workspace.needs_value[slot] && !|place_uses|::observes_place(program, slot) && non_unrestricted_nominal(typed, workspace, inst.type_id) ->
+        inst.op == |lowered_ir|::OP_FIELD_READ && workspace.needs_value[slot] && !|place_uses|::observes_place(program, slot) && non_unrestricted_nominal(typed, workspace, inst.type_id as u32) ->
             1u32,
         _ -> 0u32
     };
@@ -494,9 +494,10 @@ machine emit_place(
             };
             transition {
                 a == 0 || a > slot || b != 0 || inst.imm_u64 != 0 -> invalid,
-                !|scalar_body|::same_type(|storage|::scalar_type_for_type_id(typed, inst.type_id), |canonical_publish|::structural_measure_type(tag)) -> invalid,
+                !|scalar_body|::same_type(|storage|::scalar_type_for_type_id(typed, inst.type_id as u32), |canonical_publish|::structural_measure_type(tag)) ->
+                    invalid,
                 _ -> {
-                    let ty: u32 = program.insts[a - 1].type_id;
+                    let ty: u32 = program.insts[a - 1].type_id as u32;
                     let located: |block_state|::MachineBlockState = match {
                         address_query && |typed_table|::type_kind(@typed.pool, ty) != |typed_table|::TY_KIND_REFERENCE -> invalid,
                         workspace.value_places[a - 1].id != 0 -> state,
@@ -513,12 +514,12 @@ machine emit_place(
                 }
             }
         },
-        inst.op == |lowered_ir|::OP_INDEX_READ && a > 0 && a <= slot && |typed_table|::type_kind(@typed.pool, |typed_table|::reference_carrier(@typed.pool, program.insts[a - 1].type_id)) == |typed_table|::TY_KIND_ARRAY ->
+        inst.op == |lowered_ir|::OP_INDEX_READ && a > 0 && a <= slot && |typed_table|::type_kind(@typed.pool, |typed_table|::reference_carrier(@typed.pool, program.insts[a - 1].type_id as u32)) == |typed_table|::TY_KIND_ARRAY ->
             |indexed_access|::emit_array_access(typed, verdict, program, slot, state, workspace),
         inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && inst.imm_u64 != 0 && is_fixed_byte_window_recast(typed, program, slot) -> state,
-        (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && inst.imm_u64 != 0 && |views|::shared_bytes(@typed.pool, inst.type_id) && b > 0 && b <= slot && program.insts[b - 1].op == |lowered_ir|::OP_CONST_UINT && program.insts[b - 1].imm_u64 == 0 && |checked_verdict|::index_minimum_length_at(verdict, slot) == 0u64) || (inst.op == |lowered_ir|::OP_COLLECTION_LENGTH && a > 0 && a <= slot && workspace.value_places[a - 1].prefix != 0) ->
+        (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && inst.imm_u64 != 0 && |views|::shared_bytes(@typed.pool, inst.type_id as u32) && b > 0 && b <= slot && program.insts[b - 1].op == |lowered_ir|::OP_CONST_UINT && program.insts[b - 1].imm_u64 == 0 && |checked_verdict|::index_minimum_length_at(verdict, slot) == 0u64) || (inst.op == |lowered_ir|::OP_COLLECTION_LENGTH && a > 0 && a <= slot && workspace.value_places[a - 1].prefix != 0) ->
             |view_reads|::emit_byte_prefix(typed, verdict, program, slot, state, workspace),
-        inst.op == |lowered_ir|::OP_BYTE_PREDICATE || inst.op == |lowered_ir|::OP_COLLECTION_LENGTH || (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && (b != 0 || inst.imm_u64 != 0)) || (inst.op == |lowered_ir|::OP_INDEX_READ && (|projection|::nominal(@typed.pool, inst.type_id) || |views|::shared_bytes(@typed.pool, inst.type_id))) ->
+        inst.op == |lowered_ir|::OP_BYTE_PREDICATE || inst.op == |lowered_ir|::OP_COLLECTION_LENGTH || (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && (b != 0 || inst.imm_u64 != 0)) || (inst.op == |lowered_ir|::OP_INDEX_READ && (|projection|::nominal(@typed.pool, inst.type_id as u32) || |views|::shared_bytes(@typed.pool, inst.type_id as u32))) ->
             |view_reads|::emit_element_view(typed, verdict, program, slot, state, workspace, slot, @empty),
         inst.op == |lowered_ir|::OP_COLLECTION_WINDOW -> {
             transition |collection_views|::establish(
@@ -598,7 +599,7 @@ machine emit_place(
                     emit_fixed_byte_window_recast(resolved, typed, verdict, program, slot, a - 1, state, workspace),
                 _ -> {
                     let source: |projection|::Place = workspace.value_places[a - 1];
-                    let original: u32 = program.insts[a - 1].type_id;
+                    let original: u32 = program.insts[a - 1].type_id as u32;
                     let reference: bool8 = |typed_table|::type_kind(@typed.pool, original) == |typed_table|::TY_KIND_REFERENCE;
                     let record: u32 = |typed_table|::reference_carrier(@typed.pool, original);
                     let key: u64 = (record as u64) -| 1;
@@ -654,7 +655,7 @@ machine emit_place(
                     },
                 (|checked_verdict|::literal_domain_at(verdict, slot) as u64) != inst.imm_u64 -> invalid,
                 _ -> {
-                    let access: u8 = match |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_ARRAY {
+                    let access: u8 = match |typed_table|::type_kind(@typed.pool, inst.type_id as u32) == |typed_table|::TY_KIND_ARRAY {
                         true -> |declaration|::ACCESS_OWNED,
                         false -> |declaration|::ACCESS_SHARED_BORROW
                     };
@@ -670,7 +671,7 @@ machine emit_place(
         },
         inst.op == |lowered_ir|::OP_CONST_BYTES -> {
             let end: u64 = a + b;
-            let ty: u32 = inst.type_id;
+            let ty: u32 = inst.type_id as u32;
             let ordinal: u32 = workspace.byte_literal_count;
             transition {
                 a > end || end > program.literal_count || end > program.literal_bytes.length || inst.imm_u64 != 0 || !|typed_table|::accepts_byte_literal(@typed.pool, ty, b) ->
@@ -733,7 +734,7 @@ machine emit_place(
             }
         },
         |place_uses|::establishes_storage(inst.op) -> {
-            let ty: u32 = inst.type_id;
+            let ty: u32 = inst.type_id as u32;
             let owner: u32 = |typed_table|::type_data_a(@typed.pool, ty);
             let zero: bool8 = inst.op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL;
             let kind: u8 = |typed_table|::type_kind(@typed.pool, ty);
@@ -801,11 +802,11 @@ machine emit_place(
                     }
             }
         },
-        inst.op == |lowered_ir|::OP_INDEX_READ && a != 0 && a <= slot && (|views|::shared_bytes(@typed.pool, program.insts[a - 1].type_id) || |collection_views|::scalar_slice(@typed.pool, program.insts[a - 1].type_id)) ->
+        inst.op == |lowered_ir|::OP_INDEX_READ && a != 0 && a <= slot && (|views|::shared_bytes(@typed.pool, program.insts[a - 1].type_id as u32) || |collection_views|::scalar_slice(@typed.pool, program.insts[a - 1].type_id as u32)) ->
             |view_reads|::emit_element_view(typed, verdict, program, slot, state, workspace, slot, @empty),
-        inst.op == |lowered_ir|::OP_INDEX_WRITE && a != 0 && a <= slot && |collection_views|::scalar_slice(@typed.pool, program.insts[a - 1].type_id) ->
+        inst.op == |lowered_ir|::OP_INDEX_WRITE && a != 0 && a <= slot && |collection_views|::scalar_slice(@typed.pool, program.insts[a - 1].type_id as u32) ->
             |view_writes|::emit_element_view_write(typed, verdict, program, slot, state, workspace),
-        inst.op == |lowered_ir|::OP_INDEX_WRITE && a != 0 && a <= slot && |collection_views|::declared_element(@typed.pool, program.insts[a - 1].type_id, workspace.value_places[a - 1], @workspace.storage_types, @workspace.input) != 0 ->
+        inst.op == |lowered_ir|::OP_INDEX_WRITE && a != 0 && a <= slot && |collection_views|::declared_element(@typed.pool, program.insts[a - 1].type_id as u32, workspace.value_places[a - 1], @workspace.storage_types, @workspace.input) != 0 ->
             |view_writes|::emit_record_view_write(typed, verdict, program, slot, state, workspace),
         inst.op == |lowered_ir|::OP_INDEX_WRITE -> |indexed_access|::emit_array_access(typed, verdict, program, slot, state, workspace),
         a == 0 || a > program.locals.length || a >(program.local_count as u64) || a - 1 < local_start || a - 1 - local_start >= local_count -> invalid,
@@ -814,7 +815,7 @@ machine emit_place(
             transition {
                 // A store through a reference replaces its referent. The binding
                 // and the access granted by the caller remain unchanged.
-                inst.op == |lowered_ir|::OP_STORE_LOCAL && |projection|::nominal(@typed.pool, inst.type_id) && |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_REFERENCE -> {
+                inst.op == |lowered_ir|::OP_STORE_LOCAL && |projection|::nominal(@typed.pool, inst.type_id as u32) && |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_REFERENCE -> {
                     let destination: |projection|::Place = workspace.local_places[a - 1];
                     let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id));
                     transition {

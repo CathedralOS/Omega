@@ -104,7 +104,7 @@ public machine consumer_slot(
                     inst.op == |ir|::OP_CONST_INT || inst.op == |ir|::OP_CONST_UINT || inst.op == |ir|::OP_CONST_BOOL || inst.op == |ir|::OP_CONST_INTEGER128 ->
                         follow(typed, program, reference, access, value, local, slot + 1, remaining - 1),
                     inst.op == |ir|::OP_CALL || inst.op == |ir|::OP_BOUNDARY_CALL ->
-                        match value != 0 && !structural(typed, inst.type_id) && consumes_once(typed, program, value, slot, b, inst.imm_u64, false) {
+                        match value != 0 && !structural(typed, inst.type_id as u32) && consumes_once(typed, program, value, slot, b, inst.imm_u64, false) {
                             true -> slot,
                             false -> 0
                         },
@@ -152,7 +152,7 @@ public machine consumer_slot(
                 transition {
                     argument == 0 || argument > slot || argument > program.insts.length -> false,
                     argument == value && seen -> false,
-                    argument != value && structural(typed, program.insts[argument - 1].type_id) -> false,
+                    argument != value && structural(typed, program.insts[argument - 1].type_id as u32) -> false,
                     _ -> consumes_once(typed, program, value, slot, start + 1, count - 1, seen || argument == value)
                 }
             }
@@ -339,7 +339,7 @@ machine origin(
                 let slot: u64 = value -| 1;
                 transition {
                     value == 0 || slot >= program.insts.length -> 0,
-                    program.insts[slot].op != |ir|::OP_CONST_BOOL || !|types|::is_boolean_type(pool, program.insts[slot].type_id) -> 0,
+                    program.insts[slot].op != |ir|::OP_CONST_BOOL || !|types|::is_boolean_type(pool, program.insts[slot].type_id as u32) -> 0,
                     program.insts[slot].imm_u64 == 1 -> block.term_target_true as u64,
                     program.insts[slot].imm_u64 == 0 -> block.term_target_false as u64,
                     _ -> 0

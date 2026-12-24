@@ -84,13 +84,13 @@ machine check_integer_cast(
     requires inst_slot < |lpir|::MAX_LOWERED_INSTS {
     let value: u32 = (inst_slot + 1) as u32;
     let source: u32 = inst.arg_a;
-    let target_type: u32 = inst.type_id;
+    let target_type: u32 = inst.type_id as u32;
     let id: u64 = source as u64;
     transition id > 0 && id <= program.insts.length && id <= |cverdict|::MAX_CHECKED_VALUES {
         false -> {},
         true -> {
             let slot: u64 = id - 1;
-            let original: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[slot].type_id);
+            let original: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[slot].type_id as u32);
             let target_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, target_type);
             let raw_from_width: u32 = |lowered_types|::type_data_b(@facts.pool, original);
             let raw_to_width: u32 = |lowered_types|::type_data_b(@facts.pool, target_carrier);

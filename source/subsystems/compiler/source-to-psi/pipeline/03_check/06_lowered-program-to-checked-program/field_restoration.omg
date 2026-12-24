@@ -191,7 +191,7 @@ public machine establishes(
     bits: @[u64],
     verdict: @|checks|::CheckedProgramVerdict
 ) -> bool8 {
-    let owner: u32 = |types|::type_data_a(pool, inst.type_id);
+    let owner: u32 = |types|::type_data_a(pool, inst.type_id as u32);
     transition {
         program.field_bound_count == 0 -> true,
         program.field_bound_count > program.field_bounds.length -> false,
@@ -353,8 +353,8 @@ machine establishes_path(
     verdict: @|checks|::CheckedProgramVerdict
 ) -> bool8
     terminates by depth {
-    let kind: u8 = |types|::type_kind(pool, inst.type_id);
-    let owner: u32 = |types|::type_data_a(pool, inst.type_id);
+    let kind: u8 = |types|::type_kind(pool, inst.type_id as u32);
+    let owner: u32 = |types|::type_data_a(pool, inst.type_id as u32);
     transition {
         bound.alternative != 0 -> {
             let index: u64 = bound.alternative as u64;
@@ -408,7 +408,7 @@ machine establishes_path(
                     let sibling: u32 = argument(program, owner, inst, bound.equal_field -| 1);
                     sibling_relation(bound) && sibling < id && equal_values(program, pool, value, sibling, verdict)
                 },
-                depth == 1 && bound.multiple != 0 && !unsigned_carrier(pool, program.insts[operand - 1].type_id) -> false,
+                depth == 1 && bound.multiple != 0 && !unsigned_carrier(pool, program.insts[operand - 1].type_id as u32) -> false,
                 depth == 1 -> proves(bound, operand, masks, bits, inst_base, verdict),
                 _ ->
                     establishes_path(
@@ -647,7 +647,7 @@ machine equal_values(
             let previous: |checks|::Interval = |checks|::value_range_at(verdict, left - 1);
             let current: |checks|::Interval = |checks|::value_range_at(verdict, right - 1);
             transition {
-                original.type_id != replacement.type_id || |types|::type_kind(pool, original.type_id) != |types|::TY_KIND_INT -> false,
+                original.type_id != replacement.type_id || |types|::type_kind(pool, original.type_id as u32) != |types|::TY_KIND_INT -> false,
                 first == second -> true,
                 previous.known && current.known && previous.minimum == previous.maximum && current.minimum == current.maximum && previous.minimum == current.minimum ->
                     true,
@@ -736,7 +736,7 @@ machine valid_multiple_store(
     store: |ir|::LoweredInst
 ) -> bool8 {
     let value: u64 = store.arg_b as u64;
-    value > 0 && value <= program.insts.length && program.insts[value - 1].type_id == store.type_id && unsigned_carrier(pool, store.type_id)
+    value > 0 && value <= program.insts.length && program.insts[value - 1].type_id == store.type_id && unsigned_carrier(pool, store.type_id as u32)
 }
 
 public machine proves_multiple(
@@ -798,9 +798,9 @@ machine affected(
         receiver == 0 || receiver > program.insts.length -> false,
         _ -> {
             let node: |ir|::LoweredInst = program.insts[receiver - 1];
-            let ty: u32 = match |types|::type_kind(pool, node.type_id) == |types|::TY_KIND_REFERENCE {
-                true -> |types|::type_data_a(pool, node.type_id),
-                false -> node.type_id
+            let ty: u32 = match |types|::type_kind(pool, node.type_id as u32) == |types|::TY_KIND_REFERENCE {
+                true -> |types|::type_data_a(pool, node.type_id as u32),
+                false -> node.type_id as u32
             };
             let kind: u8 = |types|::type_kind(pool, ty);
             let owner: bool8 = (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && |types|::type_data_a(pool, ty) == bound.owner;
@@ -1044,7 +1044,7 @@ machine ordered_values(
         true -> {
             let first: |checks|::Interval = |checks|::value_range_at(verdict, left - 1);
             let second: |checks|::Interval = |checks|::value_range_at(verdict, right - 1);
-            program.insts[left - 1].type_id == program.insts[right - 1].type_id && |types|::type_kind(pool, program.insts[left - 1].type_id) == |types|::TY_KIND_INT
+            program.insts[left - 1].type_id == program.insts[right - 1].type_id && |types|::type_kind(pool, program.insts[left - 1].type_id as u32) == |types|::TY_KIND_INT
                 && first.known && second.known && first.minimum <= first.maximum && second.minimum <= second.maximum && first.maximum <= second.minimum
         }
     }

@@ -22,7 +22,7 @@ machine has_loan_consumer(
     remaining: u64
 ) -> bool8 {
     let next: u64 = match slot < program.insts.length && remaining > 1 {
-        true -> |returned_borrow|::consumer_slot(typed, program, program.insts[slot].type_id, slot + 1, remaining - 1),
+        true -> |returned_borrow|::consumer_slot(typed, program, program.insts[slot].type_id as u32, slot + 1, remaining - 1),
         false -> 0
     };
     transition {
@@ -71,12 +71,13 @@ machine declared_crashes(
         route: |lowered_ir|::LoweredCrashRoute
     ) -> DeclaredCrashes {
         let bit: u8 = match (route.cause == |lowered_ir|::CRASH_TRAP) {
-    true -> |scalar_body|::CRASH_MASK_TRAP,
-    false -> match (route.cause == |lowered_ir|::CRASH_ABORT) {
-    true -> |scalar_body|::CRASH_MASK_ABORT,
-    false -> 0u8
-}
-};
+            true -> |scalar_body|::CRASH_MASK_TRAP,
+            false ->
+                match (route.cause == |lowered_ir|::CRASH_ABORT) {
+                    true -> |scalar_body|::CRASH_MASK_ABORT,
+                    false -> 0u8
+                }
+        };
         DeclaredCrashes {
             mask: routes.mask | bit,
             guaranteed: routes.guaranteed || route.guaranteed,

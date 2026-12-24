@@ -30,7 +30,7 @@ machine accepts_scalar_jump(
             transition {
                 block.inst_count == 0 || start >= program.insts.length || start >= program.inst_count as u64 -> false,
                 program.insts[start].op != |lowered_ir|::OP_BLOCK_PARAM -> false,
-                _ -> |scalar_body|::same_type(source, |storage|::scalar_type_for_type_id(typed, program.insts[start].type_id))
+                _ -> |scalar_body|::same_type(source, |storage|::scalar_type_for_type_id(typed, program.insts[start].type_id as u32))
             }
         }
     }
@@ -97,7 +97,7 @@ machine emit_integer_site(
     let value: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
     let rhs: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
     let shift: bool8 = instruction.op == |lowered_ir|::OP_SHL || instruction.op == |lowered_ir|::OP_SHR;
-    let ty: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+    let ty: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
     let lhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_a, left, @workspace.input, @workspace.changed_homes[..], state.first_op);
     mutable rhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_b, right, @workspace.input, @workspace.changed_homes[..], state.first_op);
     // Translate only the exact pair established at this use. An
@@ -187,11 +187,11 @@ machine typed_literal(
     cast: |lowered_ir|::LoweredInst
 ) -> |lowered_ir|::LoweredInst {
     let source: u64 = cast.arg_a as u64;
-    let target: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, cast.type_id);
+    let target: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, cast.type_id as u32);
     transition {
         cast.arg_b != 0 || cast.imm_u64 != 0 || cast.selection != 0 || source == 0 || source > slot -> cast,
         source > program.insts.length || source > |checked_verdict|::MAX_CHECKED_VALUES || slot >= |checked_verdict|::MAX_CHECKED_VALUES -> cast,
-        !|value_bindings|::is_fixed_integer_scalar(target) || target.width > 64 || |storage|::fixed_cast_scalar(typed, cast.type_id) == |typed_table|::TYPE_NONE ->
+        !|value_bindings|::is_fixed_integer_scalar(target) || target.width > 64 || |storage|::fixed_cast_scalar(typed, cast.type_id as u32) == |typed_table|::TYPE_NONE ->
             cast,
         _ -> {
             let literal: |lowered_ir|::LoweredInst = program.insts[source - 1];
@@ -240,14 +240,14 @@ machine emit_exact_cast(
     transition {
         instruction.arg_b != 0 || instruction.selection != 0 || operand == 0 || operand > slot || operand > program.insts.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
-        !|value_bindings|::is_fixed_integer_scalar(source_type) || !|value_bindings|::is_fixed_integer_scalar(target_type) || |storage|::fixed_cast_scalar(typed, instruction.type_id) == |typed_table|::TYPE_NONE ->
+        !|value_bindings|::is_fixed_integer_scalar(source_type) || !|value_bindings|::is_fixed_integer_scalar(target_type) || |storage|::fixed_cast_scalar(typed, instruction.type_id as u32) == |typed_table|::TYPE_NONE ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
         slot >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[slot] ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
         target >= workspace.input.ops.length || index >= workspace.input.struct_ops.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         _ -> {
-            let carrier: u32 = |storage|::fixed_cast_scalar(typed, program.insts[operand - 1].type_id);
+            let carrier: u32 = |storage|::fixed_cast_scalar(typed, program.insts[operand - 1].type_id as u32);
             let fact: |facts|::OperandFact = |evidence|::fact(
                 verdict,
                 instruction.arg_a,
@@ -407,7 +407,7 @@ machine emit_inequality(
     let right: u64 = |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], instruction.arg_b);
     let lhs: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
     let rhs: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
-    let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+    let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
     let kind: u8 = match {
         |scalar_body|::is_boolean(lhs) && |scalar_body|::same_type(lhs, rhs) -> |scalar_body|::BOOLEAN_EQUAL,
         |value_bindings|::is_local_integer(lhs) && |value_bindings|::is_local_integer(rhs) -> |scalar_body|::INTEGER_EQUAL,
@@ -443,7 +443,7 @@ public machine emit_logical(
     let right: u64 = |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], instruction.arg_b);
     let left_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
     let right_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
-    let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+    let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
     let keep_left: bool8 = |scalar_body|::same_type(left_type, carrier);
     let keep_right: bool8 = |scalar_body|::same_type(right_type, carrier);
     let needed: u64 = match {

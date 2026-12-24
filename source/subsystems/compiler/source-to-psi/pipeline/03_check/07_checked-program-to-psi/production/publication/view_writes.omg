@@ -97,7 +97,7 @@ machine has_projected_scalar_field_use(
                         ),
                     false -> {
                         transition {
-                            (row.op == |lowered_ir|::OP_FIELD_READ || row.op == |lowered_ir|::OP_FIELD_WRITE) && row.arg_a == target_id && row.arg_b != target_id && |storage|::scalar_field(typed, row.type_id) ->
+                            (row.op == |lowered_ir|::OP_FIELD_READ || row.op == |lowered_ir|::OP_FIELD_WRITE) && row.arg_a == target_id && row.arg_b != target_id && |storage|::scalar_field(typed, row.type_id as u32) ->
                                 walk(
                                     typed,
                                     program,
@@ -110,7 +110,7 @@ machine has_projected_scalar_field_use(
                                     },
                                     budget - 1u64
                                 ),
-                            row.op == |lowered_ir|::OP_FIELD_READ && row.arg_a == target_id && row.arg_b != target_id && depth + 1u64 < 8u64 && |projection|::nominal(@typed.pool, row.type_id) -> {
+                            row.op == |lowered_ir|::OP_FIELD_READ && row.arg_a == target_id && row.arg_b != target_id && depth + 1u64 < 8u64 && |projection|::nominal(@typed.pool, row.type_id as u32) -> {
                                 stack[depth] = ProjectedUseFrame {
                                     root_slot: current.root_slot,
                                     scan_slot: current.scan_slot + 1u64,
@@ -197,7 +197,7 @@ machine emit_projected_element_view_write(
     transition a == 0 || a > root || b == 0 || b > root || write_inst.arg_b == 0 || (write_inst.arg_b as u64) > write_slot {
         true -> invalid,
         false -> {
-            let ty: u32 = program.insts[a - 1].type_id;
+            let ty: u32 = program.insts[a - 1].type_id as u32;
             let source: |projection|::Place = workspace.value_places[a - 1];
             let slice: u32 = |typed_table|::type_data_a(@typed.pool, ty);
             let declared: u64 = |collection_views|::declared_element(@typed.pool, ty, source, @workspace.storage_types, @workspace.input);
@@ -211,7 +211,7 @@ machine emit_projected_element_view_write(
                 false -> 0
             };
             let stored: u64 = |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], write_inst.arg_b);
-            let field_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, write_inst.type_id);
+            let field_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, write_inst.type_id as u32);
             transition {
                 declared == 0 || |collection_views|::scalar_slice(@typed.pool, ty) -> invalid,
                 source.access != |declaration|::ACCESS_MUTABLE_BORROW || |projection|::whole(source) == 0 -> invalid,
@@ -272,7 +272,7 @@ machine emit_element_view_write(
     transition a == 0 || a > slot || b == 0 || b > slot || inst.imm_u64 == 0 {
         true -> invalid,
         false -> {
-            let ty: u32 = program.insts[a - 1].type_id;
+            let ty: u32 = program.insts[a - 1].type_id as u32;
             let source: |projection|::Place = workspace.value_places[a - 1];
             let slice: u32 = |typed_table|::type_data_a(@typed.pool, ty);
             let declared: u64 = |collection_views|::declared_element(@typed.pool, ty, source, @workspace.storage_types, @workspace.input);
@@ -349,7 +349,7 @@ machine emit_record_view_write(
     transition a == 0 || a > slot || b == 0 || b > slot || inst.imm_u64 == 0 || inst.imm_u64 > slot {
         true -> invalid,
         false -> {
-            let ty: u32 = program.insts[a - 1].type_id;
+            let ty: u32 = program.insts[a - 1].type_id as u32;
             let source: |projection|::Place = workspace.value_places[a - 1];
             let slice: u32 = |typed_table|::type_data_a(@typed.pool, ty);
             let declared: u64 = |collection_views|::declared_element(@typed.pool, ty, source, @workspace.storage_types, @workspace.input);
@@ -364,7 +364,7 @@ machine emit_record_view_write(
                 false -> 0
             };
             transition {
-                declared == 0 || declared > workspace.input.structural_types.length || |collection_views|::scalar_slice(@typed.pool, ty) || !|projection|::nominal(@typed.pool, inst.type_id) ->
+                declared == 0 || declared > workspace.input.structural_types.length || |collection_views|::scalar_slice(@typed.pool, ty) || !|projection|::nominal(@typed.pool, inst.type_id as u32) ->
                     invalid,
                 workspace.input.structural_types[declared - 1].multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED -> invalid,
                 source.access != |declaration|::ACCESS_MUTABLE_BORROW || |projection|::whole(source) == 0 -> invalid,

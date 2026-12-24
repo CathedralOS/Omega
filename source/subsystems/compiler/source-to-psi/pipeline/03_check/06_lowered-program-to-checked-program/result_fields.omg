@@ -62,7 +62,7 @@ public machine proves(
                     _ -> {
                         let last: |ir|::LoweredInst = program.insts[end - 1];
                         transition {
-                            !|types|::types_compatible(@facts.pool, row.return_type, last.type_id) -> false,
+                            !|types|::types_compatible(@facts.pool, row.return_type, last.type_id as u32) -> false,
                             last.op == |ir|::OP_STRUCT_INIT -> constructor(program, start, end - 1, last, goal),
                             last.op != |ir|::OP_LOAD_LOCAL || last.arg_a == 0 -> false,
                             goal.source_has_field && last.arg_a == goal.parameter && goal.position == goal.source_position -> true,
@@ -319,7 +319,7 @@ machine returns_parameter(
         _ -> {
             let inst: |ir|::LoweredInst = program.insts[value - 1];
             transition {
-                !integer(facts, inst.type_id) -> false,
+                !integer(facts, inst.type_id as u32) -> false,
                 inst.op == |ir|::OP_PARAM || inst.op == |ir|::OP_LOAD_LOCAL ->
                     (inst.arg_a as u64) == parameter && inst.type_id == program.locals[parameter - 1].type_id,
                 inst.op == |ir|::OP_CAST && inst.imm_u64 == 0 && (inst.arg_a as u64) < value ->
@@ -619,7 +619,7 @@ machine proves_slice_length_identity(
         goal.source_position
     )));
     let last: |ir|::LoweredInst = program.insts[end - 1u64];
-    transition !return_ok || !param_ok || !|types|::types_compatible(@facts.pool, row.return_type, last.type_id) {
+    transition !return_ok || !param_ok || !|types|::types_compatible(@facts.pool, row.return_type, last.type_id as u32) {
         true -> false,
         false ->
             match last.op {

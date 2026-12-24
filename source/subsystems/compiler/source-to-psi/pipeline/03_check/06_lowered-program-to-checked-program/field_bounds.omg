@@ -216,7 +216,7 @@ machine is_disjoint_param_field_write(
                         false -> false,
                         true -> {
                             let col_inst: |lpir|::LoweredInst = program.insts[col_slot];
-                            col_inst.op == |lpir|::OP_FIELD_READ && col_inst.imm_u64 == 0u64 && |lowered_types|::type_kind(@facts.pool, col_inst.type_id) == |lowered_types|::TY_KIND_ARRAY
+                            col_inst.op == |lpir|::OP_FIELD_READ && col_inst.imm_u64 == 0u64 && |lowered_types|::type_kind(@facts.pool, col_inst.type_id as u32) == |lowered_types|::TY_KIND_ARRAY
                                 && (col_inst.arg_b as u64) != protected_field && |branch_bounds|::loaded_local(program, col_inst.arg_a) == param_local
                         }
                     }
@@ -405,7 +405,7 @@ machine param_field_bound_holds(
             let via_type_inv: bool8 = match !bound.is_length && !via_ctor && !via_caller_param && arg_val > 0u32 && arg_slot < program.insts.length
                     && program.field_bound_count <= program.field_bounds.length {
                 true -> {
-                    let owner_ty: u32 = |lowered_types|::reference_carrier(@facts.pool, program.insts[arg_slot].type_id);
+                    let owner_ty: u32 = |lowered_types|::reference_carrier(@facts.pool, program.insts[arg_slot].type_id as u32);
                     let owner_kind: u8 = |lowered_types|::type_kind(@facts.pool, owner_ty);
                     match owner_kind == |lowered_types|::TY_KIND_DATA || owner_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
                         true -> scan_type_field_bounds(program, |lowered_types|::type_data_a(@facts.pool, owner_ty), bound, program.field_bound_count),
@@ -1078,7 +1078,7 @@ machine apply_field_bounds(
             true -> false,
             false -> {
                 let recv_inst: |lpir|::LoweredInst = program.insts[(current_val - 1u32) as u64];
-                let owner_type: u32 = |lowered_types|::reference_carrier(@facts.pool, recv_inst.type_id);
+                let owner_type: u32 = |lowered_types|::reference_carrier(@facts.pool, recv_inst.type_id as u32);
                 let owner_kind: u8 = |lowered_types|::type_kind(@facts.pool, owner_type);
                 (owner_kind == |lowered_types|::TY_KIND_DATA || owner_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && |lowered_types|::type_data_a(
                     @facts.pool,
@@ -1228,7 +1228,7 @@ machine apply_field_bounds(
             true -> acc,
             false -> {
                 let recv_inst: |lpir|::LoweredInst = program.insts[(current_val - 1u32) as u64];
-                let owner_type: u32 = |lowered_types|::reference_carrier(@facts.pool, recv_inst.type_id);
+                let owner_type: u32 = |lowered_types|::reference_carrier(@facts.pool, recv_inst.type_id as u32);
                 let owner_kind: u8 = |lowered_types|::type_kind(@facts.pool, owner_type);
                 let next_acc: |cverdict|::Interval = match owner_kind == |lowered_types|::TY_KIND_DATA || owner_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
                     false -> acc,
@@ -1335,7 +1335,7 @@ machine narrow_ctor_leaf_range(
             match ctor_leaf != 0u32 && leaf_slot < program.insts.length {
                 false -> base,
                 true -> {
-                    let carrier_ty: u32 = |branch_bounds|::unwrap_integer_carrier(facts, program.insts[leaf_slot].type_id);
+                    let carrier_ty: u32 = |branch_bounds|::unwrap_integer_carrier(facts, program.insts[leaf_slot].type_id as u32);
                     match carrier_ty != |lowered_types|::TYPE_NONE {
                         true ->
                             |branch_bounds|::carrier(

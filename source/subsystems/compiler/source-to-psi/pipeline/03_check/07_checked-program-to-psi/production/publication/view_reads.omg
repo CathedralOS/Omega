@@ -65,19 +65,19 @@ machine emit_element_view(
     let read: bool8 = inst.op == |lowered_ir|::OP_INDEX_READ;
     let subslice: bool8 = inst.op == |lowered_ir|::OP_COLLECTION_WINDOW;
     let bounded: bool8 = subslice && inst.imm_u64 != 0;
-    let mutable_subslice: bool8 = subslice && |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_REFERENCE && |typed_table|::type_data_b(
+    let mutable_subslice: bool8 = subslice && |typed_table|::type_kind(@typed.pool, inst.type_id as u32) == |typed_table|::TY_KIND_REFERENCE && |typed_table|::type_data_b(
         @typed.pool,
-        inst.type_id
+        inst.type_id as u32
     ) == |typed_table|::REF_ACCESS_MUTABLE;
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
     transition {
         a == 0 || a > slot || (!subslice && inst.imm_u64 != 0) -> invalid,
         length && (b != 0 || inst.type_id != |typed_table|::TYPE_U64) -> invalid,
-        predicate && |typed_table|::boolean_width(@typed.pool, inst.type_id) != 8 -> invalid,
+        predicate && |typed_table|::boolean_width(@typed.pool, inst.type_id as u32) != 8 -> invalid,
         bounded && (inst.imm_u64 > slot || slot >= |checked_verdict|::MAX_CHECKED_VALUES || (|checked_verdict|::window_end_at(verdict, slot) as u64) != inst.imm_u64) ->
             invalid,
         _ -> {
-            let src_ty: u32 = program.insts[a - 1].type_id;
+            let src_ty: u32 = program.insts[a - 1].type_id as u32;
             let array_subslice: bool8 = subslice && |typed_table|::type_kind(@typed.pool, |typed_table|::reference_carrier(@typed.pool, src_ty)) == |typed_table|::TY_KIND_ARRAY;
             let prefix_start: bool8 = subslice && b == 0 && bounded;
             transition subslice && !array_subslice && src_ty != inst.type_id {
@@ -144,7 +144,7 @@ machine emit_element_view(
                                         }
                                     };
                                     let ty: u32 = match array_subslice {
-                                        true -> inst.type_id,
+                                        true -> inst.type_id as u32,
                                         false -> src_ty
                                     };
                                     let prefix: u64 = match array_subslice {
@@ -245,7 +245,7 @@ machine emit_element_view(
                                                     );
                                                     let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(
                                                         typed,
-                                                        program.insts[output].type_id
+                                                        program.insts[output].type_id as u32
                                                     );
                                                     |indexed_access|::emit_measured_read(
                                                         byte,
@@ -326,14 +326,14 @@ machine emit_element_view(
                                                         byte -> source.storage,
                                                         mutable_subslice ->
                                                             |collection_views|::mutable_descriptor(
-                                                                inst.type_id,
+                                                                inst.type_id as u32,
                                                                 element,
                                                                 @mutable workspace.storage_types,
                                                                 @mutable workspace.input
                                                             ),
                                                         _ ->
                                                             |collection_views|::shared_descriptor(
-                                                                inst.type_id,
+                                                                inst.type_id as u32,
                                                                 element,
                                                                 @mutable workspace.storage_types,
                                                                 @mutable workspace.input
@@ -465,7 +465,7 @@ machine emit_byte_prefix(
                 source == 0 || source > slot || source > program.insts.length || source > workspace.value_places.length -> invalid,
                 start == 0 || start > slot || start > program.insts.length -> invalid,
                 end == 0 || end > slot -> invalid,
-                !|views|::shared_bytes(@typed.pool, instruction.type_id) || program.insts[source - 1].type_id != instruction.type_id -> invalid,
+                !|views|::shared_bytes(@typed.pool, instruction.type_id as u32) || program.insts[source - 1].type_id != instruction.type_id -> invalid,
                 |projection|::whole(workspace.value_places[source - 1]) == 0 || workspace.value_places[source - 1].access != |declaration|::ACCESS_SHARED_BORROW ->
                     invalid,
                 program.insts[start - 1].op != |lowered_ir|::OP_CONST_UINT || program.insts[start - 1].imm_u64 != 0 || program.insts[start - 1].type_id != |typed_table|::TYPE_U64 ->

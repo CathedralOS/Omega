@@ -69,7 +69,7 @@ public machine trace(
                 write && depth != 0 -> false,
                 depth >= path.segments.length || base == 0 || base > slot || base > program.insts.length -> false,
                 _ -> {
-                    let receiver: u32 = program.insts[base - 1].type_id;
+                    let receiver: u32 = program.insts[base - 1].type_id as u32;
                     let ty: u32 = |types|::reference_carrier(@typed.pool, receiver);
                     let ordinal: u64 = match write {
                         true -> op.imm_u64,
@@ -153,7 +153,7 @@ machine field(
                     transition {
                         row.id != id || !fields.valid || ordinal >= fields.count -> Member { .. },
                         source >= program.field_count || source >= program.fields.length || op.type_id == |types|::TYPE_NONE -> Member { .. },
-                        !|storage|::matches_field_value(typed, ty, program.fields[source].symbol, op.type_id) -> Member { .. },
+                        !|storage|::matches_field_value(typed, ty, program.fields[source].symbol, op.type_id as u32) -> Member { .. },
                         at >= input.structural_field_count || at >= input.structural_fields.length -> Member { .. },
                         _ -> Member { id: input.structural_fields[at].id, variant: fields.variant }
                     }
@@ -318,19 +318,20 @@ public machine lend(
     let invalid: Place = Place { .. };
     let loan: |ir|::LoweredInst = program.insts[slot];
     let source: u64 = loan.arg_a as u64;
-    let ty: u32 = |types|::type_data_a(@typed.pool, loan.type_id);
+    let ty: u32 = |types|::type_data_a(@typed.pool, loan.type_id as u32);
     let key: u64 = (ty as u64) -| 1;
     let access: u8 = |storage|::borrow_access(loan.arg_b);
     transition {
         source == 0 || source > slot || loan.imm_u64 != 0 || access == 0 -> invalid,
-        |types|::type_kind(@typed.pool, loan.type_id) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, loan.type_id) != loan.arg_b -> invalid,
+        |types|::type_kind(@typed.pool, loan.type_id as u32) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, loan.type_id as u32) != loan.arg_b ->
+            invalid,
         !owned_call_type(@typed.pool, ty) || ty != program.insts[source - 1].type_id || key >= map.ids.length || map.ids[key] == 0 -> invalid,
         program.insts[source - 1].op == |ir|::OP_DEREF && access == |tags|::ACCESS_WRITE_ONLY_BORROW -> {
             let origin: u64 = program.insts[source - 1].arg_a as u64;
             let position: u64 = origin -| 1;
             transition {
                 source != slot || origin == 0 || origin >= source || position >= program.insts.length || position >= values.length -> invalid,
-                program.insts[position].type_id != loan.type_id || !write_reborrow(program, source - 1, loan.type_id) -> invalid,
+                program.insts[position].type_id != loan.type_id || !write_reborrow(program, source - 1, loan.type_id as u32) -> invalid,
                 whole(values[position]) == 0 || values[position].access != access || values[position].storage != map.ids[key] -> invalid,
                 _ -> values[position]
             }
