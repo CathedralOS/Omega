@@ -1,6 +1,5 @@
 use aarch64_bitops_pack.omg as bitops;
 use packed_inst_promotion.omg as promo;
-use packed_inst_promotion_entrypoints.omg as entry;
 
 public trait PackedInstPromotionTests {
     machine run()
@@ -90,32 +89,10 @@ public machine test_aarch64_bitops_pack_bsl_and_bic_folds()
         make_bitops_inst(|bitops|::BITOPS_KIND_AND_I16X8, 0u32, 8u32, 9u32, false)
     ];
     let use_counts: [u64; 12] = [
-        2u64,
-        2u64,
-        2u64,
-        2u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        0u64,
-        0u64
+        2u64, 2u64, 2u64, 2u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 0u64, 0u64
     ];
     let multi_def: [bool8; 12] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false
     ];
     let blank_prod: |bitops|::BitopsBinaryProducer = |bitops|::blank_binary_producer();
     mutable xors: [|bitops|::BitopsBinaryProducer; 12] = [
@@ -147,18 +124,7 @@ public machine test_aarch64_bitops_pack_bsl_and_bic_folds()
         blank_prod
     ];
     mutable ones: [bool8; 12] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false
     ];
     let blank_xfer: |bitops|::BitopsTransferRecord = |bitops|::BitopsTransferRecord {
         source_instruction_index: 0u64,
@@ -227,32 +193,10 @@ public machine test_aarch64_bitops_pack_guards()
         make_bitops_inst(|bitops|::BITOPS_KIND_AND_U8X16, 8u32, 0u32, 9u32, false)
     ];
     let use_counts: [u64; 12] = [
-        2u64,
-        2u64,
-        2u64,
-        2u64,
-        2u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        0u64,
-        0u64
+        2u64, 2u64, 2u64, 2u64, 2u64, 1u64, 1u64, 1u64, 1u64, 1u64, 0u64, 0u64
     ];
     let multi_def: [bool8; 12] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false
     ];
     let blank_prod: |bitops|::BitopsBinaryProducer = |bitops|::blank_binary_producer();
     mutable xors: [|bitops|::BitopsBinaryProducer; 12] = [
@@ -284,18 +228,7 @@ public machine test_aarch64_bitops_pack_guards()
         blank_prod
     ];
     mutable ones: [bool8; 12] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false
     ];
     let blank_xfer: |bitops|::BitopsTransferRecord = |bitops|::BitopsTransferRecord {
         source_instruction_index: 0u64,
@@ -356,18 +289,7 @@ public machine test_aarch64_bitops_pack_guards()
         make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U64X2, 2u32, 5u32, 6u32, false)
     ];
     let short_use_counts: [u64; 12] = [
-        2u64,
-        2u64,
-        2u64,
-        2u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        0u64,
-        0u64
+        2u64, 2u64, 2u64, 2u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 0u64, 0u64
     ];
     let summary_oob_md: |bitops|::BitopsPackSummary = |bitops|::fold_aarch64_bitops_block(
         @mutable oob_md_insts[..],
@@ -570,10 +492,10 @@ public machine test_packed_fusion_and_promotion_plans()
 public machine test_wired_all_packed_inst_promotion_entrypoints()
     satisfies PackedInstPromotionTests::run
     crashes? Trap {
-    require_true(|entry|::packed_inst_promotion_is_bitops_xor_kind(|bitops|::BITOPS_KIND_XOR_U32X4));
-    require_true(!|entry|::packed_inst_promotion_is_bitops_xor_kind(0u8));
+    require_true(|bitops|::is_bitops_xor_kind(|bitops|::BITOPS_KIND_XOR_U32X4));
+    require_true(!|bitops|::is_bitops_xor_kind(0u8));
 
     mutable keys: |promo|::PackedKeyAvailability;
     keys.has_concat_u8x8_reg = true;
-    require_true(|entry|::packed_inst_promotion_can_promote_packed_keys(keys, |promo|::PACKED_OP_CONCAT_U8X8));
+    require_true(|promo|::can_promote_packed_keys(keys, |promo|::PACKED_OP_CONCAT_U8X8));
 }

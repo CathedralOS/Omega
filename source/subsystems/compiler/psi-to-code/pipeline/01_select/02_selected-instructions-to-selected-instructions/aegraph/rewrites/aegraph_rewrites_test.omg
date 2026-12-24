@@ -1,6 +1,6 @@
 use capabilities.omg as cap;
 use rewrite_rules.omg as rw;
-use aegraph_rewrites_entrypoints.omg as entry;
+use rewrites.omg as entry;
 
 public data TestBufs {
     nodes: [|cap|::ENode; 24];

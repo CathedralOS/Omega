@@ -1,6 +1,6 @@
 use cleanup.omg as cl;
 use pair_memory.omg as pm;
-use pair_memory_and_cleanup_entrypoints.omg as entry;
+use pair_memory_and_cleanup.omg as entry;
 
 public trait PairMemoryAndCleanupTests {
     machine run()

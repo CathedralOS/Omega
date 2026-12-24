@@ -1,7 +1,8 @@
-// Package facade wiring all 3 `selected_structural_and_progress` modules:
-// - `structural_validation`
-// - `progress_measure`
-// - `pre_allocation_driver`
+// Entry point for `selected_rewrites/structural-and-progress`.
+// Directory map:
+// - `structural_validation.omg`: structural rewrite invariants
+// - `progress_measure.omg`: termination progress measures
+// - `pre_allocation_driver.omg`: pre-allocation rewrite driver
 
 use pre_allocation_driver.omg as pad;
 use progress_measure.omg as pm;

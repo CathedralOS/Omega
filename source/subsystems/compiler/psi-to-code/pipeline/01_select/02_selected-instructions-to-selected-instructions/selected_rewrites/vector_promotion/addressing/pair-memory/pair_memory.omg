@@ -1,5 +1,7 @@
-// Unified package entrypoints for Stage 02 addressing adjacent load/store
-// pairing models and block pairing passes.
+// Entry point for `vector_promotion/addressing/pair-memory`.
+// Directory map:
+// - `pair_model.omg`: adjacent load/store pairing cost and legality model
+// - `pair_pass.omg`: block-level load/store pairing pass
 
 use pair_model.omg as pm;
 use pair_pass.omg as pp;
