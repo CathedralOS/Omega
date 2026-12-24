@@ -533,6 +533,7 @@ machine fast_emit_plain_call(
                                     match may_describe {
                                         true -> {
                                             table.has_description_call = true;
+                                            |values|::note_mark_call_slot(table, expr_slot);
                                         },
                                         false -> {}
                                     };

@@ -128,6 +128,7 @@ public machine rewrite_name(
                     transition {
                         read.kind == |bindings|::REWRITE_SAVED_SUBJECT && saved > 0 && saved <= table.nodes.length -> {
                             let value: |values|::ExpressionNode = table.nodes[saved - 1];
+                            |values|::note_mark_call_node(table, index - 1, value);
                             table.nodes[index - 1] = value;
                         },
                         read.kind == |bindings|::REWRITE_MEMBER_PROJECTION && field > 0 && field <= table.match_fields.length -> {
