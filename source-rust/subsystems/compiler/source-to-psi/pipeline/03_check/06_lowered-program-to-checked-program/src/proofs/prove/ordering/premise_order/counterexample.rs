@@ -501,10 +501,10 @@ impl Graph {
     }
 }
 
-fn eval_math_term(
+fn eval_math_term<V: Fn(ValueId) -> Option<BigInt>, R: Fn(&ScalarTerm) -> Option<BigInt>>(
     term: &IntegerMathTerm,
-    lookup_value: &dyn Fn(ValueId) -> Option<BigInt>,
-    lookup_read: &dyn Fn(&ScalarTerm) -> Option<BigInt>,
+    lookup_value: &V,
+    lookup_read: &R,
 ) -> Option<BigInt> {
     match term {
         IntegerMathTerm::IntegerLiteral(literal) => Some(big_int_from_math_literal(*literal)),
@@ -558,10 +558,10 @@ fn eval_math_term(
     }
 }
 
-fn eval_scalar_as_math(
+fn eval_scalar_as_math<V: Fn(ValueId) -> Option<BigInt>, R: Fn(&ScalarTerm) -> Option<BigInt>>(
     term: &ScalarTerm,
-    lookup_value: &dyn Fn(ValueId) -> Option<BigInt>,
-    lookup_read: &dyn Fn(&ScalarTerm) -> Option<BigInt>,
+    lookup_value: &V,
+    lookup_read: &R,
 ) -> Option<BigInt> {
     match term {
         semantic_vocabulary::scalar_integer_literal!() => Some(term.integer_big()?.1),
@@ -629,11 +629,15 @@ fn eval_scalar_as_math(
     }
 }
 
-fn eval_proposition(
+fn eval_proposition<
+    S: Fn(ValueId) -> Option<(ScalarType, IntegerValue)>,
+    V: Fn(ValueId) -> Option<BigInt>,
+    R: Fn(&ScalarTerm) -> Option<BigInt>,
+>(
     proposition: &Proposition,
-    lookup_scalar: &dyn Fn(ValueId) -> Option<(ScalarType, IntegerValue)>,
-    lookup_value: &dyn Fn(ValueId) -> Option<BigInt>,
-    lookup_read: &dyn Fn(&ScalarTerm) -> Option<BigInt>,
+    lookup_scalar: &S,
+    lookup_value: &V,
+    lookup_read: &R,
 ) -> Option<bool> {
     match proposition {
         Proposition::Truth => Some(true),

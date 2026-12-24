@@ -346,23 +346,16 @@ impl Carry<'_> {
         target: &Hypotheses,
     ) -> Checked<ProofNode> {
         let concerns = Construct::Obligation(obligation);
-        let same: Box<dyn Fn(&ObligationKind) -> bool> = match *kind {
+        let expected = match *kind {
             ObligationKind::CallRequirement { invocation, .. } => {
                 return self.call_requirement(invocation, goal, target, concerns);
             }
-            // Match normal guarantees by exit and clause because each machine has its own ID.
-            ObligationKind::NormalGuarantee { exit, clause, .. } => Box::new(move |other| {
-                matches!(other, ObligationKind::NormalGuarantee { exit: e, clause: c, .. }
-                    if *e == exit && *c == clause)
-            }),
-            ObligationKind::OperationSafety { .. }
+            ObligationKind::NormalGuarantee { .. }
+            | ObligationKind::OperationSafety { .. }
             | ObligationKind::AssemblyInstructionContract { .. }
             | ObligationKind::CollectionRequirement { .. }
             | ObligationKind::DataDomain { .. }
-            | ObligationKind::RecordIndexCompatibility { .. } => {
-                let kind = *kind;
-                Box::new(move |other| *other == kind)
-            }
+            | ObligationKind::RecordIndexCompatibility { .. } => *kind,
             ObligationKind::Claim { .. }
             | ObligationKind::Loan { .. }
             | ObligationKind::RestorationWindow { .. }
@@ -382,6 +375,21 @@ impl Carry<'_> {
                     concerns,
                     "internal compiler error: unexpected proof requirement kind for this route",
                 ));
+            }
+        };
+        let same = |other: &ObligationKind| {
+            // Match normal guarantees by exit and clause because each machine has its own ID.
+            if let ObligationKind::NormalGuarantee { exit, clause, .. } = expected {
+                matches!(
+                    other,
+                    ObligationKind::NormalGuarantee {
+                        exit: e,
+                        clause: c,
+                        ..
+                    } if *e == exit && *c == clause
+                )
+            } else {
+                *other == expected
             }
         };
         let evidence = self.proof_evidence(self.template, self.found, same, concerns)?;

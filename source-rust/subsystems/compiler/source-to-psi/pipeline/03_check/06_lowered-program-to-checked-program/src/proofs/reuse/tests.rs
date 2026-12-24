@@ -227,10 +227,7 @@ mod ieee_transport_tests {
                 &moved,
             )
             .unwrap();
-            let changed_format = Transport {
-                scalar_type: &|_| Some(ScalarType::Boolean),
-                ..transport
-            };
+            let changed_format = transport.with_scalar_type(&|_| Some(ScalarType::Boolean));
             assert!(changed_format.proof_evidence(&proof).is_err());
         }
     }
@@ -414,10 +411,7 @@ mod meaning_unification_tests {
             ScalarTerm::value(ValueId::new(12).unwrap(), ScalarType::Integer(target))
         );
         assert_eq!(mapped.operation, operation.contract_identity());
-        let wrong = Transport {
-            scalar_type: &|_| Some(ScalarType::Boolean),
-            ..transport
-        };
+        let wrong = transport.with_scalar_type(&|_| Some(ScalarType::Boolean));
         assert!(wrong.proof_evidence(&proof).is_err());
     }
 
@@ -491,10 +485,7 @@ mod meaning_unification_tests {
             &moved,
         )
         .unwrap();
-        let changed_format = Transport {
-            scalar_type: &|_| Some(ScalarType::Boolean),
-            ..transport
-        };
+        let changed_format = transport.with_scalar_type(&|_| Some(ScalarType::Boolean));
         assert!(changed_format.proof_evidence(&proof).is_err());
     }
 }

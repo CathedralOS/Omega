@@ -1396,30 +1396,41 @@ impl<'a> Prover<'a> {
         let case_split = std::mem::replace(&mut self.case_split, false);
         let refuting = std::mem::replace(&mut self.refuting, true);
         self.assumptions.scoped_depth += 1;
-        let contradiction = self.refute_assumption(
-            premise,
-            &|| {
-                node(
-                    premise.clone(),
-                    ProofRule::Assumption {
-                        index: assumption_index,
-                    },
-                )
-            },
-            goal,
-        );
+        let mut path = Vec::new();
+        let contradiction =
+            self.refute_assumption(premise, premise, assumption_index, &mut path, goal);
         self.assumptions.scoped_depth -= 1;
         self.refuting = refuting;
         self.case_split = case_split;
         contradiction
     }
 
-    fn refute_assumption(
+    fn refute_assumption<'p>(
         &mut self,
-        premise: &Proposition,
-        build_assumption: &dyn Fn() -> ProofNode,
+        root_premise: &'p Proposition,
+        premise: &'p Proposition,
+        assumption_index: usize,
+        path: &mut Vec<(usize, &'p Proposition)>,
         goal: &Proposition,
     ) -> Option<ProofNode> {
+        let build_assumption = || {
+            let mut current = node(
+                root_premise.clone(),
+                ProofRule::Assumption {
+                    index: assumption_index,
+                },
+            );
+            for &(conjunct, part) in path.iter() {
+                current = node(
+                    part.clone(),
+                    ProofRule::ConjunctionElimination {
+                        conjunction: Arc::new(current),
+                        conjunct,
+                    },
+                );
+            }
+            current
+        };
         if order_with_closed_endpoint(premise).is_some()
             || math_order_with_closed_endpoint(premise).is_some()
         {
@@ -1432,7 +1443,7 @@ impl<'a> Prover<'a> {
                 | Proposition::IntegerMathLessThan(..)
                 | Proposition::IntegerMathLessOrEqual(..)
         ) {
-            return self.refute_open_order(premise, build_assumption, goal);
+            return self.refute_open_order(premise, &build_assumption, goal);
         }
         if is_branch_fact(premise) {
             return self.refute_guard(premise, |_, _| Some(build_assumption()), goal);
@@ -1521,16 +1532,11 @@ impl<'a> Prover<'a> {
                 if !can_refute_assumption(part) {
                     continue;
                 }
-                let build_projected = || {
-                    node(
-                        part.clone(),
-                        ProofRule::ConjunctionElimination {
-                            conjunction: Arc::new(build_assumption()),
-                            conjunct,
-                        },
-                    )
-                };
-                if let Some(contradiction) = self.refute_assumption(part, &build_projected, goal) {
+                path.push((conjunct, part));
+                let contradiction =
+                    self.refute_assumption(root_premise, part, assumption_index, path, goal);
+                path.pop();
+                if let Some(contradiction) = contradiction {
                     return Some(contradiction);
                 }
             }
@@ -1540,10 +1546,10 @@ impl<'a> Prover<'a> {
     /// Refutes an open integer order assumption (`a < b` when `b <= a` is
     /// already known, or `a <= b` when `b < a` is already known) in place using
     /// only exact-fact lookup and the cached premise order graph.
-    fn refute_open_order(
+    fn refute_open_order<F: Fn() -> ProofNode>(
         &mut self,
         premise: &Proposition,
-        build_assumption: &dyn Fn() -> ProofNode,
+        build_assumption: &F,
         goal: &Proposition,
     ) -> Option<ProofNode> {
         match premise {
