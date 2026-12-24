@@ -79,6 +79,7 @@ pub(crate) struct Graph {
     cleanup_counts: Vec<u32>, // Indexed by EdgeId - 1; number of cleanup actions attached to that edge.
     block_ends: Vec<u32>, // Indexed by dense block slot; operation count (position of cleanup points).
     cyclic_blocks: InlineBitset, // Dense block slots participating in any control-flow cycle.
+    vector_control_writes: Vec<(BlockId, usize)>, // (block, position + 1) of CR0/CR4 writes that invalidate CpuSupports facts (assembly.md:353-357).
 }
 
 fn index(raw: u64) -> usize {
@@ -119,6 +120,7 @@ impl Graph {
         }
         let mut operations: Vec<OperationLocation> =
             vec![OperationLocation::EMPTY; total_operations];
+        let mut vector_control_writes: Vec<(BlockId, usize)> = Vec::new();
         for block in &lowered.blocks {
             let block_raw =
                 u32::try_from(block.id.get()).map_err(|_| refuse("block identity exceeds u32"))?;
@@ -134,6 +136,21 @@ impl Graph {
                     block_raw,
                     position: position as u32,
                 };
+                if matches!(
+                    operation.kind,
+                    terminal_psi::OperationKind::RegisterAccess {
+                        event: terminal_psi::RegisterAccessEvent::Write {
+                            register: terminal_psi::SystemRegister::Control(
+                                terminal_psi::ControlRegister::Cr0
+                                    | terminal_psi::ControlRegister::Cr4,
+                            ),
+                            ..
+                        },
+                        ..
+                    }
+                ) {
+                    vector_control_writes.push((block.id, position + 1));
+                }
             }
         }
         // Pass 1: validate edge endpoints and count CSR degrees for both incoming and outgoing block edges.
@@ -258,7 +275,91 @@ impl Graph {
             cleanup_counts,
             block_ends,
             cyclic_blocks,
+            vector_control_writes,
         })
+    }
+
+    #[inline]
+    pub(crate) fn has_vector_control_writes(&self) -> bool {
+        !self.vector_control_writes.is_empty()
+    }
+
+    /// Whether any vector-enablement control-register write (`CR0`/`CR4`) can
+    /// execute on a control-flow path after `from_point` and at or before
+    /// `(to_block, to_pos)` (wiki/spec/language/assembly.md:353-357).
+    pub(crate) fn vector_control_write_between(
+        &self,
+        from_point: ProgramPoint,
+        to_block: BlockId,
+        to_pos: usize,
+    ) -> bool {
+        if self.vector_control_writes.is_empty() {
+            return false;
+        }
+        let Ok((from_block, from_pos)) = self.locate(from_point) else {
+            return true;
+        };
+        if from_block == to_block
+            && self
+                .vector_control_writes
+                .iter()
+                .any(|&(write_block, write_pos)| {
+                    write_block == to_block && write_pos > from_pos && write_pos <= to_pos
+                })
+        {
+            return true;
+        }
+        if from_block != to_block
+            && self
+                .vector_control_writes
+                .iter()
+                .any(|&(write_block, write_pos)| write_block == to_block && write_pos <= to_pos)
+        {
+            return true;
+        }
+        let block_count = self.block_count();
+        let mut visited = vec![false; block_count];
+        let mut worklist = Vec::new();
+        if let Ok(preds) = self.predecessors(to_block) {
+            for &pred in preds {
+                let slot = index(pred.get());
+                if slot < block_count && !visited[slot] {
+                    visited[slot] = true;
+                    worklist.push(pred);
+                }
+            }
+        }
+        while let Some(block) = worklist.pop() {
+            if block == from_block {
+                if self
+                    .vector_control_writes
+                    .iter()
+                    .any(|&(write_block, write_pos)| {
+                        write_block == from_block && write_pos > from_pos
+                    })
+                {
+                    return true;
+                }
+                continue;
+            }
+            if self
+                .vector_control_writes
+                .iter()
+                .any(|&(write_block, _)| write_block == block)
+            {
+                return true;
+            }
+            if let Ok(preds) = self.predecessors(block) {
+                for &pred in preds {
+                    let slot = index(pred.get());
+                    if slot < block_count && !visited[slot] {
+                        visited[slot] = true;
+                        worklist.push(pred);
+                    }
+                }
+            }
+        }
+        false
     }
 
     fn refuse(&self, concerns: Construct) -> Refusal {
