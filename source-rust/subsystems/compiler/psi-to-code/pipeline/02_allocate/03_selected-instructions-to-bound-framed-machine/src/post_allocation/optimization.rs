@@ -7,8 +7,11 @@ use optimization_core::{
     Optimization, OptimizationExecutionPhase, OptimizationSelectionIdentity,
     OptimizationSelections, OptimizationWorkBudget, OptimizationWorkUsage,
 };
-use post_allocation_machine::{PostAllocationMachineFunction, PostAllocationMachineInstruction};
-use register_model::RegisterUnitId;
+use post_allocation_machine::{
+    InstructionUnitEffects, MachineInstructions, MachineRowsBuilder, PostAllocationMachineFunction,
+    PostAllocationMachineInstruction,
+};
+use register_model::{RegisterUnitId, RegisterUnitList};
 #[cfg(test)]
 use selected_instructions::FunctionMachineEffects;
 use selected_instructions::{
@@ -25,6 +28,13 @@ pub(crate) struct DeclaredFormRules {
     complete_selection: OptimizationSelectionIdentity,
     phase_selections: OptimizationSelectionIdentity,
     executors: Box<[RuleExecutor]>, // In selection order.
+}
+
+/// A freshly lowered instruction some selected rule may rewrite.
+pub(crate) struct FormCandidate {
+    pub(crate) block: usize,
+    pub(crate) instruction: usize,
+    pub(crate) alternatives: std::sync::Arc<[std::sync::Arc<MachineAlternative>]>,
 }
 
 /// What every selected rule did to one function, in selection order.
@@ -77,12 +87,8 @@ impl DeclaredFormRules {
         &self,
         function_index: usize,
         selected: &SelectedFunction,
-        function: &mut PostAllocationMachineFunction,
-        candidates: &[(
-            usize,
-            usize,
-            std::sync::Arc<[std::sync::Arc<MachineAlternative>]>,
-        )],
+        rows: &mut MachineRowsBuilder,
+        candidates: &[FormCandidate],
     ) -> Result<FunctionRuleRun, PostAllocationMachineOptimizationError> {
         let mut usage = OptimizationWorkUsage::default();
         if self.executors.is_empty() {
@@ -109,7 +115,7 @@ impl DeclaredFormRules {
                     rule.optimization,
                     function_index,
                     selected,
-                    function,
+                    rows,
                     candidates,
                     &successors,
                     &mut usage,
@@ -124,7 +130,7 @@ impl DeclaredFormRules {
     /// to the budget for the whole program.
     pub(crate) fn finish(
         &self,
-        functions: &[PostAllocationMachineFunction],
+        instruction_count: u64,
         runs: Vec<FunctionRuleRun>,
         budget: OptimizationWorkBudget,
     ) -> Result<PostAllocationMachineOptimizationRun, PostAllocationMachineOptimizationError> {
@@ -154,19 +160,10 @@ impl DeclaredFormRules {
             }
         }
         // Every budget axis is nonzero, so an iteration with no rule always fits.
-        if !self.executors.is_empty() {
-            let extent = functions
-                .iter()
-                .flat_map(|function| function.blocks.iter())
-                .try_fold(0_u64, |count, block| {
-                    count.checked_add(block.instructions.len() as u64)
-                })
-                .ok_or(PostAllocationMachineOptimizationError::CountOverflow)?;
-            if !usage.within(budget.for_extent(extent)) {
-                return Err(PostAllocationMachineOptimizationError::BudgetExhausted {
-                    phase: OptimizationExecutionPhase::PostAllocationMachine,
-                });
-            }
+        if !self.executors.is_empty() && !usage.within(budget.for_extent(instruction_count)) {
+            return Err(PostAllocationMachineOptimizationError::BudgetExhausted {
+                phase: OptimizationExecutionPhase::PostAllocationMachine,
+            });
         }
         Ok(PostAllocationMachineOptimizationRun {
             complete_selection: self.complete_selection,
@@ -357,19 +354,16 @@ fn rewrite_declared_forms_for_candidates(
     optimization: Optimization,
     function_index: usize,
     selected: &SelectedFunction,
-    function: &mut PostAllocationMachineFunction,
-    candidate_rows: &[(
-        usize,
-        usize,
-        std::sync::Arc<[std::sync::Arc<MachineAlternative>]>,
-    )],
+    rows: &mut MachineRowsBuilder,
+    candidate_rows: &[FormCandidate],
     successors: &FunctionSuccessors,
     usage: &mut OptimizationWorkUsage,
     admits: fn(SelectedInstructionKind) -> bool,
 ) -> Result<PostAllocationMachineRuleExecution, PostAllocationMachineOptimizationError> {
     let mut candidates = 0_u64;
     let mut actions = Vec::new();
-    if selected.blocks.len() != function.blocks.len() || successors.len() != function.blocks.len() {
+    let block_count = rows.current_function().blocks.len();
+    if selected.blocks.len() != block_count || successors.len() != block_count {
         return Err(PostAllocationMachineOptimizationError::RosterMismatch {
             function: function_index,
             block: 0,
@@ -377,7 +371,12 @@ fn rewrite_declared_forms_for_candidates(
     }
     let mut table: Option<(Vec<RegisterUnitId>, UnitLivenessTable)> = None;
     let mut extra = Vec::new();
-    for &(block_index, index, ref alternatives) in candidate_rows {
+    for candidate in candidate_rows {
+        let FormCandidate {
+            block: block_index,
+            instruction: index,
+            ref alternatives,
+        } = *candidate;
         let sel_block = &selected.blocks[block_index];
         let sel_inst = if index < sel_block.instructions.len() {
             &sel_block.instructions[index]
@@ -387,7 +386,8 @@ fn rewrite_declared_forms_for_candidates(
         if !admits(sel_inst.kind) {
             continue;
         }
-        let block_instruction_count = function.blocks[block_index].instructions.len();
+        let function = rows.current_function();
+        let block_instruction_count = function.blocks.at(block_index).instructions.len();
         candidates = candidates.saturating_add(1);
         usage.candidates = usage.candidates.saturating_add(1);
         let form = declared_form(optimization, alternatives).ok_or(
@@ -397,11 +397,11 @@ fn rewrite_declared_forms_for_candidates(
                 instruction: sel_inst.id.0,
             },
         )?;
-        let instruction = &function.blocks[block_index].instructions[index];
+        let instruction = function.blocks.at(block_index).instructions.at(index);
         if instruction.alternative.key == form.key {
             continue;
         }
-        fill_extra_units(instruction, form, &mut extra);
+        fill_extra_units(&instruction, form, &mut extra);
         let (live, scanned) = if extra.is_empty() {
             (false, (block_instruction_count - index - 1) as u64)
         } else {
@@ -422,7 +422,6 @@ fn rewrite_declared_forms_for_candidates(
         if live {
             continue;
         }
-        let instruction = &mut function.blocks[block_index].instructions[index];
         let baseline_family = instruction.alternative.key.family;
         actions.push(PostAllocationMachineAction {
             function: function_index,
@@ -431,7 +430,9 @@ fn rewrite_declared_forms_for_candidates(
             baseline: instruction.alternative.key,
             selected: form.key,
         });
-        apply_form(instruction, form);
+        let units = units_under_form(&instruction, form);
+        rows.rewrite_form(block_index, index, form, units)
+            .map_err(|_| PostAllocationMachineOptimizationError::CountOverflow)?;
         if !form.encoded.implicit_unit_uses.is_empty()
             || may_preserve_clobbers_family(baseline_family)
                 != may_preserve_clobbers_family(form.key.family)
@@ -451,7 +452,7 @@ fn rewrite_declared_forms_for_candidates(
 fn rewrite_declared_forms(
     optimization: Optimization,
     function_index: usize,
-    function: &mut PostAllocationMachineFunction,
+    rows: &mut MachineRowsBuilder,
     effect_function: &FunctionMachineEffects,
     successors: &FunctionSuccessors,
     usage: &mut OptimizationWorkUsage,
@@ -459,6 +460,8 @@ fn rewrite_declared_forms(
 ) -> Result<PostAllocationMachineRuleExecution, PostAllocationMachineOptimizationError> {
     let mut candidates = 0_u64;
     let mut actions = Vec::new();
+    let function = rows.current_function();
+    let block_count = function.blocks.len();
     if effect_function.machine != function.machine
         || effect_function.blocks.len() != function.blocks.len()
         || successors.len() != function.blocks.len()
@@ -470,19 +473,24 @@ fn rewrite_declared_forms(
     }
     let mut table: Option<(Vec<RegisterUnitId>, UnitLivenessTable)> = None;
     let mut extra = Vec::new();
-    for block_index in 0..function.blocks.len() {
-        let effect_block = &effect_function.blocks[block_index];
-        if effect_block.block != function.blocks[block_index].block
-            || effect_block.instructions.len() != function.blocks[block_index].instructions.len()
+    for (block_index, effect_block) in effect_function.blocks.iter().enumerate().take(block_count) {
+        let block = rows.current_function().blocks.at(block_index);
+        if effect_block.block != block.block
+            || effect_block.instructions.len() != block.instructions.len()
         {
             return Err(PostAllocationMachineOptimizationError::RosterMismatch {
                 function: function_index,
                 block: block_index,
             });
         }
-        let block_instruction_count = function.blocks[block_index].instructions.len();
-        for index in 0..block_instruction_count {
-            let effects = &effect_block.instructions[index];
+        let block_instruction_count = block.instructions.len();
+        for (index, effects) in effect_block
+            .instructions
+            .iter()
+            .enumerate()
+            .take(block_instruction_count)
+        {
+            let function = rows.current_function();
             if !admits(effects.kind) {
                 continue;
             }
@@ -495,11 +503,11 @@ fn rewrite_declared_forms(
                     instruction: effects.instruction.0,
                 },
             )?;
-            let instruction = &function.blocks[block_index].instructions[index];
+            let instruction = function.blocks.at(block_index).instructions.at(index);
             if instruction.alternative.key == form.key {
                 continue;
             }
-            fill_extra_units(instruction, form, &mut extra);
+            fill_extra_units(&instruction, form, &mut extra);
             let (live, scanned) = if extra.is_empty() {
                 // No extra units are added, so liveness is immediately false
                 // without building or displacing a table for non-empty units.
@@ -525,7 +533,6 @@ fn rewrite_declared_forms(
             if live {
                 continue;
             }
-            let instruction = &mut function.blocks[block_index].instructions[index];
             let baseline_family = instruction.alternative.key.family;
             actions.push(PostAllocationMachineAction {
                 function: function_index,
@@ -534,7 +541,9 @@ fn rewrite_declared_forms(
                 baseline: instruction.alternative.key,
                 selected: form.key,
             });
-            apply_form(instruction, form);
+            let units = units_under_form(&instruction, form);
+            rows.rewrite_form(block_index, index, form, units)
+                .map_err(|_| PostAllocationMachineOptimizationError::CountOverflow)?;
             // Adding clobbers alone can only shorten liveness, so the
             // cached table stays conservatively sound unless the rewrite
             // adds implicit uses or flips whether clobbers count as kills.
@@ -565,7 +574,7 @@ fn declared_form(
 }
 
 fn fill_extra_units(
-    instruction: &PostAllocationMachineInstruction,
+    instruction: &PostAllocationMachineInstruction<'_>,
     form: &MachineAlternative,
     extra: &mut Vec<RegisterUnitId>,
 ) {
@@ -588,65 +597,26 @@ fn fill_extra_units(
     }
 }
 
-fn is_strictly_sorted(units: &[RegisterUnitId]) -> bool {
-    units.windows(2).all(|pair| pair[0] < pair[1])
-}
-
-fn apply_form(
-    instruction: &mut PostAllocationMachineInstruction,
-    form: &std::sync::Arc<MachineAlternative>,
-) {
-    instruction.alternative = std::sync::Arc::clone(form);
-    if form.encoded.implicit_unit_uses.is_empty() {
-        instruction.implicit_unit_uses = register_model::RegisterUnitList::new();
-        if !is_strictly_sorted(&instruction.unit_uses) {
-            instruction.unit_uses = sorted(instruction.unit_uses.iter().copied());
-        }
-    } else {
-        instruction.implicit_unit_uses = sorted(form.encoded.implicit_unit_uses.iter().copied());
-        instruction.unit_uses = sorted(
-            instruction
-                .unit_uses
-                .iter()
-                .chain(&form.encoded.implicit_unit_uses)
-                .copied(),
-        );
+/// The instruction's unit effects once it takes `form`: the form's implicit
+/// sets, and the previous totals widened by them.
+fn units_under_form(
+    instruction: &PostAllocationMachineInstruction<'_>,
+    form: &MachineAlternative,
+) -> InstructionUnitEffects {
+    let sorted =
+        |units: &[RegisterUnitId]| RegisterUnitList::from_sorted_dedup(units.iter().copied());
+    let widened = |total: RegisterUnitList, implicit: &[RegisterUnitId]| {
+        RegisterUnitList::from_sorted_dedup(total.into_iter().chain(implicit.iter().copied()))
+    };
+    let encoded = &form.encoded;
+    InstructionUnitEffects {
+        implicit_uses: sorted(&encoded.implicit_unit_uses),
+        implicit_defs: sorted(&encoded.implicit_unit_defs),
+        implicit_clobbers: sorted(&encoded.implicit_unit_clobbers),
+        uses: widened(instruction.unit_uses, &encoded.implicit_unit_uses),
+        defs: widened(instruction.unit_defs, &encoded.implicit_unit_defs),
+        clobbers: widened(instruction.unit_clobbers, &encoded.implicit_unit_clobbers),
     }
-    if form.encoded.implicit_unit_defs.is_empty() {
-        instruction.implicit_unit_defs = register_model::RegisterUnitList::new();
-        if !is_strictly_sorted(&instruction.unit_defs) {
-            instruction.unit_defs = sorted(instruction.unit_defs.iter().copied());
-        }
-    } else {
-        instruction.implicit_unit_defs = sorted(form.encoded.implicit_unit_defs.iter().copied());
-        instruction.unit_defs = sorted(
-            instruction
-                .unit_defs
-                .iter()
-                .chain(&form.encoded.implicit_unit_defs)
-                .copied(),
-        );
-    }
-    if form.encoded.implicit_unit_clobbers.is_empty() {
-        instruction.implicit_unit_clobbers = register_model::RegisterUnitList::new();
-        if !is_strictly_sorted(&instruction.unit_clobbers) {
-            instruction.unit_clobbers = sorted(instruction.unit_clobbers.iter().copied());
-        }
-    } else {
-        instruction.implicit_unit_clobbers =
-            sorted(form.encoded.implicit_unit_clobbers.iter().copied());
-        instruction.unit_clobbers = sorted(
-            instruction
-                .unit_clobbers
-                .iter()
-                .chain(&form.encoded.implicit_unit_clobbers)
-                .copied(),
-        );
-    }
-}
-
-fn sorted(units: impl Iterator<Item = RegisterUnitId>) -> register_model::RegisterUnitList {
-    register_model::RegisterUnitList::from_sorted_dedup(units)
 }
 
 struct UnitLivenessTable {
@@ -664,7 +634,7 @@ enum BlockEffect {
 
 impl UnitLivenessTable {
     fn compute(
-        function: &PostAllocationMachineFunction,
+        function: PostAllocationMachineFunction<'_>,
         successors: &FunctionSuccessors,
         units: &[RegisterUnitId],
     ) -> Self {
@@ -692,7 +662,7 @@ impl UnitLivenessTable {
             suffix_offsets.push(cursor as u32);
             let len = block.instructions.len();
             let block_eff = fill_block_and_suffix_effects(
-                &block.instructions,
+                block.instructions,
                 units,
                 &mut suffix_effects[cursor..cursor + len],
             );
@@ -769,13 +739,13 @@ impl UnitLivenessTable {
 
     fn live_after(
         &self,
-        function: &PostAllocationMachineFunction,
+        function: PostAllocationMachineFunction<'_>,
         successors: &FunctionSuccessors,
         block: usize,
         index: usize,
         units: &[RegisterUnitId],
     ) -> (bool, u64) {
-        let instructions = &function.blocks[block].instructions[index + 1..];
+        let instructions = function.blocks.at(block).instructions.from(index + 1);
         let scanned = instructions.len() as u64;
         if units.is_empty() {
             return (false, scanned);
@@ -807,14 +777,14 @@ impl UnitLivenessTable {
 }
 
 fn fill_block_and_suffix_effects(
-    instructions: &[PostAllocationMachineInstruction],
+    instructions: MachineInstructions<'_>,
     units: &[RegisterUnitId],
     suffixes: &mut [BlockEffect],
 ) -> BlockEffect {
     let mut running = BlockEffect::Transparent;
     for index in (0..instructions.len()).rev() {
         suffixes[index] = running;
-        let instruction = &instructions[index];
+        let instruction = &instructions.at(index);
         if reads_any(instruction, units) {
             running = BlockEffect::Reads;
         } else if rewrites_every(instruction, units) {
@@ -824,22 +794,19 @@ fn fill_block_and_suffix_effects(
     running
 }
 
-fn block_effect(
-    instructions: &[PostAllocationMachineInstruction],
-    units: &[RegisterUnitId],
-) -> BlockEffect {
+fn block_effect(instructions: MachineInstructions<'_>, units: &[RegisterUnitId]) -> BlockEffect {
     for instruction in instructions {
-        if reads_any(instruction, units) {
+        if reads_any(&instruction, units) {
             return BlockEffect::Reads;
         }
-        if rewrites_every(instruction, units) {
+        if rewrites_every(&instruction, units) {
             return BlockEffect::Kills;
         }
     }
     BlockEffect::Transparent
 }
 
-fn reads_any(instruction: &PostAllocationMachineInstruction, units: &[RegisterUnitId]) -> bool {
+fn reads_any(instruction: &PostAllocationMachineInstruction<'_>, units: &[RegisterUnitId]) -> bool {
     units.iter().any(|unit| {
         instruction.unit_uses.contains(unit) || instruction.implicit_unit_uses.contains(unit)
     })
@@ -876,7 +843,7 @@ fn may_preserve_clobbers_family(family: selected_instructions::MachineAlternativ
 }
 
 fn rewrites_every(
-    instruction: &PostAllocationMachineInstruction,
+    instruction: &PostAllocationMachineInstruction<'_>,
     units: &[RegisterUnitId],
 ) -> bool {
     let may_preserve_clobbers = may_preserve_clobbers_family(instruction.alternative.key.family);
@@ -893,10 +860,8 @@ fn rewrites_every(
 #[cfg(test)]
 mod tests {
     use optimization_core::{Optimization, OptimizationWorkUsage};
-    use post_allocation_machine::{
-        PhysicalOperandFootprint, PostAllocationMachineBlock, PostAllocationMachineFunction,
-        PostAllocationMachineInstruction,
-    };
+    use post_allocation_machine::editable::{EditableBlock, EditableFunction, EditableInstruction};
+    use post_allocation_machine::{MachineRows, MachineRowsBuilder, PhysicalOperandFootprint};
     use register_model::{
         RegisterClassId, RegisterConstraintFamily, RegisterConstraintKey, RegisterOperandAccess,
         RegisterUnitId, RegisterViewId,
@@ -955,11 +920,11 @@ mod tests {
         id: u32,
         uses: &[RegisterUnitId],
         defs: &[RegisterUnitId],
-    ) -> PostAllocationMachineInstruction {
-        PostAllocationMachineInstruction {
+    ) -> EditableInstruction {
+        EditableInstruction {
             instruction: SelectedInstructionId(id),
             alternative: std::sync::Arc::new(baseline_materialization()),
-            operands: Box::new([PhysicalOperandFootprint {
+            operands: vec![PhysicalOperandFootprint {
                 operand: 0,
                 virtual_register: VirtualRegisterId(id),
                 class: RegisterClassId(0),
@@ -969,7 +934,7 @@ mod tests {
                 read_units: register_model::RegisterUnitList::new(),
                 write_units: register_model::RegisterUnitList::from([DESTINATION_UNIT]),
                 write_semantics: None,
-            }]),
+            }],
             address: None,
             implicit_unit_uses: register_model::RegisterUnitList::from_slice(uses),
             implicit_unit_defs: register_model::RegisterUnitList::from_slice(defs),
@@ -1030,13 +995,10 @@ mod tests {
     }
 
     fn roster(
-        blocks: Vec<(
-            Vec<PostAllocationMachineInstruction>,
-            Vec<InstructionMachineEffects>,
-        )>,
-    ) -> (PostAllocationMachineFunction, FunctionMachineEffects) {
+        blocks: Vec<(Vec<EditableInstruction>, Vec<InstructionMachineEffects>)>,
+    ) -> (EditableFunction, FunctionMachineEffects) {
         let machine = MachineId::new(1).unwrap();
-        let mut function = PostAllocationMachineFunction {
+        let mut function = EditableFunction {
             machine,
             local_storage_slots: vec![],
             outgoing_arguments: vec![],
@@ -1047,7 +1009,7 @@ mod tests {
             blocks: vec![],
         };
         for (index, (instructions, rows)) in blocks.into_iter().enumerate() {
-            function.blocks.push(PostAllocationMachineBlock {
+            function.blocks.push(EditableBlock {
                 block: SelectedBlockId(index as u32),
                 instructions,
             });
@@ -1069,26 +1031,27 @@ mod tests {
     }
 
     fn run(
-        function: PostAllocationMachineFunction,
+        function: EditableFunction,
         effect_function: FunctionMachineEffects,
         successors: &[&[usize]],
     ) -> (
         Result<PostAllocationMachineRuleExecution, PostAllocationMachineOptimizationError>,
-        PostAllocationMachineFunction,
+        EditableFunction,
         OptimizationWorkUsage,
     ) {
-        let mut function = function;
+        let mut rows = MachineRowsBuilder::from_editable(&[function]);
         let mut usage = OptimizationWorkUsage::default();
         let successors = super::FunctionSuccessors::from_slices(successors);
         let result = rewrite_declared_forms(
             RULE,
             0,
-            &mut function,
+            &mut rows,
             &effect_function,
             &successors,
             &mut usage,
             admits_zero,
         );
+        let function = rows.finish().to_editable().remove(0);
         (result, function, usage)
     }
 
@@ -1268,14 +1231,16 @@ mod tests {
             (vec![instruction(3, &[FLAGS], &[])], vec![]),
         ]);
         let successors = super::FunctionSuccessors::from_slices(&[&[1], &[]]);
-        let table = UnitLivenessTable::compute(&function, &successors, &[FLAGS]);
-        assert!(!table.live_after(&function, &successors, 0, 0, &[FLAGS]).0);
-        assert!(table.live_after(&function, &successors, 0, 1, &[FLAGS]).0);
-        assert!(!table.live_after(&function, &successors, 1, 0, &[FLAGS]).0);
+        let rows = MachineRows::from_editable(&[function]);
+        let function = rows.functions().at(0);
+        let table = UnitLivenessTable::compute(function, &successors, &[FLAGS]);
+        assert!(!table.live_after(function, &successors, 0, 0, &[FLAGS]).0);
+        assert!(table.live_after(function, &successors, 0, 1, &[FLAGS]).0);
+        assert!(!table.live_after(function, &successors, 1, 0, &[FLAGS]).0);
 
         // Fail closed when queried against a truncated successor table for a transparent suffix.
         let truncated = super::FunctionSuccessors::from_slices(&[]);
-        assert!(table.live_after(&function, &truncated, 0, 1, &[FLAGS]).0);
+        assert!(table.live_after(function, &truncated, 0, 1, &[FLAGS]).0);
     }
 
     #[test]

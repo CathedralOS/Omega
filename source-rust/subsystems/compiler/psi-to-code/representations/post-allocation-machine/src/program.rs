@@ -69,10 +69,7 @@ impl PostAllocationMachineProgram {
     }
 
     pub fn instruction_count(&self) -> u64 {
-        self.machine
-            .blocks()
-            .map(|block| block.instructions.len() as u64)
-            .sum()
+        self.machine.rows.instruction_count() as u64
     }
 
     /// Bind the settled roots. Neither the machine plan, the function rows,

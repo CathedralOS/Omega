@@ -67,20 +67,20 @@ pub(super) fn validate(frame: &crate::PhysicalFrameProgram) -> Result<(), &'stat
             .machine
             .function(obligation.machine)
             .ok_or("missing checked assembly body in physical program")?;
-        let [block] = function.blocks.as_slice() else {
+        let (Some(block), 1) = (function.blocks.first(), function.blocks.len()) else {
             return Err(
                 "checked assembly local transfers must realize one contiguous instruction sequence",
             );
         };
-        let (terminal, writes) = block
-            .instructions
-            .split_last()
+        let mut writes = block.instructions.iter();
+        let terminal = writes
+            .next_back()
             .ok_or("checked assembly return has no physical instructions")?;
         if !matches!(
             terminal.alternative.encoded.control,
             MachineEncodedControlEffect::ReturnFromActivationStackV1
                 | MachineEncodedControlEffect::ReturnIndirectRegisterV1 { .. }
-        ) || !matches!(&*terminal.operands, [result] if result.read_units == permit.write_units)
+        ) || !matches!(terminal.operands, [result] if result.read_units == permit.write_units)
         {
             return Err("physical return does not consume the checked assembly result register");
         }
@@ -112,7 +112,7 @@ pub(super) fn validate(frame: &crate::PhysicalFrameProgram) -> Result<(), &'stat
             .peekable();
         let mut holds_result = false;
         let expected_write =
-            if writes.is_empty() {
+            if writes.len() == 0 {
                 None
             } else {
                 Some(plain_write.get_or_insert_with(|| {

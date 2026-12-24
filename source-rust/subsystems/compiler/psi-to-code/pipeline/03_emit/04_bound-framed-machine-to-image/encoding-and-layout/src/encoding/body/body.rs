@@ -167,13 +167,8 @@ fn encode_functions(
     shared_frame: &Arc<TargetFrameLayoutPlan>,
 ) -> Result<SelectedFormEncoding, OptimizedSelectedFormEncodingError> {
     let target = machine.target;
-    let row_count: usize = machine
-        .functions
-        .iter()
-        .flat_map(|machine_function| &machine_function.blocks)
-        .map(|machine_block| machine_block.instructions.len())
-        .sum();
-    if functions.len() != machine.functions.len() {
+    let row_count = machine.rows.instruction_count();
+    if functions.len() != machine.functions().len() {
         return Err(OptimizedSelectedFormEncodingError::FunctionRosterMismatch);
     }
     let encode_function =
@@ -210,13 +205,13 @@ fn encode_functions(
                     let address = frame_address::resolve_and_validate_with_table(
                         machine_function,
                         geometry,
-                        machine_instruction,
+                        &machine_instruction,
                         slot_table,
                     )?;
                     local_rows.push(row_encoding::encode_row_with_control_forms(
                         target,
                         operation,
-                        machine_instruction,
+                        &machine_instruction,
                         physical,
                         &function.normalized_foreign_calls,
                         address,
@@ -235,11 +230,11 @@ fn encode_functions(
         let mut x86_64_scratch = isa_x86_64::X86_64SelectedFormScratch::new();
         let mut slot_table = frame_address::FunctionSlotTable::new();
         for (index, (function, machine_function)) in
-            functions.iter().zip(&machine.functions).enumerate()
+            functions.iter().zip(&machine.functions()).enumerate()
         {
             encode_function(
                 function,
-                machine_function,
+                &machine_function,
                 shared_frame.functions.get(index),
                 &mut rows,
                 &mut encoded,

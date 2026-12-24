@@ -271,7 +271,7 @@ fn collect(
             let result = (|| -> Result<FunctionCpuSummary, Error> {
                 let function = source
                     .machine
-                    .functions
+                    .functions()
                     .get(function_index)
                     .filter(|row| row.machine == machine)
                     .ok_or(Error::Mismatch("interrupt callee lacks final native body"))?;

@@ -26,13 +26,12 @@ mod evex;
 mod operand_list;
 mod scheduling_class;
 mod slot_introspection;
-mod unit_list;
 mod vector_metadata;
 pub use effect_introspection::{InstructionEffect, MemoryEffect, RematerializationClass};
 pub use operand_list::SelectedOperands;
+pub use register_model::RegisterUnitList;
 pub use scheduling_class::InstructionSchedulingClass;
 pub use slot_introspection::{FrameSlotAccess, FrameSlotAccessKind, InstructionSlotRef};
-pub use unit_list::RegisterUnitList;
 pub use vector_metadata::{VectorMemoryRole, VectorOpMetadata, VectorWidthBits};
 
 use crate::SaturatingCarrier;

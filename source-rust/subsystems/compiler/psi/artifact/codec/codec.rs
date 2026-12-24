@@ -367,40 +367,66 @@ impl CanonicalTerminalArtifact {
         self.publication.as_ref()?.evidence.as_ref()
     }
 
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let publication_bytes = self.publication.as_ref().map(Self::publication_bytes);
-        let debug_header_bytes = if self.debug_bytes.is_some() { 9 } else { 1 };
-        let capacity = ARTIFACT_MAGIC
-            .len()
-            .saturating_add(2)
-            .saturating_add(16)
-            .saturating_add(debug_header_bytes)
-            .saturating_add(8 + publication_bytes.map_or(0, <[u8]>::len))
-            .saturating_add(self.semantic_bytes().len())
-            .saturating_add(self.optimization_bytes.len())
-            .saturating_add(self.debug_bytes.as_deref().map_or(0, <[u8]>::len));
-        let mut bytes = Vec::with_capacity(capacity);
-        bytes.extend_from_slice(ARTIFACT_MAGIC);
-        crate::codec_bytes::push_encoded(&mut bytes, ARTIFACT_FORMAT_MARKER.to_le_bytes());
-        encode_section_len(&mut bytes, self.semantic_bytes().len());
-        encode_section_len(&mut bytes, self.optimization_bytes.len());
-        match &self.debug_bytes {
-            None => bytes.push(0),
-            Some(debug) => {
-                bytes.push(1);
-                encode_section_len(&mut bytes, debug.len());
+    /// Borrows every wire section of this artifact in canonical envelope order
+    /// without concatenating them into a contiguous buffer.
+    pub fn with_encoded_sections<Result>(
+        &self,
+        consume: impl FnOnce(&[&[u8]]) -> Result,
+    ) -> Result {
+        let semantic = self.semantic_bytes();
+        let optimization: &[u8] = &self.optimization_bytes;
+        let debug = self.debug_bytes.as_deref();
+        let publication = self.publication.as_ref().map(Self::publication_bytes);
+        // Maximum header size: 8 magic + 2 marker + 8 sem_len + 8 opt_len + 9 debug_hdr + 8 pub_len = 43.
+        let mut header = [0u8; 43];
+        let mut cursor = 0usize;
+        let push = |header: &mut [u8; 43], cursor: &mut usize, slice: &[u8]| {
+            header[*cursor..*cursor + slice.len()].copy_from_slice(slice);
+            *cursor += slice.len();
+        };
+        let push_len = |header: &mut [u8; 43], cursor: &mut usize, len: usize| {
+            let bytes = u64::try_from(len)
+                .expect("an in-memory Terminal artifact section fits u64")
+                .to_le_bytes();
+            header[*cursor..*cursor + bytes.len()].copy_from_slice(&bytes);
+            *cursor += bytes.len();
+        };
+        push(&mut header, &mut cursor, ARTIFACT_MAGIC);
+        push(&mut header, &mut cursor, &ARTIFACT_FORMAT_MARKER.to_le_bytes());
+        push_len(&mut header, &mut cursor, semantic.len());
+        push_len(&mut header, &mut cursor, optimization.len());
+        match debug {
+            None => push(&mut header, &mut cursor, &[0]),
+            Some(debug_bytes) => {
+                push(&mut header, &mut cursor, &[1]);
+                push_len(&mut header, &mut cursor, debug_bytes.len());
             }
         }
-        encode_section_len(&mut bytes, publication_bytes.map_or(0, <[u8]>::len));
-        bytes.extend_from_slice(self.semantic_bytes());
-        bytes.extend_from_slice(&self.optimization_bytes);
-        if let Some(debug) = &self.debug_bytes {
-            bytes.extend_from_slice(debug);
+        push_len(&mut header, &mut cursor, publication.map_or(0, <[u8]>::len));
+        let mut sections: [&[u8]; 5] = [&header[..cursor], semantic, optimization, &[], &[]];
+        let mut section_count = 3usize;
+        if let Some(debug_bytes) = debug {
+            sections[section_count] = debug_bytes;
+            section_count += 1;
         }
-        if let Some(publication) = publication_bytes {
-            bytes.extend_from_slice(publication);
+        if let Some(publication_bytes) = publication {
+            sections[section_count] = publication_bytes;
+            section_count += 1;
         }
-        bytes
+        consume(&sections[..section_count])
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.with_encoded_sections(|sections| {
+            let capacity = sections
+                .iter()
+                .fold(0usize, |total, section| total.saturating_add(section.len()));
+            let mut bytes = Vec::with_capacity(capacity);
+            for section in sections {
+                bytes.extend_from_slice(section);
+            }
+            bytes
+        })
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CanonicalTerminalArtifactError> {

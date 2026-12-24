@@ -168,14 +168,14 @@ fn plan_fault_exclusion(
             "installed fault analysis changed its body or target",
         ));
     }
-    if selected.functions.len() != physical.functions.len() {
+    if selected.functions.len() != physical.functions().len() {
         return Err(Error::Mismatch(
             "installed fault analysis changed its exact function roster",
         ));
     }
     let correlated = correlate_native_instruction_sources(
         selected,
-        physical.functions.iter().flat_map(|function| {
+        physical.functions().iter().flat_map(|function| {
             function
                 .instructions()
                 .map(move |instruction| (function.machine, instruction.instruction))
@@ -185,7 +185,7 @@ fn plan_fault_exclusion(
     let same_order = selected
         .functions
         .iter()
-        .zip(&physical.functions)
+        .zip(&physical.functions())
         .all(|(sel, phys)| sel.machine == phys.machine);
     let mut machines: Vec<_> = selected
         .functions
@@ -199,7 +199,7 @@ fn plan_fault_exclusion(
         true
     } else {
         let mut physical_machines: Vec<_> = physical
-            .functions
+            .functions()
             .iter()
             .map(|function| function.machine)
             .collect();
@@ -223,7 +223,7 @@ fn plan_fault_exclusion(
     .map_err(Error::Memory)?;
     cpu.require_without_floating_state().map_err(Error::Cpu)?;
     let mut correlated = correlated.into_iter();
-    for function in &physical.functions {
+    for function in &physical.functions() {
         for instruction in function.instructions() {
             let (machine, source) = correlated.next().ok_or(Error::Mismatch(
                 "installed physical instruction has no exact selected source",

@@ -41,3 +41,6 @@ target-x86_64 = { path = "../../../targets/target-x86_64" }
 target-aarch64 = { path = "../../../targets/target-aarch64" }
 calling-conventions = { path = "../../../targets/calling-conventions" }
 diagnostics = { path = "../../../../../../foundation/diagnostics" }
+
+[dev-dependencies]
+post-allocation-machine = { path = "../../../representations/post-allocation-machine", features = ["test-support"] }

@@ -15,17 +15,17 @@ use selected_instructions::{
 
 fn matches_positional_unique<A, B, K: Ord>(
     expected: impl ExactSizeIterator<Item = A>,
-    candidate: &[B],
+    candidate: impl ExactSizeIterator<Item = B>,
     expected_key: impl Fn(A) -> K,
-    candidate_key: impl Fn(&B) -> K,
+    candidate_key: impl Fn(B) -> K,
 ) -> bool {
     if expected.len() != candidate.len() {
         return false;
     }
     let mut prev: Option<K> = None;
-    for (a, b) in expected.zip(candidate) {
-        let key = candidate_key(b);
-        if expected_key(a) != key {
+    for (expected_row, candidate_row) in expected.zip(candidate) {
+        let key = candidate_key(candidate_row);
+        if expected_key(expected_row) != key {
             return false;
         }
         if let Some(prev_key) = &prev
@@ -236,18 +236,18 @@ pub(crate) fn check_exits(
     if !layout_rows_proven_unique(layout) {
         indexed_rows()?;
     }
-    let machine_fns_slice = &source.machine.functions;
+    let machine_rows = source.machine.functions();
     let layout_fns_slice = layout.functions();
     let machine_functions = if matches_positional_unique(
         source.functions.iter(),
-        machine_fns_slice,
-        |f: &selected_instructions::SelectedFunction| f.machine,
-        |f: &post_allocation_machine::PostAllocationMachineFunction| f.machine,
+        machine_rows.iter(),
+        |function: &selected_instructions::SelectedFunction| function.machine,
+        |function| function.machine,
     ) {
         None
     } else {
         let index = sorted_dedup_index(
-            machine_fns_slice
+            machine_rows
                 .iter()
                 .map(|function| (function.machine, function)),
         );
@@ -258,7 +258,7 @@ pub(crate) fn check_exits(
     };
     let layout_functions = if matches_positional_unique(
         source.functions.iter(),
-        layout_fns_slice,
+        layout_fns_slice.iter(),
         |f| f.machine,
         |f| f.machine,
     ) {
@@ -285,7 +285,7 @@ pub(crate) fn check_exits(
     let (frame_functions, protocol_functions) = if let Some((frame, protocol)) = frame_inputs {
         let frame_idx = if matches_positional_unique(
             source.functions.iter(),
-            &frame.functions,
+            frame.functions.iter(),
             |f| f.machine,
             |f| f.machine,
         ) {
@@ -304,7 +304,7 @@ pub(crate) fn check_exits(
         };
         let protocol_idx = if matches_positional_unique(
             source.functions.iter(),
-            &protocol.functions,
+            protocol.functions.iter(),
             |f| f.machine,
             |f| f.machine,
         ) {
@@ -381,7 +381,7 @@ pub(crate) fn check_exits(
         });
         let mut modified_callee_saved = UnitSet::default();
         let machine_function = match &machine_functions {
-            None => &machine_fns_slice[function_index],
+            None => machine_rows.at(function_index),
             Some(index) => lookup_sorted(index, function.machine)
                 .copied()
                 .ok_or(FunctionRosterMismatch(function.machine))?,
@@ -394,7 +394,7 @@ pub(crate) fn check_exits(
         };
         let machine_blocks = if matches_positional_unique(
             function.blocks.iter(),
-            &machine_function.blocks,
+            machine_function.blocks.iter(),
             |b| b.id,
             |b| b.block,
         ) {
@@ -413,7 +413,7 @@ pub(crate) fn check_exits(
         };
         let layout_blocks = if matches_positional_unique(
             function.blocks.iter(),
-            &layout_function.blocks,
+            layout_function.blocks.iter(),
             |b| b.id,
             |b| b.block,
         ) {
@@ -451,7 +451,7 @@ pub(crate) fn check_exits(
         let mut crashes = Vec::new();
         for (block_index, block) in function.blocks.iter().enumerate() {
             let machine_block = match &machine_blocks {
-                None => &machine_function.blocks[block_index],
+                None => machine_function.blocks.at(block_index),
                 Some(index) => lookup_sorted(index, block.id)
                     .copied()
                     .ok_or(BlockRosterMismatch(block.id))?,
@@ -572,7 +572,7 @@ pub(crate) fn check_exits(
                         .offset
                         .checked_add(resolved_block.byte_count)
                         .ok_or(OffsetOverflow)?;
-                    let trap_req = prepare_trap(physical, instruction, machine_instruction)?;
+                    let trap_req = prepare_trap(physical, instruction, &machine_instruction)?;
                     validate_trap_bytes(
                         instruction.id,
                         &trap_req,
@@ -612,7 +612,7 @@ pub(crate) fn check_exits(
                         block,
                         completion_edge,
                         instruction,
-                        machine_instruction,
+                        &machine_instruction,
                     )?;
                     match process_req {
                         ProcessExitRequirements::Hosted => {
@@ -675,7 +675,7 @@ pub(crate) fn check_exits(
                         .transpose()?;
                     let value = prepare_return_value(
                         instruction,
-                        machine_instruction,
+                        &machine_instruction,
                         scalar_view.or(integer_view.map(|view| view.id)),
                     )?;
                     let (bytes, effects): (&[u8], &MachineEncodedEffects) =

@@ -8,26 +8,26 @@ use std::sync::Arc;
 
 use super::OptimizedPostAllocationMachinePipelineError;
 use super::optimization::{
-    DeclaredFormRules, FunctionRuleRun, PostAllocationMachineOptimizationRun,
+    DeclaredFormRules, FormCandidate, FunctionRuleRun, PostAllocationMachineOptimizationRun,
 };
+use arena::DirectProbeTable;
 use optimization_core::OptimizationWorkBudget;
 use post_allocation_machine::{
-    MachineAlternativeChoiceRule, PhysicalAddressOperation as Address, PhysicalOperandFootprint,
-    PostAllocationMachineBlock, PostAllocationMachineFunction, PostAllocationMachineInstruction,
-    PostAllocationMachinePlan,
+    InstructionUnitEffects, MachineAlternativeChoiceRule, MachineRows, MachineRowsBuilder,
+    NewMachineInstruction, PhysicalAddressOperation as Address, PhysicalOperandFootprint,
+    PostAllocationMachinePlan, TooManyMachineRows,
 };
 use register_homes::{
     AllocatedProgramFacts, FunctionRegisterHomes, RegisterHomePlan, VirtualRegisterHome,
 };
 use register_model::{
-    PreparedRegisterConstraintCatalog, RegisterClassId, RegisterOperandAccess, RegisterUnitId,
-    RegisterUnitList, RegisterWriteSemantics, TargetRegisterEnvironmentIdentity,
-    ValidatedPhysicalRegisterModel,
+    PreparedRegisterConstraintCatalog, RegisterClassId, RegisterOperandAccess, RegisterUnitList,
+    RegisterWriteSemantics, TargetRegisterEnvironmentIdentity, ValidatedPhysicalRegisterModel,
 };
 use selected_instruction_analyses::{MachineEffectDerivation, MachineEffectStageError};
 use selected_instructions::{
-    MachineAlternative, MachineAlternativeApplicability, SelectedBlock, SelectedInstruction,
-    SelectedInstructionPlan, VirtualRegisterId,
+    MachineAlternative, MachineAlternativeApplicability, SelectedBlock, SelectedFunction,
+    SelectedInstruction, SelectedInstructionPlan, VirtualRegisterId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +99,13 @@ pub enum PostAllocationMachineError {
     AmbiguousApplicableAlternatives {
         instruction: u32,
     },
+    TooManyRows,
+}
+
+impl From<TooManyMachineRows> for PostAllocationMachineError {
+    fn from(_: TooManyMachineRows) -> Self {
+        Self::TooManyRows
+    }
 }
 
 stage_error_display!(
@@ -128,21 +135,15 @@ pub(crate) fn compute_post_allocation_machine_plan(
     validate_roots(sources).map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
     let allocation = sources.allocation;
     let selected_plan = allocation.selected.plan;
-    let lowered = lower_functions(
+    let (rows, runs) = lower_functions(
         selected_plan,
         sources.effects,
         allocation.homes,
         sources.physical,
         rules,
     )?;
-    let mut functions = Vec::with_capacity(lowered.len());
-    let mut runs = Vec::with_capacity(lowered.len());
-    for (function, run) in lowered {
-        functions.push(function);
-        runs.push(run);
-    }
     let optimization = rules
-        .finish(&functions, runs, budget)
+        .finish(rows.instruction_count() as u64, runs, budget)
         .map_err(OptimizedPostAllocationMachinePipelineError::Optimization)?;
     // `validate_roots` proved the effects roots name this selected program.
     let plan = PostAllocationMachinePlan {
@@ -155,7 +156,7 @@ pub(crate) fn compute_post_allocation_machine_plan(
         register_constraints: allocation.effects.register_constraints,
         machine_effect_catalog: allocation.effects.machine_effect_catalog,
         choice_rule: MachineAlternativeChoiceRule::UniqueApplicableInCatalogOrderV1,
-        functions,
+        rows,
     };
     Ok((plan, optimization))
 }
@@ -367,7 +368,7 @@ impl<'homes, 'scratch> PreparedHomes<'homes, 'scratch> {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct ViewInfo {
     present: bool,
     class: RegisterClassId,
@@ -376,25 +377,40 @@ struct ViewInfo {
     write_units: RegisterUnitList,
 }
 
-fn merge_two_sorted_units(left: &[RegisterUnitId], right: &[RegisterUnitId]) -> RegisterUnitList {
-    if left.is_empty() {
-        return RegisterUnitList::from_slice(right);
+/// Sorted unions of unit lists. A program repeats the same few pairs, so each
+/// union is worked out once.
+#[derive(Default)]
+struct UnitListUnions {
+    known: DirectProbeTable<(u32, u32), RegisterUnitList>,
+}
+
+impl UnitListUnions {
+    /// `joined` itself while nothing has been added to it, so a list with one
+    /// contributor keeps that contributor's order.
+    #[inline]
+    fn join(&mut self, joined: RegisterUnitList, added: RegisterUnitList) -> RegisterUnitList {
+        if added.is_empty() {
+            return joined;
+        }
+        if joined.is_empty() {
+            return added;
+        }
+        let pair = (joined.index(), added.index());
+        if let Some(union) = self.known.get(pair) {
+            return union;
+        }
+        let union = RegisterUnitList::from_sorted_dedup(joined.into_iter().chain(added));
+        self.known.insert(pair, union);
+        union
     }
-    if right.is_empty() {
-        return RegisterUnitList::from_slice(left);
-    }
-    if left.len() == 1 && right.len() == 1 {
-        let a = left[0];
-        let b = right[0];
-        return if a == b {
-            RegisterUnitList::from_slice(&[a])
-        } else if a < b {
-            RegisterUnitList::from_slice(&[a, b])
-        } else {
-            RegisterUnitList::from_slice(&[b, a])
-        };
-    }
-    RegisterUnitList::from_sorted_dedup(left.iter().copied().chain(right.iter().copied()))
+}
+
+/// Tables one lowering reuses across functions.
+#[derive(Default)]
+struct LoweringScratch {
+    candidates: Vec<FormCandidate>,
+    home_lookup: HomeLookupScratch,
+    unions: UnitListUnions,
 }
 
 fn lower_functions(
@@ -403,10 +419,7 @@ fn lower_functions(
     homes: &RegisterHomePlan,
     physical: &ValidatedPhysicalRegisterModel,
     rules: &DeclaredFormRules,
-) -> Result<
-    Vec<(PostAllocationMachineFunction, FunctionRuleRun)>,
-    OptimizedPostAllocationMachinePipelineError,
-> {
+) -> Result<(MachineRows, Vec<FunctionRuleRun>), OptimizedPostAllocationMachinePipelineError> {
     let max_view_id = physical
         .model()
         .views
@@ -433,13 +446,18 @@ fn lower_functions(
             write_units: RegisterUnitList::from_slice(&view.write_units),
         };
     }
-    let mut candidates: Vec<(usize, usize, Arc<[Arc<MachineAlternative>]>)> = Vec::new();
-    let mut home_lookup = HomeLookupScratch::default();
-    let lower_one = |function_index: usize,
-                     candidates: &mut Vec<(usize, usize, Arc<[Arc<MachineAlternative>]>)>,
-                     home_lookup: &mut HomeLookupScratch| {
-        candidates.clear();
-        let function = &selected.functions[function_index];
+    let (block_count, instruction_count) = selected
+        .functions
+        .iter()
+        .flat_map(|function| function.blocks.iter())
+        .fold((0, 0), |(blocks, instructions), block| {
+            (blocks + 1, instructions + block.instructions.len() + 1)
+        });
+    let mut rows =
+        MachineRowsBuilder::with_capacity(selected.functions.len(), block_count, instruction_count);
+    let mut runs = Vec::with_capacity(selected.functions.len());
+    let mut scratch = LoweringScratch::default();
+    for (function_index, function) in selected.functions.iter().enumerate() {
         let home_function = homes
             .functions
             .get(function_index)
@@ -449,62 +467,87 @@ fn lower_functions(
                 function: function_index,
             })
             .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
-        let prepared_effects = effects
-            .prepare_function(function_index)
-            .map_err(MachineEffectStageError::Analysis)
-            .map_err(PostAllocationMachineError::MachineEffects)
-            .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
-        let prepared_homes = home_lookup.prepare(home_function);
-        let mut blocks = Vec::with_capacity(function.blocks.len());
-        for (block_index, block) in function.blocks.iter().enumerate() {
-            let mut instructions = Vec::with_capacity(block.instructions.len() + 1);
-            for (inst_index, sel_inst) in selected_instructions(block).enumerate() {
-                let record_candidate = rules.admits(sel_inst.kind);
-                let built = prepared_effects
-                    .for_instruction(sel_inst, |alternatives| {
-                        let built = build_instruction(
-                            function_index,
-                            sel_inst,
-                            alternatives,
-                            &prepared_homes,
-                            physical,
-                            &view_info,
-                        );
-                        if record_candidate && built.is_ok() {
-                            candidates.push((block_index, inst_index, Arc::from(alternatives)));
-                        }
-                        built
-                    })
-                    .map_err(MachineEffectStageError::Analysis)
-                    .map_err(PostAllocationMachineError::MachineEffects)
-                    .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?
-                    .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
-                instructions.push(built);
-            }
-            blocks.push(PostAllocationMachineBlock {
-                block: block.id,
-                instructions,
-            });
-        }
-        let mut lowered_function = PostAllocationMachineFunction {
-            machine: function.machine,
-            outgoing_arguments: function.outgoing_arguments.clone(),
-            local_storage_slots: function.local_storage_slots.clone(),
-            blocks,
-        };
-        let run = rules
-            .run_with_candidates(
-                function_index,
-                &selected.functions[function_index],
-                &mut lowered_function,
-                candidates,
-            )
-            .map_err(OptimizedPostAllocationMachinePipelineError::Optimization)?;
-        Ok((lowered_function, run))
+        lower_function(
+            function_index,
+            function,
+            effects,
+            home_function,
+            physical,
+            &view_info,
+            rules,
+            &mut rows,
+            &mut scratch,
+        )
+        .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
+        runs.push(
+            rules
+                .run_with_candidates(function_index, function, &mut rows, &scratch.candidates)
+                .map_err(OptimizedPostAllocationMachinePipelineError::Optimization)?,
+        );
+    }
+    Ok((rows.finish(), runs))
+}
+
+/// Append one function's baseline rows and record which of them a selected
+/// rule may rewrite.
+#[allow(clippy::too_many_arguments)]
+fn lower_function(
+    function_index: usize,
+    function: &SelectedFunction,
+    effects: &MachineEffectDerivation<'_>,
+    homes: &FunctionRegisterHomes,
+    physical: &ValidatedPhysicalRegisterModel,
+    view_info: &[ViewInfo],
+    rules: &DeclaredFormRules,
+    rows: &mut MachineRowsBuilder,
+    scratch: &mut LoweringScratch,
+) -> Result<(), PostAllocationMachineError> {
+    let LoweringScratch {
+        candidates,
+        home_lookup,
+        unions,
+    } = scratch;
+    candidates.clear();
+    let effect_error = |error| {
+        PostAllocationMachineError::MachineEffects(MachineEffectStageError::Analysis(error))
     };
-    (0..selected.functions.len())
-        .map(|function_index| lower_one(function_index, &mut candidates, &mut home_lookup))
-        .collect()
+    let prepared_effects = effects
+        .prepare_function(function_index)
+        .map_err(effect_error)?;
+    let prepared_homes = home_lookup.prepare(homes);
+    rows.begin_function(
+        function.machine,
+        &function.local_storage_slots,
+        &function.outgoing_arguments,
+    )?;
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        rows.begin_block(block.id)?;
+        for (instruction_index, instruction) in selected_instructions(block).enumerate() {
+            prepared_effects
+                .for_instruction(instruction, |alternatives| {
+                    append_instruction(
+                        function_index,
+                        instruction,
+                        alternatives,
+                        &prepared_homes,
+                        physical,
+                        view_info,
+                        rows,
+                        unions,
+                    )?;
+                    if rules.admits(instruction.kind) {
+                        candidates.push(FormCandidate {
+                            block: block_index,
+                            instruction: instruction_index,
+                            alternatives: Arc::from(alternatives),
+                        });
+                    }
+                    Ok::<(), PostAllocationMachineError>(())
+                })
+                .map_err(effect_error)??;
+        }
+    }
+    Ok(())
 }
 
 fn selected_instructions(block: &SelectedBlock) -> impl Iterator<Item = &SelectedInstruction> {
@@ -512,27 +555,25 @@ fn selected_instructions(block: &SelectedBlock) -> impl Iterator<Item = &Selecte
     block.instructions.iter().chain(std::iter::once(terminator))
 }
 
-fn build_instruction(
+#[allow(clippy::too_many_arguments)]
+fn append_instruction(
     function_index: usize,
     selected: &SelectedInstruction,
     alternatives: &[Arc<MachineAlternative>],
     homes: &PreparedHomes<'_, '_>,
     physical: &ValidatedPhysicalRegisterModel,
     view_info: &[ViewInfo],
-) -> Result<PostAllocationMachineInstruction, PostAllocationMachineError> {
+    rows: &mut MachineRowsBuilder,
+    unions: &mut UnitListUnions,
+) -> Result<(), PostAllocationMachineError> {
     let mismatch = PostAllocationMachineError::InstructionMismatch {
         function: function_index,
         instruction: selected.id.0,
     };
     let address = Address::resolve(selected.kind).map_err(|_| mismatch)?;
-    let mut operands = Vec::with_capacity(selected.operands.len());
-    let mut read_op_count = 0usize;
-    let mut first_read_op = 0usize;
-    let mut second_read_op = 0usize;
-    let mut write_op_count = 0usize;
-    let mut first_write_op = 0usize;
-    let mut second_write_op = 0usize;
-    for (op_idx, operand) in selected.operands.iter().enumerate() {
+    let mut unit_uses = selected.implicit_uses;
+    let mut unit_defs = selected.implicit_defs;
+    for operand in &selected.operands {
         let home =
             homes
                 .get(operand.virtual_register)
@@ -548,133 +589,55 @@ fn build_instruction(
                 register: operand.virtual_register.0,
                 view: home.view.0,
             })?;
-        if home.class != operand.class || info.class != operand.class {
+        if home.class != operand.class
+            || info.class != operand.class
+            || operand.fixed_view.is_some_and(|fixed| fixed != home.view)
+        {
             return Err(PostAllocationMachineError::HomeClassMismatch {
                 function: function_index,
                 register: operand.virtual_register.0,
             });
         }
-        if operand.fixed_view.is_some_and(|fixed| fixed != home.view) {
-            return Err(PostAllocationMachineError::HomeClassMismatch {
-                function: function_index,
-                register: operand.virtual_register.0,
-            });
-        }
-        let reads = reads(operand.access);
-        let writes = writes(operand.access);
-        if reads && !info.read_units.as_slice().is_empty() {
-            if read_op_count == 0 {
-                first_read_op = op_idx;
-            } else if read_op_count == 1 {
-                second_read_op = op_idx;
-            }
-            read_op_count += 1;
-        }
-        if writes && !info.write_units.as_slice().is_empty() {
-            if write_op_count == 0 {
-                first_write_op = op_idx;
-            } else if write_op_count == 1 {
-                second_write_op = op_idx;
-            }
-            write_op_count += 1;
-        }
-        operands.push(PhysicalOperandFootprint {
+        let read_units = if reads(operand.access) {
+            info.read_units
+        } else {
+            RegisterUnitList::EMPTY
+        };
+        let (write_units, write_semantics) = if writes(operand.access) {
+            (info.write_units, info.write_semantics)
+        } else {
+            (RegisterUnitList::EMPTY, None)
+        };
+        unit_uses = unions.join(unit_uses, read_units);
+        unit_defs = unions.join(unit_defs, write_units);
+        rows.push_operand(PhysicalOperandFootprint {
             operand: operand.operand,
             virtual_register: operand.virtual_register,
             class: operand.class,
             view: home.view,
             access: operand.access,
-            storage_units: info.read_units.clone(),
-            read_units: if reads {
-                info.read_units.clone()
-            } else {
-                RegisterUnitList::new()
-            },
-            write_units: if writes {
-                info.write_units.clone()
-            } else {
-                RegisterUnitList::new()
-            },
-            write_semantics: if writes { info.write_semantics } else { None },
+            storage_units: info.read_units,
+            read_units,
+            write_units,
+            write_semantics,
         });
     }
-    let alternative = choose_alternative(selected.id.0, &operands, alternatives, physical)?;
-    let implicit_uses_slice = selected.implicit_uses.as_slice();
-    let implicit_defs_slice = selected.implicit_defs.as_slice();
-    let clobbers_slice = selected.clobbers.as_slice();
-    let implicit_unit_uses = if implicit_uses_slice.is_empty() {
-        RegisterUnitList::new()
-    } else {
-        RegisterUnitList::from_slice(implicit_uses_slice)
-    };
-    let implicit_unit_defs = if implicit_defs_slice.is_empty() {
-        RegisterUnitList::new()
-    } else {
-        RegisterUnitList::from_slice(implicit_defs_slice)
-    };
-    let implicit_unit_clobbers = if clobbers_slice.is_empty() {
-        RegisterUnitList::new()
-    } else {
-        RegisterUnitList::from_slice(clobbers_slice)
-    };
-    let unit_uses = if read_op_count == 0 {
-        implicit_unit_uses.clone()
-    } else if read_op_count == 1 && implicit_uses_slice.is_empty() {
-        operands[first_read_op].read_units.clone()
-    } else if read_op_count == 2 && implicit_uses_slice.is_empty() {
-        merge_two_sorted_units(
-            operands[first_read_op].read_units.as_slice(),
-            operands[second_read_op].read_units.as_slice(),
-        )
-    } else if read_op_count == 1 {
-        merge_two_sorted_units(
-            implicit_uses_slice,
-            operands[first_read_op].read_units.as_slice(),
-        )
-    } else {
-        RegisterUnitList::from_sorted_dedup(
-            implicit_uses_slice
-                .iter()
-                .copied()
-                .chain(operands.iter().flat_map(|op| op.read_units.iter().copied())),
-        )
-    };
-    let unit_defs = if write_op_count == 0 {
-        implicit_unit_defs.clone()
-    } else if write_op_count == 1 && implicit_defs_slice.is_empty() {
-        operands[first_write_op].write_units.clone()
-    } else if write_op_count == 2 && implicit_defs_slice.is_empty() {
-        merge_two_sorted_units(
-            operands[first_write_op].write_units.as_slice(),
-            operands[second_write_op].write_units.as_slice(),
-        )
-    } else if write_op_count == 1 {
-        merge_two_sorted_units(
-            implicit_defs_slice,
-            operands[first_write_op].write_units.as_slice(),
-        )
-    } else {
-        RegisterUnitList::from_sorted_dedup(
-            implicit_defs_slice.iter().copied().chain(
-                operands
-                    .iter()
-                    .flat_map(|op| op.write_units.iter().copied()),
-            ),
-        )
-    };
-    let unit_clobbers = implicit_unit_clobbers.clone();
-    Ok(PostAllocationMachineInstruction {
+    let alternative =
+        choose_alternative(selected.id.0, rows.open_operands(), alternatives, physical)?;
+    rows.push_instruction(NewMachineInstruction {
         instruction: selected.id,
         alternative,
-        operands: operands.into_boxed_slice(),
-        address: address.map(Box::new),
-        implicit_unit_uses,
-        implicit_unit_defs,
-        implicit_unit_clobbers,
-        unit_uses,
-        unit_defs,
-        unit_clobbers,
-    })
+        address,
+        units: InstructionUnitEffects {
+            implicit_uses: selected.implicit_uses,
+            implicit_defs: selected.implicit_defs,
+            implicit_clobbers: selected.clobbers,
+            uses: unit_uses,
+            defs: unit_defs,
+            clobbers: selected.clobbers,
+        },
+    })?;
+    Ok(())
 }
 
 const fn reads(access: RegisterOperandAccess) -> bool {
@@ -691,22 +654,22 @@ const fn writes(access: RegisterOperandAccess) -> bool {
     )
 }
 
-fn choose_alternative(
+fn choose_alternative<'alternatives>(
     instruction: u32,
     operands: &[PhysicalOperandFootprint],
-    alternatives: &[Arc<MachineAlternative>],
+    alternatives: &'alternatives [Arc<MachineAlternative>],
     physical: &ValidatedPhysicalRegisterModel,
-) -> Result<Arc<MachineAlternative>, PostAllocationMachineError> {
+) -> Result<&'alternatives Arc<MachineAlternative>, PostAllocationMachineError> {
     if alternatives.len() == 1
         && matches!(
             alternatives[0].applicability,
             MachineAlternativeApplicability::Always
         )
     {
-        return Ok(Arc::clone(&alternatives[0]));
+        return Ok(&alternatives[0]);
     }
     // Every alternative is evaluated so a later applicability error still wins
-    // over ambiguity; only the single applicable Arc handle is cloned.
+    // over ambiguity.
     let mut chosen = None;
     let mut ambiguous = false;
     for alternative in alternatives {
@@ -718,7 +681,7 @@ fn choose_alternative(
         _ if ambiguous => {
             Err(PostAllocationMachineError::AmbiguousApplicableAlternatives { instruction })
         }
-        Some(alternative) => Ok(Arc::clone(alternative)),
+        Some(alternative) => Ok(alternative),
         None => Err(PostAllocationMachineError::NoApplicableAlternative { instruction }),
     }
 }
@@ -845,6 +808,22 @@ mod tests {
     }
 
     #[test]
+    fn unit_unions_are_sorted_and_a_lone_contributor_keeps_its_order() {
+        use register_model::RegisterUnitId;
+        let list =
+            |units: &[u16]| RegisterUnitList::from_iter(units.iter().copied().map(RegisterUnitId));
+        let mut unions = super::UnitListUnions::default();
+        let (unordered, other) = (list(&[9, 2]), list(&[4, 2]));
+        assert_eq!(unions.join(RegisterUnitList::EMPTY, unordered), unordered);
+        assert_eq!(unions.join(unordered, RegisterUnitList::EMPTY), unordered);
+        for _ in 0..2 {
+            assert_eq!(unions.join(unordered, other), list(&[2, 4, 9]));
+            assert_eq!(unions.join(other, unordered), list(&[2, 4, 9]));
+            assert_eq!(unions.join(unordered, unordered), list(&[2, 9]));
+        }
+    }
+
+    #[test]
     fn malformed_indexed_address_cannot_become_an_addressless_instruction() {
         use register_model::{RegisterConstraintFamily, RegisterConstraintKey};
         use selected_instructions::{
@@ -886,13 +865,15 @@ mod tests {
             alternatives: Arc::from([alternative(0, MachineAlternativeApplicability::Always)]),
         };
         assert!(matches!(
-            super::build_instruction(
+            super::append_instruction(
                 3,
                 &selected,
                 &effects.alternatives,
                 &super::PreparedHomes::borrowed_slice(&[]),
                 physical(),
                 &[],
+                &mut Default::default(),
+                &mut Default::default(),
             ),
             Err(super::PostAllocationMachineError::InstructionMismatch {
                 function: 3,

@@ -20,10 +20,10 @@ fn instruction(id: u32, kind: Kind) -> SelectedInstruction {
             family: RegisterConstraintFamily::Instruction,
             variant: 0,
         },
-        operands: vec![],
-        implicit_uses: vec![],
-        implicit_defs: vec![],
-        clobbers: vec![],
+        operands: Default::default(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {
                 operations: vec![operation()],
@@ -137,7 +137,7 @@ fn branching() -> SelectedFunction {
     };
     for (register, block) in [(0, 0), (1, 3)] {
         value.blocks[block].instructions[0].operands =
-            vec![operand(register, RegisterOperandAccess::Def)];
+            vec![operand(register, RegisterOperandAccess::Def)].into();
         value.virtual_registers.push(VirtualRegister {
             id: VirtualRegisterId(register),
             scalar_type: semantic_vocabulary::ScalarType::Integer(
@@ -170,7 +170,7 @@ fn branching() -> SelectedFunction {
             work: vec![],
         };
         let mut compare = instruction(1000 + block as u32, Kind::CompareI64Zero);
-        compare.operands = vec![operand(register, RegisterOperandAccess::Use)];
+        compare.operands = vec![operand(register, RegisterOperandAccess::Use)].into();
         value.blocks[block].instructions.push(compare);
         value.blocks[block].terminator = SelectedTerminator::ConditionalBranch {
             instruction: instruction(block as u32 * 2 + 1, Kind::ConditionalBranchNonZero),

@@ -26,7 +26,7 @@ fn local_slot_region<'function, 'frame>(
     Error,
 > {
     let geometry = require_geometry(function, geometry)?;
-    let source = unique(&function.local_storage_slots, |entry| entry.id == slot)?;
+    let source = unique(function.local_storage_slots, |entry| entry.id == slot)?;
     let position = unique(&geometry.local_storage_slots, |entry| entry.id == slot)?;
     if source.byte_size != position.size_bytes
         || source.alignment != position.alignment_bytes
@@ -81,7 +81,7 @@ pub fn validate_frame_root_with_demands(
     demands: Option<&machine_code::frame_demands::MachineFrameDemands>,
 ) -> Result<(), Error> {
     let Some(frame) = frame else {
-        return if machine.functions.iter().all(|function| {
+        return if machine.functions().iter().all(|function| {
             function.outgoing_arguments.is_empty() && function.local_storage_slots.is_empty()
         }) {
             Ok(())
@@ -93,7 +93,7 @@ pub fn validate_frame_root_with_demands(
         || frame.target != machine.target
         || frame.register_environment != machine.register_environment
         || frame.physical_register_model != machine.physical_register_model
-        || frame.functions.len() != machine.functions.len()
+        || frame.functions.len() != machine.functions().len()
     {
         return Err(Error::ArtifactMismatch);
     }
@@ -114,7 +114,7 @@ pub fn validate_frame_root_with_demands(
                 == frame_admission::frame_layout::FramePreservationPlacement::BelowLocals
         });
     let mut overlay_scratch = frame_admission::frame_layout::LocalOverlayScratch::default();
-    for (index, (row, source)) in frame.functions.iter().zip(&machine.functions).enumerate() {
+    for (index, (row, source)) in frame.functions.iter().zip(&machine.functions()).enumerate() {
         let reused_overlays = match demands {
             Some(demands) => {
                 let demand = &demands.functions[index];
@@ -127,7 +127,7 @@ pub fn validate_frame_root_with_demands(
         };
         validate_function_frame_root(
             row,
-            source,
+            &source,
             machine,
             low_preservation,
             reused_overlays,
@@ -199,7 +199,7 @@ fn validate_function_frame_root(
         for (index, (placed, local)) in row
             .local_storage_slots
             .iter()
-            .zip(&source.local_storage_slots)
+            .zip(source.local_storage_slots)
             .enumerate()
         {
             let eff_align = u64::from(local.alignment.min(row.abi_stack_alignment_bytes));
@@ -404,7 +404,7 @@ fn slot_region_ordered(
         }
         FrameStorageSlotId::Outgoing(id) => {
             let entry = unique_by_id(
-                &function.outgoing_arguments,
+                function.outgoing_arguments,
                 id,
                 order.map(|item| item.outgoing_sorted),
                 |entry| entry.id,
@@ -418,7 +418,7 @@ fn slot_region_ordered(
         }
         FrameStorageSlotId::Local(id) => {
             let entry = unique_by_id(
-                &function.local_storage_slots,
+                function.local_storage_slots,
                 id,
                 order.map(|item| item.local_sorted),
                 |entry| entry.id,
@@ -842,7 +842,7 @@ impl FunctionSlotTable {
         let red_zone = geometry.red_zone_resident_bytes;
         let mut locals_sorted = true;
         let mut prev_local: Option<LocalStorageSlotId> = None;
-        for entry in &function.local_storage_slots {
+        for entry in function.local_storage_slots {
             let Ok(position) = unique_by_id(
                 &geometry.local_storage_slots,
                 entry.id,
@@ -887,7 +887,7 @@ impl FunctionSlotTable {
 
         let mut outgoing_sorted = true;
         let mut prev_out: Option<selected_instructions::OutgoingArgumentSlotId> = None;
-        for entry in &function.outgoing_arguments {
+        for entry in function.outgoing_arguments {
             let frame_alignment_bytes = if entry.id.role
                 == selected_instructions::OutgoingArgumentSlotRole::ValueCopy
                 && entry.alignment > abi_align
@@ -1507,21 +1507,42 @@ mod tests {
 
     use super::{
         Address, FrameSlotAccess, FrameSlotAccessKind, FrameStorageSlotId,
-        FunctionTargetFrameLayout, PostAllocationMachineFunction, PostAllocationMachineInstruction,
-        ResolvedPhysicalAddress, TargetFrameLayoutPlan, resolve, validate_address,
+        FunctionTargetFrameLayout, ResolvedPhysicalAddress, TargetFrameLayoutPlan,
     };
+    use post_allocation_machine::MachineRows;
+    use post_allocation_machine::editable::{EditableFunction, EditableInstruction};
 
-    fn fixture() -> (
-        PostAllocationMachineFunction,
-        TargetFrameLayoutPlan,
-        PostAllocationMachineInstruction,
-    ) {
+    fn resolve(
+        function: &EditableFunction,
+        frame: Option<&TargetFrameLayoutPlan>,
+        instruction: &EditableInstruction,
+    ) -> Result<Option<ResolvedPhysicalAddress>, super::Error> {
+        let rows = MachineRows::from_editable(std::slice::from_ref(function));
+        super::resolve(&rows.functions().at(0), frame, &instruction.view())
+    }
+
+    fn validate_address(
+        function: &EditableFunction,
+        frame: Option<&TargetFrameLayoutPlan>,
+        instruction: &EditableInstruction,
+        candidate: Option<ResolvedPhysicalAddress>,
+    ) -> Result<(), super::Error> {
+        let rows = MachineRows::from_editable(std::slice::from_ref(function));
+        super::validate_address(
+            &rows.functions().at(0),
+            frame,
+            &instruction.view(),
+            candidate,
+        )
+    }
+
+    fn fixture() -> (EditableFunction, TargetFrameLayoutPlan, EditableInstruction) {
         let id = LocalStorageSlotId::Structural {
             operation: OperationId::new(3).unwrap(),
             place: PlaceId::new(5).unwrap(),
         };
         let machine = MachineId::new(1).unwrap();
-        let function = PostAllocationMachineFunction {
+        let function = EditableFunction {
             machine,
             outgoing_arguments: Vec::new(),
             local_storage_slots: vec![SelectedLocalStorageSlot {
@@ -1572,7 +1593,7 @@ mod tests {
                 },
                 use_vex_xmm_saves: false,
             }]);
-        let instruction = PostAllocationMachineInstruction {
+        let instruction = EditableInstruction {
             instruction: SelectedInstructionId(1),
             alternative: std::sync::Arc::new(MachineAlternative {
                 key: MachineAlternativeKey {
@@ -1584,12 +1605,12 @@ mod tests {
                 latency: MachineLatencyKnowledge::StableBaselineUnavailable,
                 encoded: MachineEncodedEffects::fallthrough_v1(Vec::new(), vec![0]),
             }),
-            address: Some(Box::new(Address::Frame(FrameSlotAccess {
+            address: Some(Address::Frame(FrameSlotAccess {
                 access: FrameSlotAccessKind::Address,
                 slot: FrameStorageSlotId::Local(id),
                 byte_offset: 16,
-            }))),
-            operands: Box::new([]),
+            })),
+            operands: Vec::new(),
             implicit_unit_uses: register_model::RegisterUnitList::new(),
             implicit_unit_defs: register_model::RegisterUnitList::new(),
             implicit_unit_clobbers: register_model::RegisterUnitList::new(),
@@ -1601,7 +1622,7 @@ mod tests {
     }
 
     fn place_local_slot(
-        function: &mut PostAllocationMachineFunction,
+        function: &mut EditableFunction,
         frame: &mut TargetFrameLayoutPlan,
         slot: LocalStorageSlotId,
         (offset, size, alignment): (u64, u32, u16),
@@ -1621,9 +1642,9 @@ mod tests {
     }
 
     fn assert_rejected(
-        function: &PostAllocationMachineFunction,
+        function: &EditableFunction,
         frame: Option<&TargetFrameLayoutPlan>,
-        instruction: &PostAllocationMachineInstruction,
+        instruction: &EditableInstruction,
         candidate: ResolvedPhysicalAddress,
     ) {
         assert!(validate_address(function, frame, instruction, Some(candidate)).is_err());
@@ -1636,11 +1657,11 @@ mod tests {
             parameter_index: 8,
             abi_stack_byte_offset: 32,
         };
-        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+        instruction.address = Some(Address::Frame(FrameSlotAccess {
             access: FrameSlotAccessKind::Address,
             slot,
             byte_offset: 0,
-        })));
+        }));
         for return_address in [
             machine_code::ReturnAddressFrameCustody::CallerActivationStack {
                 post_prologue_offset_bytes: 16,
@@ -1708,7 +1729,7 @@ mod tests {
                 byte_offset: 8,
             }),
         ] {
-            instruction.address = Some(Box::new(address));
+            instruction.address = Some(address);
             assert!(resolve(&function, Some(&frame), &instruction).is_err());
             assert_rejected(
                 &function,
@@ -1733,11 +1754,11 @@ mod tests {
             place_local_slot(&mut function, &mut frame, slot, (8, 8, 8));
             frame.functions[0].outgoing_abi_area.byte_size = 8;
             frame.functions[0].stable_address_loans.clear();
-            instruction.address = Some(Box::new(if restore {
+            instruction.address = Some(if restore {
                 Address::RestoreFloatingControl { slot }
             } else {
                 Address::SaveFloatingControl { slot }
-            }));
+            });
             let resolved = resolve(&function, Some(&frame), &instruction)
                 .unwrap()
                 .unwrap();
@@ -1778,12 +1799,12 @@ mod tests {
                         };
                         changed_function.local_storage_slots[0].id = wrong_slot;
                         changed_frame.functions[0].local_storage_slots[0].id = wrong_slot;
-                        changed_instruction.address = Some(Box::new(if restore {
+                        changed_instruction.address = Some(if restore {
                             Address::RestoreFloatingControl { slot: wrong_slot }
                         } else {
                             Address::SaveFloatingControl { slot: wrong_slot }
-                        }));
-                        candidate.symbolic = changed_instruction.address().unwrap();
+                        });
+                        candidate.symbolic = changed_instruction.address.unwrap();
                     }
                 }
                 if mutation >= 2 {
@@ -1819,7 +1840,7 @@ mod tests {
             operation: OperationId::new(3).unwrap(),
         };
         place_local_slot(&mut function, &mut frame, slot, (0, 1, 1));
-        instruction.address = Some(Box::new(Address::HostedWriteByteI32 { slot }));
+        instruction.address = Some(Address::HostedWriteByteI32 { slot });
         let resolved = resolve(&function, Some(&frame), &instruction).unwrap();
         validate_address(&function, Some(&frame), &instruction, resolved).unwrap();
         for mutation in 0..6 {
@@ -1830,12 +1851,12 @@ mod tests {
             match mutation {
                 0 => candidate.displacement = 1,
                 1 => {
-                    changed_instruction.address = Some(Box::new(Address::HostedWriteByteI32 {
+                    changed_instruction.address = Some(Address::HostedWriteByteI32 {
                         slot: LocalStorageSlotId::Structural {
                             operation: slot.operation().expect("source-backed local slot"),
                             place: PlaceId::new(5).unwrap(),
                         },
-                    }))
+                    })
                 }
                 2 => {
                     changed_frame.functions[0].local_storage_slots[0].id =
@@ -1882,31 +1903,31 @@ mod tests {
             slot,
             access: FrameSlotAccessKind::Address,
             ..
-        }) = instruction.address().unwrap()
+        }) = instruction.address.unwrap()
         else {
             unreachable!()
         };
-        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+        instruction.address = Some(Address::Frame(FrameSlotAccess {
             access: FrameSlotAccessKind::Store { byte_width: 8 },
             slot,
             byte_offset: 16,
-        })));
+        }));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
         assert_rejected(
             &function,
             Some(&frame),
             &instruction,
             ResolvedPhysicalAddress {
-                symbolic: instruction.address().unwrap(),
+                symbolic: instruction.address.unwrap(),
                 frame_alignment_bytes: 1,
                 displacement: 16,
             },
         );
-        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+        instruction.address = Some(Address::Frame(FrameSlotAccess {
             access: FrameSlotAccessKind::Store { byte_width: 8 },
             slot,
             byte_offset: 8,
-        })));
+        }));
         let resolved = resolve(&function, Some(&frame), &instruction).unwrap();
         validate_address(&function, Some(&frame), &instruction, resolved).unwrap();
     }
@@ -1962,7 +1983,7 @@ mod tests {
                 byte_offset: 2,
             },
         ] {
-            instruction.address = Some(Box::new(symbolic));
+            instruction.address = Some(symbolic);
             let resolved = resolve(&function, None, &instruction).unwrap();
             validate_address(&function, None, &instruction, resolved).unwrap();
             let mut changed = resolved.unwrap();
@@ -1976,18 +1997,18 @@ mod tests {
             };
             assert!(validate_address(&function, None, &instruction, Some(changed)).is_err());
         }
-        instruction.address = Some(Box::new(Address::Store {
+        instruction.address = Some(Address::Store {
             base_operand: 0,
             byte_offset: 2,
             byte_size: 3,
-        }));
+        });
         assert!(resolve(&function, None, &instruction).is_err());
         assert_rejected(
             &function,
             None,
             &instruction,
             ResolvedPhysicalAddress {
-                symbolic: instruction.address().unwrap(),
+                symbolic: instruction.address.unwrap(),
                 frame_alignment_bytes: 1,
                 displacement: 2,
             },
@@ -2032,7 +2053,7 @@ mod tests {
                         byte_offset: 0,
                     }),
                 ] {
-                    instruction.address = Some(Box::new(symbolic));
+                    instruction.address = Some(symbolic);
                     let result = resolve(&function, Some(&frame), &instruction);
                     if start > i32::MAX as u64 {
                         assert!(result.is_err());
@@ -2060,13 +2081,13 @@ mod tests {
                         );
                     }
                 }
-                instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+                instruction.address = Some(Address::Frame(FrameSlotAccess {
                     access: FrameSlotAccessKind::Store {
                         byte_width: byte_size,
                     },
                     slot,
                     byte_offset: 1,
-                })));
+                }));
                 assert!(resolve(&function, Some(&frame), &instruction).is_err());
             }
         }
@@ -2112,7 +2133,7 @@ mod tests {
                 0,
             ),
         ] {
-            instruction.address = Some(Box::new(address));
+            instruction.address = Some(address);
             let resolved = resolve(&function, Some(&frame), &instruction)
                 .unwrap()
                 .unwrap();
@@ -2138,7 +2159,7 @@ mod tests {
             },
             byte_offset: 0,
         });
-        instruction.address = Some(Box::new(incoming));
+        instruction.address = Some(incoming);
         let resolved = resolve(&function, Some(&frame), &instruction)
             .unwrap()
             .unwrap();
@@ -2148,14 +2169,14 @@ mod tests {
             operation: OperationId::new(3).unwrap(),
         };
         place_local_slot(&mut function, &mut frame, boundary, (0, 1, 1));
-        instruction.address = Some(Box::new(Address::HostedWriteByteI32 { slot: boundary }));
+        instruction.address = Some(Address::HostedWriteByteI32 { slot: boundary });
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
         assert_rejected(
             &function,
             Some(&frame),
             &instruction,
             ResolvedPhysicalAddress {
-                symbolic: instruction.address().unwrap(),
+                symbolic: instruction.address.unwrap(),
                 frame_alignment_bytes: 1,
                 displacement: -16,
             },
@@ -2171,23 +2192,23 @@ mod tests {
             register: selected_instructions::VirtualRegisterId(7),
         };
         place_local_slot(&mut function, &mut frame, slot, (0, 8, 8));
-        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+        instruction.address = Some(Address::Frame(FrameSlotAccess {
             access: FrameSlotAccessKind::Store { byte_width: 8 },
             slot: FrameStorageSlotId::Local(slot),
             byte_offset: 0,
-        })));
+        }));
         assert!(resolve(&function, Some(&frame), &instruction).is_ok());
-        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+        instruction.address = Some(Address::Frame(FrameSlotAccess {
             access: FrameSlotAccessKind::Store { byte_width: 8 },
             slot: FrameStorageSlotId::Local(slot),
             byte_offset: 1,
-        })));
+        }));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
-        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+        instruction.address = Some(Address::Frame(FrameSlotAccess {
             access: FrameSlotAccessKind::Store { byte_width: 8 },
             slot: FrameStorageSlotId::Local(slot),
             byte_offset: 0,
-        })));
+        }));
         let original = frame.clone();
         frame.functions[0].local_storage_slots[0].id = LocalStorageSlotId::Spill {
             register: selected_instructions::VirtualRegisterId(8),
@@ -2230,11 +2251,11 @@ mod tests {
         };
         function.local_storage_slots[0].id = spill;
         frame.functions[0].local_storage_slots[0].id = spill;
-        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+        instruction.address = Some(Address::Frame(FrameSlotAccess {
             access: FrameSlotAccessKind::Address,
             slot: FrameStorageSlotId::Local(spill),
             byte_offset: 0,
-        })));
+        }));
         let resolved = resolve(&function, Some(&frame), &instruction).unwrap();
         validate_address(&function, Some(&frame), &instruction, resolved).unwrap();
         frame.functions[0].stable_address_loans = vec![spill];
@@ -2249,11 +2270,11 @@ mod tests {
             parameter_index: 8,
             abi_stack_byte_offset: 32,
         };
-        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+        instruction.address = Some(Address::Frame(FrameSlotAccess {
             access: FrameSlotAccessKind::Load { byte_width: 8 },
             slot: incoming_slot,
             byte_offset: 8,
-        })));
+        }));
         let resolved = resolve(&function, Some(&frame), &instruction)
             .unwrap()
             .unwrap();
@@ -2296,18 +2317,18 @@ mod tests {
         validate_address(&function, Some(&frame), &instruction, Some(arm_resolved)).unwrap();
 
         // Unsupported load width and any store to an incoming slot must be rejected.
-        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+        instruction.address = Some(Address::Frame(FrameSlotAccess {
             access: FrameSlotAccessKind::Load { byte_width: 3 },
             slot: incoming_slot,
             byte_offset: 0,
-        })));
+        }));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
 
-        instruction.address = Some(Box::new(Address::Frame(FrameSlotAccess {
+        instruction.address = Some(Address::Frame(FrameSlotAccess {
             access: FrameSlotAccessKind::Store { byte_width: 8 },
             slot: incoming_slot,
             byte_offset: 0,
-        })));
+        }));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
     }
 
@@ -2315,11 +2336,13 @@ mod tests {
     fn frame_root_rejects_invalid_alignment_and_out_of_bounds_saved_link_register() {
         let machine_id = MachineId::new(1).unwrap();
         let mut plan = (**machine_code::test_support::placeholder_machine()).clone();
-        plan.functions.push(PostAllocationMachineFunction {
-            machine: machine_id,
-            outgoing_arguments: Vec::new(),
-            local_storage_slots: Vec::new(),
-            blocks: Vec::new(),
+        plan.rows.edit(|functions| {
+            functions.push(EditableFunction {
+                machine: machine_id,
+                outgoing_arguments: Vec::new(),
+                local_storage_slots: Vec::new(),
+                blocks: Vec::new(),
+            });
         });
         let machine = std::sync::Arc::new(plan);
         let mut frame =

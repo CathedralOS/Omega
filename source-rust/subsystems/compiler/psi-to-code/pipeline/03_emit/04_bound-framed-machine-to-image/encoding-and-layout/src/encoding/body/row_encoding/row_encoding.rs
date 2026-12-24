@@ -225,7 +225,7 @@ impl ControlFormTable {
                 SelectedInstructionKind::BranchIfNonZeroI64
                     | SelectedInstructionKind::BranchIfZeroI64
             ) {
-            let [source] = &*machine.operands else {
+            let [source] = machine.operands else {
                 return Err(Error::ArtifactMismatch);
             };
             Some(source.view)
@@ -421,7 +421,7 @@ impl InlineViews {
         let len = machine.operands.len();
         if len <= 8 {
             let mut inline = [RegisterViewId(0); 8];
-            for (slot, operand) in inline.iter_mut().zip(&machine.operands) {
+            for (slot, operand) in inline.iter_mut().zip(machine.operands) {
                 *slot = operand.view;
             }
             Self {
@@ -492,7 +492,7 @@ impl InlineAccesses {
         let len = machine.operands.len();
         if len <= 8 {
             let mut inline = [RegisterOperandAccess::Use; 8];
-            for (slot, operand) in inline.iter_mut().zip(&machine.operands) {
+            for (slot, operand) in inline.iter_mut().zip(machine.operands) {
                 *slot = operand.access;
             }
             Self {

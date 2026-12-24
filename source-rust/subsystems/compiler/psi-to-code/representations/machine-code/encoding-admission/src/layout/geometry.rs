@@ -661,15 +661,22 @@ fn derive_once(
         .iter()
         .map(|block| block.instructions.len() + 1)
         .sum();
+    let track_instruction_offsets = architecture == Architecture::Aarch64;
     let mut block_offsets = Vec::with_capacity(blocks.len());
     let mut block_sizes = Vec::with_capacity(blocks.len());
-    let mut instruction_offsets = Vec::with_capacity(instruction_count);
+    let mut instruction_offsets = if track_instruction_offsets {
+        Vec::with_capacity(instruction_count)
+    } else {
+        Vec::new()
+    };
     let mut offset = 0_u64;
     for block in blocks {
         block_offsets.push((block.id, offset));
         let start = offset;
         for instruction in instructions(block) {
-            instruction_offsets.push((instruction.id, offset));
+            if track_instruction_offsets {
+                instruction_offsets.push((instruction.id, offset));
+            }
             let pre = pre_rows
                 .get(instruction.id)
                 .ok_or(Error::MissingInstruction(instruction.id))?;
@@ -685,7 +692,11 @@ fn derive_once(
     Ok(LayoutPlan {
         block_offsets: BlockTable::from_entries(block_offsets),
         block_sizes: BlockTable::from_entries(block_sizes),
-        instruction_offsets: InstructionTable::from_entries(instruction_offsets),
+        instruction_offsets: if track_instruction_offsets {
+            InstructionTable::from_entries(instruction_offsets)
+        } else {
+            InstructionTable::new()
+        },
         function_size: offset,
         widened_branches: widened.clone(),
         branches: branches.clone(),

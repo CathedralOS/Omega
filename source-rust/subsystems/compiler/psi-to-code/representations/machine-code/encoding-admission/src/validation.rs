@@ -1380,27 +1380,29 @@ mod tests {
         let encoded =
             isa_aarch64::encode_cpu_probe(target, physical, kind, key, &[destination.id]).unwrap();
         let effects = encoded.footprint().encoded.clone();
+        let alternative = std::sync::Arc::new(MachineAlternative {
+            key,
+            applicability: MachineAlternativeApplicability::Always,
+            size: MachineSizeKnowledge::ExactBytes(encoded.bytes().len() as u16),
+            latency: MachineLatencyKnowledge::StableBaselineUnavailable,
+            encoded: effects.clone(),
+        });
+        let operands = [PhysicalOperandFootprint {
+            operand: 0,
+            virtual_register: VirtualRegisterId(0),
+            class: RegisterClassId(0),
+            view: destination.id,
+            access: RegisterOperandAccess::Def,
+            storage_units: RegisterUnitList::from_slice(&destination.units),
+            read_units: RegisterUnitList::default(),
+            write_units: RegisterUnitList::from_slice(&destination.units),
+            write_semantics: Some(RegisterWriteSemantics::ExactView),
+        }];
         let machine = PostAllocationMachineInstruction {
             instruction: SelectedInstructionId(3),
-            alternative: std::sync::Arc::new(MachineAlternative {
-                key,
-                applicability: MachineAlternativeApplicability::Always,
-                size: MachineSizeKnowledge::ExactBytes(encoded.bytes().len() as u16),
-                latency: MachineLatencyKnowledge::StableBaselineUnavailable,
-                encoded: effects.clone(),
-            }),
+            alternative: &alternative,
             address: None,
-            operands: Box::new([PhysicalOperandFootprint {
-                operand: 0,
-                virtual_register: VirtualRegisterId(0),
-                class: RegisterClassId(0),
-                view: destination.id,
-                access: RegisterOperandAccess::Def,
-                storage_units: RegisterUnitList::from_slice(&destination.units),
-                read_units: RegisterUnitList::default(),
-                write_units: RegisterUnitList::from_slice(&destination.units),
-                write_semantics: Some(RegisterWriteSemantics::ExactView),
-            }]),
+            operands: &operands,
             implicit_unit_uses: RegisterUnitList::from_slice(&effects.implicit_unit_uses),
             implicit_unit_defs: RegisterUnitList::from_slice(&effects.implicit_unit_defs),
             implicit_unit_clobbers: RegisterUnitList::from_slice(&effects.implicit_unit_clobbers),

@@ -1,6 +1,7 @@
 // Support module defining post-allocation machine instructions, alternative choice rules, and symbolic physical address operations.
 
 use crate::PhysicalOperandFootprint;
+use crate::rows::{InstructionRow, MachineRows, NO_ADDRESS};
 use register_model::RegisterUnitList;
 use selected_instructions::{MachineAlternative, SelectedInstructionId};
 use std::sync::Arc;
@@ -10,12 +11,13 @@ pub enum MachineAlternativeChoiceRule {
     UniqueApplicableInCatalogOrderV1, // Target catalogs partition physical-home configurations so exactly one alternative applies.
 }
 
-#[derive(Debug, Clone, Eq)]
-pub struct PostAllocationMachineInstruction {
+/// One instruction with its table entries resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PostAllocationMachineInstruction<'rows> {
     pub instruction: SelectedInstructionId,
-    pub alternative: Arc<MachineAlternative>,
-    pub operands: Box<[PhysicalOperandFootprint]>,
-    pub address: Option<Box<PhysicalAddressOperation>>, // Boxed so non-memory instructions pay one pointer.
+    pub alternative: &'rows Arc<MachineAlternative>,
+    pub operands: &'rows [PhysicalOperandFootprint],
+    pub address: Option<&'rows PhysicalAddressOperation>,
     // Implicit register-unit effects declared by the chosen `MachineAlternative` alone.
     pub implicit_unit_uses: RegisterUnitList,
     pub implicit_unit_defs: RegisterUnitList,
@@ -26,25 +28,24 @@ pub struct PostAllocationMachineInstruction {
     pub unit_clobbers: RegisterUnitList,
 }
 
-impl PartialEq for PostAllocationMachineInstruction {
-    fn eq(&self, other: &Self) -> bool {
-        self.instruction == other.instruction
-            && self.operands.len() == other.operands.len()
-            && self.implicit_unit_uses == other.implicit_unit_uses
-            && self.implicit_unit_defs == other.implicit_unit_defs
-            && self.implicit_unit_clobbers == other.implicit_unit_clobbers
-            && self.unit_uses == other.unit_uses
-            && self.unit_defs == other.unit_defs
-            && self.unit_clobbers == other.unit_clobbers
-            && self.address == other.address
-            && (Arc::ptr_eq(&self.alternative, &other.alternative)
-                || self.alternative == other.alternative)
-            && self.operands == other.operands
+impl<'rows> PostAllocationMachineInstruction<'rows> {
+    #[inline]
+    pub(crate) fn of(rows: &'rows MachineRows, row: &InstructionRow) -> Self {
+        Self {
+            instruction: row.instruction,
+            alternative: &rows.alternatives[row.alternative as usize],
+            operands: row.operands.of(&rows.operands),
+            address: (row.address != NO_ADDRESS).then(|| &rows.addresses[row.address as usize]),
+            implicit_unit_uses: row.units.implicit_uses,
+            implicit_unit_defs: row.units.implicit_defs,
+            implicit_unit_clobbers: row.units.implicit_clobbers,
+            unit_uses: row.units.uses,
+            unit_defs: row.units.defs,
+            unit_clobbers: row.units.clobbers,
+        }
     }
-}
 
-impl PostAllocationMachineInstruction {
-    pub fn operand_footprint(&self, operand: u16) -> Option<&PhysicalOperandFootprint> {
+    pub fn operand_footprint(&self, operand: u16) -> Option<&'rows PhysicalOperandFootprint> {
         // Operands are normally stored in dense index order; probe directly before scanning.
         if let Some(row) = self.operands.get(usize::from(operand))
             && row.operand == operand
@@ -56,7 +57,7 @@ impl PostAllocationMachineInstruction {
 
     #[inline]
     pub fn address(&self) -> Option<PhysicalAddressOperation> {
-        self.address.as_deref().copied()
+        self.address.copied()
     }
 }
 

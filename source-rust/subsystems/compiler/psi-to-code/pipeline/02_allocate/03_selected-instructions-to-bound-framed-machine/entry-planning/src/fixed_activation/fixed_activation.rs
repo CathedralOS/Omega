@@ -189,7 +189,7 @@ impl FixedActivationLayout {
         for machine in frame
             .instructions
             .machine
-            .functions
+            .functions()
             .iter()
             .filter(|m| body.contributing_machines().contains(&m.machine))
         {

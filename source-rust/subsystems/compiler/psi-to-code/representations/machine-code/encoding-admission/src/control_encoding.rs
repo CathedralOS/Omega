@@ -146,7 +146,7 @@ pub(crate) fn validate(
                     // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
                     let decoded = match kind {
                         Kind::BranchIfNonZeroI64 | Kind::BranchIfZeroI64 => {
-                            let [source] = &*machine.operands else {
+                            let [source] = machine.operands else {
                                 return Err(Error::ArtifactMismatch);
                             };
                             let family = if kind == Kind::BranchIfZeroI64 {

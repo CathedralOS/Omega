@@ -71,7 +71,7 @@ pub fn temporary_stack_bounds(
 ) -> Vec<machine_code::function_metadata::FunctionTemporaryStack> {
     program
         .machine
-        .functions
+        .functions()
         .iter()
         .map(|function| {
             let byte_count = function

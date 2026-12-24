@@ -63,220 +63,221 @@ pub fn prepare_exit_requirements(
         pool.extend_from_slice(units);
         Ok(ExitUnitSpan { start, len })
     };
-    let mut prepare_function =
-        |(function, fn_rows): (
-            &selected_instructions::SelectedFunction,
-            &[SelectedFormEncodingRow],
-        )|
-         -> Result<ExitFunctionRequirements, WholeFunctionExitContractError> {
-            let machine = program
-                .machine
-                .function(function.machine)
-                .ok_or(Error::FunctionRosterMismatch(function.machine))?;
-            let mut rows = fn_rows.iter();
-            let mut blocks = Vec::with_capacity(function.blocks.len());
-            let mut sorted_machine_blocks: Option<
-                Vec<(selected_instructions::SelectedBlockId, usize)>,
-            > = None;
-            for (block_index, block) in function.blocks.iter().enumerate() {
-                let machine_block = if let Some(candidate) = machine
-                    .blocks
-                    .get(block_index)
-                    .filter(|b| b.block == block.id)
-                {
-                    candidate
+    let mut prepare_function = |(function, fn_rows): (
+        &selected_instructions::SelectedFunction,
+        &[SelectedFormEncodingRow],
+    )|
+     -> Result<
+        ExitFunctionRequirements,
+        WholeFunctionExitContractError,
+    > {
+        let machine = program
+            .machine
+            .function(function.machine)
+            .ok_or(Error::FunctionRosterMismatch(function.machine))?;
+        let mut rows = fn_rows.iter();
+        let mut blocks = Vec::with_capacity(function.blocks.len());
+        let mut sorted_machine_blocks: Option<
+            Vec<(selected_instructions::SelectedBlockId, usize)>,
+        > = None;
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            let machine_block = if let Some(candidate) = machine
+                .blocks
+                .get(block_index)
+                .filter(|b| b.block == block.id)
+            {
+                candidate
+            } else {
+                let index = sorted_machine_blocks.get_or_insert_with(|| {
+                    let mut entries: Vec<_> = machine
+                        .blocks
+                        .iter()
+                        .enumerate()
+                        .map(|(machine_block_index, row)| (row.block, machine_block_index))
+                        .collect();
+                    entries.sort_unstable();
+                    entries
+                });
+                let pos = index.partition_point(|&(candidate_id, _)| candidate_id < block.id);
+                match index.get(pos) {
+                    Some(&(candidate_id, machine_block_index)) if candidate_id == block.id => {
+                        machine.blocks.at(machine_block_index)
+                    }
+                    _ => return Err(Error::BlockRosterMismatch(block.id)),
+                }
+            };
+            if machine_block.instructions.len() != block.instructions.len() + 1 {
+                return Err(Error::BlockRosterMismatch(block.id));
+            }
+            let mut instructions = Vec::with_capacity(machine_block.instructions.len());
+            for (instruction, machine) in block
+                .instructions
+                .iter()
+                .chain(std::iter::once(
+                    selected_instructions::terminator_instruction(&block.terminator),
+                ))
+                .zip(&machine_block.instructions)
+            {
+                let row = rows
+                    .next()
+                    .ok_or(Error::MissingInstruction(instruction.id))?;
+                if row.instruction != instruction.id || machine.instruction != instruction.id {
+                    return Err(Error::InstructionRosterMismatch(instruction.id));
+                }
+                let returned = if matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::ReturnAggregate { .. }
+                        | SelectedInstructionKind::ReturnScalar
+                        | SelectedInstructionKind::ReturnUnit
+                ) {
+                    integer
+                        .ok_or(Error::InvalidConvention)
+                        .and_then(|integer| {
+                            scalar_return_view(
+                                physical,
+                                program.target,
+                                &function.virtual_registers,
+                                instruction,
+                                integer.id,
+                            )
+                        })
+                        .and_then(|view| prepare_return_value(instruction, &machine, Some(view)))
                 } else {
-                    let index = sorted_machine_blocks.get_or_insert_with(|| {
-                        let mut entries: Vec<_> = machine
-                            .blocks
-                            .iter()
-                            .enumerate()
-                            .map(|(machine_block_index, row)| (row.block, machine_block_index))
-                            .collect();
-                        entries.sort_unstable();
-                        entries
-                    });
-                    let pos = index.partition_point(|&(candidate_id, _)| candidate_id < block.id);
-                    match index.get(pos) {
-                        Some(&(candidate_id, machine_block_index)) if candidate_id == block.id => {
-                            &machine.blocks[machine_block_index]
-                        }
-                        _ => return Err(Error::BlockRosterMismatch(block.id)),
+                    Err(Error::NonReturnControlEffect(instruction.id))
+                };
+                let process_exit = match &block.terminator {
+                    SelectedTerminator::HostedExitProcess {
+                        instruction: terminal,
+                        completion_edge,
+                    } if terminal.id == instruction.id => prepare_process_exit(
+                        physical,
+                        function,
+                        block,
+                        *completion_edge,
+                        instruction,
+                        &machine,
+                    ),
+                    SelectedTerminator::EliminateEmpty { .. }
+                    | SelectedTerminator::InvokeNoNormal { .. }
+                    | SelectedTerminator::OperationInvokeNoNormal { .. }
+                    | SelectedTerminator::OperationTrap { .. }
+                    | SelectedTerminator::Crash { .. }
+                    | SelectedTerminator::PrivilegeExit { .. }
+                    | SelectedTerminator::HostedExitProcess { .. }
+                    | SelectedTerminator::Jump { .. }
+                    | SelectedTerminator::ConditionalBranch { .. }
+                    | SelectedTerminator::ConditionalBranchZero { .. }
+                    | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                    | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                    | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                    | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                    | SelectedTerminator::Return { .. }
+                    | SelectedTerminator::TailCall { .. } => {
+                        Err(Error::NonReturnControlEffect(instruction.id))
                     }
                 };
-                if machine_block.instructions.len() != block.instructions.len() + 1 {
-                    return Err(Error::BlockRosterMismatch(block.id));
-                }
-                let mut instructions = Vec::with_capacity(machine_block.instructions.len());
-                for (instruction, machine) in block
-                    .instructions
-                    .iter()
-                    .chain(std::iter::once(
-                        selected_instructions::terminator_instruction(&block.terminator),
-                    ))
-                    .zip(&machine_block.instructions)
-                {
-                    let row = rows
-                        .next()
-                        .ok_or(Error::MissingInstruction(instruction.id))?;
-                    if row.instruction != instruction.id || machine.instruction != instruction.id {
-                        return Err(Error::InstructionRosterMismatch(instruction.id));
+                #[allow(clippy::wildcard_enum_match_arm)]
+                // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
+                let comparison_branch = match instruction.kind {
+                    SelectedInstructionKind::ConditionalBranchU64LessThan => {
+                        Some(MachineAlternativeFamily::ConditionalBranchU64LessThan)
                     }
-                    let returned = if matches!(
-                        instruction.kind,
-                        SelectedInstructionKind::ReturnAggregate { .. }
-                            | SelectedInstructionKind::ReturnScalar
-                            | SelectedInstructionKind::ReturnUnit
-                    ) {
-                        integer
-                            .ok_or(Error::InvalidConvention)
-                            .and_then(|integer| {
-                                scalar_return_view(
-                                    physical,
-                                    program.target,
-                                    &function.virtual_registers,
-                                    instruction,
-                                    integer.id,
-                                )
-                            })
-                            .and_then(|view| prepare_return_value(instruction, machine, Some(view)))
-                    } else {
-                        Err(Error::NonReturnControlEffect(instruction.id))
-                    };
-                    let process_exit = match &block.terminator {
-                        SelectedTerminator::HostedExitProcess {
-                            instruction: terminal,
-                            completion_edge,
-                        } if terminal.id == instruction.id => prepare_process_exit(
-                            physical,
-                            function,
-                            block,
-                            *completion_edge,
-                            instruction,
-                            machine,
-                        ),
-                        SelectedTerminator::EliminateEmpty { .. }
-                        | SelectedTerminator::InvokeNoNormal { .. }
-                        | SelectedTerminator::OperationInvokeNoNormal { .. }
-                        | SelectedTerminator::OperationTrap { .. }
-                        | SelectedTerminator::Crash { .. }
-                        | SelectedTerminator::PrivilegeExit { .. }
-                        | SelectedTerminator::HostedExitProcess { .. }
-                        | SelectedTerminator::Jump { .. }
-                        | SelectedTerminator::ConditionalBranch { .. }
-                        | SelectedTerminator::ConditionalBranchZero { .. }
-                        | SelectedTerminator::ConditionalBranchU64LessThan { .. }
-                        | SelectedTerminator::ConditionalBranchI64LessThan { .. }
-                        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
-                        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
-                        | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
-                        | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
-                        | SelectedTerminator::Return { .. }
-                        | SelectedTerminator::TailCall { .. } => {
-                            Err(Error::NonReturnControlEffect(instruction.id))
-                        }
-                    };
-                    #[allow(clippy::wildcard_enum_match_arm)]
-                    // Subset dispatch over 595+ variant SelectedInstructionKind catalog.
-                    let comparison_branch = match instruction.kind {
-                        SelectedInstructionKind::ConditionalBranchU64LessThan => {
-                            Some(MachineAlternativeFamily::ConditionalBranchU64LessThan)
-                        }
-                        SelectedInstructionKind::ConditionalBranchI64LessThan => {
-                            Some(MachineAlternativeFamily::ConditionalBranchI64LessThan)
-                        }
-                        SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual => {
-                            Some(MachineAlternativeFamily::ConditionalBranchU64GreaterOrEqual)
-                        }
-                        SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual => {
-                            Some(MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual)
-                        }
-                        SelectedInstructionKind::ConditionalBranchU64LessOrEqual => {
-                            Some(MachineAlternativeFamily::ConditionalBranchU64LessOrEqual)
-                        }
-                        SelectedInstructionKind::ConditionalBranchU64GreaterThan => {
-                            Some(MachineAlternativeFamily::ConditionalBranchU64GreaterThan)
-                        }
-                        _ => None,
-                    };
-                    let call = instruction.kind.call_target();
-                    let foreign = matches!(
-                        instruction.kind,
-                        SelectedInstructionKind::NormalizedForeignCall { .. }
-                    )
-                    .then_some(instruction.constraint);
-                    let is_trap_kind = matches!(
-                        instruction.kind,
-                        SelectedInstructionKind::Crash | SelectedInstructionKind::PrivilegedCrash
-                    );
-                    let trap = if is_trap_kind {
-                        prepare_trap(physical, instruction, machine)
-                    } else {
-                        Err(Error::NonReturnControlEffect(instruction.id))
-                    };
-                    let is_return_kind = matches!(
-                        instruction.kind,
-                        SelectedInstructionKind::ReturnAggregate { .. }
-                            | SelectedInstructionKind::ReturnScalar
-                            | SelectedInstructionKind::ReturnUnit
-                    );
-                    let is_process_exit_kind = matches!(
-                        &block.terminator,
-                        SelectedTerminator::HostedExitProcess {
-                            instruction: terminal,
-                            ..
-                        } if terminal.id == instruction.id
-                    );
-                    let special = (comparison_branch.is_some()
-                        || call.is_some()
-                        || foreign.is_some()
-                        || is_return_kind
-                        || is_trap_kind
-                        || is_process_exit_kind)
-                        .then(|| {
-                            Box::new(ExitSpecialSourceRequirements {
-                                comparison_branch,
-                                call,
-                                foreign,
-                                returned,
-                                trap,
-                                process_exit,
-                            })
-                        });
-                    let source = ExitSourceRequirements {
-                        id: instruction.id,
-                        non_return: prepare_non_return(
-                            program.target.architecture,
-                            instruction.id,
-                            instruction.kind,
-                            row,
-                            encoding.encoded(),
-                        ),
-                        special,
-                    };
-                    let unit_defs = push_units(&mut unit_pool, machine.unit_defs.as_slice())?;
-                    let unit_clobbers =
-                        push_units(&mut unit_pool, machine.unit_clobbers.as_slice())?;
-                    instructions.push(ExitRowRequirements {
-                        encoding: ExitInstructionEncoding::from_row(row),
-                        instruction: instruction.id,
-                        alternative: crate::layout_requirements::prepare_alternative(machine)
-                            .alternative,
-                        unit_defs,
-                        unit_clobbers,
-                        source,
+                    SelectedInstructionKind::ConditionalBranchI64LessThan => {
+                        Some(MachineAlternativeFamily::ConditionalBranchI64LessThan)
+                    }
+                    SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual => {
+                        Some(MachineAlternativeFamily::ConditionalBranchU64GreaterOrEqual)
+                    }
+                    SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual => {
+                        Some(MachineAlternativeFamily::ConditionalBranchI64GreaterOrEqual)
+                    }
+                    SelectedInstructionKind::ConditionalBranchU64LessOrEqual => {
+                        Some(MachineAlternativeFamily::ConditionalBranchU64LessOrEqual)
+                    }
+                    SelectedInstructionKind::ConditionalBranchU64GreaterThan => {
+                        Some(MachineAlternativeFamily::ConditionalBranchU64GreaterThan)
+                    }
+                    _ => None,
+                };
+                let call = instruction.kind.call_target();
+                let foreign = matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                )
+                .then_some(instruction.constraint);
+                let is_trap_kind = matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::Crash | SelectedInstructionKind::PrivilegedCrash
+                );
+                let trap = if is_trap_kind {
+                    prepare_trap(physical, instruction, &machine)
+                } else {
+                    Err(Error::NonReturnControlEffect(instruction.id))
+                };
+                let is_return_kind = matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::ReturnAggregate { .. }
+                        | SelectedInstructionKind::ReturnScalar
+                        | SelectedInstructionKind::ReturnUnit
+                );
+                let is_process_exit_kind = matches!(
+                    &block.terminator,
+                    SelectedTerminator::HostedExitProcess {
+                        instruction: terminal,
+                        ..
+                    } if terminal.id == instruction.id
+                );
+                let special = (comparison_branch.is_some()
+                    || call.is_some()
+                    || foreign.is_some()
+                    || is_return_kind
+                    || is_trap_kind
+                    || is_process_exit_kind)
+                    .then(|| {
+                        Box::new(ExitSpecialSourceRequirements {
+                            comparison_branch,
+                            call,
+                            foreign,
+                            returned,
+                            trap,
+                            process_exit,
+                        })
                     });
-                }
-                blocks.push(ExitBlockRequirements {
-                    block: block.id,
-                    instructions,
+                let source = ExitSourceRequirements {
+                    id: instruction.id,
+                    non_return: prepare_non_return(
+                        program.target.architecture,
+                        instruction.id,
+                        instruction.kind,
+                        row,
+                        encoding.encoded(),
+                    ),
+                    special,
+                };
+                let unit_defs = push_units(&mut unit_pool, machine.unit_defs.as_slice())?;
+                let unit_clobbers = push_units(&mut unit_pool, machine.unit_clobbers.as_slice())?;
+                instructions.push(ExitRowRequirements {
+                    encoding: ExitInstructionEncoding::from_row(row),
+                    instruction: instruction.id,
+                    alternative: crate::layout_requirements::prepare_alternative(&machine)
+                        .alternative,
+                    unit_defs,
+                    unit_clobbers,
+                    source,
                 });
             }
-            Ok(ExitFunctionRequirements {
-                machine: function.machine,
-                blocks,
-            })
-        };
+            blocks.push(ExitBlockRequirements {
+                block: block.id,
+                instructions,
+            });
+        }
+        Ok(ExitFunctionRequirements {
+            machine: function.machine,
+            blocks,
+        })
+    };
 
     let functions = function_slices
         .into_iter()
@@ -428,7 +429,7 @@ pub fn prepare_return_value(
             }
             let mut fragments = Vec::with_capacity(usize::from(fragment_count));
             for (ordinal, (selected_operand, operand)) in
-                selected.operands.iter().zip(&machine.operands).enumerate()
+                selected.operands.iter().zip(machine.operands).enumerate()
             {
                 if operand.operand != ordinal as u16
                     || operand.access != RegisterOperandAccess::Use
@@ -451,7 +452,7 @@ pub fn prepare_return_value(
             let Some(result_view) = result_view else {
                 return Err(ReturnOperandMismatch(selected.id));
             };
-            let [operand]: &[PhysicalOperandFootprint] = &machine.operands else {
+            let [operand]: &[PhysicalOperandFootprint] = machine.operands else {
                 return Err(ReturnOperandMismatch(selected.id));
             };
             if selected.operands.len() != 1

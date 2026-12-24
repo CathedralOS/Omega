@@ -17,3 +17,6 @@ target-x86_64 = { path = "../../../targets/target-x86_64" }
 target-aarch64 = { path = "../../../targets/target-aarch64" }
 diagnostics = { path = "../../../../../../foundation/diagnostics" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
+
+[dev-dependencies]
+post-allocation-machine = { path = "../../post-allocation-machine", features = ["test-support"] }

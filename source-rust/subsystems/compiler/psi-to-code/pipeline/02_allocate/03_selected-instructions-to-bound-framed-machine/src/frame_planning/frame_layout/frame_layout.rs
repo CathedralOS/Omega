@@ -79,7 +79,7 @@ pub(crate) fn stage_target_frame_layout(
                 vec256_class,
             )
         } else {
-            vec![false; machine.functions.len()]
+            vec![false; machine.functions().len()]
         }
     };
     let demands = Arc::new(prepare_frame_demands(machine, environment)?);
@@ -136,8 +136,8 @@ fn derive_frame_layout(
         return Err(TargetFrameLayoutError::RootMismatch);
     }
 
-    if machine_plan.functions.len() != requirement_plan.functions.len()
-        || machine_plan.functions.len() != storage_plan.functions.len()
+    if machine_plan.functions().len() != requirement_plan.functions.len()
+        || machine_plan.functions().len() != storage_plan.functions.len()
     {
         return Err(TargetFrameLayoutError::FunctionRosterMismatch);
     }
@@ -146,7 +146,7 @@ fn derive_frame_layout(
         usize,
         (
             (
-                &post_allocation_machine::PostAllocationMachineFunction,
+                post_allocation_machine::PostAllocationMachineFunction,
                 &FunctionAllocatedCalleeSavedRequirements,
             ),
             &FunctionNonAuthoritativeCalleeSaveStorage,
@@ -177,8 +177,8 @@ fn derive_frame_layout(
             demand.call_shadow_bytes,
             demand.writes_link_register,
             demand.uses_uncommitted_stack,
-            &machine_function.outgoing_arguments,
-            &machine_function.local_storage_slots,
+            machine_function.outgoing_arguments,
+            machine_function.local_storage_slots,
             &demand.local_overlays,
             demand.stable_address_loans.clone(),
             storage_function.abstract_area_bytes,
@@ -188,7 +188,7 @@ fn derive_frame_layout(
         Ok(layout)
     };
     let functions = machine_plan
-        .functions
+        .functions()
         .iter()
         .zip(&requirement_plan.functions)
         .zip(&storage_plan.functions)

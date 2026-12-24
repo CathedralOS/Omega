@@ -430,27 +430,28 @@ pub(super) fn promote_loop_invariant_reloads_with_escape(
     }
 
     // Build flat predecessor CSR lists from `succs`.
-    let mut pred_offsets = vec![0u32; block_count + 1];
+    let mut pred_builder = arena::CsrBuilder::new(block_count as u32);
     for src in 0..block_count {
         for &dst in succs.of(src) {
-            pred_offsets[dst as usize + 1] += 1;
+            pred_builder
+                .count(dst)
+                .expect("predecessor CSR count fits in u32");
         }
     }
-    for index in 0..block_count {
-        pred_offsets[index + 1] += pred_offsets[index];
-    }
-    let mut pred_targets = vec![0u32; pred_offsets[block_count] as usize];
-    let mut pred_cursor = pred_offsets[..block_count].to_vec();
+    let mut pred_fill = pred_builder
+        .start_fill::<u32>()
+        .expect("predecessor CSR offsets fit in u32");
     for src in 0..block_count {
         for &dst in succs.of(src) {
-            let slot = pred_cursor[dst as usize] as usize;
-            pred_targets[slot] = src as u32;
-            pred_cursor[dst as usize] += 1;
+            pred_fill
+                .push(dst, src as u32)
+                .expect("predecessor CSR scatter matches count pass");
         }
     }
-    let preds_of = |block: usize| -> &[u32] {
-        &pred_targets[pred_offsets[block] as usize..pred_offsets[block + 1] as usize]
-    };
+    let preds = pred_fill
+        .finish()
+        .expect("predecessor CSR fill matches count pass");
+    let preds_of = |block: usize| -> &[u32] { preds.row(block as u32) };
 
     // Bitset dominators (`words` * 64 >= block_count, at most 8 words for <= 512 blocks).
     let words = block_count.div_ceil(64);

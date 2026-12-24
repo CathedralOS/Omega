@@ -45,7 +45,7 @@ pub(crate) use codec::execution_code;
 #[cfg(test)]
 mod qualified_cleanup_tests;
 
-pub(crate) use ::wire::{codec_bytes, cursor};
+pub(crate) use ::wire::cursor;
 
 pub use codec::{
     CanonicalTerminalArtifact, CanonicalTerminalArtifactEnvelopeError,

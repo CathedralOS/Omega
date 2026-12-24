@@ -77,16 +77,16 @@ fn fully_clobbered(
         })
 }
 
-fn in_place_pointer_copy<'a>(
-    inst: &'a PostAllocationMachineInstruction,
+fn in_place_pointer_copy<'rows>(
+    inst: &PostAllocationMachineInstruction<'rows>,
     selected_inst: &SelectedInstruction,
     pointer: &PhysicalOperandFootprint,
     pointer_units: &PointerUnitMask<'_>,
-) -> Option<&'a PhysicalOperandFootprint> {
+) -> Option<&'rows PhysicalOperandFootprint> {
     if selected_inst.kind != SelectedInstructionKind::CopyI64 {
         return None;
     }
-    let [source, destination] = inst.operands.as_ref() else {
+    let [source, destination] = inst.operands else {
         return None;
     };
     if !operand_matches_pointer(source, pointer)
@@ -400,7 +400,7 @@ fn classify_pointer_use(
             return None;
         }
         let mut read_count = 0usize;
-        for operand in &inst.operands {
+        for operand in inst.operands {
             if pointer_units.intersects(&operand.read_units) {
                 if !operand_matches_pointer(operand, pointer) {
                     return None;
@@ -689,10 +689,7 @@ pub(super) fn confined_accesses(
     byte_offset: u32,
     size: u32,
 ) -> Option<Vec<super::Access>> {
-    let [pointer] = function.blocks[origin].instructions[point]
-        .operands
-        .as_ref()
-    else {
+    let [pointer] = function.blocks.at(origin).instructions.at(point).operands else {
         return None;
     };
     let units = pointer.storage_units.as_slice();
@@ -705,7 +702,9 @@ pub(super) fn confined_accesses(
     let mut indexed = false;
     let mut budget = 4096usize;
     let mut killed = false;
-    for (position, inst) in function.blocks[origin]
+    for (position, inst) in function
+        .blocks
+        .at(origin)
         .instructions
         .iter()
         .enumerate()
@@ -718,7 +717,7 @@ pub(super) fn confined_accesses(
         if pointer_units.intersects(&inst.unit_uses) {
             let selected_inst = selected_instruction_at(selected, origin, position)?;
             if let Some(destination) =
-                in_place_pointer_copy(inst, selected_inst, pointer, &pointer_units)
+                in_place_pointer_copy(&inst, selected_inst, pointer, &pointer_units)
             {
                 pointer = destination;
                 continue;
@@ -732,10 +731,10 @@ pub(super) fn confined_accesses(
                     SelectedInstructionKind::AddShiftedLeftI64 { .. }
                 )
             {
-                let [_, _, destination] = inst.operands.as_ref() else {
+                let [_, _, destination] = inst.operands else {
                     return None;
                 };
-                if !reads_only_as_base(0, inst, pointer, &pointer_units)
+                if !reads_only_as_base(0, &inst, pointer, &pointer_units)
                     || destination.view != pointer.view
                     || destination.storage_units.as_slice() != units
                     || destination.write_units.as_slice() != units
@@ -750,7 +749,7 @@ pub(super) fn confined_accesses(
                 continue;
             }
             let (start, end, write) = classify_pointer_use(
-                inst,
+                &inst,
                 selected_inst,
                 selected,
                 origin,
@@ -771,7 +770,7 @@ pub(super) fn confined_accesses(
                 write,
             });
         }
-        if overwritten(inst, pointer) || fully_clobbered(inst, pointer) {
+        if overwritten(&inst, pointer) || fully_clobbered(&inst, pointer) {
             killed = true;
             break;
         }
@@ -798,7 +797,7 @@ pub(super) fn confined_accesses(
     )?;
     while let Some((block, mut block_pointer)) = pending.pop() {
         let mut block_killed = false;
-        for (position, inst) in function.blocks[block].instructions.iter().enumerate() {
+        for (position, inst) in function.blocks.at(block).instructions.iter().enumerate() {
             budget = budget.checked_sub(1)?;
             if pointer_units.intersects(&inst.implicit_unit_uses) {
                 return None;
@@ -806,13 +805,13 @@ pub(super) fn confined_accesses(
             if pointer_units.intersects(&inst.unit_uses) {
                 let selected_inst = selected_instruction_at(selected, block, position)?;
                 if let Some(destination) =
-                    in_place_pointer_copy(inst, selected_inst, block_pointer, &pointer_units)
+                    in_place_pointer_copy(&inst, selected_inst, block_pointer, &pointer_units)
                 {
                     block_pointer = destination;
                     continue;
                 }
                 let (start, end, write) = classify_pointer_use(
-                    inst,
+                    &inst,
                     selected_inst,
                     selected,
                     block,
@@ -833,7 +832,7 @@ pub(super) fn confined_accesses(
                     write,
                 });
             }
-            if overwritten(inst, block_pointer) || fully_clobbered(inst, block_pointer) {
+            if overwritten(&inst, block_pointer) || fully_clobbered(&inst, block_pointer) {
                 block_killed = true;
                 break;
             }
@@ -863,7 +862,6 @@ pub(super) fn confined_accesses(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use post_allocation_machine::PostAllocationMachineBlock;
     use register_model::{
         RegisterClassId, RegisterConstraintKey, RegisterUnitList, RegisterViewId,
     };
@@ -883,7 +881,7 @@ mod tests {
             class: RegisterClassId(0),
             view: RegisterViewId(view),
             access: RegisterOperandAccess::Def,
-            storage_units: units.clone(),
+            storage_units: units,
             read_units: RegisterUnitList::default(),
             write_units: units,
             write_semantics: Some(RegisterWriteSemantics::ExactView),
@@ -1148,10 +1146,10 @@ mod tests {
                        operands: Vec<PhysicalOperandFootprint>,
                        unit_uses: RegisterUnitList,
                        unit_defs: RegisterUnitList| {
-            PostAllocationMachineInstruction {
+            post_allocation_machine::editable::EditableInstruction {
                 instruction: SelectedInstructionId(id),
                 alternative: dummy_alt.clone(),
-                operands: operands.into_boxed_slice(),
+                operands,
                 address: None,
                 implicit_unit_uses: RegisterUnitList::default(),
                 implicit_unit_defs: RegisterUnitList::default(),
@@ -1167,8 +1165,8 @@ mod tests {
             class: RegisterClassId(0),
             view: RegisterViewId(0),
             access: RegisterOperandAccess::Use,
-            storage_units: unit0.clone(),
-            read_units: unit0.clone(),
+            storage_units: unit0,
+            read_units: unit0,
             write_units: RegisterUnitList::default(),
             write_semantics: None,
         };
@@ -1178,9 +1176,9 @@ mod tests {
             class: RegisterClassId(0),
             view: RegisterViewId(0),
             access: RegisterOperandAccess::Def,
-            storage_units: unit0.clone(),
+            storage_units: unit0,
             read_units: RegisterUnitList::default(),
-            write_units: unit0.clone(),
+            write_units: unit0,
             write_semantics: Some(RegisterWriteSemantics::ExactView),
         };
         let cond_use = PhysicalOperandFootprint {
@@ -1189,60 +1187,63 @@ mod tests {
             class: RegisterClassId(0),
             view: RegisterViewId(1),
             access: RegisterOperandAccess::Use,
-            storage_units: unit1.clone(),
-            read_units: unit1.clone(),
+            storage_units: unit1,
+            read_units: unit1,
             write_units: RegisterUnitList::default(),
             write_semantics: None,
         };
-        let post = PostAllocationMachineFunction {
-            machine,
-            local_storage_slots: Vec::new(),
-            outgoing_arguments: Vec::new(),
-            blocks: vec![
-                PostAllocationMachineBlock {
-                    block: SelectedBlockId(0),
-                    instructions: vec![
-                        mk_phys(
-                            0,
-                            vec![dummy_footprint(0, 0, 0)],
-                            RegisterUnitList::default(),
-                            unit0.clone(),
-                        ),
-                        mk_phys(1, vec![cond_use], unit1, RegisterUnitList::default()),
-                    ],
-                },
-                PostAllocationMachineBlock {
-                    block: SelectedBlockId(1),
-                    instructions: vec![mk_phys(
-                        2,
-                        Vec::new(),
-                        RegisterUnitList::default(),
-                        RegisterUnitList::default(),
-                    )],
-                },
-                PostAllocationMachineBlock {
-                    block: SelectedBlockId(2),
-                    instructions: vec![
-                        mk_phys(3, vec![copy_src, copy_dst], unit0.clone(), unit0),
-                        mk_phys(
-                            4,
+        let post_rows = post_allocation_machine::MachineRows::from_editable(&[
+            post_allocation_machine::editable::EditableFunction {
+                machine,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                blocks: vec![
+                    post_allocation_machine::editable::EditableBlock {
+                        block: SelectedBlockId(0),
+                        instructions: vec![
+                            mk_phys(
+                                0,
+                                vec![dummy_footprint(0, 0, 0)],
+                                RegisterUnitList::default(),
+                                unit0,
+                            ),
+                            mk_phys(1, vec![cond_use], unit1, RegisterUnitList::default()),
+                        ],
+                    },
+                    post_allocation_machine::editable::EditableBlock {
+                        block: SelectedBlockId(1),
+                        instructions: vec![mk_phys(
+                            2,
                             Vec::new(),
                             RegisterUnitList::default(),
                             RegisterUnitList::default(),
-                        ),
-                    ],
-                },
-                PostAllocationMachineBlock {
-                    block: SelectedBlockId(3),
-                    instructions: vec![mk_phys(
-                        5,
-                        Vec::new(),
-                        RegisterUnitList::default(),
-                        RegisterUnitList::default(),
-                    )],
-                },
-            ],
-        };
+                        )],
+                    },
+                    post_allocation_machine::editable::EditableBlock {
+                        block: SelectedBlockId(2),
+                        instructions: vec![
+                            mk_phys(3, vec![copy_src, copy_dst], unit0, unit0),
+                            mk_phys(
+                                4,
+                                Vec::new(),
+                                RegisterUnitList::default(),
+                                RegisterUnitList::default(),
+                            ),
+                        ],
+                    },
+                    post_allocation_machine::editable::EditableBlock {
+                        block: SelectedBlockId(3),
+                        instructions: vec![mk_phys(
+                            5,
+                            Vec::new(),
+                            RegisterUnitList::default(),
+                            RegisterUnitList::default(),
+                        )],
+                    },
+                ],
+            },
+        ]);
+        let post = post_rows.functions().at(0);
         assert!(
             confined_accesses(&post, &selected, 0, 0, slot_x, 0, 32).is_none(),
             "escaping edge transport in sibling branch B1 must not be masked by B2's in-place copy"

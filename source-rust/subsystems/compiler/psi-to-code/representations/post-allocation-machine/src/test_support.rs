@@ -14,7 +14,7 @@ use register_model::{
 use selected_instructions::MachineEffectCatalogIdentity;
 use target::NativeTarget;
 
-use crate::{MachineAlternativeChoiceRule, PostAllocationMachinePlan};
+use crate::{MachineAlternativeChoiceRule, MachineRows, PostAllocationMachinePlan};
 
 pub fn placeholder_plan() -> Arc<PostAllocationMachinePlan> {
     let selected = selected_instructions::test_support::placeholder_plan(1);
@@ -56,6 +56,6 @@ pub fn placeholder_plan() -> Arc<PostAllocationMachinePlan> {
         register_constraints: RegisterConstraintCatalogIdentity::from_bytes([9; 32]),
         machine_effect_catalog: MachineEffectCatalogIdentity::from_bytes([10; 32]),
         choice_rule: MachineAlternativeChoiceRule::UniqueApplicableInCatalogOrderV1,
-        functions: Vec::new(),
+        rows: MachineRows::default(),
     })
 }

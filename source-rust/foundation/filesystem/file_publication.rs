@@ -11,14 +11,24 @@ pub fn publish_exact_file_bytes(
     destination_path: &std::path::Path,
     bytes: &[u8],
 ) -> Result<(), String> {
-    let staged_path = create_and_replay_staged(destination_path, bytes, false)?;
+    publish_exact_file_sections(destination_path, &[bytes], false)
+}
+
+/// Stages, replays, installs, and re-verifies a single file directly from
+/// borrowed section slices without concatenating or cloning them into one buffer.
+pub fn publish_exact_file_sections(
+    destination_path: &std::path::Path,
+    sections: &[&[u8]],
+    executable: bool,
+) -> Result<(), String> {
+    let staged_path = create_and_replay_staged_sections(destination_path, sections, executable)?;
     if let Err(error) = install_staged(&staged_path, destination_path) {
         let _ = std::fs::remove_file(&staged_path);
         return Err(error);
     }
-    if let Err(mut error) = verify_exact_file_contents(
+    if let Err(mut error) = verify_exact_file_sections(
         destination_path,
-        bytes,
+        sections,
         "published native output bytes failed exact replay",
     ) {
         match std::fs::remove_file(destination_path) {
@@ -129,28 +139,44 @@ fn verify_exact_file_contents(
     expected_bytes: &[u8],
     mismatch_message: &str,
 ) -> Result<(), String> {
+    verify_exact_file_sections(path, &[expected_bytes], mismatch_message)
+}
+
+fn verify_exact_file_sections(
+    path: &std::path::Path,
+    sections: &[&[u8]],
+    mismatch_message: &str,
+) -> Result<(), String> {
+    let expected_len = sections.iter().try_fold(0u64, |total, section| {
+        u64::try_from(section.len())
+            .ok()
+            .and_then(|len| total.checked_add(len))
+            .ok_or_else(|| mismatch_message.to_owned())
+    })?;
     let mut file = open_for_exact_replay(path)
         .map_err(|error| format!("failed to replay {}: {error}", path.display()))?;
     let metadata = file
         .metadata()
         .map_err(|error| format!("failed to replay {}: {error}", path.display()))?;
-    if !is_plain_regular_file(&metadata) || metadata.len() != expected_bytes.len() as u64 {
+    if !is_plain_regular_file(&metadata) || metadata.len() != expected_len {
         return Err(mismatch_message.to_owned());
     }
-    let mut replay_buffer = [0u8; 8192];
-    for expected_chunk in expected_bytes.chunks(replay_buffer.len()) {
-        let replayed_chunk = &mut replay_buffer[..expected_chunk.len()];
-        match file.read_exact(replayed_chunk) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+    let mut replay_buffer = vec![0u8; 64 * 1024];
+    for section in sections {
+        for expected_chunk in section.chunks(replay_buffer.len()) {
+            let replayed_chunk = &mut replay_buffer[..expected_chunk.len()];
+            match file.read_exact(replayed_chunk) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    return Err(mismatch_message.to_owned());
+                }
+                Err(error) => {
+                    return Err(format!("failed to replay {}: {error}", path.display()));
+                }
+            }
+            if replayed_chunk != expected_chunk {
                 return Err(mismatch_message.to_owned());
             }
-            Err(error) => {
-                return Err(format!("failed to replay {}: {error}", path.display()));
-            }
-        }
-        if replayed_chunk != expected_chunk {
-            return Err(mismatch_message.to_owned());
         }
     }
     // Confirm EOF after the last expected chunk so concurrent appends after
@@ -197,6 +223,14 @@ fn create_and_replay_staged(
     bytes: &[u8],
     executable: bool,
 ) -> Result<std::path::PathBuf, String> {
+    create_and_replay_staged_sections(destination_path, &[bytes], executable)
+}
+
+fn create_and_replay_staged_sections(
+    destination_path: &std::path::Path,
+    sections: &[&[u8]],
+    executable: bool,
+) -> Result<std::path::PathBuf, String> {
     let mut staged_and_file = None;
     for _ in 0..MAXIMUM_STAGE_ATTEMPTS {
         let sequence = NEXT_STAGE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
@@ -218,8 +252,9 @@ fn create_and_replay_staged(
             destination_path.display()
         ));
     };
-    let write_result = file
-        .write_all(bytes)
+    let write_result = sections
+        .iter()
+        .try_for_each(|section| file.write_all(section))
         .and_then(|()| file.flush())
         .map_err(|error| format!("failed to stage {}: {error}", staged.display()))
         .and_then(|()| {
@@ -234,9 +269,9 @@ fn create_and_replay_staged(
         let _ = std::fs::remove_file(&staged);
         return Err(error);
     }
-    if let Err(error) = verify_exact_file_contents(
+    if let Err(error) = verify_exact_file_sections(
         &staged,
-        bytes,
+        sections,
         "staged native output bytes failed exact replay",
     ) {
         let _ = std::fs::remove_file(&staged);

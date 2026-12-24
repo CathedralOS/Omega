@@ -26,7 +26,7 @@ mod tests {
         SelectedFormEncodingState, SelectedFormMachineDisposition,
     };
     use post_allocation_machine::{
-        PostAllocationMachineBlock, PostAllocationMachineFunction, PostAllocationMachineInstruction,
+        PostAllocationMachineFunction, PostAllocationMachineInstruction,
     };
     use selected_instructions::{
         MachineAlternative, MachineAlternativeApplicability, MachineAlternativeFamily,
@@ -98,7 +98,7 @@ mod tests {
         architecture: Architecture,
         selected: &SelectedFunction,
         rows: &[SelectedFormEncodingRow],
-        machine: impl Iterator<Item = &'machine PostAllocationMachineInstruction>,
+        machine: impl Iterator<Item = PostAllocationMachineInstruction<'machine>>,
         physical: &register_model::ValidatedPhysicalRegisterModel,
         policy: SelectedFunctionLayoutPolicy,
         encoded: &machine_code::SelectedFormEncodedRowStore,
@@ -107,7 +107,7 @@ mod tests {
         use encoding_admission::layout::geometry::InstructionRows;
         use encoding_admission::layout_requirements::*;
         let rows = InstructionRows::new(rows.iter().map(|row| (row.instruction, row))).unwrap();
-        let requirements: Vec<_> = machine.map(prepare_alternative).collect();
+        let requirements: Vec<_> = machine.map(|row| prepare_alternative(&row)).collect();
         let alternatives =
             InstructionRows::new(requirements.iter().map(|row| (row.instruction, row))).unwrap();
         crate::ordinary::layout(
@@ -417,11 +417,11 @@ mod tests {
     fn machine_row(
         instruction: &SelectedInstruction,
         alternative: &MachineAlternative,
-    ) -> PostAllocationMachineInstruction {
-        PostAllocationMachineInstruction {
+    ) -> post_allocation_machine::editable::EditableInstruction {
+        post_allocation_machine::editable::EditableInstruction {
             instruction: instruction.id,
             alternative: std::sync::Arc::new(alternative.clone()),
-            operands: Box::new([]),
+            operands: Vec::new(),
             address: None,
             implicit_unit_uses: register_model::RegisterUnitList::new(),
             implicit_unit_defs: register_model::RegisterUnitList::new(),
@@ -463,25 +463,29 @@ mod tests {
     fn machine_function(
         function: &SelectedFunction,
         alternatives: &Alternatives,
-    ) -> PostAllocationMachineFunction {
-        PostAllocationMachineFunction {
-            machine: function.machine,
-            local_storage_slots: Vec::new(),
-            outgoing_arguments: Vec::new(),
-            blocks: function
-                .blocks
-                .iter()
-                .map(|block| PostAllocationMachineBlock {
-                    block: block.id,
-                    instructions: block
-                        .instructions
-                        .iter()
-                        .chain(std::iter::once(terminator_row(&block.terminator)))
-                        .map(|instruction| machine_row(instruction, alternatives.of(instruction)))
-                        .collect(),
-                })
-                .collect(),
-        }
+    ) -> post_allocation_machine::MachineRows {
+        post_allocation_machine::MachineRows::from_editable(&[
+            post_allocation_machine::editable::EditableFunction {
+                machine: function.machine,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                blocks: function
+                    .blocks
+                    .iter()
+                    .map(|block| post_allocation_machine::editable::EditableBlock {
+                        block: block.id,
+                        instructions: block
+                            .instructions
+                            .iter()
+                            .chain(std::iter::once(terminator_row(&block.terminator)))
+                            .map(|instruction| {
+                                machine_row(instruction, alternatives.of(instruction))
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            },
+        ])
     }
 
     struct Alternatives {
@@ -513,7 +517,8 @@ mod tests {
         let footprint = footprint(&alternatives);
         let mut encoded = machine_code::SelectedFormEncodedRowStore::new();
         let rows = pre_layout_rows(selected, &footprint, &alternatives, &mut encoded);
-        let machine = machine_function(selected, &alternatives);
+        let machine_rows = machine_function(selected, &alternatives);
+        let machine = machine_rows.functions().at(0);
         let produced = layout(
             Architecture::Aarch64,
             selected,
@@ -811,7 +816,7 @@ mod tests {
                     Architecture::X86_64,
                     &block,
                     &instruction,
-                    &machine,
+                    &machine.view(),
                     &pre,
                     physical,
                     0,
