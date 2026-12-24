@@ -184,80 +184,104 @@ machine check_assumption_file(
     }
 }
 
-machine validate_disabled_optimizations(
+machine resolve_disabled_optimizations(
     request: |compile|::ProjectBuildRequest,
-    argument: @mutable [u8]
+    argument: @mutable [u8],
+    has_override: @mutable bool8,
+    effective_mask: @mutable u128
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError {
-    transition request.disabled_opt_count == 0u64 && !request.disabled_opt_overflow {
-        true -> true,
+    transition request.no_opt {
+        true -> {
+            $has_override = true;
+            $effective_mask = 0u128;
+            true
+        },
         false -> {
-            transition request.disabled_opt_overflow || request.disabled_opt_count > |compile|::MAX_DISABLED_OPT_ARGS {
+            transition request.disabled_opt_count == 0u64 && !request.disabled_opt_overflow {
                 true -> {
-                    |err|::ErrorConsole::write_line("error: too many --disable-optimization flags (maximum 32)");
-                    false
+                    $has_override = false;
+                    $effective_mask = |opt_req|::OPT_ALL_MASK;
+                    true
                 },
                 false -> {
-                    mutable name_pool: [u8; 4096];
-                    mutable starts: [u64; 32];
-                    mutable ends: [u64; 32];
-                    let loaded_used: u64 = read_disabled_opt_names(
-                        @request.disabled_opt_arg_indices[..],
-                        request.disabled_opt_count,
-                        argument,
-                        @mutable name_pool[..],
-                        @mutable starts[..],
-                        @mutable ends[..],
-                        0u64,
-                        0u64
-                    );
-                    transition loaded_used == 18446744073709551615u64 || loaded_used > name_pool.length {
+                    transition request.disabled_opt_overflow || request.disabled_opt_count > |compile|::MAX_DISABLED_OPT_ARGS {
                         true -> {
-                            |err|::ErrorConsole::write_line("error: could not read --disable-optimization rule name");
+                            |err|::ErrorConsole::write_line("error: too many --disable-optimization flags (maximum 32)");
                             false
                         },
                         false -> {
-                            let parsed: |opt_req|::OptimizationRollbackBuildResult = |opt_req|::rollback_from_exact_names(
-                                @name_pool[..loaded_used],
-                                @starts[..request.disabled_opt_count],
-                                @ends[..request.disabled_opt_count]
+                            mutable name_pool: [u8; 4096];
+                            mutable starts: [u64; 32];
+                            mutable ends: [u64; 32];
+                            let loaded_used: u64 = read_disabled_opt_names(
+                                @request.disabled_opt_arg_indices[..],
+                                request.disabled_opt_count,
+                                argument,
+                                @mutable name_pool[..],
+                                @mutable starts[..],
+                                @mutable ends[..],
+                                0u64,
+                                0u64
                             );
-                            transition parsed.status {
-                                1u8 -> {
-                                    |err|::ErrorConsole::write("error: unknown optimization rule `");
-                                    match parsed.bad_index < request.disabled_opt_count {
-                                        true -> {
-                                            let s: u64 = starts[parsed.bad_index];
-                                            let e: u64 = ends[parsed.bad_index];
-                                            match s <= e && e <= loaded_used {
-                                                true -> |err|::ErrorConsole::write(@name_pool[s..e]),
+                            transition loaded_used == 18446744073709551615u64 || loaded_used > name_pool.length {
+                                true -> {
+                                    |err|::ErrorConsole::write_line("error: could not read --disable-optimization rule name");
+                                    false
+                                },
+                                false -> {
+                                    let parsed: |opt_req|::OptimizationRollbackBuildResult = |opt_req|::rollback_from_exact_names(
+                                        @name_pool[..loaded_used],
+                                        @starts[..request.disabled_opt_count],
+                                        @ends[..request.disabled_opt_count]
+                                    );
+                                    transition parsed.status {
+                                        1u8 -> {
+                                            |err|::ErrorConsole::write("error: unknown optimization rule `");
+                                            match parsed.bad_index < request.disabled_opt_count {
+                                                true -> {
+                                                    let s: u64 = starts[parsed.bad_index];
+                                                    let e: u64 = ends[parsed.bad_index];
+                                                    match s <= e && e <= loaded_used {
+                                                        true -> |err|::ErrorConsole::write(@name_pool[s..e]),
+                                                        false -> {}
+                                                    };
+                                                },
                                                 false -> {}
                                             };
-                                        },
-                                        false -> {}
-                                    };
-                                    |err|::ErrorConsole::write_line("` for --disable-optimization");
-                                    false
-                                },
-                                2u8 -> {
-                                    |err|::ErrorConsole::write_line("error: duplicate optimization rule for --disable-optimization");
-                                    false
-                                },
-                                _ -> {
-                                    let scope: u8 = match request.mode {
-                                        |compile|::ProjectBuildModeKind::Check -> |opt_req|::ROLLBACK_SCOPE_CHECK,
-                                        |compile|::ProjectBuildModeKind::EmitPsi -> |opt_req|::ROLLBACK_SCOPE_PSI,
-                                        |compile|::ProjectBuildModeKind::Build -> |opt_req|::ROLLBACK_SCOPE_NATIVE
-                                    };
-                                    let scoped: |opt_req|::RollbackScopeValidationResult = |opt_req|::rollback_scope_validate(scope, parsed.rollback);
-                                    transition scoped.status != |opt_req|::ROLLBACK_SCOPE_OK {
-                                        true -> {
-                                            |err|::ErrorConsole::write_line("error: --disable-optimization rule is invalid for the selected output mode");
+                                            |err|::ErrorConsole::write_line("` for --disable-optimization");
                                             false
                                         },
-                                        false -> {
-                                            |err|::ErrorConsole::write_line("omega: --disable-optimization rollback forwarding to native emission is not yet wired in the hosted compiler");
+                                        2u8 -> {
+                                            |err|::ErrorConsole::write_line("error: duplicate optimization rule for --disable-optimization");
                                             false
+                                        },
+                                        _ -> {
+                                            let scope: u8 = match request.mode {
+                                                |compile|::ProjectBuildModeKind::Check -> |opt_req|::ROLLBACK_SCOPE_CHECK,
+                                                |compile|::ProjectBuildModeKind::EmitPsi -> |opt_req|::ROLLBACK_SCOPE_PSI,
+                                                |compile|::ProjectBuildModeKind::Build -> |opt_req|::ROLLBACK_SCOPE_NATIVE
+                                            };
+                                            let scoped: |opt_req|::RollbackScopeValidationResult = |opt_req|::rollback_scope_validate(scope, parsed.rollback);
+                                            transition scoped.status != |opt_req|::ROLLBACK_SCOPE_OK {
+                                                true -> {
+                                                    |err|::ErrorConsole::write_line("error: --disable-optimization rule is invalid for the selected output mode");
+                                                    false
+                                                },
+                                                false -> {
+                                                    match request.mode in |compile|::ProjectBuildModeKind::EmitPsi {
+                                                        true -> {
+                                                            |err|::ErrorConsole::write_line("omega: --disable-optimization rollback forwarding to --emit-psi is not yet wired in the hosted compiler");
+                                                            false
+                                                        },
+                                                        false -> {
+                                                            $has_override = true;
+                                                            $effective_mask = |opt_req|::OPT_ALL_MASK & (parsed.rollback.requested_disabled.mask ^ |opt_req|::OPT_ALL_MASK);
+                                                            true
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -394,7 +418,11 @@ public machine run_build(
             |err|::ErrorConsole::write_line("omega: IR dumps (--dump-*) are not yet wired in the hosted compiler");
             true
         },
-        request.disabled_opt_count > 0u64 || request.disabled_opt_overflow -> !validate_disabled_optimizations(request, argument),
+        request.disabled_opt_count > 0u64 || request.disabled_opt_overflow -> {
+            mutable opt_override: bool8 = false;
+            mutable opt_mask: u128 = |opt_req|::OPT_ALL_MASK;
+            !resolve_disabled_optimizations(request, argument, @mutable opt_override, @mutable opt_mask)
+        },
         request.build_dir_mapping_count > 0u64 -> {
             |err|::ErrorConsole::write_line("omega: --build-directories-* mappings are not yet wired in the hosted compiler");
             true
@@ -1042,25 +1070,35 @@ machine compile_batch_with_workspaces(
                 _ -> false
             };
             project.loaded = loaded;
+            mutable argument_scratch: [u8; 4096];
+            mutable opt_override: bool8 = false;
+            mutable opt_mask: u128 = |opt_req|::OPT_ALL_MASK;
+            let opt_ok: bool8 = resolve_disabled_optimizations(request, @mutable argument_scratch[..], @mutable opt_override, @mutable opt_mask);
+            emission.has_optimization_override = opt_override;
+            emission.optimization_mask = opt_mask;
             mutable failed: [bool8; 15];
-            let count: u64 = blocks? plan_targets(
-                artifact,
-                ids,
-                rows,
-                batch,
-                result,
-                entry,
-                path,
-                request,
-                inputs,
-                project,
-                workspace,
-                emission,
-                slabs,
-                @mutable failed[..],
-                0,
-                0
-            );
+            let count: u64 = match opt_ok {
+                true ->
+                    blocks? plan_targets(
+                        artifact,
+                        ids,
+                        rows,
+                        batch,
+                        result,
+                        entry,
+                        path,
+                        request,
+                        inputs,
+                        project,
+                        workspace,
+                        emission,
+                        slabs,
+                        @mutable failed[..],
+                        0,
+                        0
+                    ),
+                false -> rows.length
+            };
             match batch && !request.input.saved && count > 0 {
                 true -> {
                     write_count(count);
