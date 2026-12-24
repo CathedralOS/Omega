@@ -319,8 +319,30 @@ impl<'s> MachineAffine<'s> {
             stops_without_claims,
         } = match walked {
             Ok(walked) => walked,
-            Err(error) if owned_cleanup => return Err(error),
-            Err(error) => return Ok((self.verify()?, Err(error))),
+            Err(error) if owned_cleanup => {
+                // When Stage 05 deferred claim installation on a machine with
+                // unavailable storage, surface the ownership error from the
+                // claimless walk instead of masking it as missing claim rows.
+                match self.analyze(true, None, None) {
+                    Ok(plain) if !plain.unavailable.is_empty() => {
+                        let unavailable = plain.unavailable[0].clone();
+                        return Ok((
+                            verify_schedule(self.machine, plain)?,
+                            Err(Error::Unavailable(unavailable)),
+                        ));
+                    }
+                    Err(Error::Unavailable(moved)) => return Err(Error::Unavailable(moved)),
+                    _ => return Err(error),
+                }
+            }
+            Err(error) => {
+                let plain = self.verify()?;
+                let claims = match plain.unavailable.first() {
+                    Some(unavailable) => Err(Error::Unavailable(unavailable.clone())),
+                    None => Err(error),
+                };
+                return Ok((plain, claims));
+            }
         };
         // As in `verify_claims`: an unavailable place refuses before the
         // claim rows are read.
