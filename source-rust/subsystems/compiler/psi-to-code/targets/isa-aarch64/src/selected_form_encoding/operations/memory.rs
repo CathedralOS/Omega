@@ -6,8 +6,8 @@ use super::super::{
     ValidatedAarch64SelectedFormEncoding as Encoded, enc,
 };
 use crate::immediate_offset::{
-    ADD_IMMEDIATE, address_word_count, aligned_frame_address_bytes, append_address_bytes,
-    append_page_step_bytes,
+    ADD_IMMEDIATE, address_word_count_for, aligned_frame_address_bytes, append_address_bytes,
+    append_page_step_bytes, page_step_word_count_for,
 };
 use register_model::{RegisterUnitId, RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{
@@ -133,14 +133,16 @@ fn encode_frame_ldst_bytes(
         )
     } else if displacement.is_multiple_of(scale) {
         let pages = u64::from(displacement >> 12);
-        let mut bytes = Vec::with_capacity(((pages.div_ceil(4095) as usize) + 1) * 4);
+        let mut bytes =
+            Vec::with_capacity((page_step_word_count_for(addr_reg, 31, pages) as usize + 1) * 4);
         append_page_step_bytes(&mut bytes, ADD_IMMEDIATE, addr_reg, 31, pages);
         let ldst = enc::ldst_imm(scaled_op, rt, addr_reg, (displacement & 4095) / scale);
         bytes.extend_from_slice(&ldst.to_le_bytes());
         Ok(bytes)
     } else {
-        let mut bytes =
-            Vec::with_capacity((address_word_count(u64::from(displacement)) as usize + 1) * 4);
+        let mut bytes = Vec::with_capacity(
+            (address_word_count_for(addr_reg, 31, u64::from(displacement)) as usize + 1) * 4,
+        );
         append_address_bytes(&mut bytes, addr_reg, 31, u64::from(displacement));
         bytes.extend_from_slice(&enc::ldst_imm(scaled_op, rt, addr_reg, 0).to_le_bytes());
         Ok(bytes)
@@ -435,7 +437,7 @@ pub fn encode_aarch64_selected_frame_form(
                 pair_word(31, displacement).to_le_bytes().to_vec()
             } else {
                 let mut out = Vec::with_capacity(
-                    (address_word_count(u64::from(displacement)) as usize + 1) * 4,
+                    (address_word_count_for(scratch, 31, u64::from(displacement)) as usize + 1) * 4,
                 );
                 append_address_bytes(&mut out, scratch, 31, u64::from(displacement));
                 out.extend_from_slice(&pair_word(scratch, 0).to_le_bytes());
@@ -533,7 +535,7 @@ pub fn encode_aarch64_selected_frame_form(
                 .to_vec()
         } else {
             let pages = u64::from(displacement >> 12);
-            let page_steps = pages.div_ceil(4095) as usize;
+            let page_steps = page_step_word_count_for(scratch, 31, pages) as usize;
             let mut out = Vec::with_capacity((page_steps + 1) * 4);
             append_page_step_bytes(&mut out, ADD_IMMEDIATE, scratch, 31, pages);
             out.extend_from_slice(
@@ -542,7 +544,9 @@ pub fn encode_aarch64_selected_frame_form(
             out
         }
     } else {
-        let mut out = Vec::with_capacity(address_word_count(u64::from(displacement)) as usize * 4);
+        let mut out = Vec::with_capacity(
+            address_word_count_for(reg, 31, u64::from(displacement)) as usize * 4,
+        );
         append_address_bytes(&mut out, reg, 31, u64::from(displacement));
         out
     };
@@ -839,7 +843,8 @@ pub fn encode_aarch64_selected_memory_form(
             if byte_offset != disp {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut bytes = Vec::with_capacity(address_word_count(u64::from(disp)) as usize * 4);
+            let mut bytes =
+                Vec::with_capacity(address_word_count_for(dst, base, u64::from(disp)) as usize * 4);
             append_address_bytes(&mut bytes, dst, base, u64::from(disp));
             Ok(Encoded {
                 bytes,

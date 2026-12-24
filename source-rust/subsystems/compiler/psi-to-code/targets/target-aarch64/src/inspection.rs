@@ -10,7 +10,38 @@ use selected_instructions::{
 };
 use target::NativeTarget;
 
+const ADD_EXTENDED_UXTX: u32 = 0x8b20_6000;
+const MOVZ_X: u32 = 0xd280_0000;
+const MOVZ_X_LSL16: u32 = 0xd2a0_0000;
+const MOVK_X_LSL16: u32 = 0xf2a0_0000;
+
 pub fn decode_address_words(words: &[u32], destination: u8, base: u8) -> Option<u64> {
+    if destination != 31 && destination != base {
+        let dest = u32::from(destination);
+        let add_ext = ADD_EXTENDED_UXTX | (dest << 16) | (u32::from(base) << 5) | dest;
+        match words {
+            [movz_high, add]
+                if movz_high & 0xffe0_001f == MOVZ_X_LSL16 | dest && *add == add_ext =>
+            {
+                let high = (movz_high >> 5) & 0xffff;
+                return (high >= 0x0100).then_some(u64::from(high) << 16);
+            }
+            [movz_low, movk_high, add]
+                if movz_low & 0xffe0_001f == MOVZ_X | dest
+                    && movk_high & 0xffe0_001f == MOVK_X_LSL16 | dest
+                    && *add == add_ext =>
+            {
+                let low = (movz_low >> 5) & 0xffff;
+                let high = (movk_high >> 5) & 0xffff;
+                return (low != 0 && high >= 0x0100)
+                    .then_some((u64::from(high) << 16) | u64::from(low));
+            }
+            _ => {
+                let offset = decode_address_iter(words.iter().copied(), destination, base)?;
+                return (offset <= 0x00ff_ffff || offset > u64::from(u32::MAX)).then_some(offset);
+            }
+        }
+    }
     decode_address_iter(words.iter().copied(), destination, base)
 }
 
@@ -181,18 +212,11 @@ fn floating_stack_slot(bytes: &[u8], opcode: u32, address_register: u8) -> Optio
     if !remainder.is_empty() {
         return None;
     }
-    if steps
-        .iter()
-        .any(|step| u32::from_le_bytes(*step) & (1 << 22) == 0)
-    {
+    let step_words: Vec<u32> = steps.iter().map(|step| u32::from_le_bytes(*step)).collect();
+    let pages = u32::try_from(decode_address_words(&step_words, address_register, 31)?).ok()?;
+    if pages == 0 || pages & 4095 != 0 {
         return None;
     }
-    let pages = u32::try_from(decode_address_iter(
-        steps.iter().map(|step| u32::from_le_bytes(*step)),
-        address_register,
-        31,
-    )?)
-    .ok()?;
     let slot = pages.checked_add(low)?;
     (slot > 4095 * 8).then_some(slot)
 }
@@ -242,7 +266,7 @@ pub fn aarch64_hosted_write_byte_i32_byte_count(
     let address = if displacement <= 4095 {
         0
     } else {
-        crate::form_effects::address_word_count(u64::from(displacement)) as usize
+        crate::form_effects::non_aliasing_address_word_count(u64::from(displacement)) as usize
     };
     let service = if target == NativeTarget::linux_arm64() {
         5
