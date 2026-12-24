@@ -123,12 +123,31 @@ pub struct TerminalRuntimeRequest<'program> {
     pub work_budget: u64,
     pub domain_exit: TerminalDomainExitDelegation,
     pub output_limits: Option<TerminalOutputLimits>,
-    pub standard_input: Option<Box<dyn std::io::Read + Send + 'program>>, // Explicit finite replay stream; `None` supplies no stdin capability.
+    pub standard_input: Option<TerminalStandardInput<'program>>, // Explicit finite replay stream; `None` supplies no stdin capability.
     pub clock: Option<TerminalClockEnvironment>,
     pub program_launch: TerminalProgramLaunchDelegation,
     pub guest_arguments: Vec<String>,
     /// `None` runs an artifact this host trusts; see [`TerminalRuntimeContainment`].
     pub containment: Option<TerminalRuntimeContainment<'program>>,
+}
+
+/// Concrete standard-input stream supplied to an interpreted run without trait-object boxing.
+pub enum TerminalStandardInput<'program> {
+    Stdin(std::io::Stdin),
+    File(std::fs::File),
+    Slice(std::io::Cursor<&'program [u8]>),
+    Owned(std::io::Cursor<Vec<u8>>),
+}
+
+impl std::io::Read for TerminalStandardInput<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Stdin(stdin) => stdin.read(buf),
+            Self::File(file) => file.read(buf),
+            Self::Slice(cursor) => cursor.read(buf),
+            Self::Owned(cursor) => cursor.read(buf),
+        }
+    }
 }
 
 pub type ObservedFiles = std::collections::BTreeMap<Vec<u8>, Option<Vec<u8>>>;

@@ -14,7 +14,7 @@ pub(super) enum Output {
 
 pub(super) fn execute(
     report: &RunProduct,
-    input: Option<Box<dyn std::io::Read + Send>>,
+    input: Option<terminal_runtime::TerminalStandardInput<'static>>,
     psi_work_budget: u64,
     directories: platform_custody::directory_mappings::DirectoryMappings,
     program_launch: terminal_runtime::TerminalProgramLaunchDelegation,

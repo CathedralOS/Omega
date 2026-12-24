@@ -55,7 +55,8 @@ pub use execution::{
     TerminalClockSnapshot, TerminalDomainExitDelegation, TerminalFilesystemDelegation,
     TerminalNativeServiceDelegation, TerminalOutputLimits, TerminalProgramLaunchDelegation,
     TerminalRuntimeContainment, TerminalRuntimeError, TerminalRuntimeObservation,
-    TerminalRuntimeRequest, capture_host_cpu_features, capture_host_x86_flags,
+    TerminalRuntimeRequest, TerminalStandardInput, capture_host_cpu_features,
+    capture_host_x86_flags,
 };
 pub use native_provider_runtime::run_worker_if_requested as run_native_provider_worker_if_requested;
 pub use terminal_interpreter::TerminalMemoryOrderingEnvironment;

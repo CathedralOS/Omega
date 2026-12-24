@@ -67,7 +67,7 @@ struct DescriptorContract {
 
 pub(in crate::execution::host_imports) struct DescriptorIoImport<'input> {
     contract: DescriptorContract,
-    input: Option<Arc<Mutex<Box<dyn Read + Send + 'input>>>>, // Finite replay stream for fd 0 until closed.
+    input: Option<Arc<Mutex<crate::execution::TerminalStandardInput<'input>>>>, // Finite replay stream for fd 0 until closed.
     output: BufferedStreams, // Private capture/stream buffers for fds 1 and 2 until closed.
     linux_filesystem: Option<super::super::filesystem::LinuxFilesystemWrite>, // Handles non-standard or post-close descriptors when delegated.
 }
@@ -78,7 +78,7 @@ impl<'input> DescriptorIoImport<'input> {
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
-        input: Option<Arc<Mutex<Box<dyn Read + Send + 'input>>>>,
+        input: Option<Arc<Mutex<crate::execution::TerminalStandardInput<'input>>>>,
         output: BufferedStreams,
         filesystem: &super::super::filesystem::FilesystemContext,
     ) -> Result<Option<Self>, TerminalRuntimeError> {
@@ -115,7 +115,7 @@ impl<'input> DescriptorIoImport<'input> {
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
-        input: Option<Arc<Mutex<Box<dyn Read + Send + 'input>>>>,
+        input: Option<Arc<Mutex<crate::execution::TerminalStandardInput<'input>>>>,
         output: BufferedStreams,
     ) -> Result<Option<Self>, TerminalRuntimeError> {
         let Some(contract) = admit_contract(program, declaration, binding, storage_layouts)? else {

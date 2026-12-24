@@ -240,7 +240,9 @@ pub fn execute_prepared_project(prepared: PreparedProjectRun) -> Result<RunOutco
     };
     let outcome = TerminalOutcome::from(psi::execute(
         &report,
-        Some(Box::new(std::io::stdin())),
+        Some(terminal_runtime::TerminalStandardInput::Stdin(
+            std::io::stdin(),
+        )),
         psi_work_budget,
         run_directories,
         program_launch,

@@ -65,7 +65,7 @@ const MAXIMUM_WASI_POLLABLES: usize = 1024;
 
 pub(in crate::execution::host_imports) struct WasmHostState<'host> {
     pub(super) output: BufferedStreams,
-    pub(super) input: Option<Arc<Mutex<Box<dyn Read + Send + 'host>>>>,
+    pub(super) input: Option<Arc<Mutex<crate::execution::TerminalStandardInput<'host>>>>,
     pub(super) clock: Option<Arc<Mutex<TerminalClockEnvironment>>>,
     pub(super) filesystem: FilesystemContext,
     pub(super) host_directory: Option<PathBuf>, // Uncontained host root; `None` in contained runs.
@@ -103,7 +103,7 @@ struct DirStreamState {
 impl<'host> WasmHostState<'host> {
     pub(in crate::execution::host_imports) fn new(
         output: BufferedStreams,
-        input: Option<Arc<Mutex<Box<dyn Read + Send + 'host>>>>,
+        input: Option<Arc<Mutex<crate::execution::TerminalStandardInput<'host>>>>,
         clock: Option<Arc<Mutex<TerminalClockEnvironment>>>,
         filesystem: &FilesystemContext,
         host_directory: Option<PathBuf>,
@@ -215,7 +215,7 @@ impl<'host> WasmHostState<'host> {
 
     pub(super) fn read_guest(
         &self,
-        guest_memory: &mut dyn TerminalGuestMemory,
+        guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
         address: u64,
         len: usize,
     ) -> Result<Vec<u8>, TerminalEffectRejection> {
@@ -237,7 +237,7 @@ impl<'host> WasmHostState<'host> {
 
     pub(super) fn write_guest(
         &mut self,
-        guest_memory: &mut dyn TerminalGuestMemory,
+        guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
         address: u64,
         bytes: &[u8],
     ) -> Result<(), TerminalEffectRejection> {
@@ -260,7 +260,7 @@ impl<'host> WasmHostState<'host> {
 
     pub(super) fn read_u32(
         &self,
-        guest_memory: &mut dyn TerminalGuestMemory,
+        guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
         address: u64,
     ) -> Result<u32, TerminalEffectRejection> {
         let bytes = self.read_guest(guest_memory, address, 4)?;
@@ -269,7 +269,7 @@ impl<'host> WasmHostState<'host> {
 
     pub(super) fn write_u32(
         &mut self,
-        guest_memory: &mut dyn TerminalGuestMemory,
+        guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
         address: u64,
         value: u32,
     ) -> Result<(), TerminalEffectRejection> {
@@ -278,7 +278,7 @@ impl<'host> WasmHostState<'host> {
 
     pub(super) fn write_u64(
         &mut self,
-        guest_memory: &mut dyn TerminalGuestMemory,
+        guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
         address: u64,
         value: u64,
     ) -> Result<(), TerminalEffectRejection> {
@@ -867,7 +867,7 @@ pub(super) fn wasi_sleep_ns(
 
 pub(super) fn read_guest_utf8(
     state: &WasmHostState<'_>,
-    guest_memory: &mut dyn TerminalGuestMemory,
+    guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
     ptr: u32,
     len: u32,
 ) -> Result<String, i32> {
@@ -1072,7 +1072,9 @@ mod tests {
         WasmHostState::new(
             BufferedStreams::new(None),
             Some(Arc::new(Mutex::new(
-                Box::new(std::io::Cursor::new(b"stdin-ok".to_vec())) as Box<dyn Read + Send>,
+                crate::execution::TerminalStandardInput::Owned(std::io::Cursor::new(
+                    b"stdin-ok".to_vec(),
+                )),
             ))),
             None,
             &filesystem,

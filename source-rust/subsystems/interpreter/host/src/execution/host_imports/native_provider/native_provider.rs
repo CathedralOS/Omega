@@ -187,7 +187,9 @@ impl<'host> NativeImport<'host> {
         provisions: Option<&TerminalRuntimeHostProvisions>,
         native: &NativeContext,
         filesystem: Option<super::filesystem::FilesystemCall>,
-        input: Option<std::sync::Arc<std::sync::Mutex<Box<dyn std::io::Read + Send + 'host>>>>,
+        input: Option<
+            std::sync::Arc<std::sync::Mutex<crate::execution::TerminalStandardInput<'host>>>,
+        >,
         output: super::buffered_output::BufferedStreams,
     ) -> Result<Option<Self>, TerminalRuntimeError> {
         if !native.available() {

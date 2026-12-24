@@ -54,7 +54,7 @@ pub(super) fn execute(
     artifact: &terminal_codec::CanonicalTerminalArtifact,
     target: &str,
     provisions: Option<&published_runtime_input::RuntimeExecutionProvisions>,
-    input: Option<Box<dyn std::io::Read + Send>>,
+    input: Option<terminal_runtime::TerminalStandardInput<'static>>,
     psi_work_budget: u64,
     filesystem: TerminalFilesystemDelegation,
     program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
