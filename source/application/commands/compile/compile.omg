@@ -884,17 +884,25 @@ machine compile_batch_with_workspaces(
                 |staged|::Preparation::Ready { root_end as _, name_start, end } ->
                     match name_start <= end && end <= path.length {
                         true ->
-                            blocks? |build|::load(
-                                inputs,
-                                @path[..name_start],
-                                @path[..end],
-                                entry,
-                                request.verbose,
-                                request.mode in |compile|::ProjectBuildModeKind::Check,
-                                project,
-                                workspace,
-                                @mutable slabs.root
-                            ),
+                            match rows.length > 0u64 {
+                                true ->
+                                    blocks? |build|::load_with_prior(
+                                        inputs,
+                                        @path[..name_start],
+                                        @path[..end],
+                                        entry,
+                                        request.verbose,
+                                        request.mode in |compile|::ProjectBuildModeKind::Check,
+                                        true,
+                                        request.timings || request.timings_tsv || request.stats,
+                                        "",
+                                        |profile|::profile_target_name(rows[0].target),
+                                        project,
+                                        workspace,
+                                        @mutable slabs.root
+                                    ),
+                                false -> false
+                            },
                         false -> false
                     },
                 _ -> false

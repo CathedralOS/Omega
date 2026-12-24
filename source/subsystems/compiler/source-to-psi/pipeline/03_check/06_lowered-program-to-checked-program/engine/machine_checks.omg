@@ -6,6 +6,7 @@ use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_control_flow_check}/graph.omg as s6_cf;
+use {omega_arena}/csr_table.omg as csr;
 use engine/check_workspace.omg;
 use proof_read_deps.omg as prd;
 use dataflow/local_states.omg;
@@ -43,21 +44,194 @@ machine check_machines_with(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
+    let empty_mask: [u8; 1] = [0u8];
+    let empty_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
+    let empty_u32: [u32; 1] = [0u32];
+    check_machines_with_prior(
+        program,
+        facts,
+        machine_count,
+        @empty_mask[..0u64],
+        @empty_hdr,
+        @empty_u32[..0u64],
+        @empty_u32[..0u64],
+        states,
+        workspace,
+        waits,
+        verdict
+    );
+}
+
+machine count_reused_slots(
+    mask: @[u8],
+    count: u64,
+    index: u64,
+    total: u64
+) -> u64
+    requires count <= mask.length && index <= count && total <= index
+    ensures result <= count
+    terminates by count - index {
+    transition index < count {
+        false -> total,
+        true -> {
+            let next_total: u64 = match mask[index] == 1u8 {
+                true -> total + 1u64,
+                false -> total
+            };
+            count_reused_slots(mask, count, index + 1u64, next_total)
+        }
+    }
+}
+
+// Re-appends deduplicated `(caller, callee)` proof-read edges for skipped
+// callers from the verified prior reverse-caller CSR so subsequent builds
+// retain complete dependency edges across repeated partial rechecks.
+machine carry_forward_skipped_proof_read_edges(
+    machine_count: u64,
+    prior_reused_mask: @[u8],
+    prior_rev_hdr: @|csr|::CsrHeader,
+    prior_rev_offsets: @[u32],
+    prior_rev_items: @[u32],
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace
+)
+    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES {
+    transition prior_reused_mask.length == machine_count && (prior_rev_hdr.row_count as u64) == machine_count {
+        false -> {},
+        true -> carry_callees(machine_count, prior_reused_mask, prior_rev_hdr, prior_rev_offsets, prior_rev_items, workspace, 0u64)
+    }
+
+    machine carry_callees(
+        count: u64,
+        mask: @[u8],
+        hdr: @|csr|::CsrHeader,
+        offsets: @[u32],
+        items: @[u32],
+        ws: @mutable |check_workspace|::MachineCheckWorkspace,
+        callee: u64
+    )
+        requires count <= |lpir|::MAX_LOWERED_MACHINES && count <= mask.length && callee <= count
+        terminates by count - callee {
+        transition callee < count && ws.proof_read_status == |prd|::READ_DEP_OK {
+            false -> {},
+            true -> {
+                let range: |csr|::CsrRowRange = |csr|::csr_row_range(hdr, offsets, items.length, callee as u32);
+                transition !range.valid || range.start > items.length {
+                    true -> {
+                        ws.proof_read_status = |prd|::READ_DEP_ERR_CSR_INVALID;
+                    },
+                    false -> {
+                        carry_row(count, mask, items, ws, callee as u32, range.start, range.end);
+                        carry_callees(count, mask, hdr, offsets, items, ws, callee + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine carry_row(
+        count: u64,
+        mask: @[u8],
+        items: @[u32],
+        ws: @mutable |check_workspace|::MachineCheckWorkspace,
+        callee: u32,
+        cursor: u64,
+        end: u64
+    )
+        requires count <= mask.length && cursor <= items.length
+        terminates by items.length - cursor {
+        transition cursor < end && cursor < items.length && ws.proof_read_status == |prd|::READ_DEP_OK {
+            false -> {},
+            true -> {
+                let caller: u32 = items[cursor];
+                transition (caller as u64) >= count {
+                    true -> {
+                        ws.proof_read_status = |prd|::READ_DEP_ERR_BAD_MACHINE;
+                    },
+                    false -> {
+                        match mask[caller as u64] == 1u8 {
+                            true -> {
+                                let edge_idx: u64 = ws.proof_read_recorder.edge_count as u64;
+                                transition ws.proof_read_recorder.edge_count == 4294967295u32 || edge_idx >= ws.proof_read_edges.length {
+                                    true -> {
+                                        ws.proof_read_status = |prd|::READ_DEP_ERR_EDGE_CAPACITY;
+                                    },
+                                    false -> {
+                                        ws.proof_read_edges[edge_idx] = |prd|::ProofReadEdge { proving_machine: caller, read_callee: callee };
+                                        ws.proof_read_recorder.edge_count = ws.proof_read_recorder.edge_count + 1u32;
+                                    }
+                                }
+                            },
+                            false -> {}
+                        };
+                        carry_row(count, mask, items, ws, callee, cursor + 1u64, end)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Tier 6A modular checking entry point: skips body verification for every
+// machine marked `1u8` in `prior_reused_mask` (when its length matches
+// `machine_count`), carries forward prior `proof_read_edges` for skipped
+// callers, and preserves global contract/progress/waiting checks on partial
+// rechecks. When every machine is reused, returns immediately with O(N) edge
+// carry-forward.
+machine check_machines_with_prior(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_count: u64,
+    prior_reused_mask: @[u8],
+    prior_abi_rev_hdr: @|csr|::CsrHeader,
+    prior_abi_rev_offsets: @[u32],
+    prior_abi_rev_items: @[u32],
+    states: @mutable |check_workspace|::LocalStateTable,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    waits: @mutable |waiting_guarantees|::Waiting,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
     workspace.unproved_count = 0;
     workspace.proof_read_status = |prd|::READ_DEP_OK;
     workspace.proof_read_recorder = |prd|::proof_read_init(machine_count as u32, @mutable workspace.proof_read_seen[..]);
-    |crash_contracts|::collect_contracts(program, workspace, 0, machine_count, verdict);
-    check_requirement_ceilings(program, facts, workspace, 0u64, machine_count, verdict);
-    loop_machines(program, facts, 0u64, machine_count, states, workspace, verdict);
-    let needed: bool8 = |cverdict|::is_ok(verdict) && |waiting_guarantees|::seed(program, facts, 0, machine_count, waits, false);
-    |call_progress|::check(@mutable workspace.calls, program, facts, machine_count, needed, verdict);
-    match needed && |cverdict|::is_ok(verdict) {
-        true -> |waiting_guarantees|::check(program, @workspace.calls, machine_count, waits, verdict),
-        false -> {}
+    let has_mask: bool8 = prior_reused_mask.length == machine_count && (prior_abi_rev_hdr.row_count as u64) == machine_count;
+    let reused_count: u64 = match has_mask {
+        true -> count_reused_slots(prior_reused_mask, machine_count, 0u64, 0u64),
+        false -> 0u64
     };
-    transition workspace.unproved_count <= |cverdict|::MAX_CHECKED_VALUES {
-        true -> |verdict_checks|::finalize_canonical_verdict(workspace, verdict),
-        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0)
+    transition has_mask && machine_count > 0u64 && reused_count == machine_count {
+        true -> {
+            verdict.checked_machine_count = machine_count as u32;
+            carry_forward_skipped_proof_read_edges(machine_count, prior_reused_mask, prior_abi_rev_hdr, prior_abi_rev_offsets, prior_abi_rev_items, workspace);
+            |verdict_checks|::finalize_canonical_verdict(workspace, verdict);
+        },
+        false -> {
+            |crash_contracts|::collect_contracts(program, workspace, 0, machine_count, verdict);
+            check_requirement_ceilings(program, facts, workspace, 0u64, machine_count, verdict);
+            loop_machines_with_prior(program, facts, 0u64, machine_count, has_mask, prior_reused_mask, states, workspace, verdict);
+            let needed: bool8 = |cverdict|::is_ok(verdict) && |waiting_guarantees|::seed(program, facts, 0, machine_count, waits, false);
+            |call_progress|::check(@mutable workspace.calls, program, facts, machine_count, needed, verdict);
+            match needed && |cverdict|::is_ok(verdict) {
+                true -> |waiting_guarantees|::check(program, @workspace.calls, machine_count, waits, verdict),
+                false -> {}
+            };
+            match has_mask && reused_count > 0u64 && |cverdict|::is_ok(verdict) {
+                true ->
+                    carry_forward_skipped_proof_read_edges(
+                        machine_count,
+                        prior_reused_mask,
+                        prior_abi_rev_hdr,
+                        prior_abi_rev_offsets,
+                        prior_abi_rev_items,
+                        workspace
+                    ),
+                false -> {}
+            };
+            transition workspace.unproved_count <= |cverdict|::MAX_CHECKED_VALUES {
+                true -> |verdict_checks|::finalize_canonical_verdict(workspace, verdict),
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0)
+            }
+        }
     }
 }
 
@@ -114,11 +288,13 @@ machine check_requirement_ceilings(
     }
 }
 
-machine loop_machines(
+machine loop_machines_with_prior(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     slot: u64,
     limit: u64,
+    has_mask: bool8,
+    prior_reused_mask: @[u8],
     states: @mutable |check_workspace|::LocalStateTable,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
@@ -128,167 +304,199 @@ machine loop_machines(
     transition slot < limit && |cverdict|::is_ok(verdict) {
         true -> {
             let lowered_machine: |lpir|::LoweredMachine = program.machines[slot];
-            let machine_id: u32 = (slot + 1u64) as u32;
-            let begin_dep: u8 = |prd|::proof_read_begin_machine(@mutable workspace.proof_read_recorder, @mutable workspace.proof_read_seen[..], slot as u32);
-            match workspace.proof_read_status == |prd|::READ_DEP_OK && begin_dep != |prd|::READ_DEP_OK {
+            let skip_body: bool8 = has_mask && slot < prior_reused_mask.length && prior_reused_mask[slot] == 1u8;
+            transition skip_body {
                 true -> {
-                    workspace.proof_read_status = begin_dep;
+                    let block_start: u64 = lowered_machine.block_start as u64;
+                    let block_count: u64 = lowered_machine.block_count as u64;
+                    match block_start <= |lpir|::MAX_LOWERED_BLOCKS && block_count <= |lpir|::MAX_LOWERED_BLOCKS - block_start {
+                        true -> {
+                            |call_progress|::record_machine_stores(@mutable workspace.calls, program, block_start, block_count);
+                        },
+                        false -> {}
+                    };
+                    verdict.checked_machine_count = verdict.checked_machine_count +| 1u32;
+                    loop_machines_with_prior(program, facts, slot + 1u64, limit, has_mask, prior_reused_mask, states, workspace, verdict)
                 },
-                false -> {}
-            };
-            let local_start: u64 = lowered_machine.local_start as u64;
-            let local_count: u64 = lowered_machine.local_count as u64;
-            let block_start: u64 = lowered_machine.block_start as u64;
-            let block_count: u64 = lowered_machine.block_count as u64;
+                false -> {
+                    let machine_id: u32 = (slot + 1u64) as u32;
+                    let begin_dep: u8 = |prd|::proof_read_begin_machine(
+                        @mutable workspace.proof_read_recorder,
+                        @mutable workspace.proof_read_seen[..],
+                        slot as u32
+                    );
+                    match workspace.proof_read_status == |prd|::READ_DEP_OK && begin_dep != |prd|::READ_DEP_OK {
+                        true -> {
+                            workspace.proof_read_status = begin_dep;
+                        },
+                        false -> {}
+                    };
+                    let local_start: u64 = lowered_machine.local_start as u64;
+                    let local_count: u64 = lowered_machine.local_count as u64;
+                    let block_start: u64 = lowered_machine.block_start as u64;
+                    let block_count: u64 = lowered_machine.block_count as u64;
 
-            match local_start <= |lpir|::MAX_LOWERED_LOCALS && local_count <= |lpir|::MAX_LOWERED_LOCALS - local_start && local_count <= |check_workspace|::MAX_MACHINE_LOCALS
-                    && block_start <= |lpir|::MAX_LOWERED_BLOCKS && block_count <= |lpir|::MAX_LOWERED_BLOCKS - block_start && block_count > 0u64
-                    && block_count <= |check_workspace|::MAX_MACHINE_BLOCKS {
-                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32),
-                true -> {
-                    let entry_id: u64 = lowered_machine.entry_block as u64;
-                    let min_block_id: u64 = block_start + 1u64;
-                    let max_block_id: u64 = block_start + block_count;
-                    match entry_id < min_block_id || entry_id > max_block_id {
-                        true ->
-                            |cverdict|::record_refusal(
-                                verdict,
-                                |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
-                                machine_id,
-                                0u32,
-                                0u32,
-                                lowered_machine.entry_block
-                            ),
-                        false -> {
-                            let entry_local_slot: u64 = entry_id - min_block_id;
-                            let span: MachineInstSpan = compute_machine_inst_span(program, block_start, block_count, 0u64, MachineInstSpan { valid: true,.. });
-                            let span_ok: bool8 = span.valid && (!span.has_insts || (span.end -| span.start) <= |check_workspace|::MAX_MACHINE_INSTS);
-                            let inst_base: u64 = match span.has_insts {
-                                true -> span.start,
-                                false -> 0u64
-                            };
-                            match span_ok {
-                                true -> {
-                                    |call_progress|::record_machine_stores(@mutable workspace.calls, program, block_start, block_count);
-                                },
-                                false -> {}
-                            };
-                            let edge_count: u64 = match span_ok && |check_workspace|::reset_machine_workspace(workspace, block_count, inst_base, local_start) {
-                                true -> |machine_graph|::collect_machine_cfg_edges(program, machine_id, block_start, block_count, workspace, verdict),
+                    match local_start <= |lpir|::MAX_LOWERED_LOCALS && local_count <= |lpir|::MAX_LOWERED_LOCALS - local_start && local_count <= |check_workspace|::MAX_MACHINE_LOCALS
+                            && block_start <= |lpir|::MAX_LOWERED_BLOCKS && block_count <= |lpir|::MAX_LOWERED_BLOCKS - block_start && block_count > 0u64
+                            && block_count <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32),
+                        true -> {
+                            let entry_id: u64 = lowered_machine.entry_block as u64;
+                            let min_block_id: u64 = block_start + 1u64;
+                            let max_block_id: u64 = block_start + block_count;
+                            match entry_id < min_block_id || entry_id > max_block_id {
+                                true ->
+                                    |cverdict|::record_refusal(
+                                        verdict,
+                                        |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+                                        machine_id,
+                                        0u32,
+                                        0u32,
+                                        lowered_machine.entry_block
+                                    ),
                                 false -> {
-                                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0, 0, 0);
-                                    0
-                                }
-                            };
-                            match |cverdict|::is_ok(verdict) {
-                                true -> {
-                                    let topo_rc: u8 = |s6_cf|::build_csr_topology(
+                                    let entry_local_slot: u64 = entry_id - min_block_id;
+                                    let span: MachineInstSpan = compute_machine_inst_span(
+                                        program,
+                                        block_start,
                                         block_count,
-                                        edge_count,
-                                        @workspace.cfg_edges[..],
-                                        @mutable workspace.succ_offsets[..],
-                                        @mutable workspace.succ_targets[..],
-                                        @mutable workspace.pred_offsets[..],
-                                        @mutable workspace.pred_sources[..],
-                                        @mutable workspace.incoming_edges[..],
-                                        @mutable workspace.succ_cursor[..],
-                                        @mutable workspace.pred_cursor[..]
+                                        0u64,
+                                        MachineInstSpan { valid: true, .. }
                                     );
-                                    match topo_rc != |s6_cf|::TOPO_OK {
-                                        true ->
-                                            |cverdict|::record_refusal(
-                                                verdict,
-                                                |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
-                                                machine_id,
-                                                0u32,
-                                                0u32,
-                                                topo_rc as u32
-                                            ),
+                                    let span_ok: bool8 = span.valid && (!span.has_insts || (span.end -| span.start) <= |check_workspace|::MAX_MACHINE_INSTS);
+                                    let inst_base: u64 = match span.has_insts {
+                                        true -> span.start,
+                                        false -> 0u64
+                                    };
+                                    match span_ok {
+                                        true -> {
+                                            |call_progress|::record_machine_stores(@mutable workspace.calls, program, block_start, block_count);
+                                        },
+                                        false -> {}
+                                    };
+                                    let edge_count: u64 = match span_ok && |check_workspace|::reset_machine_workspace(
+                                            workspace,
+                                            block_count,
+                                            inst_base,
+                                            local_start
+                                        ) {
+                                        true -> |machine_graph|::collect_machine_cfg_edges(program, machine_id, block_start, block_count, workspace, verdict),
                                         false -> {
-                                            let ordered_len: u64 = |s6_cf|::ordered_blocks(
-                                                block_count,
-                                                entry_local_slot,
-                                                @workspace.succ_offsets[..],
-                                                @workspace.succ_targets[..],
-                                                @mutable workspace.visited[..],
-                                                @mutable workspace.dfs_stack[..],
-                                                @mutable workspace.ordered[..]
-                                            );
-                                            |s6_cf|::cyclic_blocks(
-                                                block_count,
-                                                @workspace.succ_offsets[..],
-                                                @workspace.succ_targets[..],
-                                                @workspace.pred_offsets[..],
-                                                @workspace.pred_sources[..],
-                                                @workspace.ordered[..],
-                                                @mutable workspace.assigned[..],
-                                                @mutable workspace.component_buf[..],
-                                                @mutable workspace.pending[..],
-                                                @mutable workspace.out_cyclic[..]
-                                            );
-                                            |machine_graph|::scan_for_cyclic_block(0u64, block_count, block_start, machine_id, workspace, verdict);
-                                            match |cverdict|::is_ok(verdict) {
-                                                true -> {
-                                                    match ordered_len == block_count && entry_local_slot < block_count {
-                                                        true ->
-                                                            loop_rpo_blocks(
-                                                                program,
-                                                                facts,
-                                                                machine_id,
-                                                                block_start,
-                                                                block_count,
-                                                                entry_local_slot,
-                                                                0u64,
-                                                                ordered_len,
-                                                                lowered_machine.return_type,
-                                                                lowered_machine.local_start,
-                                                                lowered_machine.local_count,
-                                                                states,
-                                                                workspace,
-                                                                verdict
-                                                            ),
-                                                        false ->
-                                                            |cverdict|::record_refusal(
-                                                                verdict,
-                                                                |cverdict|::CHECK_REFUSAL_CAPACITY,
-                                                                machine_id,
-                                                                0u32,
-                                                                0u32,
-                                                                0u32
-                                                            )
-                                                    };
-                                                },
-                                                false -> {}
-                                            };
+                                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0, 0, 0);
+                                            0
                                         }
                                     };
-                                },
-                                false -> {}
+                                    match |cverdict|::is_ok(verdict) {
+                                        true -> {
+                                            let topo_rc: u8 = |s6_cf|::build_csr_topology(
+                                                block_count,
+                                                edge_count,
+                                                @workspace.cfg_edges[..],
+                                                @mutable workspace.succ_offsets[..],
+                                                @mutable workspace.succ_targets[..],
+                                                @mutable workspace.pred_offsets[..],
+                                                @mutable workspace.pred_sources[..],
+                                                @mutable workspace.incoming_edges[..],
+                                                @mutable workspace.succ_cursor[..],
+                                                @mutable workspace.pred_cursor[..]
+                                            );
+                                            match topo_rc != |s6_cf|::TOPO_OK {
+                                                true ->
+                                                    |cverdict|::record_refusal(
+                                                        verdict,
+                                                        |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+                                                        machine_id,
+                                                        0u32,
+                                                        0u32,
+                                                        topo_rc as u32
+                                                    ),
+                                                false -> {
+                                                    let ordered_len: u64 = |s6_cf|::ordered_blocks(
+                                                        block_count,
+                                                        entry_local_slot,
+                                                        @workspace.succ_offsets[..],
+                                                        @workspace.succ_targets[..],
+                                                        @mutable workspace.visited[..],
+                                                        @mutable workspace.dfs_stack[..],
+                                                        @mutable workspace.ordered[..]
+                                                    );
+                                                    |s6_cf|::cyclic_blocks(
+                                                        block_count,
+                                                        @workspace.succ_offsets[..],
+                                                        @workspace.succ_targets[..],
+                                                        @workspace.pred_offsets[..],
+                                                        @workspace.pred_sources[..],
+                                                        @workspace.ordered[..],
+                                                        @mutable workspace.assigned[..],
+                                                        @mutable workspace.component_buf[..],
+                                                        @mutable workspace.pending[..],
+                                                        @mutable workspace.out_cyclic[..]
+                                                    );
+                                                    |machine_graph|::scan_for_cyclic_block(0u64, block_count, block_start, machine_id, workspace, verdict);
+                                                    match |cverdict|::is_ok(verdict) {
+                                                        true -> {
+                                                            match ordered_len == block_count && entry_local_slot < block_count {
+                                                                true ->
+                                                                    loop_rpo_blocks(
+                                                                        program,
+                                                                        facts,
+                                                                        machine_id,
+                                                                        block_start,
+                                                                        block_count,
+                                                                        entry_local_slot,
+                                                                        0u64,
+                                                                        ordered_len,
+                                                                        lowered_machine.return_type,
+                                                                        lowered_machine.local_start,
+                                                                        lowered_machine.local_count,
+                                                                        states,
+                                                                        workspace,
+                                                                        verdict
+                                                                    ),
+                                                                false ->
+                                                                    |cverdict|::record_refusal(
+                                                                        verdict,
+                                                                        |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                                                        machine_id,
+                                                                        0u32,
+                                                                        0u32,
+                                                                        0u32
+                                                                    )
+                                                            };
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                }
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                }
                             };
                         }
                     };
-                }
-            };
-            // Check before reusing the workspace. A later machine must never
-            // clear an earlier machine's evidence before its verdict.
-            let has_sync_ops: bool8 = workspace.deadlock.state in |deadlock_graph|::SyncState::HasSyncOps;
-            match has_sync_ops && |cverdict|::is_ok(verdict) {
-                true -> {
-                    let failure: u8 = |deadlock_graph|::finish_machine(@mutable workspace.deadlock);
-                    match failure != |deadlock_graph|::DEADLOCK_OK {
-                        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE, machine_id, 0u32, 0u32, failure as u32),
+                    // Check before reusing the workspace. A later machine must never
+                    // clear an earlier machine's evidence before its verdict.
+                    let has_sync_ops: bool8 = workspace.deadlock.state in |deadlock_graph|::SyncState::HasSyncOps;
+                    match has_sync_ops && |cverdict|::is_ok(verdict) {
+                        true -> {
+                            let failure: u8 = |deadlock_graph|::finish_machine(@mutable workspace.deadlock);
+                            match failure != |deadlock_graph|::DEADLOCK_OK {
+                                true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE, machine_id, 0u32, 0u32, failure as u32),
+                                false -> {}
+                            };
+                        },
                         false -> {}
                     };
-                },
-                false -> {}
-            };
-            match |cverdict|::is_ok(verdict) {
-                true -> {
-                    verdict.checked_machine_count = verdict.checked_machine_count +| 1u32;
-                },
-                false -> {}
-            };
-            loop_machines(program, facts, slot + 1u64, limit, states, workspace, verdict)
+                    match |cverdict|::is_ok(verdict) {
+                        true -> {
+                            verdict.checked_machine_count = verdict.checked_machine_count +| 1u32;
+                        },
+                        false -> {}
+                    };
+                    loop_machines_with_prior(program, facts, slot + 1u64, limit, has_mask, prior_reused_mask, states, workspace, verdict)
+                }
+            }
         },
         false -> {}
     }
