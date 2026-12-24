@@ -1540,6 +1540,20 @@ machine comparison_holds_direct(
         true -> right_local,
         false -> right_measured_local
     };
+    let div_le_right: bool8 = !(relation in |lpir|::ParameterRelation::Equal) && !eff_left_length && div_at_most_right(
+        program,
+        facts,
+        verdict,
+        caller_machine_idx,
+        carrier,
+        relation in |lpir|::ParameterRelation::Less,
+        a_init,
+        eff_right,
+        eff_right_length,
+        right_local,
+        inh_right_local,
+        inh_right_length
+    );
     let mod_lt_right: bool8 = !(relation in |lpir|::ParameterRelation::Equal) && !eff_left_length && mod_below_right(
         program,
         facts,
@@ -1564,7 +1578,7 @@ machine comparison_holds_direct(
         relation in |lpir|::ParameterRelation::Equal && !eff_left_length && !eff_right_length && |guards|::payload_equal(program, facts, verdict, eff_left, eff_right) ->
             true,
         same_measured_eq -> !(relation in |lpir|::ParameterRelation::Less),
-        sum_le_right || sub_le_right || mod_lt_right -> true,
+        sum_le_right || sub_le_right || div_le_right || mod_lt_right -> true,
         // Passing the field instead of its record preserves the very same
         // ordered pair. Match the original receiver and the actual upper argument.
         carrier == |lowered_types|::TYPE_U64 && !eff_left_length && relation in |lpir|::ParameterRelation::LessOrEqual && block < workspace.dominators.length && a_init > 0 && a_init <= (program.inst_count as u64) && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_FIELD_READ && program.insts[a_init - 1].imm_u64 == 0 && program.insts[a_init - 1].type_id == carrier && program.insts[a_init - 1].arg_b < 4294967295 && |record_limits|::proves(program, facts, verdict, match eff_right_length && eff_right > 0u32 { true -> |check_workspace|::collection_length_at(workspace, (eff_right as u64) - 1u64), false -> |cverdict|::Interval { .. } }, caller_machine_idx, program.insts[a_init - 1].arg_a, program.insts[a_init - 1].arg_b + 1, 0, eff_right, eff_right_length, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
@@ -2028,6 +2042,78 @@ machine inherited_then_guarded(
                             index + 1u64,
                             pcount
                         )
+                }
+            }
+        }
+    }
+}
+
+// Exact unsigned integer division `a / d` satisfies `a / d <= a` for all `d >= 1`,
+// and `a / d < a` whenever `a >= 1` and `d >= 2`.
+machine div_at_most_right(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    carrier: u32,
+    strict: bool8,
+    a_init: u64,
+    eff_right: u32,
+    eff_right_length: bool8,
+    right_local: u32,
+    inh_right_local: u32,
+    inh_right_length: bool8
+) -> bool8 {
+    let unsigned_int: bool8 = |lowered_types|::type_kind(@facts.pool, carrier) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(
+        @facts.pool,
+        carrier
+    ) == 0u32;
+    transition !unsigned_int || a_init == 0u64 || a_init > program.insts.length || a_init > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[a_init - 1u64] {
+        true -> false,
+        false -> {
+            let row: |lpir|::LoweredInst = program.insts[a_init - 1u64];
+            transition row.op != |lpir|::OP_DIV || (row.imm_u64 != 0u64 && row.imm_u64 != 3u64) || row.type_id != carrier {
+                true -> false,
+                false -> {
+                    let div_lhs: u32 = row.arg_a;
+                    let div_lhs_init: u64 = |branch_bounds|::unique_immutable_init(program, div_lhs) as u64;
+                    let div_lhs_is_len: bool8 = div_lhs_init > 0u64 && div_lhs_init <= program.insts.length && program.insts[div_lhs_init - 1u64].op == |lpir|::OP_COLLECTION_LENGTH;
+                    let div_lhs_local: u32 = match div_lhs_is_len {
+                        true -> |branch_bounds|::stable_collection_local(program, facts, program.insts[div_lhs_init - 1u64].arg_a),
+                        false -> |branch_bounds|::stable_local(program, div_lhs)
+                    };
+                    let lhs_le_right: bool8 = (!eff_right_length && !div_lhs_is_len && (div_lhs == eff_right || (div_lhs_local != |lpir|::LOCAL_NONE
+                        && div_lhs_local == right_local))) || (inh_right_length && div_lhs_is_len && div_lhs_local != |lpir|::LOCAL_NONE && div_lhs_local == inh_right_local)
+                        || (div_lhs_local != |lpir|::LOCAL_NONE && inh_right_local != |lpir|::LOCAL_NONE && inherited_comparison(
+                        program,
+                        caller_machine_idx,
+                        carrier,
+                        |lpir|::ParameterRelation::LessOrEqual,
+                        div_lhs_local,
+                        div_lhs_is_len,
+                        inh_right_local,
+                        inh_right_length
+                    ));
+                    match strict {
+                        false -> lhs_le_right,
+                        true -> {
+                            let lhs_pos: bool8 = div_lhs > 0u32 && (div_lhs as u64) <= verdict.ranges.length && verdict.ranges[(div_lhs as u64) - 1u64].known
+                                && verdict.ranges[(div_lhs as u64) - 1u64].minimum >= 1i128;
+                            let rhs_ge_two: bool8 = row.arg_b > 0u32 && (row.arg_b as u64) <= verdict.ranges.length && verdict.ranges[(row.arg_b as u64) - 1u64].known
+                                && verdict.ranges[(row.arg_b as u64) - 1u64].minimum >= 2i128;
+                            let lhs_lt_right: bool8 = div_lhs_local != |lpir|::LOCAL_NONE && inh_right_local != |lpir|::LOCAL_NONE && inherited_comparison(
+                                program,
+                                caller_machine_idx,
+                                carrier,
+                                |lpir|::ParameterRelation::Less,
+                                div_lhs_local,
+                                div_lhs_is_len,
+                                inh_right_local,
+                                inh_right_length
+                            );
+                            (lhs_pos && rhs_ge_two && lhs_le_right) || lhs_lt_right
+                        }
+                    }
                 }
             }
         }
