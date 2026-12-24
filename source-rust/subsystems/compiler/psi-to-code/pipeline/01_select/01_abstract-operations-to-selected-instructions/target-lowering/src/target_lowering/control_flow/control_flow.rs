@@ -945,6 +945,10 @@ pub(crate) fn lower(
                 (*source, path.clone().into_boxed_slice(), *field),
             );
         }
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "subset dispatch over full 100+ variant operation catalog"
+        )]
         let established = match operation {
             AbstractOperation::EstablishPrimitiveLocal { result, .. }
             | AbstractOperation::PackedIntegerUnary { result, .. }

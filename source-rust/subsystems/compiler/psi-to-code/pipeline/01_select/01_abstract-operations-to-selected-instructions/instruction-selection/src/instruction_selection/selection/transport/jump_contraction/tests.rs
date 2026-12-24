@@ -3551,7 +3551,7 @@ fn fuse_materialized_boolean_branches_guards_branch_kind_operands_obligations_an
 
     // 3. Negative: MaterializeBoolean with flag clobber must NOT fuse.
     let mut clobber_fn = build(plain_br.clone());
-    let flag_units = clobber_fn.blocks[0].instructions[0].implicit_defs.clone();
+    let flag_units = clobber_fn.blocks[0].instructions[0].implicit_defs;
     clobber_fn.blocks[0].instructions[1].clobbers = flag_units;
     assert!(
         !super::boolean_branch_fusion::fuse_materialized_boolean_branches(
@@ -4625,30 +4625,26 @@ fn thread_boolean_joins_forwards_live_param_to_matching_branch_and_drops_dead_co
         1,
         "B1 must keep const 1 for B4"
     );
-    match &ok_fn.blocks[1].terminator {
-        SelectedTerminator::Jump { successor, .. } => {
-            assert_eq!(successor.block, SelectedBlockId(4));
-            assert_eq!(successor.bindings.len(), 1);
-            assert_eq!(
-                successor.bindings[0].transport,
-                SelectedValueTransport::Registers {
-                    argument: VirtualRegisterId(1),
-                    parameter: VirtualRegisterId(4),
-                }
-            );
+    let SelectedTerminator::Jump { successor, .. } = &ok_fn.blocks[1].terminator else {
+        panic!("expected jump to B4, got {:?}", ok_fn.blocks[1].terminator);
+    };
+    assert_eq!(successor.block, SelectedBlockId(4));
+    assert_eq!(successor.bindings.len(), 1);
+    assert_eq!(
+        successor.bindings[0].transport,
+        SelectedValueTransport::Registers {
+            argument: VirtualRegisterId(1),
+            parameter: VirtualRegisterId(4),
         }
-        other => panic!("expected jump to B4, got {other:?}"),
-    }
+    );
     assert!(
         ok_fn.blocks[2].instructions.is_empty(),
         "B2 must drop dead const 0"
     );
-    match &ok_fn.blocks[2].terminator {
-        SelectedTerminator::Jump { successor, .. } => {
-            assert_eq!(successor.block, SelectedBlockId(5));
-        }
-        other => panic!("expected jump to B5, got {other:?}"),
-    }
+    let SelectedTerminator::Jump { successor, .. } = &ok_fn.blocks[2].terminator else {
+        panic!("expected jump to B5, got {:?}", ok_fn.blocks[2].terminator);
+    };
+    assert_eq!(successor.block, SelectedBlockId(5));
 
     // Negative: extra unrelated use of join parameter blocks threading.
     let mut blocked_fn = build(true);
