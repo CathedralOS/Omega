@@ -21,29 +21,11 @@ public const INSPECTION_AMBIGUOUS: u8 = 2u8;
 public const MAX_POLICIES: u64 = 8u64;
 public const MAX_FRONTIER_SYMBOLS: u64 = 16u64;
 
-public data ProgramRootsResult [copy] {
-    count: u64;
-    roots: [|roots_mod|::EntrySymbolKey; 8];
-}
-
 public data TargetPolicyProfile [copy] {
     target_id: u64;
     cpu_feature_policy_id: u64;
     has_address_model: bool8;
     address_bits: u64;
-}
-
-public data TargetPolicySummary [copy] {
-    status: u8;
-    has_address_model: bool8;
-    address_bits: u64;
-    policy_count: u64;
-    cpu_feature_policies: [u64; 8];
-}
-
-public data SelectedFrontierResult [copy] {
-    count: u64;
-    selected: [|roots_mod|::EntrySymbolKey; 16];
 }
 
 public data InspectionMachineCandidate [copy] {
@@ -232,17 +214,6 @@ public machine program_roots_with_scratch(
             }
         }
     }
-}
-
-public machine program_roots(
-    bindings: @[|roots_mod|::EntryRootBinding],
-    output: @mutable ProgramRootsResult
-)
-    reaches none
-    requires bindings.length <= |roots_mod|::MAX_ROOT_SLOTS {
-    mutable sorted_scratch: [|roots_mod|::EntrySymbolKey; 8];
-    let outcome: ProgramRootsOutcome = program_roots_with_scratch(bindings, @mutable sorted_scratch[..], @mutable output.roots[..]);
-    output.count = outcome.count;
 }
 
 machine hash_policy_u64_slot(
@@ -517,19 +488,6 @@ public machine collect_target_policies_and_address_model_into(
     }
 }
 
-public machine collect_target_policies_and_address_model(
-    profiles: @[TargetPolicyProfile],
-    summary: @mutable TargetPolicySummary
-) -> u8
-    reaches none {
-    let outcome: TargetPolicyOutcome = collect_target_policies_and_address_model_into(profiles, @mutable summary.cpu_feature_policies[..]);
-    summary.status = outcome.status;
-    summary.has_address_model = outcome.has_address_model;
-    summary.address_bits = outcome.address_bits;
-    summary.policy_count = outcome.policy_count;
-    outcome.status
-}
-
 public machine collect_selected_with_exports_into(
     base_selected: @[|roots_mod|::EntrySymbolKey],
     exported_machines: @[|roots_mod|::EntrySymbolKey],
@@ -629,24 +587,6 @@ public machine collect_selected_with_exports_into(
             }
         }
     }
-}
-
-public machine collect_selected_with_exports(
-    base_selected: @[|roots_mod|::EntrySymbolKey],
-    exported_machines: @[|roots_mod|::EntrySymbolKey],
-    has_inspection_root: bool8,
-    inspection_root: |roots_mod|::EntrySymbolKey,
-    output: @mutable SelectedFrontierResult
-)
-    reaches none {
-    let outcome: SelectedFrontierOutcome = collect_selected_with_exports_into(
-        base_selected,
-        exported_machines,
-        has_inspection_root,
-        inspection_root,
-        @mutable output.selected[..]
-    );
-    output.count = outcome.count;
 }
 
 public machine resolve_inspection_root(

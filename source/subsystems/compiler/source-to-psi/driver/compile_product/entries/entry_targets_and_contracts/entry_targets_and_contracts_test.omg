@@ -307,56 +307,74 @@ public machine test_bound_entry_shape_projection_and_parameter_bounds()
         }
     ];
 
+    let profile: |targets|::SourceTargetProfile = target_list[0u64];
+    let alt_slots: @[|targets|::SourceEntrySlotDescriptor] = @profile.alternate_slots[0u64..1u64];
+    mutable out_ordinals: [u64; 4];
+    mutable out_symbols: [u64; 4];
+
     // Hosted slot projects zero visible parameters with hosted arrival description
-    mutable hosted_out: |shapes|::ProjectedEntryShape;
-    let hosted_status: u8 = |shapes|::project_bound_entry_shape(
+    let empty_u64: [u64; 0] = [];
+    let hosted_out: |shapes|::ProjectedEntryShapeHeader = |shapes|::project_bound_entry_shape_into(
         |shapes|::BoundEntryShapeInput {
             is_target_qualified: true,
             owner_id: 10u64,
             slot_name_id: 1000u64,
             implementation_symbol_id: 888u64
         },
-        target_list[0u64..1u64],
+        profile,
+        alt_slots,
         requirements[0u64..2u64],
-        @mutable hosted_out
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable out_ordinals[..],
+        @mutable out_symbols[..]
     );
-    require_true(hosted_status == |shapes|::SHAPE_OK);
+    require_true(hosted_out.status == |shapes|::SHAPE_OK);
     require_true(hosted_out.arrival_description_kind == |shapes|::ARRIVAL_DESCRIPTION_HOSTED_NONE);
     require_true(hosted_out.semantic_schema_symbol_id == 300u64 && hosted_out.visible_parameter_count == 0u64);
 
     // Physical Linux CLI slot projects visible parameters in declared ordinal order [1, 0] -> [701, 700]
-    mutable cli_out: |shapes|::ProjectedEntryShape;
-    let cli_status: u8 = |shapes|::project_bound_entry_shape(
+    let cli_ordinals: [u64; 2] = [1u64, 0u64];
+    let cli_req_symbols: [u64; 2] = [700u64, 701u64];
+    let cli_out: |shapes|::ProjectedEntryShapeHeader = |shapes|::project_bound_entry_shape_into(
         |shapes|::BoundEntryShapeInput {
             is_target_qualified: true,
             owner_id: 10u64,
             slot_name_id: 1001u64,
             implementation_symbol_id: 889u64
         },
-        target_list[0u64..1u64],
+        profile,
+        alt_slots,
         requirements[0u64..2u64],
-        @mutable cli_out
+        @cli_ordinals[..],
+        @cli_req_symbols[..],
+        @mutable out_ordinals[..],
+        @mutable out_symbols[..]
     );
-    require_true(cli_status == |shapes|::SHAPE_OK);
+    require_true(cli_out.status == |shapes|::SHAPE_OK);
     require_true(cli_out.arrival_description_kind == |shapes|::ARRIVAL_DESCRIPTION_INSTALLED_SUPPLIED);
     require_true(cli_out.visible_parameter_count == 2u64);
-    require_true(cli_out.visible_parameter_symbols[0u64] == 701u64 && cli_out.visible_parameter_symbols[1u64] == 700u64);
+    require_true(out_symbols[0u64] == 701u64 && out_symbols[1u64] == 700u64);
 
     // Negative twin: missing parameter ordinal refuses
     let short_requirements: [|shapes|::ArrivalRequirementDescriptor; 1] = [|shapes|::ArrivalRequirementDescriptor { requirement_id: 200u64, is_target_physical: true, target_name_id: 1u64, schema_symbol_id: 400u64, requirement_symbol_id: 401u64, parameter_count: 1u64, parameter_symbol_ids: [700u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] }];
-    mutable bad_out: |shapes|::ProjectedEntryShape;
-    let bad_status: u8 = |shapes|::project_bound_entry_shape(
+    let short_req_symbols: [u64; 1] = [700u64];
+    let bad_out: |shapes|::ProjectedEntryShapeHeader = |shapes|::project_bound_entry_shape_into(
         |shapes|::BoundEntryShapeInput {
             is_target_qualified: true,
             owner_id: 10u64,
             slot_name_id: 1001u64,
             implementation_symbol_id: 889u64
         },
-        target_list[0u64..1u64],
+        profile,
+        alt_slots,
         short_requirements[0u64..1u64],
-        @mutable bad_out
+        @cli_ordinals[..],
+        @short_req_symbols[..],
+        @mutable out_ordinals[..],
+        @mutable out_symbols[..]
     );
-    require_true(bad_status == |shapes|::SHAPE_PARAMETER_OUT_OF_RANGE);
+    require_true(bad_out.status == |shapes|::SHAPE_PARAMETER_OUT_OF_RANGE);
 }
 
 public machine test_wired_all_entry_targets_and_contracts_entrypoints()
@@ -369,9 +387,22 @@ public machine test_wired_all_entry_targets_and_contracts_entrypoints()
     require_true(sel.status == |contracts|::ENTRY_SLOT_NONE);
 
     mutable bind_in: |shapes|::BoundEntryShapeInput;
+    let no_slots: [|targets|::SourceEntrySlotDescriptor; 0] = [];
     let no_reqs: [|shapes|::ArrivalRequirementDescriptor; 0] = [];
-    mutable out: |shapes|::ProjectedEntryShape;
-    require_true(|entry|::entry_targets_project_bound_entry_shape(bind_in, @no_targets[..], @no_reqs[..], @mutable out) == |shapes|::SHAPE_SLOT_UNQUALIFIED);
+    let no_u64: [u64; 0] = [];
+    mutable out_ord: [u64; 1];
+    mutable out_sym: [u64; 1];
+    let out: |shapes|::ProjectedEntryShapeHeader = |entry|::entry_targets_project_bound_entry_shape_into(
+        bind_in,
+        profile,
+        @no_slots[..],
+        @no_reqs[..],
+        @no_u64[..],
+        @no_u64[..],
+        @mutable out_ord[..],
+        @mutable out_sym[..]
+    );
+    require_true(out.status == |shapes|::SHAPE_SLOT_UNQUALIFIED);
 
     require_true(|entry|::entry_targets_schema_uses_target_arrival(|targets|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION));
 }
