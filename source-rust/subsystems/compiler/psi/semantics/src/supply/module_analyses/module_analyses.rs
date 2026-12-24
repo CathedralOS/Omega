@@ -548,28 +548,104 @@ enum ViewRows<'a> {
         machine_slots: &'a MachineSlots,
         members: &'a [usize],
     },
+    SharedWithOverrides {
+        family: &'a DescriptorRowFamily,
+        machine_slots: &'a MachineSlots,
+        members: &'a [usize],
+        overrides: &'a [DescriptorMachine],
+        slot_to_override: &'a [u32],
+    },
+}
+
+/// Write-frame rows that reuse a bundle's shared `BorrowedStorage` rows for
+/// every machine unaffected by `CheckedProvider` boundary calls, overriding
+/// only the machines that actually invoke a checked provider body.
+pub(crate) struct HybridWriteFrameRows<'a> {
+    family: &'a DescriptorRowFamily,
+    machine_slots: &'a MachineSlots,
+    members: Vec<usize>,
+    overrides: Vec<DescriptorMachine>,
+    slot_to_override: Vec<u32>,
+    affected_by_override: Vec<bool>,
+}
+
+impl<'a> HybridWriteFrameRows<'a> {
+    pub(crate) fn view(&self) -> DescriptorRowView<'_> {
+        DescriptorRowView {
+            rows: ViewRows::SharedWithOverrides {
+                family: self.family,
+                machine_slots: self.machine_slots,
+                members: &self.members,
+                overrides: &self.overrides,
+                slot_to_override: &self.slot_to_override,
+            },
+        }
+    }
+
+    pub(crate) fn is_affected(&self, slot: usize) -> bool {
+        self.affected_by_override.get(slot).copied().unwrap_or(true)
+    }
+
+    pub(crate) fn affected_slice(&self) -> &[bool] {
+        &self.affected_by_override
+    }
+
+    pub(crate) fn shared_rows(&self) -> DescriptorRows<'a> {
+        DescriptorRows::Shared {
+            family: self.family,
+            machine_slots: self.machine_slots,
+            members: self.members.clone(),
+        }
+    }
 }
 
 impl<'a> DescriptorRowView<'a> {
     /// The rows in closure order.
     pub fn iter(self) -> impl Iterator<Item = &'a DescriptorMachine> + 'a {
-        let (slice, shared) = match self.rows {
-            ViewRows::Slice(rows) => (rows, None),
+        let (slice, shared, hybrid) = match self.rows {
+            ViewRows::Slice(rows) => (rows, None, None),
             ViewRows::Shared {
                 family, members, ..
-            } => (&[][..], Some((family, members))),
+            } => (&[][..], Some((family, members)), None),
+            ViewRows::SharedWithOverrides {
+                family,
+                members,
+                overrides,
+                slot_to_override,
+                ..
+            } => (
+                &[][..],
+                None,
+                Some((family, members, overrides, slot_to_override)),
+            ),
         };
         slice
             .iter()
             .chain(shared.into_iter().flat_map(|(family, members)| {
                 members.iter().filter_map(move |slot| family.adapted(*slot))
             }))
+            .chain(
+                hybrid
+                    .into_iter()
+                    .flat_map(|(family, members, overrides, slot_to_override)| {
+                        members.iter().filter_map(move |&slot| {
+                            let ov = slot_to_override.get(slot).copied().unwrap_or(u32::MAX);
+                            if ov != u32::MAX {
+                                overrides.get(ov as usize)
+                            } else {
+                                family.adapted(slot)
+                            }
+                        })
+                    }),
+            )
     }
 
     pub fn len(self) -> usize {
         match self.rows {
             ViewRows::Slice(rows) => rows.len(),
-            ViewRows::Shared { members, .. } => members.len(),
+            ViewRows::Shared { members, .. } | ViewRows::SharedWithOverrides { members, .. } => {
+                members.len()
+            }
         }
     }
 
@@ -581,14 +657,14 @@ impl<'a> DescriptorRowView<'a> {
     pub(crate) fn as_slice(self) -> Option<&'a [DescriptorMachine]> {
         match self.rows {
             ViewRows::Slice(rows) => Some(rows),
-            ViewRows::Shared { .. } => None,
+            ViewRows::Shared { .. } | ViewRows::SharedWithOverrides { .. } => None,
         }
     }
 
     /// The bundle row family these rows come from, if a bundle shares them.
     pub(crate) fn family(self) -> Option<RowFamilyIdentity> {
         match self.rows {
-            ViewRows::Slice(_) => None,
+            ViewRows::Slice(_) | ViewRows::SharedWithOverrides { .. } => None,
             ViewRows::Shared { family, .. } => Some(family.identity),
         }
     }
@@ -597,7 +673,9 @@ impl<'a> DescriptorRowView<'a> {
     pub fn find(self, machine: MachineId) -> Option<&'a DescriptorMachine> {
         match self.rows {
             ViewRows::Slice(rows) => rows.iter().find(|row| row.id == machine),
-            ViewRows::Shared { .. } => self.shared_member(machine),
+            ViewRows::Shared { .. } | ViewRows::SharedWithOverrides { .. } => {
+                self.shared_member(machine)
+            }
         }
     }
 
@@ -609,7 +687,9 @@ impl<'a> DescriptorRowView<'a> {
                 let row = matching.next()?;
                 matching.next().is_none().then_some(row)
             }
-            ViewRows::Shared { .. } => self.shared_member(machine),
+            ViewRows::Shared { .. } | ViewRows::SharedWithOverrides { .. } => {
+                self.shared_member(machine)
+            }
         }
     }
 
@@ -631,6 +711,24 @@ impl<'a> DescriptorRowView<'a> {
             ) => {
                 std::ptr::eq(left_family, right_family) && std::ptr::eq(left_members, right_members)
             }
+            (
+                ViewRows::SharedWithOverrides {
+                    family: left_family,
+                    members: left_members,
+                    overrides: left_overrides,
+                    ..
+                },
+                ViewRows::SharedWithOverrides {
+                    family: right_family,
+                    members: right_members,
+                    overrides: right_overrides,
+                    ..
+                },
+            ) => {
+                std::ptr::eq(left_family, right_family)
+                    && std::ptr::eq(left_members, right_members)
+                    && std::ptr::eq(left_overrides, right_overrides)
+            }
             _ => false,
         }
     }
@@ -643,13 +741,20 @@ impl<'a> DescriptorRowView<'a> {
         slot_kind: DescriptorSlotKind,
         types_len: usize,
     ) -> Option<&'a OnceLock<Option<crate::descriptors::dataflow::engine::State>>> {
-        let ViewRows::Shared {
-            family,
-            machine_slots,
-            members,
-        } = self.rows
-        else {
-            return None;
+        let (family, machine_slots, members, slot_to_override) = match self.rows {
+            ViewRows::Shared {
+                family,
+                machine_slots,
+                members,
+            } => (family, machine_slots, members, None),
+            ViewRows::SharedWithOverrides {
+                family,
+                machine_slots,
+                members,
+                slot_to_override,
+                ..
+            } => (family, machine_slots, members, Some(slot_to_override)),
+            ViewRows::Slice(_) => return None,
         };
         if family.slot_kind != slot_kind || family.types_len != types_len {
             return None;
@@ -658,24 +763,48 @@ impl<'a> DescriptorRowView<'a> {
         if !members_contains(members, slot) {
             return None;
         }
+        if let Some(map) = slot_to_override
+            && map.get(slot).copied().unwrap_or(u32::MAX) != u32::MAX
+        {
+            return None;
+        }
         let row = family.by_slot.get(slot)?.get()?.as_ref().ok()?;
         std::ptr::eq(row.machine.as_ref(), machine).then_some(&row.entry_state)
     }
 
     fn shared_member(self, machine: MachineId) -> Option<&'a DescriptorMachine> {
-        let ViewRows::Shared {
-            family,
-            machine_slots,
-            members,
-        } = self.rows
-        else {
-            return None;
-        };
-        let slot = machine_slots.slot(machine)?;
-        if !members_contains(members, slot) {
-            return None;
+        match self.rows {
+            ViewRows::Shared {
+                family,
+                machine_slots,
+                members,
+            } => {
+                let slot = machine_slots.slot(machine)?;
+                if !members_contains(members, slot) {
+                    return None;
+                }
+                family.adapted(slot)
+            }
+            ViewRows::SharedWithOverrides {
+                family,
+                machine_slots,
+                members,
+                overrides,
+                slot_to_override,
+            } => {
+                let slot = machine_slots.slot(machine)?;
+                if !members_contains(members, slot) {
+                    return None;
+                }
+                let ov = slot_to_override.get(slot).copied().unwrap_or(u32::MAX);
+                if ov != u32::MAX {
+                    overrides.get(ov as usize)
+                } else {
+                    family.adapted(slot)
+                }
+            }
+            ViewRows::Slice(_) => None,
         }
-        family.adapted(slot)
     }
 }
 
@@ -1124,6 +1253,10 @@ impl<'m> ModuleAnalyses<'m> {
         &self.machine_slots
     }
 
+    pub(crate) fn borrowed_storage_summaries(&self) -> Option<&ModuleSummaries<'m>> {
+        self.descriptor_summaries.get()
+    }
+
     pub fn machine(&self, machine: MachineId) -> Option<&'m TerminalMachine> {
         let module = self.module;
         module.machines.get(self.machine_slots.slot(machine)?)
@@ -1542,6 +1675,168 @@ impl<'m> ModuleAnalyses<'m> {
 
     pub(crate) fn has_no_dynamic_calls(&self) -> bool {
         self.dynamic_slots().is_empty()
+    }
+
+    /// Build hybrid write-frame rows reusing the bundle's `BorrowedStorage`
+    /// rows for every machine NOT in `checked_provider_slots`, adapting
+    /// `RowPurpose::WriteFrame` only for the machines that actually invoke a
+    /// `CheckedProvider` boundary, and computing the exact reverse-caller
+    /// closure `affected_by_override`.
+    pub(crate) fn hybrid_write_frame_rows(
+        &self,
+        included_slots: &[usize],
+        checked_provider_slots: &[bool],
+        unreadable: &(
+             impl Fn(DescriptorGraphError) -> Result<(), crate::borrowed_storage::WriteFrameError>
+             + ?Sized
+         ),
+    ) -> Result<HybridWriteFrameRows<'_>, crate::borrowed_storage::WriteFrameError> {
+        let kind = DescriptorSlotKind::BorrowedStorage;
+        let family = self.family(kind);
+        let machine_count = self.module.machines.len();
+        let max_id = machine_count as u64;
+        let mut slot_to_override = vec![u32::MAX; machine_count];
+        let mut overrides = Vec::new();
+        let mut visited = vec![false; machine_count];
+        let mut worklist = Vec::with_capacity(included_slots.len());
+        for &slot in included_slots {
+            if slot < machine_count && !visited[slot] {
+                visited[slot] = true;
+                worklist.push(slot);
+            }
+        }
+        let mut members = Vec::with_capacity(worklist.len());
+        let mut missing: Option<MachineId> = None;
+        let mut reverse_edges: Vec<(usize, usize)> = Vec::new();
+        let mut cursor = 0usize;
+        while cursor < worklist.len() {
+            let slot = worklist[cursor];
+            cursor += 1;
+            let row_res: Result<&DescriptorMachine, DescriptorGraphError> =
+                if checked_provider_slots.get(slot).copied().unwrap_or(false) {
+                    let body = &self.module.machines[slot];
+                    match terminal_flow::adapt(
+                        self.tracks_native_addresses,
+                        self.module,
+                        &self.roster,
+                        body,
+                        terminal_flow::RowPurpose::WriteFrame,
+                        &[],
+                        None,
+                        Default::default(),
+                        &self.zeroed_cases,
+                        Some(&self.machine_slots),
+                    ) {
+                        Ok(row) => {
+                            let ov_idx = overrides.len();
+                            overrides.push(row);
+                            slot_to_override[slot] = ov_idx as u32;
+                            Ok(&overrides[ov_idx])
+                        }
+                        Err(err) => Err(err),
+                    }
+                } else {
+                    self.shared_row(kind, family, slot)
+                        .as_ref()
+                        .map(|shared| shared.machine.as_ref())
+                        .map_err(|err| *err)
+                };
+            match row_res {
+                Ok(machine_row) => {
+                    for (_, call) in machine_row.known_invocations() {
+                        let mut enqueue_target = |id: MachineId| {
+                            if id.get() > max_id {
+                                missing = Some(missing.map_or(id, |old| old.min(id)));
+                                return;
+                            }
+                            if let Some(callee_slot) = self.machine_slots.slot(id) {
+                                reverse_edges.push((callee_slot, slot));
+                                if !visited[callee_slot] {
+                                    visited[callee_slot] = true;
+                                    worklist.push(callee_slot);
+                                }
+                            }
+                        };
+                        match &call.target {
+                            DescriptorInvocationTarget::Machine(id) => enqueue_target(*id),
+                            DescriptorInvocationTarget::PrepareWorker { worker, .. } => {
+                                enqueue_target(*worker)
+                            }
+                            DescriptorInvocationTarget::Public {
+                                effects_machine,
+                                realizations,
+                                ..
+                            } => {
+                                for id in effects_machine.iter().chain(realizations) {
+                                    enqueue_target(*id);
+                                }
+                            }
+                            DescriptorInvocationTarget::Provider { .. } => {}
+                        }
+                    }
+                    members.push(slot);
+                }
+                Err(
+                    error @ (DescriptorGraphError::IncompleteMachine { .. }
+                    | DescriptorGraphError::InexactReferenceBacking { .. }),
+                ) => unreadable(error)?,
+                Err(DescriptorGraphError::MissingOrAmbiguousMachine(machine)) => {
+                    return Err(crate::borrowed_storage::WriteFrameError {
+                        machine: Some(machine),
+                        detail: "write frame has no unique machine",
+                    });
+                }
+            }
+        }
+        if let Some(id) = missing {
+            return Err(crate::borrowed_storage::WriteFrameError {
+                machine: Some(id),
+                detail: "write frame has no unique machine",
+            });
+        }
+        if members.len() > 1 && !members.is_sorted() {
+            members.sort_unstable();
+        }
+        // Reverse-caller BFS from every overridden `CheckedProvider` slot.
+        let mut affected_by_override = vec![false; machine_count];
+        let mut queue = Vec::new();
+        for (slot, &ov) in slot_to_override.iter().enumerate() {
+            if ov != u32::MAX {
+                affected_by_override[slot] = true;
+                queue.push(slot);
+            }
+        }
+        let mut first = vec![u32::MAX; machine_count];
+        let mut next = Vec::with_capacity(reverse_edges.len());
+        let mut caller_of = Vec::with_capacity(reverse_edges.len());
+        for (callee, caller) in reverse_edges {
+            let edge_idx = next.len() as u32;
+            next.push(first[callee]);
+            caller_of.push(caller as u32);
+            first[callee] = edge_idx;
+        }
+        let mut qpos = 0usize;
+        while qpos < queue.len() {
+            let callee = queue[qpos];
+            qpos += 1;
+            let mut edge = first[callee];
+            while edge != u32::MAX {
+                let caller = caller_of[edge as usize] as usize;
+                if !affected_by_override[caller] {
+                    affected_by_override[caller] = true;
+                    queue.push(caller);
+                }
+                edge = next[edge as usize];
+            }
+        }
+        Ok(HybridWriteFrameRows {
+            family,
+            machine_slots: &self.machine_slots,
+            members,
+            overrides,
+            slot_to_override,
+            affected_by_override,
+        })
     }
 
     /// Reuse (and lazily populate) the shared `BorrowedStorage` row family for

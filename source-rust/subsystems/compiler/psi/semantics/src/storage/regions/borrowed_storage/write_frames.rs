@@ -98,11 +98,52 @@ fn derive_write_frames(
     if included_slots.is_empty() {
         return Ok(frames);
     }
-    let can_reuse_shared_rows = analyses.is_some_and(|analyses| {
-        module.interfaces.external_providers.is_empty()
-            && module.interfaces.provider_candidates.is_empty()
-            && analyses.has_no_dynamic_calls()
-    });
+    let mut checked_provider_slots: Vec<bool> = Vec::new();
+    let mut checked_provider_count = 0usize;
+    let can_use_bundle =
+        analyses.is_some_and(crate::module_analyses::ModuleAnalyses::has_no_dynamic_calls);
+    let can_reuse_shared_rows = if can_use_bundle {
+        if module.interfaces.provider_selections.is_empty() {
+            true
+        } else {
+            let mut checked_ids: Vec<semantic_vocabulary::BoundaryMachineId> = module
+                .interfaces
+                .boundary_machines
+                .iter()
+                .filter(|declaration| {
+                    crate::descriptor_results::selected_checked_provider_body(module, declaration)
+                        .is_some()
+                })
+                .map(|declaration| declaration.id)
+                .collect();
+            if checked_ids.is_empty() {
+                true
+            } else {
+                checked_ids.sort_unstable();
+                checked_provider_slots = vec![false; module.machines.len()];
+                for (slot, machine) in module.machines.iter().enumerate() {
+                    if machine.operations().any(|operation| {
+                        matches!(
+                            &operation.kind,
+                            terminal_psi::OperationKind::BoundaryCall { boundary, .. }
+                                if checked_ids.binary_search(boundary).is_ok()
+                        ) && matches!(
+                            crate::descriptor_results::boundary_calls::boundary_call_write_effect_for_row(
+                                module, machine, operation, true,
+                            ),
+                            crate::descriptor_results::ProviderWriteEffect::CheckedProvider(_)
+                        )
+                    }) {
+                        checked_provider_slots[slot] = true;
+                        checked_provider_count += 1;
+                    }
+                }
+                checked_provider_count == 0
+            }
+        }
+    } else {
+        false
+    };
     let shared_rows = if can_reuse_shared_rows {
         let analyses = analyses.expect("shared-row guard checked analyses");
         if included_slots.len() < module.machines.len() {
@@ -113,6 +154,49 @@ fn derive_write_frames(
     } else {
         None
     };
+    if shared_rows.is_none() && can_use_bundle {
+        let analyses = analyses.expect("bundle guard checked analyses");
+        let hybrid = analyses.hybrid_write_frame_rows(
+            &included_slots,
+            &checked_provider_slots,
+            unreadable,
+        )?;
+        let shared_for_unaffected = hybrid.shared_rows();
+        let mut shared_analysis = analyses.analysis(
+            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+            &shared_for_unaffected,
+        );
+        let mut hybrid_analysis = DescriptorAnalysis::with_type_index(
+            analyses,
+            hybrid.view(),
+            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+        );
+        if let Some(summaries) = analyses.borrowed_storage_summaries() {
+            hybrid_analysis.share_unaffected_summaries(
+                summaries,
+                analyses.machine_slots(),
+                hybrid.affected_slice(),
+            );
+        }
+        for &slot in &included_slots {
+            let machine = &module.machines[slot];
+            let frame = if hybrid.is_affected(slot) {
+                let frame = machine_write_frame(machine, &mut hybrid_analysis)
+                    .map_err(|detail| WriteFrameError::at(machine.id, detail))?;
+                hybrid_analysis.release_storage_snapshots();
+                frame
+            } else {
+                let frame = machine_write_frame(machine, &mut shared_analysis)
+                    .map_err(|detail| WriteFrameError::at(machine.id, detail))?;
+                shared_analysis.release_storage_snapshots();
+                frame
+            };
+            *frames.get_mut(machine.id).ok_or_else(|| {
+                WriteFrameError::at(machine.id, "write-frame owner disappeared")
+            })? = frame;
+        }
+        return Ok(frames);
+    }
     let mut owned_graph = Vec::new();
     if shared_rows.is_none() {
         owned_graph.reserve(module.machines.len());

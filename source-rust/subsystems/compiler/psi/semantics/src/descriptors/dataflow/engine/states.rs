@@ -327,6 +327,7 @@ impl<'a> DescriptorDataflow<'a> {
             share_eligible
                 && self.slot_kind == DescriptorSlotKind::BorrowedStorage
                 && self.call_inputs.is_none()
+                && self.excluded_shared.is_none()
                 && self.follows_current_returns == owner.follows_current_returns()
                 && self.precomputed.is_none()
         });
