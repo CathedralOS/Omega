@@ -69,9 +69,9 @@ public machine validate_extension_root_targets(
             true ->
                 match slots[j].key.has_target && slots[j].key.target_hash == target_hash {
                     true -> true,
-                    _ -> has_target(slots, target_hash, j + 1u64)
+                    false -> has_target(slots, target_hash, j + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -86,9 +86,9 @@ public machine validate_extension_root_targets(
             true ->
                 match has_target(slots, rs[i].target_hash, 0u64) {
                     true -> check_roots(slots, rs, i + 1u64),
-                    _ -> SCOPE_ERR_UNKNOWN_ROOT_TARGET
+                    false -> SCOPE_ERR_UNKNOWN_ROOT_TARGET
                 },
-            _ -> SCOPE_OK
+            false -> SCOPE_OK
         }
     }
 }
@@ -113,7 +113,7 @@ public machine take_retained_scope_for_extension(
     let idx: u64 = find_untaken(retained, requested, 0u64);
     match idx >= retained.length {
         true -> TakeScopeResult { status: SCOPE_ERR_NO_RETAINED_SCOPE, slot: empty_slot },
-        _ -> {
+        false -> {
             let base: RetainedScopeSlot = retained[idx];
             retained[idx].taken = true;
             match requested.has_target {
@@ -134,7 +134,7 @@ public machine take_retained_scope_for_extension(
                                     application_roots_hash: roots[r_idx].roots_hash
                                 }
                             },
-                        _ -> TakeScopeResult { status: SCOPE_OK, slot: base }
+                        false -> TakeScopeResult { status: SCOPE_OK, slot: base }
                     }
                 }
             }
@@ -152,9 +152,9 @@ public machine take_retained_scope_for_extension(
             true ->
                 match !slots[i].taken && scope_key_eq(slots[i].key, req) {
                     true -> i,
-                    _ -> find_untaken(slots, req, i + 1u64)
+                    false -> find_untaken(slots, req, i + 1u64)
                 },
-            _ -> slots.length
+            false -> slots.length
         }
     }
 
@@ -169,9 +169,9 @@ public machine take_retained_scope_for_extension(
             true ->
                 match rs[i].target_hash == target_hash {
                     true -> i,
-                    _ -> find_root_override(rs, target_hash, i + 1u64)
+                    false -> find_root_override(rs, target_hash, i + 1u64)
                 },
-            _ -> rs.length
+            false -> rs.length
         }
     }
 }
@@ -183,7 +183,7 @@ public machine verify_selected_scope_matches(
 ) -> u8 {
     match scope_key_eq(expected, selected) {
         true -> SCOPE_OK,
-        _ -> SCOPE_ERR_SCOPE_MISMATCH
+        false -> SCOPE_ERR_SCOPE_MISMATCH
     }
 }
 

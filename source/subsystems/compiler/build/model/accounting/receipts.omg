@@ -61,7 +61,7 @@ public machine preparations_write_identity_slice(
                         |dde|::dde_byte(enc, 1u8);
                         |dde|::dde_raw(enc, @ev.child_build_source[..]);
                     },
-                    _ -> {
+                    false -> {
                         |dde|::dde_byte(enc, 0u8);
                     }
                 };
@@ -70,13 +70,13 @@ public machine preparations_write_identity_slice(
                         |dde|::dde_byte(enc, 1u8);
                         |dde|::dde_raw(enc, @ev.handoff[..]);
                     },
-                    _ -> {
+                    false -> {
                         |dde|::dde_byte(enc, 0u8);
                     }
                 };
                 write_loop(items, enc, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

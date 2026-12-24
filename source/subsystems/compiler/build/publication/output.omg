@@ -302,7 +302,7 @@ public machine completed_from_published_psi(
     };
     match has_publication_metadata {
         true -> ProductTransitionResult { status: OUT_OK, product: state },
-        _ -> ProductTransitionResult { status: OUT_ERR_UNCHECKED_PSI, product: state }
+        false -> ProductTransitionResult { status: OUT_ERR_UNCHECKED_PSI, product: state }
     }
 }
 
@@ -410,23 +410,23 @@ public machine checked_native_executable_path(
                 true ->
                     match p.has_package && !package_is_consistent(p.application, p.executable, p.package_receipt) {
                         true -> CheckedPathResult { ok: false, path_hash: 0u64 },
-                        _ -> CheckedPathResult { ok: true, path_hash: p.executable.output_path_hash }
+                        false -> CheckedPathResult { ok: true, path_hash: p.executable.output_path_hash }
                     }
             },
         5u8 ->
             match p.has_executable {
                 true -> CheckedPathResult { ok: true, path_hash: p.executable.output_path_hash },
-                _ -> CheckedPathResult { ok: false, path_hash: 0u64 }
+                false -> CheckedPathResult { ok: false, path_hash: 0u64 }
             },
         7u8 ->
             match p.has_executable {
                 true -> CheckedPathResult { ok: true, path_hash: p.executable.output_path_hash },
-                _ -> CheckedPathResult { ok: false, path_hash: 0u64 }
+                false -> CheckedPathResult { ok: false, path_hash: 0u64 }
             },
         9u8 ->
             match p.has_executable {
                 true -> CheckedPathResult { ok: true, path_hash: p.executable.output_path_hash },
-                _ -> CheckedPathResult { ok: false, path_hash: 0u64 }
+                false -> CheckedPathResult { ok: false, path_hash: 0u64 }
             },
         _ -> CheckedPathResult { ok: false, path_hash: 0u64 }
     }
@@ -438,7 +438,7 @@ public machine checked_native_package_path(
 ) -> CheckedPathResult {
     match checked_package_receipt_ok(p) {
         true -> CheckedPathResult { ok: true, path_hash: p.package_receipt.package_root_hash },
-        _ -> CheckedPathResult { ok: false, path_hash: 0u64 }
+        false -> CheckedPathResult { ok: false, path_hash: 0u64 }
     }
 }
 
@@ -457,7 +457,7 @@ public machine check_record_component_publications(
         true ->
             match p.has_runtime_provisions {
                 true -> OUT_OK,
-                _ -> OUT_ERR_MISSING_RUNTIME_PROVISIONS
+                false -> OUT_ERR_MISSING_RUNTIME_PROVISIONS
             }
     }
 }
@@ -469,11 +469,11 @@ public machine validate_component_process_inputs(
 ) -> u8 {
     match !p.has_runtime_provisions || p.component_count == 0u64 {
         true -> OUT_OK,
-        _ -> {
+        false -> {
             let checked: CheckedPathResult = checked_native_executable_path(p);
             match checked.ok && checked.path_hash == executable_path_hash {
                 true -> OUT_OK,
-                _ -> OUT_ERR_PROCESS_ROOT_MISMATCH
+                false -> OUT_ERR_PROCESS_ROOT_MISMATCH
             }
         }
     }
@@ -492,19 +492,19 @@ public machine plan_macos_app_packaging(
                         status: OUT_ERR_MACOS_APP_NO_COMPANIONS,
                         package_as_app: false
                     },
-                _ ->
+                false ->
                     match !p.application.has_name {
                         true -> MacosPackagePlan {
                                 status: OUT_ERR_MACOS_APP_MISSING_NAME,
                                 package_as_app: false
                             },
-                        _ ->
+                        false ->
                             match !p.application.has_identifier {
                                 true -> MacosPackagePlan {
                                         status: OUT_ERR_MACOS_APP_MISSING_IDENTIFIER,
                                         package_as_app: false
                                     },
-                                _ -> MacosPackagePlan { status: OUT_OK, package_as_app: true }
+                                false -> MacosPackagePlan { status: OUT_OK, package_as_app: true }
                             }
                     }
             }
@@ -520,10 +520,10 @@ public machine record_native_publication(
 ) -> ProductTransitionResult {
     match p.product_kind != PRODUCT_RETAINED_NATIVE_ARTIFACT || p.wrote_output {
         true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: p },
-        _ ->
+        false ->
             match has_package && !package_is_consistent(p.application, exec, pkg) {
                 true -> ProductTransitionResult { status: OUT_ERR_PACKAGE_DISAGREES, product: p },
-                _ ->
+                false ->
                     ProductTransitionResult {
                         status: OUT_OK,
                         product: CompletedProductState {
@@ -555,7 +555,7 @@ public machine record_dynamic_elf_publication(
 ) -> ProductTransitionResult {
     match p.product_kind != PRODUCT_RETAINED_DYNAMIC_ELF_ARTIFACT || p.wrote_output {
         true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: p },
-        _ ->
+        false ->
             ProductTransitionResult {
                 status: OUT_OK,
                 product: CompletedProductState {
@@ -586,7 +586,7 @@ public machine record_wasm_publication(
 ) -> ProductTransitionResult {
     match p.product_kind != PRODUCT_RETAINED_WASM_ARTIFACT || p.wrote_output {
         true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: p },
-        _ ->
+        false ->
             ProductTransitionResult {
                 status: OUT_OK,
                 product: CompletedProductState {
@@ -656,7 +656,7 @@ public machine record_terminal_publication(
 ) -> ProductTransitionResult {
     match product_output_kind(p.product_kind) != OUTPUT_TERMINAL_ARTIFACT || p.wrote_output {
         true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: p },
-        _ ->
+        false ->
             ProductTransitionResult {
                 status: OUT_OK,
                 product: CompletedProductState {
@@ -685,7 +685,7 @@ machine ascii_lower(
 ) -> u8 {
     match b >= 65u8 && b <= 90u8 {
         true -> b + 32u8,
-        _ -> b
+        false -> b
     }
 }
 
@@ -697,13 +697,13 @@ public machine path_has_psi_extension(
     let last_sep: u64 = find_last_sep(path, 0u64, path.length);
     let fname_start: u64 = match last_sep < path.length {
         true -> last_sep + 1u64,
-        _ -> 0u64
+        false -> 0u64
     };
     let fname_len: u64 = path.length - fname_start;
     // Must have at least 1 stem byte + ".psi" (5 bytes total, so `.psi` alone has no extension in Rust `Path::extension`).
     match fname_len < 5u64 {
         true -> false,
-        _ -> {
+        false -> {
             let dot_pos: u64 = path.length - 4u64;
             path[dot_pos] == 46u8 && ascii_lower(path[dot_pos + 1u64]) == 112u8 && ascii_lower(path[dot_pos + 2u64]) == 115u8 && ascii_lower(path[dot_pos + 3u64]) == 105u8
         }
@@ -721,11 +721,11 @@ public machine path_has_psi_extension(
             true -> {
                 let next_best: u64 = match p[i] == 47u8 || p[i] == 92u8 {
                     true -> i,
-                    _ -> best
+                    false -> best
                 };
                 find_last_sep(p, i + 1u64, next_best)
             },
-            _ -> best
+            false -> best
         }
     }
 }
@@ -739,21 +739,21 @@ public machine admit_save_shared_psi(
 ) -> u8 {
     match products.length == 0u64 {
         true -> OUT_ERR_EMPTY_PRODUCTS,
-        _ -> {
+        false -> {
             let first: CompletedProductState = products[0u64];
             match first.product_kind != PRODUCT_PUBLISHED_PSI || first.wrote_output {
                 true -> OUT_ERR_NOT_UNPUBLISHED_PSI,
-                _ ->
+                false ->
                     match !path_has_psi_extension(output_path) {
                         true -> OUT_ERR_NOT_PSI_EXTENSION,
-                        _ ->
+                        false ->
                             match has_quota && first.psi_byte_len > maximum_bytes {
                                 true -> OUT_ERR_QUOTA_EXCEEDED,
-                                _ -> {
+                                false -> {
                                     let rest_status: u8 = check_rest(products, first.psi_manifest_hash, first.psi_semantic_hash, first.psi_byte_len, 1u64);
                                     match rest_status != OUT_OK {
                                         true -> rest_status,
-                                        _ -> {
+                                        false -> {
                                             mark_written(products, 0u64);
                                             OUT_OK
                                         }
@@ -779,14 +779,14 @@ public machine admit_save_shared_psi(
                 let p: CompletedProductState = prods[i];
                 match p.product_kind != PRODUCT_PUBLISHED_PSI || p.wrote_output {
                     true -> OUT_ERR_NOT_UNPUBLISHED_PSI,
-                    _ ->
+                    false ->
                         match p.psi_manifest_hash != manifest_h || p.psi_semantic_hash != semantic_h || p.psi_byte_len != byte_len {
                             true -> OUT_ERR_SHARED_PSI_DISAGREE,
-                            _ -> check_rest(prods, manifest_h, semantic_h, byte_len, i + 1u64)
+                            false -> check_rest(prods, manifest_h, semantic_h, byte_len, i + 1u64)
                         }
                 }
             },
-            _ -> OUT_OK
+            false -> OUT_OK
         }
     }
 
@@ -801,7 +801,7 @@ public machine admit_save_shared_psi(
                 prods[i].wrote_output = true;
                 mark_written(prods, i + 1u64)
             },
-            _ -> done()
+            false -> done()
         }
 
         machine done() {
@@ -819,10 +819,10 @@ public machine verify_reloaded_psi_identity(
 ) -> u8 {
     match decoded_manifest_hash != expected_manifest_hash {
         true -> OUT_ERR_MANIFEST_MISMATCH,
-        _ ->
+        false ->
             match check_semantic && decoded_semantic_hash != expected_semantic_hash {
                 true -> OUT_ERR_SEMANTIC_MISMATCH,
-                _ -> OUT_OK
+                false -> OUT_OK
             }
     }
 }
@@ -842,16 +842,16 @@ public machine admit_retained_psi_publication(
 ) -> u8 {
     match !main_admitted {
         true -> OUT_ERR_UNCHECKED_PSI,
-        _ ->
+        false ->
             match !has_runtime_provisions {
                 true -> OUT_OK,
-                _ ->
+                false ->
                     match provisions_manifest_hash != artifact_manifest_hash || provisions_semantic_hash != artifact_semantic_hash {
                         true -> OUT_ERR_COHORT_PUBLICATION_MISMATCH,
-                        _ ->
+                        false ->
                             match components_admitted {
                                 true -> OUT_OK,
-                                _ -> OUT_ERR_UNCHECKED_PSI
+                                false -> OUT_ERR_UNCHECKED_PSI
                             }
                     }
             }

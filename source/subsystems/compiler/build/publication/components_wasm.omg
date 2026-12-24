@@ -56,29 +56,33 @@ public machine bytes_eq(
         requires a.length == b.length
         requires i <= a.length
         terminates by a.length - i {
-        transition {
-            a.length >= 32u64 && i <= a.length - 32u64 ->
-                match |byte_obs|::load_u64_le(a, i) == |byte_obs|::load_u64_le(b, i) && |byte_obs|::load_u64_le(a, i + 8u64) == |byte_obs|::load_u64_le(
-                        b,
-                        i + 8u64
-                    ) && |byte_obs|::load_u64_le(a, i + 16u64) == |byte_obs|::load_u64_le(b, i + 16u64) && |byte_obs|::load_u64_le(a, i + 24u64) == |byte_obs|::load_u64_le(
-                        b,
-                        i + 24u64
-                    ) {
-                    true -> loop_eq(a, b, i + 32u64),
-                    _ -> false
-                },
-            a.length >= 8u64 && i <= a.length - 8u64 ->
-                match |byte_obs|::load_u64_le(a, i) == |byte_obs|::load_u64_le(b, i) {
-                    true -> loop_eq(a, b, i + 8u64),
-                    _ -> false
-                },
-            i < a.length ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
-                    _ -> false
-                },
-            _ -> true
+        transition i < a.length {
+            false -> true,
+            true -> {
+                transition {
+                    a.length >= 32u64 && i <= a.length - 32u64 ->
+                        match |byte_obs|::load_u64_le(a, i) == |byte_obs|::load_u64_le(b, i) && |byte_obs|::load_u64_le(a, i + 8u64) == |byte_obs|::load_u64_le(
+                                b,
+                                i + 8u64
+                            ) && |byte_obs|::load_u64_le(a, i + 16u64) == |byte_obs|::load_u64_le(b, i + 16u64) && |byte_obs|::load_u64_le(a, i + 24u64) == |byte_obs|::load_u64_le(
+                                b,
+                                i + 24u64
+                            ) {
+                            true -> loop_eq(a, b, i + 32u64),
+                            false -> false
+                        },
+                    a.length >= 8u64 && i <= a.length - 8u64 ->
+                        match |byte_obs|::load_u64_le(a, i) == |byte_obs|::load_u64_le(b, i) {
+                            true -> loop_eq(a, b, i + 8u64),
+                            false -> false
+                        },
+                    _ ->
+                        match a[i] == b[i] {
+                            true -> loop_eq(a, b, i + 1u64),
+                            false -> false
+                        }
+                }
+            }
         }
     }
 }
@@ -93,11 +97,11 @@ public machine companion_wit_file_name(
     let has_wasm: bool8 = wasm_file_name.length >= 5u64 && bytes_eq(@wasm_file_name[wasm_file_name.length - 5u64..wasm_file_name.length], @wasm_ext[..]);
     let stem_len: u64 = match has_wasm {
         true -> wasm_file_name.length - 5u64,
-        _ -> wasm_file_name.length
+        false -> wasm_file_name.length
     };
     match out.length < 4u64 || stem_len > out.length - 4u64 {
         true -> WriteNameResult { ok: false, len: 0u64 },
-        _ -> {
+        false -> {
             let total: u64 = stem_len + 4u64;
             copy_bytes(@mutable out[0u64..stem_len], @wasm_file_name[0u64..stem_len], 0u64);
             copy_bytes(@mutable out[stem_len..total], @wit_ext[..], 0u64);

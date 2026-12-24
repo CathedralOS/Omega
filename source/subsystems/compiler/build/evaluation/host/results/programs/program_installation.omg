@@ -108,9 +108,9 @@ machine imports_contain(
         true ->
             match imports[idx] == boundary_id {
                 true -> true,
-                _ -> imports_contain(imports, boundary_id, idx + 1u64)
+                false -> imports_contain(imports, boundary_id, idx + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -153,25 +153,25 @@ machine scan_admission_calls(
             let call: BuildCallSite = calls[idx];
             match !imports_contain(imports, call.boundary_id, 0u64) {
                 true -> scan_admission_calls(calls, imports, allow_launch, idx + 1u64, acc),
-                _ ->
+                false ->
                     match call.action {
                         0u8 -> scan_admission_calls(calls, imports, allow_launch, idx + 1u64, acc),
                         1u8 ->
                             match !allow_launch {
                                 true -> empty_admission(ADMIT_ERR_NO_PERMISSION),
-                                _ ->
+                                false ->
                                     match !call.has_boundary_signature {
                                         true -> empty_admission(ADMIT_ERR_MISSING_SIGNATURE),
-                                        _ ->
+                                        false ->
                                             match !call.result_is_structural {
                                                 true -> empty_admission(ADMIT_ERR_INVALID_RESULT),
-                                                _ ->
+                                                false ->
                                                     match call.shape_status != |pr|::RESULT_SHAPE_OK {
                                                         true -> empty_admission(ADMIT_ERR_INVALID_RESULT_SHAPE),
-                                                        _ ->
+                                                        false ->
                                                             match acc.has_result_shape && !shapes_equal(acc, call) {
                                                                 true -> empty_admission(ADMIT_ERR_INCONSISTENT_RESULT_SHAPE),
-                                                                _ -> {
+                                                                false -> {
                                                                     let next: ProgramAdmissionOutcome = ProgramAdmissionOutcome {
                                                                         status: ADMIT_OK,
                                                                         reaches_launch: true,
@@ -210,7 +210,7 @@ machine scan_admission_calls(
                     }
             }
         },
-        _ -> acc
+        false -> acc
     }
 }
 
@@ -227,16 +227,16 @@ machine check_grant_files(
                 true ->
                     match g.has_forwarded_output && !g.forwarded_output_live {
                         true -> ADMIT_ERR_STALE_OUTPUT_SINK,
-                        _ -> check_grant_files(grants, idx + 1u64)
+                        false -> check_grant_files(grants, idx + 1u64)
                     },
-                _ ->
+                false ->
                     match !g.filesystem_admits_files {
                         true -> ADMIT_ERR_FILESYSTEM_REFUSED,
-                        _ -> check_grant_files(grants, idx + 1u64)
+                        false -> check_grant_files(grants, idx + 1u64)
                     }
             }
         },
-        _ -> ADMIT_OK
+        false -> ADMIT_OK
     }
 }
 
@@ -253,32 +253,32 @@ public machine admit_program_installation(
 ) -> ProgramAdmissionOutcome {
     match !has_demand_source {
         true -> empty_admission(ADMIT_ERR_LOST_DEMAND_SOURCE),
-        _ -> {
+        false -> {
             let scanned: ProgramAdmissionOutcome = match imports.length == 0u64 {
                 true -> empty_admission(ADMIT_OK),
-                _ -> scan_admission_calls(calls, imports, allow_launch, 0u64, empty_admission(ADMIT_OK))
+                false -> scan_admission_calls(calls, imports, allow_launch, 0u64, empty_admission(ADMIT_OK))
             };
             match scanned.status != ADMIT_OK {
                 true -> scanned,
-                _ ->
+                false ->
                     match (binding_count > 0u64 || grants.length > 0u64) && !allow_launch {
                         true -> empty_admission(ADMIT_ERR_BINDING_NEEDS_CEILING),
-                        _ -> {
+                        false -> {
                             let file_st: u8 = check_grant_files(grants, 0u64);
                             match file_st != ADMIT_OK {
                                 true -> empty_admission(file_st),
-                                _ ->
+                                false ->
                                     match grants.length > 0u64 {
                                         true ->
                                             match !has_worker {
                                                 true -> empty_admission(ADMIT_ERR_NO_SUPERVISOR),
-                                                _ ->
+                                                false ->
                                                     match !worker_host_ready {
                                                         true -> empty_admission(ADMIT_ERR_SUPERVISOR_HOST),
-                                                        _ -> scanned
+                                                        false -> scanned
                                                     }
                                             },
-                                        _ -> scanned
+                                        false -> scanned
                                     }
                             }
                         }
@@ -300,10 +300,10 @@ public machine select_used_table_mode(
 ) -> u8 {
     match launched_count > 0u64 {
         true -> USED_TABLE_LAUNCHED,
-        _ ->
+        false ->
             match reaches_launch || delegates_programs {
                 true -> USED_TABLE_ALL_HELD,
-                _ -> USED_TABLE_EMPTY
+                false -> USED_TABLE_EMPTY
             }
     }
 }
@@ -333,10 +333,10 @@ public machine installation_uses_files(
                 let g: ProgramGrantSummary = gs[idx];
                 match !g.has_forwarded_files && (g.readable_count > 0u32 || g.writable_count > 0u32) {
                     true -> true,
-                    _ -> walk(gs, idx + 1u64)
+                    false -> walk(gs, idx + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -357,13 +357,13 @@ public machine record_launch_idempotent(
     ensures result.count <= launched.length {
     match contains_u64(@launched[..], count, path_id, 0u64) {
         true -> RecordLaunchResult { ok: true, count: count },
-        _ ->
+        false ->
             match count < launched.length {
                 true -> {
                     launched[count] = path_id;
                     RecordLaunchResult { ok: true, count: count + 1u64 }
                 },
-                _ -> RecordLaunchResult { ok: false, count: count }
+                false -> RecordLaunchResult { ok: false, count: count }
             }
     }
 
@@ -379,9 +379,9 @@ public machine record_launch_idempotent(
             true ->
                 match xs[idx] == needle {
                     true -> true,
-                    _ -> contains_u64(xs, n, needle, idx + 1u64)
+                    false -> contains_u64(xs, n, needle, idx + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -416,9 +416,9 @@ machine find_parent_grant(
         true ->
             match grants[idx].path_id == path_id {
                 true -> idx,
-                _ -> find_parent_grant(grants, path_id, idx + 1u64)
+                false -> find_parent_grant(grants, path_id, idx + 1u64)
             },
-        _ -> grants.length
+        false -> grants.length
     }
 }
 
@@ -434,9 +434,9 @@ machine child_has_path(
         true ->
             match children[idx].child_path_id == child_path_id {
                 true -> true,
-                _ -> child_has_path(children, n, child_path_id, idx + 1u64)
+                false -> child_has_path(children, n, child_path_id, idx + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -452,9 +452,9 @@ machine req_has_remapped_path(
         true ->
             match reqs[idx].remapped_path_id == child_path_id {
                 true -> true,
-                _ -> req_has_remapped_path(reqs, n, child_path_id, idx + 1u64)
+                false -> req_has_remapped_path(reqs, n, child_path_id, idx + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -466,14 +466,14 @@ public machine delegate_program_grants(
 ) -> DelegateGrantsOutcome {
     match requests.length == 0u64 {
         true -> DelegateGrantsOutcome { status: DELEGATE_OK, count: 0u64 },
-        _ ->
+        false ->
             match requests.length > out.length {
                 true -> DelegateGrantsOutcome { status: DELEGATE_ERR_CAPACITY, count: 0u64 },
-                _ -> {
+                false -> {
                     let valid_st: u8 = validate_reqs(parent_grants, requests, 0u64);
                     match valid_st != DELEGATE_OK {
                         true -> DelegateGrantsOutcome { status: valid_st, count: 0u64 },
-                        _ -> walk(parent_grants, requests, out, 0u64)
+                        false -> walk(parent_grants, requests, out, 0u64)
                     }
                 }
             }
@@ -491,31 +491,31 @@ public machine delegate_program_grants(
                 let req: DelegatePathRequest = reqs[idx];
                 match !req.logical_path_valid {
                     true -> DELEGATE_ERR_INVALID_PATH,
-                    _ -> {
+                    false -> {
                         let pidx: u64 = find_parent_grant(parents, req.parent_path_id, 0u64);
                         match pidx < parents.length {
                             true ->
                                 match !req.remap_valid {
                                     true -> DELEGATE_ERR_REMAP_FAILED,
-                                    _ -> {
+                                    false -> {
                                         let pg: ProgramGrantSummary = parents[pidx];
                                         let needs_new_forward: bool8 = !pg.has_forwarded_files && (pg.readable_count > 0u32 || pg.writable_count > 0u32);
                                         match needs_new_forward && !req.filesystem_forward_ok {
                                             true -> DELEGATE_ERR_FILE_FORWARD_FAILED,
-                                            _ ->
+                                            false ->
                                                 match req_has_remapped_path(reqs, idx, req.remapped_path_id, 0u64) {
                                                     true -> DELEGATE_ERR_DUPLICATE_CHILD_PATH,
-                                                    _ -> validate_reqs(parents, reqs, idx + 1u64)
+                                                    false -> validate_reqs(parents, reqs, idx + 1u64)
                                                 }
                                         }
                                     }
                                 },
-                            _ -> DELEGATE_ERR_UNGRANTED_PATH
+                            false -> DELEGATE_ERR_UNGRANTED_PATH
                         }
                     }
                 }
             },
-            _ -> DELEGATE_OK
+            false -> DELEGATE_OK
         }
     }
 
@@ -532,27 +532,27 @@ public machine delegate_program_grants(
                 let req: DelegatePathRequest = reqs[idx];
                 match !req.logical_path_valid {
                     true -> DelegateGrantsOutcome { status: DELEGATE_ERR_INVALID_PATH, count: 0u64 },
-                    _ -> {
+                    false -> {
                         let pidx: u64 = find_parent_grant(parents, req.parent_path_id, 0u64);
                         match pidx < parents.length {
                             true ->
                                 match !req.remap_valid {
                                     true -> DelegateGrantsOutcome { status: DELEGATE_ERR_REMAP_FAILED, count: 0u64 },
-                                    _ -> {
+                                    false -> {
                                         let pg: ProgramGrantSummary = parents[pidx];
                                         let needs_new_forward: bool8 = !pg.has_forwarded_files && (pg.readable_count > 0u32 || pg.writable_count > 0u32);
                                         match needs_new_forward && !req.filesystem_forward_ok {
                                             true -> DelegateGrantsOutcome { status: DELEGATE_ERR_FILE_FORWARD_FAILED, count: 0u64 },
-                                            _ ->
+                                            false ->
                                                 match child_has_path(@dst[..], idx, req.remapped_path_id, 0u64) {
                                                     true -> DelegateGrantsOutcome { status: DELEGATE_ERR_DUPLICATE_CHILD_PATH, count: 0u64 },
-                                                    _ -> {
+                                                    false -> {
                                                         let mode: u8 = match pg.has_forwarded_files {
                                                             true -> FORWARD_CLONE_EXISTING,
-                                                            _ ->
+                                                            false ->
                                                                 match needs_new_forward {
                                                                     true -> FORWARD_NEW_FROM_FS,
-                                                                    _ -> FORWARD_NONE
+                                                                    false -> FORWARD_NONE
                                                                 }
                                                         };
                                                         dst[idx] = DelegatedGrantRow {
@@ -566,12 +566,12 @@ public machine delegate_program_grants(
                                         }
                                     }
                                 },
-                            _ -> DelegateGrantsOutcome { status: DELEGATE_ERR_UNGRANTED_PATH, count: 0u64 }
+                            false -> DelegateGrantsOutcome { status: DELEGATE_ERR_UNGRANTED_PATH, count: 0u64 }
                         }
                     }
                 }
             },
-            _ -> DelegateGrantsOutcome { status: DELEGATE_OK, count: reqs.length }
+            false -> DelegateGrantsOutcome { status: DELEGATE_OK, count: reqs.length }
         }
     }
 }
@@ -592,33 +592,33 @@ public machine validate_program_run_dispatch(
 ) -> u8 {
     match !path_is_utf8 {
         true -> RUN_DISPATCH_ERR_NON_UTF8_PATH,
-        _ ->
+        false ->
             match !has_grant {
                 true -> RUN_DISPATCH_ERR_NO_GRANT,
-                _ ->
+                false ->
                     match !has_worker {
                         true -> RUN_DISPATCH_ERR_NO_SUPERVISOR,
-                        _ ->
+                        false ->
                             match !has_result_shape {
                                 true -> RUN_DISPATCH_ERR_NO_RESULT_SHAPE,
-                                _ ->
+                                false ->
                                     match byte_views_status == |pr|::BYTE_VIEWS_OVER_LIMIT {
                                         true -> RUN_DISPATCH_START_FAILED,
-                                        _ ->
+                                        false ->
                                             match byte_views_status != |pr|::BYTE_VIEWS_OK {
                                                 true -> RUN_DISPATCH_ERR_INVALID_ARGS,
-                                                _ ->
+                                                false ->
                                                     match has_outputs {
                                                         true ->
                                                             match uses_forwarded_files && !has_forwarded_output_sink {
                                                                 true -> RUN_DISPATCH_ERR_NO_OUTPUT_SINK,
-                                                                _ ->
+                                                                false ->
                                                                     match expected_output_paths != returned_output_count {
                                                                         true -> RUN_DISPATCH_ERR_OUTPUT_COUNT_MISMATCH,
-                                                                        _ -> RUN_DISPATCH_EXECUTE
+                                                                        false -> RUN_DISPATCH_EXECUTE
                                                                     }
                                                             },
-                                                        _ -> RUN_DISPATCH_EXECUTE
+                                                        false -> RUN_DISPATCH_EXECUTE
                                                     }
                                             }
                                     }

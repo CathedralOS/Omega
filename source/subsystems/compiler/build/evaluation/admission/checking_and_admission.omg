@@ -93,14 +93,14 @@ public machine precheck_rejoined_build_slice(
                         refusal_count: 1u64,
                         check_subject: false
                     },
-                _ ->
+                false ->
                     match reads.length == 0u64 && subject_validation != SUBJECT_VAL_NEEDS_OWNER_CHECK {
                         true -> SettlePrecheckOutcome {
                                 status: CHECK_OK_NOOP,
                                 refusal_count: 0u64,
                                 check_subject: false
                             },
-                        _ -> {
+                        false -> {
                             let bad: u64 = count_bad_reads(reads, 0u64, 0u64);
                             match bad > 0u64 {
                                 true -> SettlePrecheckOutcome {
@@ -108,7 +108,7 @@ public machine precheck_rejoined_build_slice(
                                         refusal_count: bad,
                                         check_subject: false
                                     },
-                                _ ->
+                                false ->
                                     SettlePrecheckOutcome {
                                         status: CHECK_OK_SETTLE,
                                         refusal_count: 0u64,
@@ -132,11 +132,11 @@ public machine precheck_rejoined_build_slice(
                 let r: ConstantReadRow = rs[idx];
                 let next_acc: u64 = match !r.has_declaration || !r.has_value {
                     true -> acc + 1u64,
-                    _ -> acc
+                    false -> acc
                 };
                 count_bad_reads(rs, idx + 1u64, next_acc)
             },
-            _ -> acc
+            false -> acc
         }
     }
 }
@@ -149,22 +149,22 @@ machine family_key_cmp(
 ) -> i8 {
     match row.path_key < path_key {
         true -> -1i8,
-        _ ->
+        false ->
             match row.path_key > path_key {
                 true -> 1i8,
-                _ ->
+                false ->
                     match row.span_start < span_start {
                         true -> -1i8,
-                        _ ->
+                        false ->
                             match row.span_start > span_start {
                                 true -> 1i8,
-                                _ ->
+                                false ->
                                     match row.span_end < span_end {
                                         true -> -1i8,
-                                        _ ->
+                                        false ->
                                             match row.span_end > span_end {
                                                 true -> 1i8,
-                                                _ -> 0i8
+                                                false -> 0i8
                                             }
                                     }
                             }
@@ -196,20 +196,20 @@ machine partition_family(
                             let c: i8 = family_key_cmp(family[mid], path_key, span_start, span_end);
                             let go_right: bool8 = match strict {
                                 true -> c < 0i8,
-                                _ -> c <= 0i8
+                                false -> c <= 0i8
                             };
                             match go_right {
                                 true -> partition_family(family, path_key, span_start, span_end, strict, mid + 1u64, rem - 1u64),
-                                _ -> partition_family(family, path_key, span_start, span_end, strict, lo, half)
+                                false -> partition_family(family, path_key, span_start, span_end, strict, lo, half)
                             }
                         },
-                        _ -> lo
+                        false -> lo
                     }
                 },
-                _ -> lo
+                false -> lo
             }
         },
-        _ -> lo
+        false -> lo
     }
 }
 
@@ -219,16 +219,16 @@ machine resolved_key_less(
 ) -> bool8 {
     match a.symbol_index < b.symbol_index {
         true -> true,
-        _ ->
+        false ->
             match a.symbol_index > b.symbol_index {
                 true -> false,
-                _ ->
+                false ->
                     match a.symbol_gen < b.symbol_gen {
                         true -> true,
-                        _ ->
+                        false ->
                             match a.symbol_gen > b.symbol_gen {
                                 true -> false,
-                                _ -> a.value_hash < b.value_hash
+                                false -> a.value_hash < b.value_hash
                             }
                     }
             }
@@ -343,11 +343,11 @@ machine dedup_resolved(
                     rows[0u64] = cur;
                     dedup_resolved(rows, n, read_idx + 1u64, 1u64)
                 },
-                _ -> {
+                false -> {
                     let prev_idx: u64 = write_len - 1u64;
                     match resolved_eq(rows[prev_idx], cur) {
                         true -> dedup_resolved(rows, n, read_idx + 1u64, write_len),
-                        _ -> {
+                        false -> {
                             rows[write_len] = cur;
                             dedup_resolved(rows, n, read_idx + 1u64, write_len + 1u64)
                         }
@@ -355,7 +355,7 @@ machine dedup_resolved(
                 }
             }
         },
-        _ -> write_len
+        false -> write_len
     }
 }
 
@@ -372,12 +372,12 @@ machine resolve_reads_slice(
     ensures result.count <= out.length {
     match reads.length > out.length {
         true -> ResolveSliceOutcome { status: CHECK_ERR_CAPACITY, count: 0u64 },
-        _ -> {
+        false -> {
             let fam_sorted: bool8 = family_is_sorted(family, 0u64);
             let st: u8 = walk(family, fam_sorted, reads, out, 0u64);
             match st != CHECK_OK {
                 true -> ResolveSliceOutcome { status: st, count: 0u64 },
-                _ -> {
+                false -> {
                     sort_resolved(out, reads.length);
                     let unique: u64 = dedup_resolved(out, reads.length, 0u64, 0u64);
                     ResolveSliceOutcome { status: CHECK_OK, count: unique }
@@ -398,7 +398,7 @@ machine resolve_reads_slice(
                 let next: ConstDeclFamilyRow = fam[idx + 1u64];
                 match family_key_cmp(fam[idx], next.path_key, next.span_start, next.span_end) <= 0i8 {
                     true -> family_is_sorted(fam, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
             }
         }
@@ -422,9 +422,9 @@ machine resolve_reads_slice(
                     true ->
                         match found_idx < fam.length {
                             true -> fam.length,
-                            _ -> find_unique_family_linear(fam, path_key, span_start, span_end, idx + 1u64, idx)
+                            false -> find_unique_family_linear(fam, path_key, span_start, span_end, idx + 1u64, idx)
                         },
-                    _ -> find_unique_family_linear(fam, path_key, span_start, span_end, idx + 1u64, found_idx)
+                    false -> find_unique_family_linear(fam, path_key, span_start, span_end, idx + 1u64, found_idx)
                 }
         }
     }
@@ -443,23 +443,23 @@ machine resolve_reads_slice(
                 let r: ConstantReadRow = rs[idx];
                 match !r.has_declaration {
                     true -> CHECK_ERR_MISSING_DECL,
-                    _ -> {
+                    false -> {
                         let hit_idx: u64 = match fam_sorted {
                             true -> {
                                 let start: u64 = partition_family(fam, r.path_key, r.span_start, r.span_end, true, 0u64, fam.length);
                                 let end: u64 = partition_family(fam, r.path_key, r.span_start, r.span_end, false, 0u64, fam.length);
                                 match start < fam.length && end > start && (end - start) == 1u64 {
                                     true -> start,
-                                    _ -> fam.length
+                                    false -> fam.length
                                 }
                             },
-                            _ -> find_unique_family_linear(fam, r.path_key, r.span_start, r.span_end, 0u64, fam.length)
+                            false -> find_unique_family_linear(fam, r.path_key, r.span_start, r.span_end, 0u64, fam.length)
                         };
                         match hit_idx < fam.length {
                             true ->
                                 match !r.has_value {
                                     true -> CHECK_ERR_MISSING_VALUE,
-                                    _ -> {
+                                    false -> {
                                         let hit: ConstDeclFamilyRow = fam[hit_idx];
                                         dst[idx] = ResolvedConstantValue {
                                             symbol_index: hit.symbol_index,
@@ -469,12 +469,12 @@ machine resolve_reads_slice(
                                         walk(fam, fam_sorted, rs, dst, idx + 1u64)
                                     }
                                 },
-                            _ -> CHECK_ERR_REJOIN_FAILED
+                            false -> CHECK_ERR_REJOIN_FAILED
                         }
                     }
                 }
             },
-            _ -> CHECK_OK
+            false -> CHECK_OK
         }
     }
 }
@@ -491,9 +491,9 @@ machine resolved_slices_equal(
         true ->
             match resolved_eq(a[idx], b[idx]) {
                 true -> resolved_slices_equal(a, b, n, idx + 1u64),
-                _ -> false
+                false -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -510,17 +510,17 @@ public machine compare_rejoined_constants(
     let r1: ResolveSliceOutcome = resolve_reads_slice(family, original_reads, orig_scratch);
     match r1.status != CHECK_OK {
         true -> r1.status,
-        _ -> {
+        false -> {
             let r2: ResolveSliceOutcome = resolve_reads_slice(family, current_reads, curr_scratch);
             match r2.status != CHECK_OK {
                 true -> r2.status,
-                _ ->
+                false ->
                     match r1.count != r2.count {
                         true -> CHECK_ERR_CONSTANT_DIFFERS,
-                        _ ->
+                        false ->
                             match resolved_slices_equal(@orig_scratch[..], @curr_scratch[..], r1.count, 0u64) {
                                 true -> CHECK_OK,
-                                _ -> CHECK_ERR_CONSTANT_DIFFERS
+                                false -> CHECK_ERR_CONSTANT_DIFFERS
                             }
                     }
             }
@@ -560,9 +560,9 @@ machine find_rejoined_original(
         true ->
             match rejoins[idx].selected_id == selected_id {
                 true -> RejoinLookup { found: true, original_id: rejoins[idx].original_id },
-                _ -> find_rejoined_original(rejoins, selected_id, idx + 1u64)
+                false -> find_rejoined_original(rejoins, selected_id, idx + 1u64)
             },
-        _ -> RejoinLookup { found: false, original_id: 0u32 }
+        false -> RejoinLookup { found: false, original_id: 0u32 }
     }
 }
 
@@ -577,9 +577,9 @@ machine find_source_row(
         true ->
             match sources[idx].source_id == source_id {
                 true -> idx,
-                _ -> find_source_row(sources, source_id, idx + 1u64)
+                false -> find_source_row(sources, source_id, idx + 1u64)
             },
-        _ -> sources.length
+        false -> sources.length
     }
 }
 
@@ -596,12 +596,12 @@ public machine check_unbind_provisional_owner(
 ) -> u8 {
     match !has_declaration {
         true -> CHECK_OK,
-        _ -> {
+        false -> {
             let orig: RejoinLookup = find_rejoined_original(rejoins, checked_source.source_id, 0u64);
             let rejoined: bool8 = orig.found;
             let target_id: u32 = match rejoined {
                 true -> orig.original_id,
-                _ -> checked_source.source_id
+                false -> checked_source.source_id
             };
             let uidx: u64 = find_source_row(unowned_sources, target_id, 0u64);
             match uidx < unowned_sources.length {
@@ -613,25 +613,25 @@ public machine check_unbind_provisional_owner(
                         && check_only_sources[check_orig_idx].package_owner_id == unowned.package_owner_id;
                     let eff_source_id: u32 = match rejoined && check_orig_matches {
                         true -> unowned.source_id,
-                        _ -> checked_source.source_id
+                        false -> checked_source.source_id
                     };
                     let strip_owner: bool8 = checked_source.has_package_owner && checked_source.package_owner_id == provisional_owner_id && !unowned.has_package_owner;
                     let eff_has_owner: bool8 = match strip_owner {
                         true -> false,
-                        _ -> checked_source.has_package_owner
+                        false -> checked_source.has_package_owner
                     };
                     let eff_owner_id: u64 = match strip_owner {
                         true -> 0u64,
-                        _ -> checked_source.package_owner_id
+                        false -> checked_source.package_owner_id
                     };
                     let equal: bool8 = unowned.source_id == eff_source_id && unowned.content_hash == checked_source.content_hash && unowned.has_package_owner == eff_has_owner
                         && unowned.package_owner_id == eff_owner_id;
                     match equal {
                         true -> CHECK_OK,
-                        _ -> CHECK_ERR_UNHELD_SOURCE
+                        false -> CHECK_ERR_UNHELD_SOURCE
                     }
                 },
-                _ -> CHECK_ERR_UNHELD_SOURCE
+                false -> CHECK_ERR_UNHELD_SOURCE
             }
         }
     }
@@ -661,7 +661,7 @@ public machine validate_prepare_admitted_build_scope(
                 owner_id: 0u64,
                 has_subject: false
             },
-        _ ->
+        false ->
             match has_packages {
                 true -> PrepareScopeVerdict {
                         status: CHECK_OK,
@@ -669,14 +669,14 @@ public machine validate_prepare_admitted_build_scope(
                         owner_id: packages_root_id,
                         has_subject: check_subject
                     },
-                _ -> {
+                false -> {
                     let anon_ok: bool8 = has_anonymous_source && anonymous_acquired_for_typed && anonymous_has_owner;
                     PrepareScopeVerdict {
                         status: CHECK_OK,
                         has_owner: anon_ok,
                         owner_id: match anon_ok {
                             true -> anonymous_owner_id,
-                            _ -> 0u64
+                            false -> 0u64
                         },
                         has_subject: check_subject
                     }
@@ -698,16 +698,16 @@ public machine validate_admit_build_program_guards(
 ) -> u8 {
     match !has_entry_span || entry_span_source_id != selected_source_id {
         true -> CHECK_ERR_ENTRY_SOURCE_MISMATCH,
-        _ ->
+        false ->
             match !has_source_selections {
                 true -> CHECK_ERR_MISSING_SELECTIONS,
-                _ ->
+                false ->
                     match !selections_admitted {
                         true -> CHECK_ERR_SELECTIONS_REFUSED,
-                        _ ->
+                        false ->
                             match artifact_only && (required_output_count == 0u64 || has_executable_roots_or_providers) {
                                 true -> CHECK_ERR_ARTIFACT_ONLY_CONTRACT,
-                                _ -> CHECK_OK
+                                false -> CHECK_OK
                             }
                     }
             }
@@ -776,21 +776,7 @@ public machine is_build_prelude_source_path(
 ) -> bool8 {
     // "<build-prelude>" = 15 bytes
     let prefix: [u8; 15] = [
-        60u8,
-        98u8,
-        117u8,
-        105u8,
-        108u8,
-        100u8,
-        45u8,
-        112u8,
-        114u8,
-        101u8,
-        108u8,
-        117u8,
-        100u8,
-        101u8,
-        62u8
+        60u8, 98u8, 117u8, 105u8, 108u8, 100u8, 45u8, 112u8, 114u8, 101u8, 108u8, 117u8, 100u8, 101u8, 62u8
     ];
     // "/mod.omg" = 8 bytes
     let suffix: [u8; 8] = [47u8, 109u8, 111u8, 100u8, 46u8, 111u8, 109u8, 103u8];

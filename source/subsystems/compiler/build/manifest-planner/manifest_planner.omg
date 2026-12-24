@@ -2091,8 +2091,11 @@ public machine select_stage(
         chosen_profile == |target_prof|::PROFILE_NONE -> PLAN_ERR_INVALID_TARGET,
         // The selected backend checks emission support. Alpha has a program
         // entry and produces a tape, so native image support is irrelevant here.
-        bind_main && !default_slot.exists -> PLAN_ERR_TARGET_NOT_REALIZABLE,
-        _ -> PLAN_OK
+        _ ->
+            match bind_main && !default_slot.exists {
+                true -> PLAN_ERR_TARGET_NOT_REALIZABLE,
+                false -> PLAN_OK
+            }
     };
     transition status != PLAN_OK {
         true -> SelectedStage {

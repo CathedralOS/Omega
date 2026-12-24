@@ -150,22 +150,7 @@ machine zero_peer(
         family: ADDR_V4,
         v4_octets: [0u8, 0u8, 0u8, 0u8],
         v6_octets: [
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ],
         port: 0u16,
         flowinfo: 0u32,
@@ -218,32 +203,17 @@ public machine peer_new_v4(
 ) -> NetworkPeerResult {
     match port == 0u16 || v4_is_unspecified(@octets) {
         true -> NetworkPeerResult { err: PEER_ERR_ZERO_PORT_OR_UNSPECIFIED, peer: zero_peer() },
-        _ ->
+        false ->
             match max_datagram_bytes > MAX_UDP_DATAGRAM_BYTES {
                 true -> NetworkPeerResult { err: PEER_ERR_DATAGRAM_LIMIT_EXCEEDED, peer: zero_peer() },
-                _ ->
+                false ->
                     NetworkPeerResult {
                         err: PEER_OK,
                         peer: BuildNetworkPeer {
                             family: ADDR_V4,
                             v4_octets: octets,
                             v6_octets: [
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8,
-                                0u8
+                                0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
                             ],
                             port: port,
                             flowinfo: 0u32,
@@ -264,13 +234,13 @@ public machine peer_new_v6(
 ) -> NetworkPeerResult {
     match port == 0u16 || v6_is_unspecified_canonical(@octets) {
         true -> NetworkPeerResult { err: PEER_ERR_ZERO_PORT_OR_UNSPECIFIED, peer: zero_peer() },
-        _ ->
+        false ->
             match flowinfo != 0u32 {
                 true -> NetworkPeerResult { err: PEER_ERR_NONZERO_FLOWINFO, peer: zero_peer() },
-                _ ->
+                false ->
                     match max_datagram_bytes > MAX_UDP_DATAGRAM_BYTES {
                         true -> NetworkPeerResult { err: PEER_ERR_DATAGRAM_LIMIT_EXCEEDED, peer: zero_peer() },
-                        _ ->
+                        false ->
                             NetworkPeerResult {
                                 err: PEER_OK,
                                 peer: BuildNetworkPeer {
@@ -306,7 +276,7 @@ public machine peer_physical_authority_mask(
 ) -> u8 {
     match peer_is_loopback(peer) {
         true -> AUTH_HOST_NETWORK_STACK,
-        _ -> AUTH_HOST_NETWORK_STACK | AUTH_OFF_MACHINE_NETWORK_TRANSMIT
+        false -> AUTH_HOST_NETWORK_STACK | AUTH_OFF_MACHINE_NETWORK_TRANSMIT
     }
 }
 
@@ -316,7 +286,7 @@ public machine bytes_eq(
 ) -> bool8 {
     match a.length == b.length {
         true -> scan(a, b, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine scan(
@@ -331,9 +301,9 @@ public machine bytes_eq(
             true ->
                 match left[byte_index] == right[byte_index] {
                     true -> scan(left, right, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -350,7 +320,7 @@ public machine peer_eq(
                 1u8 -> bytes_eq(@a.v6_octets[..], @b.v6_octets[..]),
                 _ -> false
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -362,7 +332,7 @@ machine peer_validate_status(
             let checked: NetworkPeerResult = peer_new_v4(peer.v4_octets, peer.port, peer.max_datagram_bytes);
             match checked.err == PEER_OK {
                 true -> PeerCodecStatus { code: PEER_CODEC_OK, detail: 0u8, bytes_written: 0u64 },
-                _ -> PeerCodecStatus {
+                false -> PeerCodecStatus {
                         code: PEER_CODEC_ERR_INVALID_PEER,
                         detail: checked.err,
                         bytes_written: 0u64
@@ -373,7 +343,7 @@ machine peer_validate_status(
             let checked: NetworkPeerResult = peer_new_v6(peer.v6_octets, peer.port, peer.flowinfo, peer.scope_id, peer.max_datagram_bytes);
             match checked.err == PEER_OK {
                 true -> PeerCodecStatus { code: PEER_CODEC_OK, detail: 0u8, bytes_written: 0u64 },
-                _ -> PeerCodecStatus {
+                false -> PeerCodecStatus {
                         code: PEER_CODEC_ERR_INVALID_PEER,
                         detail: checked.err,
                         bytes_written: 0u64
@@ -399,7 +369,7 @@ public machine write_network_peer(
     let valid: PeerCodecStatus = peer_validate_status(peer);
     match valid.code != PEER_CODEC_OK {
         true -> valid,
-        _ -> {
+        false -> {
             let saved_pos: u64 = w.pos;
             let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
             match enter.code == |lim|::REC_OK {
@@ -408,13 +378,13 @@ public machine write_network_peer(
                     |rw|::rw_leave_record(w);
                     match res.code == PEER_CODEC_OK {
                         true -> res,
-                        _ -> {
+                        false -> {
                             w.pos = saved_pos;
                             res
                         }
                     }
                 },
-                _ -> PeerCodecStatus {
+                false -> PeerCodecStatus {
                         code: PEER_CODEC_ERR_RECORD,
                         detail: enter.code,
                         bytes_written: 0u64
@@ -456,28 +426,28 @@ public machine write_network_peer(
                                 let s3: |lim|::RecordStatus = |rw|::rw_write_u16(w, out, peer.port);
                                 match s3.code == |lim|::REC_OK {
                                     true -> write_max_dgram(peer, w, out),
-                                    _ -> PeerCodecStatus {
+                                    false -> PeerCodecStatus {
                                             code: PEER_CODEC_ERR_RECORD,
                                             detail: s3.code,
                                             bytes_written: 0u64
                                         }
                                 }
                             },
-                            _ -> PeerCodecStatus {
+                            false -> PeerCodecStatus {
                                     code: PEER_CODEC_ERR_RECORD,
                                     detail: s2.code,
                                     bytes_written: 0u64
                                 }
                         }
                     },
-                    _ -> PeerCodecStatus {
+                    false -> PeerCodecStatus {
                             code: PEER_CODEC_ERR_RECORD,
                             detail: s1.code,
                             bytes_written: 0u64
                         }
                 }
             },
-            _ -> PeerCodecStatus {
+            false -> PeerCodecStatus {
                     code: PEER_CODEC_ERR_RECORD,
                     detail: s0.code,
                     bytes_written: 0u64
@@ -508,42 +478,42 @@ public machine write_network_peer(
                                                 let s5: |lim|::RecordStatus = |rw|::rw_write_u32(w, out, peer.scope_id);
                                                 match s5.code == |lim|::REC_OK {
                                                     true -> write_max_dgram(peer, w, out),
-                                                    _ -> PeerCodecStatus {
+                                                    false -> PeerCodecStatus {
                                                             code: PEER_CODEC_ERR_RECORD,
                                                             detail: s5.code,
                                                             bytes_written: 0u64
                                                         }
                                                 }
                                             },
-                                            _ -> PeerCodecStatus {
+                                            false -> PeerCodecStatus {
                                                     code: PEER_CODEC_ERR_RECORD,
                                                     detail: s4.code,
                                                     bytes_written: 0u64
                                                 }
                                         }
                                     },
-                                    _ -> PeerCodecStatus {
+                                    false -> PeerCodecStatus {
                                             code: PEER_CODEC_ERR_RECORD,
                                             detail: s3.code,
                                             bytes_written: 0u64
                                         }
                                 }
                             },
-                            _ -> PeerCodecStatus {
+                            false -> PeerCodecStatus {
                                     code: PEER_CODEC_ERR_RECORD,
                                     detail: s2.code,
                                     bytes_written: 0u64
                                 }
                         }
                     },
-                    _ -> PeerCodecStatus {
+                    false -> PeerCodecStatus {
                             code: PEER_CODEC_ERR_RECORD,
                             detail: s1.code,
                             bytes_written: 0u64
                         }
                 }
             },
-            _ -> PeerCodecStatus {
+            false -> PeerCodecStatus {
                     code: PEER_CODEC_ERR_RECORD,
                     detail: s0.code,
                     bytes_written: 0u64
@@ -559,7 +529,7 @@ public machine write_network_peer(
         let s: |lim|::RecordStatus = |rw|::rw_write_u16(w, out, peer.max_datagram_bytes);
         match s.code == |lim|::REC_OK {
             true -> PeerCodecStatus { code: PEER_CODEC_OK, detail: 0u8, bytes_written: w.pos },
-            _ -> PeerCodecStatus {
+            false -> PeerCodecStatus {
                     code: PEER_CODEC_ERR_RECORD,
                     detail: s.code,
                     bytes_written: 0u64
@@ -587,7 +557,7 @@ machine copy_v6_octets(
                 out[byte_index] = src[byte_index];
                 walk(src, out, byte_index + 1u64)
             },
-            _ -> done()
+            false -> done()
         }
     }
 
@@ -609,13 +579,13 @@ public machine read_network_peer(
             |rr|::rr_leave_record(r);
             match res.code == PEER_CODEC_OK {
                 true -> res,
-                _ -> {
+                false -> {
                     r.position = saved_pos;
                     res
                 }
             }
         },
-        _ -> PeerCodecStatus {
+        false -> PeerCodecStatus {
                 code: PEER_CODEC_ERR_RECORD,
                 detail: enter.code,
                 bytes_written: 0u64
@@ -639,7 +609,7 @@ public machine read_network_peer(
                             bytes_written: 0u64
                         }
                 },
-            _ -> PeerCodecStatus {
+            false -> PeerCodecStatus {
                     code: PEER_CODEC_ERR_RECORD,
                     detail: tag.status.code,
                     bytes_written: 0u64
@@ -689,47 +659,48 @@ public machine read_network_peer(
                                                                 copy_peer(out_peer, checked.peer);
                                                                 PeerCodecStatus { code: PEER_CODEC_OK, detail: 0u8, bytes_written: r.position }
                                                             },
-                                                            _ -> PeerCodecStatus {
+                                                            false ->
+                                                                PeerCodecStatus {
                                                                     code: PEER_CODEC_ERR_INVALID_PEER,
                                                                     detail: checked.err,
                                                                     bytes_written: 0u64
                                                                 }
                                                         }
                                                     },
-                                                    _ -> PeerCodecStatus {
+                                                    false -> PeerCodecStatus {
                                                             code: PEER_CODEC_ERR_RECORD,
                                                             detail: mr.status.code,
                                                             bytes_written: 0u64
                                                         }
                                                 }
                                             },
-                                            _ -> PeerCodecStatus {
+                                            false -> PeerCodecStatus {
                                                     code: PEER_CODEC_ERR_RECORD,
                                                     detail: pr.status.code,
                                                     bytes_written: 0u64
                                                 }
                                         }
                                     },
-                                    _ -> PeerCodecStatus {
+                                    false -> PeerCodecStatus {
                                             code: PEER_CODEC_ERR_RECORD,
                                             detail: |lim|::REC_ERR_TRUNCATED,
                                             bytes_written: 0u64
                                         }
                                 },
-                            _ -> PeerCodecStatus {
+                            false -> PeerCodecStatus {
                                     code: PEER_CODEC_ERR_RECORD,
                                     detail: tr.status.code,
                                     bytes_written: 0u64
                                 }
                         }
                     },
-                    _ -> PeerCodecStatus {
+                    false -> PeerCodecStatus {
                             code: PEER_CODEC_ERR_BAD_OCTET_LEN,
                             detail: 4u8,
                             bytes_written: 0u64
                         }
                 },
-            _ -> PeerCodecStatus {
+            false -> PeerCodecStatus {
                     code: PEER_CODEC_ERR_RECORD,
                     detail: seq.status.code,
                     bytes_written: 0u64
@@ -772,7 +743,7 @@ public machine read_network_peer(
                                                                                 copy_peer(out_peer, checked.peer);
                                                                                 PeerCodecStatus { code: PEER_CODEC_OK, detail: 0u8, bytes_written: r.position }
                                                                             },
-                                                                            _ ->
+                                                                            false ->
                                                                                 PeerCodecStatus {
                                                                                     code: PEER_CODEC_ERR_INVALID_PEER,
                                                                                     detail: checked.err,
@@ -780,7 +751,7 @@ public machine read_network_peer(
                                                                                 }
                                                                         }
                                                                     },
-                                                                    _ ->
+                                                                    false ->
                                                                         PeerCodecStatus {
                                                                             code: PEER_CODEC_ERR_RECORD,
                                                                             detail: mr.status.code,
@@ -788,47 +759,48 @@ public machine read_network_peer(
                                                                         }
                                                                 }
                                                             },
-                                                            _ -> PeerCodecStatus {
+                                                            false ->
+                                                                PeerCodecStatus {
                                                                     code: PEER_CODEC_ERR_RECORD,
                                                                     detail: sc.status.code,
                                                                     bytes_written: 0u64
                                                                 }
                                                         }
                                                     },
-                                                    _ -> PeerCodecStatus {
+                                                    false -> PeerCodecStatus {
                                                             code: PEER_CODEC_ERR_RECORD,
                                                             detail: fl.status.code,
                                                             bytes_written: 0u64
                                                         }
                                                 }
                                             },
-                                            _ -> PeerCodecStatus {
+                                            false -> PeerCodecStatus {
                                                     code: PEER_CODEC_ERR_RECORD,
                                                     detail: pr.status.code,
                                                     bytes_written: 0u64
                                                 }
                                         }
                                     },
-                                    _ -> PeerCodecStatus {
+                                    false -> PeerCodecStatus {
                                             code: PEER_CODEC_ERR_RECORD,
                                             detail: |lim|::REC_ERR_TRUNCATED,
                                             bytes_written: 0u64
                                         }
                                 },
-                            _ -> PeerCodecStatus {
+                            false -> PeerCodecStatus {
                                     code: PEER_CODEC_ERR_RECORD,
                                     detail: tr.status.code,
                                     bytes_written: 0u64
                                 }
                         }
                     },
-                    _ -> PeerCodecStatus {
+                    false -> PeerCodecStatus {
                             code: PEER_CODEC_ERR_BAD_OCTET_LEN,
                             detail: 16u8,
                             bytes_written: 0u64
                         }
                 },
-            _ -> PeerCodecStatus {
+            false -> PeerCodecStatus {
                     code: PEER_CODEC_ERR_RECORD,
                     detail: seq.status.code,
                     bytes_written: 0u64
@@ -844,9 +816,9 @@ public machine operation_datagram_peer(
         true ->
             match peer_validate_status(@op.peer).code == PEER_CODEC_OK {
                 true -> OptNetworkPeer { some: true, peer: op.peer },
-                _ -> OptNetworkPeer { some: false, peer: zero_peer() }
+                false -> OptNetworkPeer { some: false, peer: zero_peer() }
             },
-        _ -> OptNetworkPeer { some: false, peer: zero_peer() }
+        false -> OptNetworkPeer { some: false, peer: zero_peer() }
     }
 }
 
