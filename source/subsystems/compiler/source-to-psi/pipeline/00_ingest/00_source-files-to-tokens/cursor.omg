@@ -12,7 +12,9 @@ use {source_lexer_literals}/numbers.omg;
 use {source_lexer_literals}/lexer.omg as lex;
 use {psi_tokens}/ingest.omg as ing;
 use pipeline/00_ingest/00_source-files-to-tokens/fast_tables.omg as ftab;
-use pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg as sscan;
+use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/tables_and_masks.omg as scan_tm;
+use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/chunk_classify.omg as scan_cc;
+use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/delimiters_and_bitmask.omg as scan_db;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {source_lexer_literals}/quoted_bytes.omg as quoted_literals;
 
@@ -114,7 +116,7 @@ machine scan_one_raw(
                                 let b1: u8 = src[i + 1u64];
                                 transition b1 {
                                     47u8 -> {
-                                        let hit: u64 = |sscan|::find_nl_simd(src, i + 2u64, end);
+                                        let hit: u64 = |scan_db|::find_nl_simd(src, i + 2u64, end);
                                         match hit < end {
                                             true -> {
                                                 let next_i: u64 = hit + 1u64;
@@ -266,7 +268,7 @@ machine scan_one_raw_avx2(
                                 let b1: u8 = src[i + 1u64];
                                 transition b1 {
                                     47u8 -> {
-                                        let hit: u64 = |sscan|::find_nl_avx2(src, i + 2u64, end);
+                                        let hit: u64 = |scan_db|::find_nl_avx2(src, i + 2u64, end);
                                         match hit < end {
                                             true -> {
                                                 let next_i: u64 = hit + 1u64;
@@ -575,7 +577,7 @@ machine prepare_count_chunk64(
 ) -> CountChunk
     requires win.length == 72u64, |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)
     ensures result.last_bit <= 64u64 {
-    let m: |sscan|::FastChunkMasks = |sscan|::classify_chunk64_fast(win, 0u64, false);
+    let m: |scan_cc|::FastChunkMasks = |scan_cc|::classify_chunk64_fast(win, 0u64, false);
     let id_starts: u64 = m.ident_cont & (~(m.ident_cont <<% 1u64));
     let other: u64 = ~(m.ws | m.ident_cont);
     let starts0: u64 = id_starts | other;
@@ -614,7 +616,7 @@ machine prepare_chunk64(
 ) -> PreparedChunk
     requires win.length == 72u64, |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)
     ensures result.last_bit <= 64u64 {
-    let m: |sscan|::FastChunkMasks = |sscan|::classify_chunk64_fast(win, 0u64, false);
+    let m: |scan_cc|::FastChunkMasks = |scan_cc|::classify_chunk64_fast(win, 0u64, false);
     let id_starts: u64 = m.ident_cont & (~(m.ident_cont <<% 1u64));
     let other: u64 = ~(m.ws | m.ident_cont);
     let starts0: u64 = id_starts | other;
@@ -661,7 +663,7 @@ machine prepare_count_chunk64_avx2(
         && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
         && |x86|::cpu_supports(|x86|::Feature::Bmi1)
     ensures result.last_bit <= 64u64 {
-    let m: |sscan|::FastChunkMasks = |sscan|::classify_chunk64_fast_avx2(win, 0u64, false);
+    let m: |scan_cc|::FastChunkMasks = |scan_cc|::classify_chunk64_fast_avx2(win, 0u64, false);
     let id_starts: u64 = m.ident_cont & (~(m.ident_cont <<% 1u64));
     let other: u64 = ~(m.ws | m.ident_cont);
     let starts0: u64 = id_starts | other;
@@ -702,7 +704,7 @@ machine prepare_chunk64_avx2(
         && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
         && |x86|::cpu_supports(|x86|::Feature::Bmi1)
     ensures result.last_bit <= 64u64 {
-    let m: |sscan|::FastChunkMasks = |sscan|::classify_chunk64_fast_avx2(win, 0u64, false);
+    let m: |scan_cc|::FastChunkMasks = |scan_cc|::classify_chunk64_fast_avx2(win, 0u64, false);
     let id_starts: u64 = m.ident_cont & (~(m.ident_cont <<% 1u64));
     let other: u64 = ~(m.ws | m.ident_cont);
     let starts0: u64 = id_starts | other;
@@ -1161,7 +1163,7 @@ machine packed_run_avx2(
         transition end >= 128u64 && pos <= end - 128u64 {
             false -> tail_step(src, pos, end, kinds, packed_spans, cap, out_len),
             true -> {
-                let mask: u64 = |sscan|::run_ends_avx2(src, pos);
+                let mask: u64 = |scan_tm|::run_ends_avx2(src, pos);
                 transition mask == 0u64 {
                     true -> fallback_step(src, pos, end, kinds, packed_spans, cap, out_len, raw_pair),
                     false -> win_step(src, pos + 1u64, pos, end, kinds, packed_spans, cap, out_len, mask, raw_pair)
@@ -1305,7 +1307,7 @@ machine packed_run_avx2(
                 }
             },
             first == 47u8 && second == 47u8 -> {
-                let hit: u64 = |sscan|::find_nl_avx2(src, pos + 2u64, end);
+                let hit: u64 = |scan_db|::find_nl_avx2(src, pos + 2u64, end);
                 match hit < end && hit + 1u64 > pos && hit + 1u64 <= end {
                     true -> refill(src, hit + 1u64, end, kinds, packed_spans, cap, out_len, raw_pair),
                     false -> CompactLexResult { ok: true, count: out_len, err_pos: 0u64, overflow: false }
@@ -1517,7 +1519,7 @@ public machine cursor_drain_count(
             true -> {
                 mutable added: u64 = 0u64;
                 mutable is_radix: bool8 = false;
-                let stop_pos: u64 = |sscan|::count_fast_run(src, pos, end, @mutable added, @mutable is_radix);
+                let stop_pos: u64 = |scan_cc|::count_fast_run(src, pos, end, @mutable added, @mutable is_radix);
                 let next_count: u32 = sat_add_u32_u64(count, added);
                 transition {
                     is_radix && stop_pos <= end - 72u64 -> {
@@ -1583,7 +1585,7 @@ public machine cursor_drain_count(
             true -> {
                 mutable added: u64 = 0u64;
                 mutable is_radix: bool8 = false;
-                let stop_pos: u64 = |sscan|::count_fast_run_avx2(src, pos, end, @mutable added, @mutable is_radix);
+                let stop_pos: u64 = |scan_cc|::count_fast_run_avx2(src, pos, end, @mutable added, @mutable is_radix);
                 let next_count: u32 = sat_add_u32_u64(count, added);
                 transition {
                     is_radix && stop_pos <= end - 72u64 -> {
@@ -1650,7 +1652,7 @@ public machine lex_compact_soa(
     starts: @mutable [u32],
     lens: @mutable [u32]
 ) -> CompactLexResult {
-    mutable masks: |sscan|::ChunkMasks;
+    mutable masks: |scan_tm|::ChunkMasks;
     let cap0: u64 = match kinds.length < starts.length {
         true -> kinds.length,
         _ -> starts.length
@@ -1669,7 +1671,7 @@ public machine lex_compact_soa(
     }
 
     machine loop_soa(
-        masks: @mutable |sscan|::ChunkMasks,
+        masks: @mutable |scan_tm|::ChunkMasks,
         src: @[u8],
         pos: u64,
         end: u64,
@@ -2138,7 +2140,7 @@ public machine lex_compact_soa_packed(
     packed_spans: @mutable [u8]
 ) -> CompactLexResult
     requires start <= end, end <= src.length {
-    mutable masks: |sscan|::ChunkMasks;
+    mutable masks: |scan_tm|::ChunkMasks;
     let raw_span_cap: u64 = packed_spans.length / 8u64;
     let span_cap: u64 = match raw_span_cap > 1073741824u64 {
         true -> 1073741824u64,
@@ -2175,7 +2177,7 @@ public machine lex_compact_soa_packed(
     }
 
     machine loop_packed(
-        masks: @mutable |sscan|::ChunkMasks,
+        masks: @mutable |scan_tm|::ChunkMasks,
         src: @[u8],
         pos: u64,
         end: u64,

@@ -14,7 +14,8 @@ use {psi_tokens}/punctuation.omg;
 use {source_lexer_literals}/quoted_bytes.omg as quoted;
 use pipeline/00_ingest/00_source-files-to-tokens/compact_prefixes.omg as prefixes;
 use pipeline/00_ingest/00_source-files-to-tokens/fast_tables.omg as tables;
-use pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg as scan;
+use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/tables_and_masks.omg as scan_tm;
+use pipeline/00_ingest/00_source-files-to-tokens/simd_scan/delimiters_and_bitmask.omg as scan_db;
 
 public const OK: u8 = |quoted|::QUOTED_OK;
 public const OUTSIDE_LEXICAL_PROFILE: u8 = |quoted|::QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE;
@@ -132,7 +133,7 @@ public machine lex_unit_reusing(
         },
         _ -> {
             |tokens_ir|::stream_init(tokens, source.length as u32);
-            let run_tables: |scan|::RunEndsTables = |scan|::run_ends_tables();
+            let run_tables: |scan_tm|::RunEndsTables = |scan_tm|::run_ends_tables();
             let pair_kind: @[u8; 4096] = @|prefixes|::PAIR_KIND;
             let result: LexResult = fill_tokens(source, first_token_offset(source), tokens, 0u64, 0u64, @run_tables, pair_kind);
             finish_lexing(tokens, result)
@@ -148,7 +149,7 @@ public machine lex_unit_reusing(
         tokens: @mutable |tokens_ir|::CompactTokenStream,
         index: u64,
         ends: u64,
-        run_tables: @|scan|::RunEndsTables,
+        run_tables: @|scan_tm|::RunEndsTables,
         pair_kind: @[u8; 4096]
     ) -> LexResult
         requires position <= source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
@@ -162,7 +163,7 @@ public machine lex_unit_reusing(
                 let status: u64 = (packed >> 56u64) & 3u64;
                 transition {
                     status == 2u64 && stop_pos + 2u64 <= source.length && new_index >= index && new_index < |tokens_ir|::COMPACT_MAX_TOKENS -> {
-                        let line_stop: u64 = |scan|::find_nl_simd(source, stop_pos + 2u64, source.length);
+                        let line_stop: u64 = |scan_db|::find_nl_simd(source, stop_pos + 2u64, source.length);
                         tokens.kinds[new_index] = |tokens_ir|::KIND_COMMENT_LINE;
                         tokens.starts[new_index] = stop_pos as u32;
                         let next_idx: u64 = new_index + 1u64;
@@ -197,7 +198,7 @@ public machine lex_unit_reusing(
         tokens: @mutable |tokens_ir|::CompactTokenStream,
         index: u64,
         ends: u64,
-        run_tables: @|scan|::RunEndsTables,
+        run_tables: @|scan_tm|::RunEndsTables,
         pair_kind: @[u8; 4096]
     ) -> LexResult
         requires position < source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
@@ -206,7 +207,7 @@ public machine lex_unit_reusing(
         let first: u8 = source[position];
         let base: u8 = |prefixes|::FIRST_KIND[first as u64];
         let mask: u64 = match ends == 0u64 && first != 34u8 && first != 39u8 && first < 128u8 && source.length - position >= 64u64 {
-            true -> |scan|::run_ends_with_tables(source, position, run_tables),
+            true -> |scan_tm|::run_ends_with_tables(source, position, run_tables),
             false -> ends
         };
         // Without a boundary mask, scan only runs. FIRST_KIND already
@@ -318,7 +319,7 @@ public machine lex_unit_reusing(
                 let status: u64 = (packed >> 56u64) & 3u64;
                 transition {
                     status == 2u64 && stop_pos + 2u64 <= source.length && new_index >= index && new_index < |tokens_ir|::COMPACT_MAX_TOKENS -> {
-                        let line_stop: u64 = |scan|::find_nl_avx2(source, stop_pos + 2u64, source.length);
+                        let line_stop: u64 = |scan_db|::find_nl_avx2(source, stop_pos + 2u64, source.length);
                         tokens.kinds[new_index] = |tokens_ir|::KIND_COMMENT_LINE;
                         tokens.starts[new_index] = stop_pos as u32;
                         let next_idx: u64 = new_index + 1u64;
@@ -362,7 +363,7 @@ public machine lex_unit_reusing(
         let first: u8 = source[position];
         let base: u8 = |prefixes|::FIRST_KIND[first as u64];
         let mask: u64 = match ends == 0u64 && first != 34u8 && first != 39u8 && first < 128u8 && source.length - position >= 64u64 {
-            true -> |scan|::run_ends_avx2(source, position),
+            true -> |scan_tm|::run_ends_avx2(source, position),
             false -> ends
         };
         // Without a boundary mask, scan only runs. FIRST_KIND already
@@ -463,7 +464,7 @@ machine fill_tokens_fast(
     starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
     index: u64,
     ends: u64,
-    run_tables: @|scan|::RunEndsTables,
+    run_tables: @|scan_tm|::RunEndsTables,
     pair_kind: @[u8; 4096]
 ) -> u64
     requires position <= source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
@@ -473,7 +474,7 @@ machine fill_tokens_fast(
         false -> position | (index <<% 32u64),
         true -> {
             let bits: u64 = match ends == 0u64 {
-                true -> |scan|::run_ends_with_tables(source, position, run_tables),
+                true -> |scan_tm|::run_ends_with_tables(source, position, run_tables),
                 false -> ends
             };
             transition bits == 0u64 {
@@ -491,7 +492,7 @@ machine fill_tokens_fast(
         starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
         index: u64,
         ends: u64,
-        run_tables: @|scan|::RunEndsTables,
+        run_tables: @|scan_tm|::RunEndsTables,
         pair_kind: @[u8; 4096]
     ) -> u64
         requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
@@ -565,7 +566,7 @@ machine fill_tokens_fast(
         starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
         index: u64,
         ends: u64,
-        run_tables: @|scan|::RunEndsTables,
+        run_tables: @|scan_tm|::RunEndsTables,
         pair_kind: @[u8; 4096]
     ) -> u64
         requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, index < |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
@@ -632,7 +633,7 @@ machine fill_tokens_fast(
         starts: @mutable [u32; |tokens_ir|::COMPACT_MAX_STARTS],
         index: u64,
         ends: u64,
-        run_tables: @|scan|::RunEndsTables,
+        run_tables: @|scan_tm|::RunEndsTables,
         pair_kind: @[u8; 4096]
     ) -> u64
         requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 127u64, origin + 64u64 <= source.length - 8u64, position <= source.length - 8u64, next <= source.length - 8u64, index < |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
@@ -675,7 +676,7 @@ machine fill_tokens_fast(
                 }
             },
             pair_le == 0x2f2fu64 -> {
-                let line_stop: u64 = |scan|::find_nl_simd(source, position + 2u64, source.length);
+                let line_stop: u64 = |scan_db|::find_nl_simd(source, position + 2u64, source.length);
                 kinds[index] = |tokens_ir|::KIND_COMMENT_LINE;
                 starts[index] = position as u32;
                 let rest_bits: u64 = match line_stop >= origin && line_stop < origin + 62u64 {
@@ -809,7 +810,7 @@ machine fill_tokens_fast_avx2(
         false -> position | (index <<% 32u64),
         true -> {
             let bits: u64 = match ends == 0u64 {
-                true -> |scan|::run_ends_avx2(source, position),
+                true -> |scan_tm|::run_ends_avx2(source, position),
                 false -> ends
             };
             transition bits == 0u64 {
@@ -1309,7 +1310,7 @@ machine scan_token_avx2(
     let position: u64 = start + 1u64;
     transition {
         first == 47u8 && position < source.length && source[position] == 47u8 ->
-            push(tokens, |tokens_ir|::KIND_COMMENT_LINE, start, |scan|::find_nl_avx2(source, position + 1u64, source.length)),
+            push(tokens, |tokens_ir|::KIND_COMMENT_LINE, start, |scan_db|::find_nl_avx2(source, position + 1u64, source.length)),
         first == 47u8 && position < source.length && source[position] == 42u8 -> {
             let after: u64 = block_comment_end_avx2(source, position + 1u64);
             push_block(tokens, start, after, source.length)
@@ -1325,7 +1326,7 @@ machine block_comment_end_avx2(
     requires position >= 2u64, position <= source.length, |x86|::cpu_supports(|x86|::Feature::Avx2)
         && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
         && |x86|::cpu_supports(|x86|::Feature::Bmi1) {
-    let hit: u64 = |scan|::find_blk_cmt_stop_avx2(source, position, source.length);
+    let hit: u64 = |scan_db|::find_blk_cmt_stop_avx2(source, position, source.length);
     nested_comment_end(source, hit, 1u64)
 }
 
@@ -1339,7 +1340,7 @@ machine scan_token(
     let position: u64 = start + 1u64;
     transition {
         first == 47u8 && position < source.length && source[position] == 47u8 ->
-            push(tokens, |tokens_ir|::KIND_COMMENT_LINE, start, |scan|::find_nl_simd(source, position + 1u64, source.length)),
+            push(tokens, |tokens_ir|::KIND_COMMENT_LINE, start, |scan_db|::find_nl_simd(source, position + 1u64, source.length)),
         first == 47u8 && position < source.length && source[position] == 42u8 -> {
             let after: u64 = block_comment_end(source, position + 1u64);
             push_block(tokens, start, after, source.length)
@@ -1509,7 +1510,7 @@ public machine block_comment_end(
     position: u64
 ) -> u64
     requires position >= 2u64, position <= source.length {
-    let hit: u64 = |scan|::find_blk_cmt_stop_simd(source, position, source.length);
+    let hit: u64 = |scan_db|::find_blk_cmt_stop_simd(source, position, source.length);
     nested_comment_end(source, hit, 1u64)
 }
 

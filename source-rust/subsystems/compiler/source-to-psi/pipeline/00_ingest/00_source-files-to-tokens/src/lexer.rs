@@ -35,6 +35,7 @@ mod literals {
 mod pull_cursor;
 
 #[allow(unsafe_code)]
+#[path = "simd/simd.rs"]
 mod simd;
 #[cfg(target_arch = "x86_64")]
 mod simd_avx2_pass2;
