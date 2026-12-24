@@ -1,7 +1,7 @@
 // We approve published declarations for compile-time evaluation and Build
 // entry against their exact artifact, target, providers, and package selection
 // permissions, issuing a receipt that the interpreter verifies on entry.
-use declaration_scope::DeclarationSelectionAuthority;
+use declaration_scope::PackageDeclarationScope;
 use declaration_scope::require_declaration_selection as require_selection;
 use psi_provider_selections::AdmittedProviderSelections;
 use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
@@ -86,7 +86,7 @@ pub fn admit_compiler_evaluation<'code, 'target>(
     root: ProofDeclarationId,
     providers: AdmittedProviderSelections,
     requester: DeclarationCustody,
-    authority: Option<&dyn DeclarationSelectionAuthority>,
+    authority: Option<&PackageDeclarationScope>,
 ) -> Result<AdmittedCompilerEvaluation, String> {
     admit_compiler_evaluation_with_source_consent(
         artifact, target, root, providers, requester, authority, None,
@@ -99,7 +99,7 @@ pub fn admit_compiler_evaluation_with_source_consent<'code, 'target>(
     root: ProofDeclarationId,
     providers: AdmittedProviderSelections,
     requester: DeclarationCustody,
-    authority: Option<&dyn DeclarationSelectionAuthority>,
+    authority: Option<&PackageDeclarationScope>,
     source_consent: Option<&dyn InvocationSourceSelection>,
 ) -> Result<AdmittedCompilerEvaluation, String> {
     let artifact = artifact.into();
@@ -160,7 +160,7 @@ pub fn admit_declaration_selections(
     entry: TargetMachineCallable,
     providers: &AdmittedProviderSelections,
     package: Option<semantic_vocabulary::PackageKeyIdentity>,
-    authority: Option<&dyn DeclarationSelectionAuthority>,
+    authority: Option<&PackageDeclarationScope>,
 ) -> Result<CapturedBuildSelections, String> {
     if providers.execution_identity() != &artifact.custody_identity() {
         return Err(
@@ -241,7 +241,7 @@ fn require_scope_selections(
     closure: &proof_applications::ProofApplicationReachability<ProofDeclarationId>,
     root: ProofDeclarationId,
     requester: DeclarationCustody,
-    authority: Option<&dyn DeclarationSelectionAuthority>,
+    authority: Option<&PackageDeclarationScope>,
     mut select: impl FnMut(DeclarationSelection) -> Result<(), String>,
 ) -> Result<(), String> {
     select((
@@ -267,7 +267,7 @@ fn require_invocation_selections(
     closure: &proof_applications::ProofApplicationReachability<ProofDeclarationId>,
     root: ProofDeclarationId,
     requester: DeclarationCustody,
-    authority: Option<&dyn DeclarationSelectionAuthority>,
+    authority: Option<&PackageDeclarationScope>,
     mut select: impl FnMut(DeclarationSelection) -> Result<(), String>,
 ) -> Result<(), String> {
     let scope = &module.scalars.scalar_applications.proof_scope;
@@ -728,7 +728,7 @@ fn declaration_admission_preserves_authority_without_a_pure_effect_floor() {
 fn require_invocation_selection(
     requester: (DeclarationCustody, Option<ProofDeclarationId>),
     owner: (DeclarationCustody, ProofDeclarationId),
-    authority: Option<&dyn DeclarationSelectionAuthority>,
+    authority: Option<&PackageDeclarationScope>,
     source_consent: Option<(
         terminal_codec::TerminalExecutionView<'_>,
         &dyn InvocationSourceSelection,

@@ -2008,8 +2008,11 @@ pub(super) fn plain_scalar_record_fields(
     Some(result.into_boxed_slice())
 }
 
-pub(super) fn structural_type_is_claim_free(
-    claim_types: Option<&terminal_semantics::owned_structure::ClaimTypes<'_>>,
+pub(super) fn structural_type_is_claim_free<
+    'types,
+    L: terminal_semantics::owned_structure::DeclarationLookup<'types>,
+>(
+    claim_types: Option<&terminal_semantics::owned_structure::ClaimTypes<'types, L>>,
     structural_type: StructuralTypeId,
 ) -> bool {
     claim_types.is_some_and(|prepared| {

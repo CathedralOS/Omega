@@ -135,7 +135,7 @@ fn deferred_product_inputs_are_inert_and_cannot_be_ordinary_reads() {
     });
     let question = packet.questions.push(row);
     let module = TerminalModule::declarations();
-    let authorities = SelectionAuthorities {
+    let authorities: SelectionAuthorities<'_> = SelectionAuthorities {
         build: None,
         product: None,
     };
@@ -188,7 +188,7 @@ fn invocation_consent_is_exact_and_confined_to_build_source_questions() {
     let code = invocation();
     let other = invocation();
     assert_eq!(code.view().identity(), other.view().identity());
-    let authorities = SelectionAuthorities {
+    let authorities: SelectionAuthorities<'_> = SelectionAuthorities {
         build: None,
         product: None,
     };

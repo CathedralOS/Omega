@@ -4,10 +4,7 @@
 # Written by `./target/release/xtask check-rules --update-hot-dyn-dispatch`.
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/scalar-applications/src/scalar_applications.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/calling_policy_plans/calling_program.rs
-2 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/calling_policy_plans/selected_policies.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/calling_policy_plans/terminal_signature.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/program_entry/published.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/providers/provider_execution_inputs.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/scalar_graph/arithmetic/ieee_float_arithmetic.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/scalar/byte_views.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/bytes/byte_replay/byte_replay.rs
@@ -17,7 +14,6 @@
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/entries/hosted_unit_entry/hosted_unit_entry.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/native_artifact/native_artifact.rs
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/package_publication.rs
-3 source-rust/subsystems/compiler/psi/artifact/authorization/selection_questions/selection_questions.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_effects/boundary_effects.rs
 4 source-rust/subsystems/interpreter/embedding/boundary_effects/original_storage.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_effects/results.rs

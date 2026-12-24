@@ -3,7 +3,7 @@
 use super::{
     ProgramEntryCallingPlanRequest, SelectedCompilerProgramEntry, SelectedProgramEntryCallingPlans,
 };
-use declaration_scope::{DeclarationSelectionAuthority, ProductDeclarationScope};
+use declaration_scope::ProductDeclarationScope;
 use diagnostics::Diagnostic;
 use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
 use std::sync::Arc;
@@ -96,7 +96,7 @@ pub(crate) fn plan_published_entry_calling_conventions_with_analyses(
     let semantic = requirement_identity(&declared.surface, slot.semantic_arrival_requirement)
         .map_err(refuse)?;
     let physical = requirement_identity(&declared.surface, physical).map_err(refuse)?;
-    let authority = permissions.map(|scope| scope as &dyn DeclarationSelectionAuthority);
+    let authority = permissions;
     let owner = schema
         .root_application_identity()
         .ok_or_else(|| refuse("entry schema has no exact root application identity".into()))?;

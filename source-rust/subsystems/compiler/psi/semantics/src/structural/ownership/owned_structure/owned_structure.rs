@@ -105,7 +105,8 @@ pub fn validate_claim_transfers<'held, 'rows>(
 
 pub(crate) mod complete_claims;
 pub use complete_claims::{
-    ClaimRoster, ClaimTypes, validate_complete_claim_frontier, validate_complete_component_claims,
+    ClaimRoster, ClaimTypes, DeclarationLookup, validate_complete_claim_frontier,
+    validate_complete_component_claims,
 };
 
 /// An unbounded parameter may contain linear claims even when its carrier
