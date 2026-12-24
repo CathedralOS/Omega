@@ -562,8 +562,6 @@
 64 source/subsystems/compiler/psi-to-code/targets/register-environment/register_environment.omg
 84 source/subsystems/compiler/psi-to-code/targets/register-model/constraint_catalog.omg
 76 source/subsystems/compiler/psi-to-code/targets/register-model/derived_rows.omg
-116 source/subsystems/compiler/psi-to-code/targets/register-model/preservation_storage.omg
-116 source/subsystems/compiler/psi-to-code/targets/register-model/register_model.omg
 52 source/subsystems/compiler/psi-to-code/targets/register-model/reservation_profiles.omg
 52 source/subsystems/compiler/psi-to-code/targets/runtime-abi/host/host_numeric.omg
 68 source/subsystems/compiler/psi-to-code/targets/runtime-abi/host/windows_provider.omg
