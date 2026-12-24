@@ -72,22 +72,6 @@ pub struct SynchronousCallGraph<'module> {
     callable_values: CallableValueSource<'module>, // Lazily built/bound callable-value table; invalidated by `with_boundary_calls`.
 }
 
-/// Reads shared callable values from a `ModuleAnalyses` bundle without naming
-/// the bundle's invariant module lifetime.
-trait SharedCallableValues: Sync {
-    fn callable_values(
-        &self,
-    ) -> Result<CallableValueView<'_>, &crate::callable_values::CallableValuePreparationError>;
-}
-
-impl SharedCallableValues for ModuleAnalyses<'_> {
-    fn callable_values(
-        &self,
-    ) -> Result<CallableValueView<'_>, &crate::callable_values::CallableValuePreparationError> {
-        ModuleAnalyses::callable_values(self)
-    }
-}
-
 /// A module's callable values, shared by every closure of a call graph.
 ///
 /// A computed call resolves its code value from the closure's entries over
@@ -101,7 +85,7 @@ enum CallableValueSource<'module> {
     /// The shared analyses' program, read through this graph's boundary
     /// bodies once they are checked against it.
     Shared {
-        analyses: &'module dyn SharedCallableValues,
+        analyses: &'module ModuleAnalyses<'module>,
         bindings: OnceLock<Result<Vec<CallableBoundaryImplementation>, String>>,
     },
 }
@@ -113,7 +97,7 @@ impl CallableValueSource<'_> {
         match self {
             Self::Built(_) => Self::Built(OnceLock::new()),
             Self::Shared { analyses, .. } => Self::Shared {
-                analyses: *analyses,
+                analyses,
                 bindings: OnceLock::new(),
             },
         }

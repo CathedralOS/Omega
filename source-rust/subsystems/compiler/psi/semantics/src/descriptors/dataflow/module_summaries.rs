@@ -208,9 +208,19 @@ impl<'m> ModuleSummaries<'m> {
     }
 
     /// The table for a bundle's borrowed-storage row family, which adapts
-    /// its rows with no nominal calls.
-    pub(crate) fn for_family(module: &'m TerminalModule, family: RowFamilyIdentity) -> Self {
-        let mut summaries = Self::borrowed_storage(module, &[]);
+    /// its rows with no nominal calls. Family-backed tables match rows by
+    /// `RowFamilyIdentity`, so they borrow no module slice and keep
+    /// `ModuleAnalyses<'m>` covariant in `'m`.
+    pub(crate) fn for_family(
+        module: &TerminalModule,
+        family: RowFamilyIdentity,
+    ) -> ModuleSummaries<'static> {
+        let mut summaries = ModuleSummaries::over(
+            &[],
+            &[],
+            module.machines.iter().map(|machine| machine.id),
+            Vec::new(),
+        );
         summaries.family = Some(family);
         summaries
     }
@@ -278,13 +288,13 @@ impl<'m> ModuleSummaries<'m> {
     /// such as `ReleaseReference` or non-invoking cleanup rosters cannot alter
     /// a callee's caller-visible summary or write frame).
     pub(crate) fn from_reusable_split<'r>(
-        module: &'m TerminalModule,
+        module: &TerminalModule,
         family: RowFamilyIdentity,
         mut carried: ReusableSummaries,
         local_only_slots: &[usize],
         summary_changed_slots: &[usize],
         direct_callees: impl Fn(MachineId) -> Option<&'r [MachineId]>,
-    ) -> Self {
+    ) -> ModuleSummaries<'static> {
         if !local_only_slots.is_empty() || !summary_changed_slots.is_empty() {
             for slot in &mut carried.tables.typed_storage_status {
                 *slot.get_mut() = 0;
@@ -434,9 +444,9 @@ impl<'m> ModuleSummaries<'m> {
                 }
             }
         }
-        Self {
+        ModuleSummaries {
             slot_kind: DescriptorSlotKind::BorrowedStorage,
-            types: &module.types.structural_types,
+            types: &[],
             nominal_calls: &[],
             family: Some(family),
             returned_views: false,
