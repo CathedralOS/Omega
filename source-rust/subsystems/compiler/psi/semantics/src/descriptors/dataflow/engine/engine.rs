@@ -289,6 +289,9 @@ pub(crate) struct DescriptorDataflow<'a> {
     pub(crate) follows_current_returns: bool, // When true, direct calls whose callee has no normal exit stop local propagation.
     /// Exact Boolean inputs for a call whose possible returned loans depend on them.
     call_inputs: Option<&'a CallInputs<'a>>,
+    /// When set, `shared` is read-only and entries whose slot is marked `true`
+    /// (or absent from `MachineSlots`) are never adopted.
+    pub(crate) excluded_shared: Option<(&'a crate::module_analyses::MachineSlots, &'a [bool])>,
     pub(crate) machines: crate::module_analyses::DescriptorRowView<'a>,
     /// Present when `machines` is a caller's slice.
     slice_rows: Option<DataflowSliceRows<'a>>,
@@ -498,6 +501,7 @@ impl<'a> DescriptorDataflow<'a> {
             slot_kind,
             follows_current_returns: false,
             call_inputs: None,
+            excluded_shared: None,
             slice_rows: Some(DataflowSliceRows::Borrowed(slice_rows)),
             machines,
             summaries: MachineTable::new(),
@@ -526,6 +530,7 @@ impl<'a> DescriptorDataflow<'a> {
             slot_kind,
             follows_current_returns: false,
             call_inputs: None,
+            excluded_shared: None,
             slice_rows: machines
                 .as_slice()
                 .map(|rows| DataflowSliceRows::Owned(SliceRowsById::new(rows))),

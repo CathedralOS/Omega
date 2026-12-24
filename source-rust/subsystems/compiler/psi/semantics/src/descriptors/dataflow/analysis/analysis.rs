@@ -896,6 +896,27 @@ impl<'a> DescriptorAnalysis<'a> {
         shares
     }
 
+    /// Bind `summaries` strictly read-only, adopting only entries whose dense
+    /// slot in `slots` is marked `false` in `excluded`. Used by hybrid
+    /// write-frame inference so machines unaffected by `CheckedProvider`
+    /// overrides reuse warm `BorrowedStorage` callee summaries without ever
+    /// publishing back into `summaries`.
+    pub(crate) fn share_unaffected_summaries(
+        &mut self,
+        summaries: &'a super::ModuleSummaries<'a>,
+        slots: &'a crate::module_analyses::MachineSlots,
+        excluded: &'a [bool],
+    ) {
+        if !self.dataflow.follows_current_returns
+            && self.dataflow.summaries.is_empty()
+            && self.dataflow.snapshots.is_empty()
+            && self.dataflow.slot_kind == DescriptorSlotKind::BorrowedStorage
+        {
+            self.dataflow.shared = Some(summaries);
+            self.dataflow.excluded_shared = Some((slots, excluded));
+        }
+    }
+
     pub(crate) fn with_access_origins(
         types: &'a [StructuralTypeDeclaration],
         machines: impl Into<crate::module_analyses::DescriptorRowView<'a>>,

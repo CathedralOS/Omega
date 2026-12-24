@@ -637,6 +637,11 @@ impl<'a> DescriptorDataflow<'a> {
         if self
             .call_inputs
             .is_some_and(|inputs| inputs.machine == identity)
+            || self.excluded_shared.is_some_and(|(slots, excluded)| {
+                slots
+                    .slot(identity)
+                    .is_none_or(|slot| excluded.get(slot).copied().unwrap_or(true))
+            })
         {
             return None;
         }
@@ -696,6 +701,11 @@ impl<'a> DescriptorDataflow<'a> {
             if self
                 .call_inputs
                 .is_some_and(|inputs| inputs.machine == machine)
+                || self.excluded_shared.is_some_and(|(slots, excluded)| {
+                    slots
+                        .slot(machine)
+                        .is_none_or(|slot| excluded.get(slot).copied().unwrap_or(true))
+                })
             {
                 return None;
             }
@@ -731,7 +741,7 @@ impl<'a> DescriptorDataflow<'a> {
         computed_states: bool,
         depth: usize,
     ) {
-        if self.call_inputs.is_some() {
+        if self.call_inputs.is_some() || self.excluded_shared.is_some() {
             return;
         }
         let Some(shared) = self.shared else {

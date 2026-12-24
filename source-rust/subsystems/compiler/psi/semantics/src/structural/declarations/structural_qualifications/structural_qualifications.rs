@@ -842,9 +842,10 @@ fn validate_shape_from_facts_all(
     let declaration_start = std::time::Instant::now();
     #[cfg(feature = "publication-profile")]
     let declarations = crate::publication_profile::DECLARATIONS.start(module.machines.len());
-    let changes_index = machine_validation::MachineChangesIndex::new(
-        &module.types.structural_qualification_changes,
-    );
+    let owned_changes_index = rows.analyses().is_err().then(|| {
+        machine_validation::MachineChangesIndex::new(&module.types.structural_qualification_changes)
+    });
+    let shared_analyses = rows.analyses().ok();
     // All machines see the same immutable type contracts. A failed preparation
     // cannot establish the empty-return exception for any of them.
     let inhabitation = std::sync::OnceLock::new();
@@ -864,15 +865,12 @@ fn validate_shape_from_facts_all(
             }
         };
         let root = permissions.select(&places);
-        let error = validate_machine(
-            rows,
-            places,
-            changes_index.for_machine(machine.id),
-            facts,
-            &inhabitation,
-            None,
-        )
-        .err();
+        let changes = match (&shared_analyses, &owned_changes_index) {
+            (Some(analyses), _) => analyses.qualification_changes(machine.id),
+            (None, Some(index)) => index.for_machine(machine.id),
+            (None, None) => &[],
+        };
+        let error = validate_machine(rows, places, changes, facts, &inhabitation, None).err();
         Ok((error, root))
     };
     let results: Vec<_> = module.machines.iter().map(check).collect();
@@ -1154,32 +1152,76 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
 /// and are judged by `operation_permissions::validate` against `allow_writers`.
 fn validate_routed_replacements(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
     let module = rows.module();
-    if !module
-        .types
-        .structural_domains
+    let domains = &module.types.structural_domains;
+    if !domains
         .iter()
         .any(|domain| domain.establishment_routes.is_some())
     {
         return Ok(());
     }
-    let type_index = rows.type_index();
-    let defaults = module
+    let mut routed_ids: Vec<StructuralDomainId> = domains
+        .iter()
+        .filter(|domain| {
+            domain.establishment_routes.is_some()
+                || domain
+                    .required_domain_closure(domains)
+                    .is_none_or(|closure| {
+                        closure
+                            .into_iter()
+                            .any(|required| required.establishment_routes.is_some())
+                    })
+        })
+        .map(|domain| domain.id)
+        .collect();
+    if routed_ids.is_empty() {
+        return Ok(());
+    }
+    if routed_ids.len() > 1 && !routed_ids.is_sorted() {
+        routed_ids.sort_unstable();
+    }
+    let has_routed =
+        |whole: &[StructuralDomainId], projected: &[terminal_psi::StructuralPathQualification]| {
+            whole.iter().any(|id| routed_ids.binary_search(id).is_ok())
+                || projected
+                    .iter()
+                    .any(|row| routed_ids.binary_search(&row.domain).is_ok())
+        };
+    let routed_machines: Vec<&TerminalMachine> = module
         .machines
         .iter()
-        .map(|machine| {
-            DefaultRequirements::with_type_index(
-                type_index,
-                &module.types.structural_domains,
-                machine,
-            )
+        .filter(|machine| {
+            machine
+                .structural_parameters
+                .iter()
+                .any(|p| has_routed(&p.qualifications, &p.projected_qualifications))
+                || machine
+                    .block_structural_parameters()
+                    .any(|p| has_routed(&p.qualifications, &p.projected_qualifications))
+                || machine
+                    .result
+                    .structural()
+                    .is_some_and(|r| has_routed(&r.qualifications, &r.projected_qualifications))
+                || machine.operations().any(|op| {
+                    op.result
+                        .structural()
+                        .is_some_and(|r| has_routed(&r.qualifications, &r.projected_qualifications))
+                })
         })
+        .collect();
+    if routed_machines.is_empty() {
+        return Ok(());
+    }
+    let type_index = rows.type_index();
+    let defaults = routed_machines
+        .iter()
+        .map(|machine| DefaultRequirements::with_type_index(type_index, domains, machine))
         .collect::<Judged<Vec<_>>>()?;
-    let roots = module
-        .machines
+    let roots_vec: Vec<MachineId> = routed_machines
         .iter()
         .zip(&defaults)
         .filter(|(_, required)| required.needs_borrowed_storage())
-        .map(|(machine, _)| machine.id);
+        .map(|(machine, _)| machine.id)
+        .collect();
     let analyses = rows
         .analyses()
         .map_err(|error| StructuralQualificationError {
@@ -1190,7 +1232,7 @@ fn validate_routed_replacements(rows: &DescriptorRowSource<'_, '_>) -> Judged<()
     let graph = analyses
         .descriptor_closure(
             crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-            roots,
+            roots_vec,
         )
         .map_err(|error| StructuralQualificationError {
             violation: None,
@@ -1202,7 +1244,7 @@ fn validate_routed_replacements(rows: &DescriptorRowSource<'_, '_>) -> Judged<()
             crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
             &graph,
         );
-        for (machine, required) in module.machines.iter().zip(&defaults) {
+        for (machine, required) in routed_machines.into_iter().zip(&defaults) {
             check_machine_routed_replacements(module, machine, required, &mut references)?;
             references.release_storage_snapshots();
         }
