@@ -677,21 +677,49 @@ public machine comparison_holds(
         false ->
             match relation {
                 |lpir|::ParameterRelation::Equal -> false,
-                |lpir|::ParameterRelation::Less ->
-                    call_strict_upper_bound_holds(
-                        program,
-                        facts,
-                        workspace,
-                        caller_machine_idx,
-                        block_idx,
-                        block,
-                        carrier,
-                        left,
-                        left_length,
-                        right,
-                        right_length,
-                        verdict
-                    ),
+                |lpir|::ParameterRelation::Less -> {
+                    transition call_strict_upper_bound_holds(
+                            program,
+                            facts,
+                            workspace,
+                            caller_machine_idx,
+                            block_idx,
+                            block,
+                            carrier,
+                            left,
+                            left_length,
+                            right,
+                            right_length,
+                            verdict
+                        ) {
+                        true -> true,
+                        false -> {
+                            mutable pending: [PendingUpper; 32];
+                            pending[0] = PendingUpper {
+                                left: left,
+                                left_length: left_length,
+                                block_idx: block_idx,
+                                block: block
+                            };
+                            prove_upper_worklist(
+                                program,
+                                facts,
+                                workspace,
+                                caller_machine_idx,
+                                block_idx,
+                                block,
+                                carrier,
+                                true,
+                                right,
+                                right_length,
+                                verdict,
+                                @mutable pending[..],
+                                1u64,
+                                32u64
+                            )
+                        }
+                    }
+                },
                 |lpir|::ParameterRelation::LessOrEqual -> {
                     mutable pending: [PendingUpper; 32];
                     pending[0] = PendingUpper {
@@ -708,6 +736,7 @@ public machine comparison_holds(
                         block_idx,
                         block,
                         carrier,
+                        false,
                         right,
                         right_length,
                         verdict,
@@ -735,6 +764,7 @@ machine prove_upper_worklist(
     call_block_idx: u32,
     call_block: u64,
     carrier: u32,
+    strict: bool8,
     right: u32,
     right_length: bool8,
     verdict: @|cverdict|::CheckedProgramVerdict,
@@ -749,6 +779,10 @@ machine prove_upper_worklist(
         _ -> {
             let slot: u64 = count - 1u64;
             let item: PendingUpper = pending[slot];
+            let rel: |lpir|::ParameterRelation = match strict {
+                true -> |lpir|::ParameterRelation::Less,
+                false -> |lpir|::ParameterRelation::LessOrEqual
+            };
             let direct_here: bool8 = comparison_holds_direct(
                 program,
                 facts,
@@ -757,7 +791,7 @@ machine prove_upper_worklist(
                 item.block_idx,
                 item.block,
                 carrier,
-                |lpir|::ParameterRelation::LessOrEqual,
+                rel,
                 item.left,
                 item.left_length,
                 right,
@@ -772,7 +806,7 @@ machine prove_upper_worklist(
                 call_block_idx,
                 call_block,
                 carrier,
-                |lpir|::ParameterRelation::LessOrEqual,
+                rel,
                 item.left,
                 item.left_length,
                 right,
@@ -789,6 +823,7 @@ machine prove_upper_worklist(
                         call_block_idx,
                         call_block,
                         carrier,
+                        strict,
                         right,
                         right_length,
                         verdict,
@@ -818,7 +853,7 @@ machine prove_upper_worklist(
                                         inst,
                                         right,
                                         right_length,
-                                        false,
+                                        strict,
                                         verdict
                                     );
                                     let step: CallUpperArg = match any_ok {
@@ -835,6 +870,7 @@ machine prove_upper_worklist(
                                                 call_block_idx,
                                                 call_block,
                                                 carrier,
+                                                strict,
                                                 right,
                                                 right_length,
                                                 verdict,
@@ -858,6 +894,7 @@ machine prove_upper_worklist(
                                                 call_block_idx,
                                                 call_block,
                                                 carrier,
+                                                strict,
                                                 right,
                                                 right_length,
                                                 verdict,
@@ -890,6 +927,7 @@ machine prove_upper_worklist(
                                                 call_block_idx,
                                                 call_block,
                                                 carrier,
+                                                strict,
                                                 right,
                                                 right_length,
                                                 verdict,

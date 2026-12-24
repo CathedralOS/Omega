@@ -45,6 +45,8 @@ machine order(
                 edge.less && |argument_order|::guarded(program, branches, history, dominators, inst.arg_b, false, inst.arg_a, false, false) -> at_least(edge),
                 subtracts_remainder(program, inst, left, rhs) -> |bounds|::Order { greater: true, .. },
                 |guards|::proves_arithmetic_relation(block_idx, program, history, machine_idx, inst, program.guard_count) -> at_least(edge),
+                edge.less && sub_chain_at_most_upper(program, verdict, inst.type_id, rhs, inst.arg_a, |bounds|::unique_immutable_init(program, inst.arg_a), |bounds|::stable_local(program, inst.arg_a), 6u64) ->
+                    at_least(edge),
                 left.delta != 0i128 || right.delta != 0i128 -> edge,
                 _ -> {
                     let lhs: u32 = |bounds|::unique_immutable_init(program, inst.arg_a);
@@ -320,6 +322,36 @@ machine call_result_at_most_upper(
     }
 }
 
+machine sub_chain_at_most_upper(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    carrier: u32,
+    value: u32,
+    upper_raw: u32,
+    upper_init: u32,
+    upper_local: u32,
+    depth: u64
+) -> bool8
+    terminates by depth {
+    let init: u32 = |bounds|::unique_immutable_init(program, value);
+    let id: u64 = init as u64;
+    transition {
+        id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length -> false,
+        matches_scalar_upper(program, value, upper_raw, upper_init, upper_local) -> true,
+        depth == 0u64 -> false,
+        _ -> {
+            let slot: u64 = id - 1u64;
+            let row: |ir|::LoweredInst = program.insts[slot];
+            let sub_ok: bool8 = row.op == |ir|::OP_SUB && row.type_id == carrier && (row.imm_u64 == 2u64 || (row.imm_u64 == 0u64 && slot < verdict.exact_arithmetic_proved.length
+                && verdict.exact_arithmetic_proved[slot]));
+            transition sub_ok {
+                false -> false,
+                true -> sub_chain_at_most_upper(program, verdict, carrier, row.arg_a, upper_raw, upper_init, upper_local, depth - 1u64)
+            }
+        }
+    }
+}
+
 machine direct_value_at_most_upper(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -340,69 +372,91 @@ machine direct_value_at_most_upper(
             let zero_range: bool8 = slot < verdict.ranges.length && verdict.ranges[slot].known && verdict.ranges[slot].minimum == 0i128 && verdict.ranges[slot].maximum == 0i128;
             let zero_val: bool8 = zero_range || is_zero_const(program, value) || is_zero_const(program, init);
             let exact_match: bool8 = matches_scalar_upper(program, value, upper_raw, upper_init, upper_local);
-            zero_val || exact_match || call_result_at_most_upper(program, facts, carrier, init, upper_raw, upper_init, upper_local, upper_subject)
+            zero_val || exact_match || sub_chain_at_most_upper(program, verdict, carrier, init, upper_raw, upper_init, upper_local, 6u64) || call_result_at_most_upper(
+                program,
+                facts,
+                carrier,
+                init,
+                upper_raw,
+                upper_init,
+                upper_local,
+                upper_subject
+            )
         }
     }
 }
 
-machine all_arrivals_at_most_upper(
+machine push_sub_phi_arms(
     program: @|ir|::LoweredProgram,
-    facts: @|types|::LoweredTypes,
-    sources: @[u64],
-    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
     row: |ir|::LoweredMachine,
     carrier: u32,
-    upper_raw: u32,
-    upper_init: u32,
-    upper_local: u32,
-    upper_subject: Subject,
+    pid: u64,
     edge: u64,
-    end: u64
-) -> bool8
-    requires edge <= end && end <= sources.length
+    end: u64,
+    stack: @mutable [u32; 16],
+    count: u64,
+    pushed_any: bool8
+) -> u64
+    requires edge <= end && end <= workspace.pred_sources.length && count <= stack.length
     terminates by end - edge {
     transition edge == end {
-        true -> true,
+        true ->
+            match pushed_any {
+                true -> count,
+                false -> 0u64
+            },
         false -> {
-            let source: u64 = sources[edge];
+            let source: u64 = workspace.pred_sources[edge];
             let slot: u64 = (row.block_start as u64) +| source;
-            transition source >= (row.block_count as u64) || slot >= program.blocks.length {
-                true -> false,
-                false -> {
+            transition {
+                source >= (row.block_count as u64) || source >= workspace.normal_exit.length || slot >= program.blocks.length -> 0u64,
+                !workspace.normal_exit[source] -> push_sub_phi_arms(program, workspace, row, carrier, pid, edge + 1u64, end, stack, count, pushed_any),
+                _ -> {
                     let jump: |ir|::LoweredBlock = program.blocks[slot];
                     let val_id: u64 = jump.term_val_a as u64;
-                    transition jump.terminator_kind != |ir|::TERM_JUMP || val_id == 0u64 || val_id > program.insts.length || val_id >(program.inst_count as u64)
-                            || program.insts[val_id - 1u64].type_id != carrier {
-                        true -> false,
-                        false ->
-                            match direct_value_at_most_upper(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    carrier,
-                                    jump.term_val_a,
-                                    upper_raw,
-                                    upper_init,
-                                    upper_local,
-                                    upper_subject
-                                ) {
-                                false -> false,
-                                true ->
-                                    all_arrivals_at_most_upper(
-                                        program,
-                                        facts,
-                                        sources,
-                                        verdict,
-                                        row,
-                                        carrier,
-                                        upper_raw,
-                                        upper_init,
-                                        upper_local,
-                                        upper_subject,
-                                        edge + 1u64,
-                                        end
-                                    )
-                            }
+                    transition jump.terminator_kind != |ir|::TERM_JUMP || val_id == 0u64 || val_id >= pid || val_id > program.insts.length || val_id >(program.inst_count as u64)
+                            || program.insts[val_id - 1u64].type_id != carrier || count >= stack.length {
+                        true -> 0u64,
+                        false -> {
+                            stack[count] = jump.term_val_a;
+                            push_sub_phi_arms(program, workspace, row, carrier, pid, edge + 1u64, end, stack, count + 1u64, true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expand_sub_phi(
+    program: @|ir|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    row: |ir|::LoweredMachine,
+    carrier: u32,
+    init_id: u64,
+    stack: @mutable [u32; 16],
+    top_slot: u64
+) -> u64
+    requires top_slot <= stack.length {
+    transition init_id == 0u64 || init_id > program.insts.length || init_id > workspace.val_def_block.length || init_id >(program.inst_count as u64)
+            || program.insts[init_id - 1u64].op != |ir|::OP_BLOCK_PARAM || program.insts[init_id - 1u64].type_id != carrier {
+        true -> 0u64,
+        false -> {
+            let id_slot: u64 = init_id - 1u64;
+            let tag: u64 = workspace.val_def_block[id_slot] as u64;
+            let join: u64 = (row.block_start as u64) +| tag;
+            let join_slot: u64 = join -| 1u64;
+            let previous: u64 = tag -| 1u64;
+            transition tag == 0u64 || tag >(row.block_count as u64) || tag >= workspace.pred_offsets.length || previous >= workspace.pred_offsets.length
+                    || join == 0u64 || join > program.blocks.length || join == (row.entry_block as u64) || (program.blocks[join_slot].inst_start as u64) != id_slot {
+                true -> 0u64,
+                false -> {
+                    let start: u64 = workspace.pred_offsets[previous];
+                    let end: u64 = workspace.pred_offsets[tag];
+                    transition start >= end || end > workspace.pred_sources.length {
+                        true -> 0u64,
+                        false -> push_sub_phi_arms(program, workspace, row, carrier, init_id, start, end, stack, top_slot, false)
                     }
                 }
             }
@@ -429,32 +483,89 @@ machine block_param_at_most_upper(
             || id > workspace.val_def_block.length || id >(program.inst_count as u64) || program.insts[id - 1u64].op != |ir|::OP_BLOCK_PARAM || program.insts[id - 1u64].type_id != carrier {
         true -> false,
         false -> {
-            let id_slot: u64 = id - 1u64;
-            let row: |ir|::LoweredMachine = program.machines[owner];
-            let tag: u64 = workspace.val_def_block[id_slot] as u64;
-            let join: u64 = (row.block_start as u64) +| tag;
-            let join_slot: u64 = join -| 1u64;
-            let previous: u64 = tag -| 1u64;
-            transition tag == 0u64 || tag >(row.block_count as u64) || tag >= workspace.pred_offsets.length || previous >= workspace.pred_offsets.length
-                    || join == 0u64 || join > program.blocks.length || join == (row.entry_block as u64) || (program.blocks[join_slot].inst_start as u64) != id_slot {
-                true -> false,
-                false -> {
-                    let start: u64 = workspace.pred_offsets[previous];
-                    let end: u64 = workspace.pred_offsets[tag];
-                    start < end && end <= workspace.pred_sources.length && all_arrivals_at_most_upper(
-                        program,
-                        facts,
-                        @workspace.pred_sources[..],
-                        verdict,
-                        row,
-                        carrier,
-                        upper_raw,
-                        upper_init,
-                        upper_local,
-                        upper_subject,
-                        start,
-                        end
-                    )
+            mutable stack: [u32; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            stack[0] = param_val;
+            drain(
+                program,
+                facts,
+                workspace,
+                verdict,
+                program.machines[owner],
+                carrier,
+                upper_raw,
+                upper_init,
+                upper_local,
+                upper_subject,
+                @mutable stack,
+                1u64,
+                16u64
+            )
+        }
+    }
+
+    machine drain(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        row: |ir|::LoweredMachine,
+        carrier: u32,
+        upper_raw: u32,
+        upper_init: u32,
+        upper_local: u32,
+        upper_subject: Subject,
+        stack: @mutable [u32; 16],
+        count: u64,
+        budget: u64
+    ) -> bool8
+        requires count <= stack.length
+        terminates by budget {
+        transition {
+            count == 0u64 -> true,
+            budget == 0u64 -> false,
+            _ -> {
+                let top_slot: u64 = count - 1u64;
+                let cur: u32 = stack[top_slot];
+                transition direct_value_at_most_upper(program, facts, verdict, carrier, cur, upper_raw, upper_init, upper_local, upper_subject) {
+                    true ->
+                        drain(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            row,
+                            carrier,
+                            upper_raw,
+                            upper_init,
+                            upper_local,
+                            upper_subject,
+                            stack,
+                            top_slot,
+                            budget - 1u64
+                        ),
+                    false -> {
+                        let init_id: u64 = |bounds|::unique_immutable_init(program, cur) as u64;
+                        let next_count: u64 = expand_sub_phi(program, workspace, row, carrier, init_id, stack, top_slot);
+                        transition next_count > top_slot && next_count <= stack.length {
+                            false -> false,
+                            true ->
+                                drain(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    row,
+                                    carrier,
+                                    upper_raw,
+                                    upper_init,
+                                    upper_local,
+                                    upper_subject,
+                                    stack,
+                                    next_count,
+                                    budget - 1u64
+                                )
+                        }
+                    }
                 }
             }
         }
