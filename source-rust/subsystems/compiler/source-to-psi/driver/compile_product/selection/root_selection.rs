@@ -1,11 +1,11 @@
-use super::ProductSourceInputs;
+use super::super::ProductSourceInputs;
 
 // Subject-owned Product files: for explicit package review, retain all User
 // Product files in the selected graph; otherwise restrict root and unselected
 // conformance seeding to files owned by the current subject so uncalled
 // dependency helpers and cross-target dependency providers stay out of the
 // lowering worklist unless actually reached.
-pub(super) fn is_subject_root_file(
+pub(in super::super) fn is_subject_root_file(
     file: &source_admission::SourceFile,
     subject: Option<semantic_vocabulary::PackageKeyIdentity>,
     review_all: bool,
@@ -19,7 +19,7 @@ pub(super) fn is_subject_root_file(
             })
 }
 
-pub(super) fn test_groups<'a>(
+pub(in super::super) fn test_groups<'a>(
     product: &'a ProductSourceInputs<'_>,
     bindings: &[crate::registered_tests::TestBinding],
 ) -> syntax_trees_to_symbol_resolved_trees::TestGroups<'a> {
@@ -79,7 +79,7 @@ pub(super) fn test_groups<'a>(
     }
 }
 
-pub(super) fn unselected_test_only_helper_symbols(
+pub(in super::super) fn unselected_test_only_helper_symbols(
     typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     prepared: &prepared_source::side_table::PreparedSideTable,
     entry_specialization: Option<prepared_source::side_table::SpecId>,

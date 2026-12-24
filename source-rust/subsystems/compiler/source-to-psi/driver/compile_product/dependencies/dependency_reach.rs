@@ -1,11 +1,11 @@
-use super::{
+use super::super::{
     Arc, Diagnostic, DriverRefusalKind, LoweredExport, LoweredRequirement,
     SideTableProviderSelection,
 };
 
 // Published service parents already contain the transitive closure. Require
 // an unambiguous application for every member of the deferred ceiling.
-pub(super) fn ceiling_applications(
+pub(in super::super) fn ceiling_applications(
     module: &terminal_psi::TerminalModule,
     declaration: &terminal_psi::ServiceDeclaration,
 ) -> Result<Vec<String>, Vec<Diagnostic>> {
@@ -36,7 +36,7 @@ pub(super) fn ceiling_applications(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) struct TargetDependencyReachOutcome {
+pub(in super::super) struct TargetDependencyReachOutcome {
     pub closed: psi_provider_selections::logical_reach::ClosedLogicalProviderReach,
     pub admitted_paths: Vec<psi_provider_selections::dependency_reach::AdmittedUnsafeCall>,
     pub demand_roots: Vec<semantic_vocabulary::MachineId>,
@@ -46,7 +46,7 @@ pub(super) struct TargetDependencyReachOutcome {
     pub analyses: Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
 }
 
-pub(super) fn close_and_check_target_dependency_reach(
+pub(in super::super) fn close_and_check_target_dependency_reach(
     module: &terminal_psi::TerminalModule,
     identity: terminal_psi::TerminalPsiIdentity,
     target: &str,
@@ -226,7 +226,7 @@ pub(super) fn close_and_check_target_dependency_reach(
 }
 
 /// Resolve each ceiling against the declarations made by that edge's requester.
-pub(super) fn resolve_deferred_services(
+pub(in super::super) fn resolve_deferred_services(
     mut policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
     resolved: &[(String, Vec<String>)],
     applications: &[([u8; 32], Vec<String>)],

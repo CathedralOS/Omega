@@ -1,5 +1,5 @@
-use super::dependency_reach::close_and_check_target_dependency_reach;
-use super::{
+use super::super::dependency_reach::close_and_check_target_dependency_reach;
+use super::super::{
     Arc, CompletedProductSource, Diagnostic, DriverRefusalKind, LoweredExport, LoweredRequirement,
     ProductSourceInputs, SideTableAuthoredBehaviorExclusion, SideTableAuthoredRootGrant,
     SideTableBehaviorExclusionKind, SideTableCompiledProduct, SideTableProviderSelection,
@@ -8,28 +8,28 @@ use super::{
 
 /// The checked facts that decide whether each target may use its dependencies.
 /// Publication changes none of them, so the driver can decide beside it.
-pub(super) struct DependencyAdmissionInputs<'product> {
+pub(in super::super) struct DependencyAdmissionInputs<'product> {
     pub summary: &'product crate::publication::AcceptedTerminalSummary,
     pub exports: &'product [LoweredExport],
     pub providers: &'product [SideTableProviderSelection],
     pub lowered_requirements: &'product [LoweredRequirement],
     pub reach_policy: &'product semantic_vocabulary::dependency_reach::ExecutionReachPolicy,
     pub unsafe_services: &'product semantic_vocabulary::dependency_reach::UnsafeServices,
-    pub targets: &'product [super::source_targets::SourceTarget],
+    pub targets: &'product [super::super::source_targets::SourceTarget],
 }
 
 impl DependencyAdmissionInputs<'_> {
     /// Validates dependency reach ceilings across `targets` (or the portable entry
     /// when `targets` is empty) against the source policy.
-    pub(super) fn admit(&self, targets: &[&str]) -> Result<(), Vec<Diagnostic>> {
+    pub(in super::super) fn admit(&self, targets: &[&str]) -> Result<(), Vec<Diagnostic>> {
         let _ = self.admit_with_reaches(targets)?;
         Ok(())
     }
 
-    pub(super) fn admit_with_reaches(
+    pub(in super::super) fn admit_with_reaches(
         &self,
         targets: &[&str],
-    ) -> Result<Vec<super::SettledTargetReach>, Vec<Diagnostic>> {
+    ) -> Result<Vec<super::super::SettledTargetReach>, Vec<Diagnostic>> {
         let has_unsafe_services = self.unsafe_services.iter().any(|(_, atom)| atom.is_some());
         if self.reach_policy.edges.is_empty() && !has_unsafe_services {
             return Ok(Vec::new());
@@ -90,7 +90,7 @@ impl DependencyAdmissionInputs<'_> {
                 self.summary,
                 false,
             )?;
-            reaches.push(super::SettledTargetReach {
+            reaches.push(super::super::SettledTargetReach {
                 identity,
                 target: target.to_owned(),
                 demand_roots: outcome.demand_roots,
@@ -173,7 +173,7 @@ impl SideTableCompiledProduct {
     }
 
     /// Retrieve the settled provider reach closure recorded for `target`, if any.
-    pub fn settled_target_reach(&self, target: &str) -> Option<&super::SettledTargetReach> {
+    pub fn settled_target_reach(&self, target: &str) -> Option<&super::super::SettledTargetReach> {
         self.settled_reaches
             .iter()
             .find(|reach| reach.target == target)
@@ -227,7 +227,7 @@ impl SideTableCompiledProduct {
     }
 }
 
-pub(super) fn contains_native_borrows(psi: &crate::PublishedPsi) -> bool {
+pub(in super::super) fn contains_native_borrows(psi: &crate::PublishedPsi) -> bool {
     let module = psi.semantic_module();
     module.machines.iter().any(|machine| {
         machine.operations().any(|operation| {
@@ -239,7 +239,7 @@ pub(super) fn contains_native_borrows(psi: &crate::PublishedPsi) -> bool {
     })
 }
 
-pub(super) fn publish_side_table_behavior_exclusion(
+pub(in super::super) fn publish_side_table_behavior_exclusion(
     exclusion: &SideTableAuthoredBehaviorExclusion,
 ) -> build_model::behavior_exclusions::PublishedBehaviorExclusion {
     let kind = match &exclusion.kind {
@@ -263,9 +263,9 @@ pub(super) fn publish_side_table_behavior_exclusion(
     }
 }
 
-pub(super) fn authored_root_grant_from_side_table<'a>(
+pub(in super::super) fn authored_root_grant_from_side_table<'a>(
     grant: &SideTableAuthoredRootGrant,
-    selections: impl Iterator<Item = &'a super::SideTableProviderSelection>,
+    selections: impl Iterator<Item = &'a super::super::SideTableProviderSelection>,
     sources: &crate::source_inputs::SourceMap,
 ) -> (
     symbols::root_grants::AuthoredRootGrant,
@@ -474,7 +474,7 @@ impl CompletedProductSource {
             ]);
         }
         let audit = self.review_package && !self.summary.is_invocation();
-        let super::dependency_reach::TargetDependencyReachOutcome {
+        let super::super::dependency_reach::TargetDependencyReachOutcome {
             closed,
             admitted_paths,
             ..
@@ -567,8 +567,8 @@ impl CompletedProductSource {
 
 #[cfg(test)]
 mod grant_publication_tests {
+    use super::super::super::{SideTableProviderSelection, SideTableProviderSelectionIdentity};
     use super::*;
-    use crate::compile_product::{SideTableProviderSelection, SideTableProviderSelectionIdentity};
     use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
     use source_text::{SourceSpan, Span};
     use symbol_resolved_trees::side_table::SymbolId;

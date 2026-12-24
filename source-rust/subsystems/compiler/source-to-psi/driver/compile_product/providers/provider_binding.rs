@@ -1,5 +1,5 @@
-use super::Diagnostic;
-use super::root_selection::is_subject_root_file;
+use super::super::Diagnostic;
+use super::super::root_selection::is_subject_root_file;
 
 pub(in crate::driver) fn collect_user_providers(
     typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
@@ -111,7 +111,7 @@ pub(in crate::driver) fn collect_user_providers(
     Ok(())
 }
 
-pub(super) fn resolve_provider_application_type_args(
+pub(in super::super) fn resolve_provider_application_type_args(
     typed: &mut symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     graph: &crate::declaration_selection::product_operands::ProductStaticOperandGraph,
 ) -> (

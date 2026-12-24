@@ -1,4 +1,4 @@
-use super::SideTableProviderSelection;
+use super::super::SideTableProviderSelection;
 use prepared_source::side_table::{PreparedSideTable, SpecId};
 use symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram;
 use syntax_trees::item::{
@@ -137,7 +137,7 @@ impl LayoutVisits {
     }
 }
 
-pub(super) enum LayoutRoots<'a> {
+pub(in super::super) enum LayoutRoots<'a> {
     Product {
         entry: Option<SpecId>,
         symbols: &'a [u32],
@@ -190,7 +190,7 @@ fn expr_has_static_call_args(
 
 /// Read-only declaration, call-graph CSR, and symbol/call/type bitset filters
 /// built once and shared across every target scope and root walk.
-pub(super) struct LayoutDemandShared<'syntax> {
+pub(in super::super) struct LayoutDemandShared<'syntax> {
     index: LayoutDemandIndex<'syntax>,
     spec_call_offsets: Vec<usize>,
     spec_call_targets: Vec<prepared_source::side_table::PreparedCallTarget>,
@@ -201,7 +201,10 @@ pub(super) struct LayoutDemandShared<'syntax> {
 }
 
 impl<'syntax> LayoutDemandShared<'syntax> {
-    pub(super) fn new(typed: &'syntax TypedSyntaxProgram, prepared: &PreparedSideTable) -> Self {
+    pub(in super::super) fn new(
+        typed: &'syntax TypedSyntaxProgram,
+        prepared: &PreparedSideTable,
+    ) -> Self {
         use prepared_source::side_table::PreparedCallTarget;
         let index = LayoutDemandIndex::new(typed, prepared);
         let spec_count = prepared.specs.len();
@@ -285,7 +288,7 @@ impl<'syntax> LayoutDemandShared<'syntax> {
 }
 
 #[cfg(test)]
-pub(super) fn collect_demanded_layout_storage_types_for_scope(
+pub(in super::super) fn collect_demanded_layout_storage_types_for_scope(
     typed: &TypedSyntaxProgram,
     prepared: &PreparedSideTable,
     roots: LayoutRoots<'_>,
@@ -308,7 +311,7 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
     )
 }
 
-pub(super) fn collect_demanded_layout_storage_types_with_shared(
+pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
     typed: &TypedSyntaxProgram,
     prepared: &PreparedSideTable,
     shared: &LayoutDemandShared<'_>,

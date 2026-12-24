@@ -65,28 +65,26 @@ impl ProductNames<'_> {
 }
 
 mod bindings;
-mod declaration_scope_checks;
-mod dependency_calls;
-mod dependency_reach;
+#[path = "dependencies/dependencies.rs"]
+mod dependencies;
 mod entries;
-mod execution;
-mod judge_product_roster;
-mod layout_demand;
 pub(crate) mod member_identities;
-mod native_supplies;
-mod package_review;
-mod package_selections;
+#[path = "pipeline/pipeline.rs"]
+mod pipeline;
 pub(crate) mod policy;
-mod preparation;
 pub mod prior_proof_store;
-mod product_members;
-mod provider_binding;
 mod providers;
-mod publication;
-mod resolution;
-mod root_selection;
+#[path = "selection/selection.rs"]
+mod selection;
 #[cfg(test)]
 mod tests;
+
+use dependencies::{declaration_scope_checks, dependency_calls, dependency_reach, layout_demand};
+use pipeline::{execution, preparation, publication, resolution};
+use providers::{native_supplies, provider_binding};
+use selection::{
+    judge_product_roster, package_review, package_selections, product_members, root_selection,
+};
 
 use bindings::native_binding_declarations::{self, SideTableNativeBindingSelection};
 pub use bindings::native_bindings::{

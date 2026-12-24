@@ -1,9 +1,9 @@
 // Support resolver that checks and describes a Build's direct or applied Product parameter, field, or case operand without running any Product code.
 
-use super::member_identities::{
+use super::super::member_identities::{
     case_identities, encode_nominal_type, field_identities, parameter_identities,
 };
-use super::policy::declaration_lookup::authored_requests::refusal;
+use super::super::policy::declaration_lookup::authored_requests::refusal;
 use crate::SideTablePipelineRequest;
 use crate::declaration_selection::product_operands::{
     ProductStaticEnvironment, ProductStaticOperand, ProductStaticOperandGraph,
