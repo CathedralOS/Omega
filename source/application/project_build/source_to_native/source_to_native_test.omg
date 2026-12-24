@@ -25,6 +25,8 @@ public data SourceToNativeTestBuffers {
     frontend: |frontend|::Stage06Workspace;
     application_workspace: |application|::Workspace;
     retained: |application|::SharedPsi;
+    artifact_buf: [u8; |application|::MAX_ARTIFACT_BYTES];
+    retained_bytes: [u8; |application|::MAX_ARTIFACT_BYTES];
     image_output: [u8; 65536];
 }
 
@@ -72,7 +74,7 @@ machine publish_source(
         source,
         @mutable buffers.frontend,
         @mutable buffers.application_workspace.publication.publication,
-        @mutable buffers.application_workspace.artifact[..]
+        @mutable buffers.artifact_buf[..]
     )
 }
 
@@ -82,9 +84,9 @@ machine compile_target(
     buffers: @mutable SourceToNativeTestBuffers
 ) -> |native|::Emission
     crashes? Trap {
-    require_ok(artifact.ok && artifact.written > 0 && artifact.written <= buffers.application_workspace.artifact.length);
+    require_ok(artifact.ok && artifact.written > 0 && artifact.written <= buffers.artifact_buf.length);
     let emitted: |native|::Emission = |native|::compile_saved_psi_to_native(
-        @buffers.application_workspace.artifact[..artifact.written],
+        @buffers.artifact_buf[..artifact.written],
         |closed|::default_load_limits(),
         target,
         |native|::no_imports(),
@@ -204,7 +206,7 @@ machine prepare_saved_targets(
         |target_profile_mod|::PROFILE_LINUX_X64,
         @buffers.frontend,
         @mutable buffers.application_workspace.publication,
-        @mutable buffers.retained.bytes[..]
+        @mutable buffers.retained_bytes[..]
     );
     require_ok(checked.ok && checked.entry_machine_id == 1);
     mutable selected: |selection|::EntryContractSelection;
@@ -456,9 +458,9 @@ machine publish_saved_targets(
     crashes? Trap {
     let published: |publisher|::CanonicalPublishResult = |publication_api|::encode_saved_targets(
         @mutable buffers.application_workspace.publication.publication,
-        @mutable buffers.application_workspace.artifact[..]
+        @mutable buffers.artifact_buf[..]
     );
-    require_ok(published.ok && published.written > 0 && published.written <= buffers.application_workspace.artifact.length);
+    require_ok(published.ok && published.written > 0 && published.written <= buffers.artifact_buf.length);
     |frontend|::ApplicationPublication {
         ok: published.ok == true,
         written: published.written,
@@ -474,7 +476,12 @@ public machine test_checked_saved_application_refusals(
     crashes? Trap {
     let entry_machine_id: u64 = prepare_saved_targets(buffers, "machine main() {}");
     let missing: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
-    require_ok(|application|::verify_portable_application(missing, |target_profile_mod|::PROFILE_LINUX_X64, @mutable buffers.application_workspace) in |application|::Outcome::MissingEntryContract);
+    require_ok(|application|::verify_portable_application(
+        missing,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable buffers.application_workspace,
+        @buffers.artifact_buf[..]
+    ) in |application|::Outcome::MissingEntryContract);
     require_ok(|entry_fixture|::add_installed_calling(|publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication)));
     require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.parameter_count == 3);
     require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.parameters[2].identity == 17083278440202919985u64);
@@ -488,10 +495,10 @@ public machine test_checked_saved_application_refusals(
     let published: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
     mutable publication: |frontend|::ApplicationPublication = published;
     publication.fingerprint[0] = published.fingerprint[0] ^ 1u8;
-    require_ok(|application|::verify_portable_application(publication, linux, @mutable buffers.application_workspace) in |application|::Outcome::IdentityMismatch);
+    require_ok(|application|::verify_portable_application(publication, linux, @mutable buffers.application_workspace, @buffers.artifact_buf[..]) in |application|::Outcome::IdentityMismatch);
     publication.fingerprint = published.fingerprint;
     publication.written = published.written - 1;
-    require_ok(|application|::verify_portable_application(publication, linux, @mutable buffers.application_workspace) in |application|::Outcome::PublicationFailed);
+    require_ok(|application|::verify_portable_application(publication, linux, @mutable buffers.application_workspace, @buffers.artifact_buf[..]) in |application|::Outcome::PublicationFailed);
 }
 
 machine retain_saved_targets(
@@ -503,21 +510,28 @@ machine retain_saved_targets(
     require_ok(|entry_fixture|::add_installed_calling(|publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication)));
     let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
     let publication: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
-    match |application|::verify_portable_application(publication, linux, @mutable buffers.application_workspace) {
+    match |application|::verify_portable_application(publication, linux, @mutable buffers.application_workspace, @buffers.artifact_buf[..]) {
         |application|::Outcome::Portable { length, manifest } ->
-            require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest)),
+            require_ok(|application|::retain_portable(
+                @mutable buffers.retained,
+                @mutable buffers.retained_bytes[..],
+                @buffers.artifact_buf[..],
+                length,
+                manifest
+            )),
         _ -> require_ok(false)
     };
-    require_ok(buffers.retained.length == publication.written && buffers.retained.length <= buffers.retained.bytes.length);
+    require_ok(buffers.retained.length == publication.written && buffers.retained.length <= buffers.retained_bytes.length);
 }
 
 machine retained_bytes(
-    retained: @|application|::SharedPsi
+    retained: @|application|::SharedPsi,
+    bytes: @[u8]
 ) -> @[u8]
     crashes? Trap {
     let length: u64 = retained.length;
-    transition length > 0 && length <= retained.bytes.length {
-        true -> @retained.bytes[..length],
+    transition length > 0 && length <= bytes.length {
+        true -> @bytes[..length],
         false -> {
             crash Trap;
         }
@@ -550,6 +564,7 @@ public machine test_direct_native_binding_keeps_the_selected_entry(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::PublicationFailed);
     match |application|::emit_bound_application(
@@ -560,6 +575,7 @@ public machine test_direct_native_binding_keeps_the_selected_entry(
             false,
             @mutable installed_policy,
             @mutable buffers.application_workspace,
+            @mutable buffers.artifact_buf[..],
             @mutable buffers.image_output[..]
         ) {
         |application|::Outcome::Ready { length as _, wit_length as _, entry_machine_id } -> require_ok(entry_machine_id == 2),
@@ -588,6 +604,7 @@ public machine test_saved_binding_retains_the_selected_machine(
         true,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..0]
     ) in |application|::Outcome::PublicationFailed);
     match |application|::emit_bound_application(
@@ -598,19 +615,26 @@ public machine test_saved_binding_retains_the_selected_machine(
             true,
             @mutable installed_policy,
             @mutable buffers.application_workspace,
+            @mutable buffers.artifact_buf[..],
             @mutable buffers.image_output[..0]
         ) {
         |application|::Outcome::Portable { length, manifest } -> {
             let policy: u64 = |publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.instances[0].machine_id;
             require_ok(policy > 3 && policy <= |publication_api|::target_input(@buffers.application_workspace.publication.publication).machine_count);
             require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.entries[0].machine_id == 2);
-            require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
+            require_ok(|application|::retain_portable(
+                @mutable buffers.retained,
+                @mutable buffers.retained_bytes[..],
+                @buffers.artifact_buf[..],
+                length,
+                manifest
+            ));
         },
         _ -> {
             crash Trap;
         }
     };
-    let bytes: @[u8] = retained_bytes(@buffers.retained);
+    let bytes: @[u8] = retained_bytes(@buffers.retained, @buffers.retained_bytes[..]);
     match |application|::emit_saved_application(
             bytes,
             buffers.retained.manifest,
@@ -637,10 +661,10 @@ public machine test_saved_identity_workspace(
         |target_profile_mod|::PROFILE_LINUX_X64,
         @buffers.frontend,
         @mutable buffers.application_workspace.publication,
-        @mutable buffers.retained.bytes[..]
+        @mutable buffers.retained_bytes[..]
     );
-    require_ok(published.ok && published.written > 0 && published.written <= buffers.retained.bytes.length);
-    let bytes: @[u8] = @buffers.retained.bytes[..published.written];
+    require_ok(published.ok && published.written > 0 && published.written <= buffers.retained_bytes.length);
+    let bytes: @[u8] = @buffers.retained_bytes[..published.written];
     let expected: [u8; 32] = match |verify|::inspect_artifact_manifest(
             bytes,
             |closed|::default_load_limits(),
@@ -669,7 +693,7 @@ public machine test_checked_saved_application_inspection(
     satisfies SourceToNativeTests::run
     crashes? Trap {
     retain_saved_targets(buffers, "machine main() {}");
-    let bytes: @[u8] = retained_bytes(@buffers.retained);
+    let bytes: @[u8] = retained_bytes(@buffers.retained, @buffers.retained_bytes[..]);
     require_ok(|application|::inspect_saved_application(bytes, buffers.retained.manifest, @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
     buffers.image_output[0] = 33;
     require_ok(|application|::emit_saved_application(
@@ -705,12 +729,12 @@ public machine test_local_case_requires_named_host_policy(
     require_ok(|entry_fixture|::add_installed_calling(|publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication)));
     let publication: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry);
     let length: u64 = publication.written;
-    transition length <= buffers.application_workspace.artifact.length {
+    transition length <= buffers.artifact_buf.length {
         false -> {
             crash Trap;
         },
         true -> {
-            let bytes: @[u8] = @buffers.application_workspace.artifact[..length];
+            let bytes: @[u8] = @buffers.artifact_buf[..length];
             let generic: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
             require_ok(|verify|::verify_psiart_v4_module(bytes, @generic, @mutable buffers.application_workspace.verification) in |refusals|::ArtifactVerifyOutcome::Refused);
             mutable contained: |verify|::PsiVerifyPolicy = |verify|::default_contained_verify_policy();
@@ -727,7 +751,7 @@ public machine test_checked_saved_application_with_local_case(
     crashes? Trap {
     let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
     retain_saved_targets(buffers, local_case_source());
-    let bytes: @[u8] = retained_bytes(@buffers.retained);
+    let bytes: @[u8] = retained_bytes(@buffers.retained, @buffers.retained_bytes[..]);
     require_ok(|application|::emit_saved_application(
         bytes,
         buffers.retained.manifest,
@@ -744,7 +768,7 @@ public machine test_checked_saved_application_targets(
     satisfies SourceToNativeTests::run
     crashes? Trap {
     retain_saved_targets(buffers, "machine main() {}");
-    let bytes: @[u8] = retained_bytes(@buffers.retained);
+    let bytes: @[u8] = retained_bytes(@buffers.retained, @buffers.retained_bytes[..]);
     require_ok(|application|::emit_saved_application(
         bytes,
         buffers.retained.manifest,
@@ -777,19 +801,26 @@ public machine test_default_portable_application_retains_the_checked_installed_p
             true,
             @mutable installed_policy,
             @mutable buffers.application_workspace,
+            @mutable buffers.artifact_buf[..],
             @mutable buffers.image_output[..0]
         ) {
         |application|::Outcome::Portable { length, manifest } -> {
             let policy: u64 = |publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.instances[0].machine_id;
             require_ok(policy > 1 && policy <= |publication_api|::target_input(@buffers.application_workspace.publication.publication).machine_count);
             require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.entries[0].machine_id == 1);
-            require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
+            require_ok(|application|::retain_portable(
+                @mutable buffers.retained,
+                @mutable buffers.retained_bytes[..],
+                @buffers.artifact_buf[..],
+                length,
+                manifest
+            ));
         },
         _ -> {
             crash Trap;
         }
     };
-    let bytes: @[u8] = retained_bytes(@buffers.retained);
+    let bytes: @[u8] = retained_bytes(@buffers.retained, @buffers.retained_bytes[..]);
     require_ok(|application|::emit_saved_application(
         bytes,
         buffers.retained.manifest,
@@ -826,10 +857,10 @@ public machine test_checked_application_batch_and_entry_refusals(
         linux.owner,
         @buffers.frontend,
         @mutable buffers.application_workspace.publication,
-        @mutable buffers.retained.bytes[..]
+        @mutable buffers.retained_bytes[..]
     );
-    require_ok(published.ok && published.written > 0 && published.written <= buffers.retained.bytes.length);
-    let bytes: @[u8] = @buffers.retained.bytes[..published.written];
+    require_ok(published.ok && published.written > 0 && published.written <= buffers.retained_bytes.length);
+    let bytes: @[u8] = @buffers.retained_bytes[..published.written];
     let expected: [u8; 32] = match |verify|::inspect_artifact_manifest(
             bytes,
             |closed|::default_load_limits(),
@@ -846,27 +877,28 @@ public machine test_checked_application_batch_and_entry_refusals(
     buffers.image_output[0] = 33;
     require_ok(|application|::emit_saved_application(bytes, expected, linux.owner, @mutable buffers.application_workspace, @mutable buffers.image_output[..]) in |application|::Outcome::MissingEntryContract);
     require_ok(|application|::emit_saved_application(
-        @buffers.retained.bytes[..published.written],
+        @buffers.retained_bytes[..published.written],
         manifest,
         linux.owner,
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::ManifestMismatch);
     require_ok(buffers.image_output[0] == 33);
-    buffers.application_workspace.artifact[0] = 80;
-    require_ok(!|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, 0, manifest));
-    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, 1, manifest));
-    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, 1, manifest));
+    buffers.artifact_buf[0] = 80;
+    require_ok(!|application|::retain_portable(@mutable buffers.retained, @mutable buffers.retained_bytes[..], @buffers.artifact_buf[..], 0, manifest));
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @mutable buffers.retained_bytes[..], @buffers.artifact_buf[..], 1, manifest));
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @mutable buffers.retained_bytes[..], @buffers.artifact_buf[..], 1, manifest));
     require_ok(!buffers.retained.disagree);
-    buffers.application_workspace.artifact[0] = 0;
-    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, 1, manifest));
-    require_ok(buffers.retained.disagree && buffers.retained.bytes[0] == 80);
+    buffers.artifact_buf[0] = 0;
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @mutable buffers.retained_bytes[..], @buffers.artifact_buf[..], 1, manifest));
+    require_ok(buffers.retained.disagree && buffers.retained_bytes[0] == 80);
     require_ok(|application|::emit_default_application(
         @buffers.frontend,
         linux,
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
     require_ok(buffers.image_output[0] == 127 && buffers.image_output[1] == 69);
@@ -876,6 +908,7 @@ public machine test_checked_application_batch_and_entry_refusals(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
     require_ok(buffers.image_output[0] == 77 && buffers.image_output[1] == 90);
@@ -885,6 +918,7 @@ public machine test_checked_application_batch_and_entry_refusals(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..1]
     ) in |application|::Outcome::ImageBufferTooSmall);
     require_ok(|application|::emit_default_application(
@@ -893,6 +927,7 @@ public machine test_checked_application_batch_and_entry_refusals(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..1]
     ) in |application|::Outcome::ImageBufferTooSmall);
     require_ok(buffers.image_output[0] == 77 && buffers.image_output[1] == 90);
@@ -905,6 +940,7 @@ public machine test_checked_application_batch_and_entry_refusals(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::PublicationFailed);
     require_ok(|frontend|::parse_through_check_text("machine helper() {}", @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
@@ -914,6 +950,7 @@ public machine test_checked_application_batch_and_entry_refusals(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::UnsupportedEntry);
 }
@@ -932,6 +969,7 @@ machine require_signed_publication(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
 }
@@ -1024,6 +1062,7 @@ public machine test_checked_mixed_order_reaches_both_native_architectures(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
     require_ok(|application|::emit_default_application(
@@ -1032,6 +1071,7 @@ public machine test_checked_mixed_order_reaches_both_native_architectures(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
 }
@@ -1051,6 +1091,7 @@ public machine test_checked_signed_order_after_wrapping_update(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
     let invalid: @[u8] = "machine below(value: i8, limit: bool8) -> bool8 { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; transition below(value, false) { true -> {}, false -> { crash Trap; } } }";
@@ -1072,6 +1113,7 @@ public machine test_checked_local_store_reaches_native_publication(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
     let immutable: @[u8] = "machine main() crashes? Trap { let value: u64 = 7u64; value = value +% 35u64; transition value == 42u64 { true -> {}, false -> { crash Trap; } } }";
@@ -1087,22 +1129,28 @@ public machine test_portable_batch_compares_the_complete_written_prefix(
 )
     satisfies SourceToNativeTests::portable_batch
     crashes? Trap {
-    require_ok(buffers.application_workspace.artifact.length > 134217728 && buffers.retained.bytes.length == buffers.application_workspace.artifact.length);
+    require_ok(buffers.artifact_buf.length > 134217728 && buffers.retained_bytes.length == buffers.artifact_buf.length);
     let manifest: [u8; 32] = buffers.retained.manifest;
     let length: u64 = 65537;
-    buffers.application_workspace.artifact[65536] = 91;
-    buffers.retained.bytes[65537] = 42;
-    require_ok(!|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, |application|::MAX_ARTIFACT_BYTES + 1, manifest));
+    buffers.artifact_buf[65536] = 91;
+    buffers.retained_bytes[65537] = 42;
+    require_ok(!|application|::retain_portable(
+        @mutable buffers.retained,
+        @mutable buffers.retained_bytes[..],
+        @buffers.artifact_buf[..],
+        |application|::MAX_ARTIFACT_BYTES + 1,
+        manifest
+    ));
     require_ok(buffers.retained.length == 0);
-    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
-    require_ok(buffers.retained.bytes[65536] == 91 && buffers.retained.bytes[65537] == 42);
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @mutable buffers.retained_bytes[..], @buffers.artifact_buf[..], length, manifest));
+    require_ok(buffers.retained_bytes[65536] == 91 && buffers.retained_bytes[65537] == 42);
 
-    buffers.application_workspace.artifact[65537] = 12;
-    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
+    buffers.artifact_buf[65537] = 12;
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @mutable buffers.retained_bytes[..], @buffers.artifact_buf[..], length, manifest));
     require_ok(!buffers.retained.disagree);
-    buffers.application_workspace.artifact[65536] = 90;
-    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
-    require_ok(buffers.retained.disagree && buffers.retained.bytes[65536] == 91);
+    buffers.artifact_buf[65536] = 90;
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @mutable buffers.retained_bytes[..], @buffers.artifact_buf[..], length, manifest));
+    require_ok(buffers.retained.disagree && buffers.retained_bytes[65536] == 91);
 }
 
 public machine test_published_program_reaches_each_native_stage(
@@ -1194,6 +1242,7 @@ public machine test_checked_alpha_application(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..1]
     ) in |application|::Outcome::ImageBufferTooSmall);
     require_ok(buffers.image_output[0] == 77);
@@ -1203,6 +1252,7 @@ public machine test_checked_alpha_application(
             false,
             @mutable installed_policy,
             @mutable buffers.application_workspace,
+            @mutable buffers.artifact_buf[..],
             @mutable buffers.image_output[..]
         ) {
         |application|::Outcome::Ready { length, wit_length, entry_machine_id as _ } -> {
@@ -1221,6 +1271,7 @@ public machine test_checked_alpha_application(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
     // The application path reaches allocation, including a real direct call.
@@ -1245,6 +1296,7 @@ public machine test_alpha_saturating_arithmetic(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
     let wide: @[u8] = "machine sub(x: u64, y: u64) -> u64 { x -| y }\nmachine main() crashes? Trap { transition sub(1, 2) == 0 { true -> {}, false -> { crash Trap; } } }";
@@ -1255,6 +1307,7 @@ public machine test_alpha_saturating_arithmetic(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
 }
@@ -1277,6 +1330,7 @@ public machine test_alpha_bitwise_and_publication(
         false,
         @mutable installed_policy,
         @mutable buffers.application_workspace,
+        @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..1]
     ) in |application|::Outcome::ImageBufferTooSmall);
     require_ok(buffers.image_output[0] == 77);
@@ -1286,6 +1340,7 @@ public machine test_alpha_bitwise_and_publication(
             false,
             @mutable installed_policy,
             @mutable buffers.application_workspace,
+            @mutable buffers.artifact_buf[..],
             @mutable buffers.image_output[..]
         ) {
         |application|::Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
@@ -1302,7 +1357,7 @@ public machine test_unbound_saved_psi_has_no_alpha_entry(
     let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
     retain_saved_targets(buffers, "machine main() {}");
     require_ok(|application|::emit_saved_application(
-        retained_bytes(@buffers.retained),
+        retained_bytes(@buffers.retained, @buffers.retained_bytes[..]),
         buffers.retained.manifest,
         slot.owner,
         @mutable buffers.application_workspace,

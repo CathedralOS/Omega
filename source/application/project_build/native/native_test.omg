@@ -87,6 +87,7 @@ public machine run(
     target: u8,
     published: |frontend|::ApplicationPublication,
     emission: @mutable |executable|::Workspace,
+    artifact_buf: @[u8],
     stdout: @mutable [u8],
     stderr: @mutable [u8]
 ) -> |results|::Native
@@ -102,6 +103,7 @@ public machine run(
         published.entry_machine_id,
         published.fingerprint,
         emission,
+        artifact_buf,
         INITIAL_TEST_IMAGE_BYTES,
         stdout,
         stderr
@@ -115,6 +117,7 @@ machine emit_and_execute_native(
     entry_machine_id: u64,
     fingerprint: [u8; 32],
     emission: @mutable |executable|::Workspace,
+    artifact_buf: @[u8],
     image_size: u64,
     native_stdout: @mutable [u8],
     native_stderr: @mutable [u8]
@@ -134,6 +137,7 @@ machine emit_and_execute_native(
                 entry_machine_id,
                 fingerprint,
                 emission,
+                artifact_buf,
                 |input|::as_mut_slice(@mutable buffer)
             );
             let retry_size: u64 = next_test_image_size(emitted, image_size);
@@ -147,6 +151,7 @@ machine emit_and_execute_native(
                         entry_machine_id,
                         fingerprint,
                         emission,
+                        artifact_buf,
                         retry_size,
                         native_stdout,
                         native_stderr
