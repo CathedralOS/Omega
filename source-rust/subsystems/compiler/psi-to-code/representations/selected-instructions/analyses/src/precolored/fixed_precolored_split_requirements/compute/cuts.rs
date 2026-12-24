@@ -6,7 +6,10 @@ use super::super::{SiteKey, site_key, site_point};
 use register_model::{RegisterOperandAccess, RegisterViewId};
 
 use crate::FixedPrecoloredSplitRequirementError;
-use register_homes::{EntryFixedViewTransition, FixedPrecoloredInterval, VirtualLegalitySpan};
+use register_homes::{
+    EntryFixedViewTransition, FixedPrecoloredInterval, FunctionAllocationLegality,
+    VirtualLegalitySpan,
+};
 use selected_instructions::VirtualFixedConstraintSite;
 
 pub(super) struct CutIndex<'a> {
@@ -40,6 +43,7 @@ impl<'a> CutIndex<'a> {
         &self,
         function: usize,
         register: u32,
+        legality: &FunctionAllocationLegality,
         point: &VirtualLegalitySpan,
     ) -> Result<(VirtualFixedConstraintSite, RegisterViewId), FixedPrecoloredSplitRequirementError>
     {
@@ -94,7 +98,7 @@ impl<'a> CutIndex<'a> {
                 },
             );
         }
-        if point.candidates.as_ref() != [row.view] {
+        if legality.span_candidates(point) != [row.view] {
             return Err(
                 FixedPrecoloredSplitRequirementError::UnauthenticatedDomainBreak {
                     function,

@@ -35,7 +35,6 @@ pub struct FromFlowScratch {
     frag_param: Vec<u64>,
     arch_fast_unit_indices: Vec<u32>,
     arch_open_unit_end: Vec<u32>,
-    arch_effect_indices: Vec<usize>,
     arch_high_unit_indices: Vec<u32>,
     arch_frag_events: Vec<(u32, LiveRangeFragment)>,
     arch_action_events: Vec<(u32, ArchitecturalUnitAction)>,
@@ -43,8 +42,43 @@ pub struct FromFlowScratch {
     arch_counts: Vec<u32>,
     arch_cursors: Vec<u32>,
     arch_sort_order: Vec<usize>,
-    arch_slot_remap: Vec<u32>,
     interference: super::interference::InterferenceScratch,
+}
+
+fn scatter_csr_ordered<T: Copy>(
+    row_count: usize,
+    events: &[(u32, T)],
+    sort_order: &[usize],
+    counts: &mut Vec<u32>,
+    cursors: &mut Vec<u32>,
+    mut assign: impl FnMut(usize, LiveRangeSlice),
+) -> Box<[T]> {
+    if events.is_empty() {
+        return Box::new([]);
+    }
+    counts.clear();
+    counts.resize(row_count, 0u32);
+    for &(orig_row, _) in events {
+        counts[orig_row as usize] += 1;
+    }
+    cursors.clear();
+    cursors.resize(row_count, 0u32);
+    let mut offset = 0usize;
+    for (sorted_pos, &orig_row) in sort_order.iter().enumerate() {
+        let len = counts[orig_row] as usize;
+        cursors[orig_row] = offset as u32;
+        if len != 0 {
+            assign(sorted_pos, LiveRangeSlice::from_parts(offset, len));
+        }
+        offset += len;
+    }
+    let mut out = vec![events[0].1; events.len()];
+    for &(orig_row, item) in events {
+        let slot = cursors[orig_row as usize] as usize;
+        out[slot] = item;
+        cursors[orig_row as usize] = (slot + 1) as u32;
+    }
+    out.into_boxed_slice()
 }
 
 fn scatter_csr<T: Copy>(
@@ -581,7 +615,6 @@ pub(crate) fn compute_function_from_flow_with_scratch(
             &block_domains,
             &mut scratch.arch_fast_unit_indices,
             &mut scratch.arch_open_unit_end,
-            &mut scratch.arch_effect_indices,
             &mut scratch.arch_high_unit_indices,
             &mut scratch.arch_frag_events,
             &mut scratch.arch_action_events,
@@ -589,7 +622,6 @@ pub(crate) fn compute_function_from_flow_with_scratch(
             &mut scratch.arch_counts,
             &mut scratch.arch_cursors,
             &mut scratch.arch_sort_order,
-            &mut scratch.arch_slot_remap,
         )?;
 
     let raw_interference = super::interference::interference_with_domains_scratch(
@@ -1035,7 +1067,6 @@ fn architectural_units_from_flow(
     block_domains: &[BlockPointDomain],
     fast_unit_indices: &mut Vec<u32>,
     open_unit_end: &mut Vec<u32>,
-    unit_effect_indices: &mut Vec<usize>,
     high_unit_indices: &mut Vec<u32>,
     frag_events: &mut Vec<(u32, LiveRangeFragment)>,
     action_events: &mut Vec<(u32, ArchitecturalUnitAction)>,
@@ -1043,7 +1074,6 @@ fn architectural_units_from_flow(
     counts: &mut Vec<u32>,
     cursors: &mut Vec<u32>,
     sort_order: &mut Vec<usize>,
-    slot_remap: &mut Vec<u32>,
 ) -> Result<
     (
         Vec<ArchitecturalUnitLiveRange>,
@@ -1117,6 +1147,7 @@ fn architectural_units_from_flow(
         let block_end = block_domains[block_index].end.0;
         let first_pos = block_first_pos[block_index];
         let block_frag_start = frag_events.len();
+        let block_action_start = action_events.len();
         if flow.can_use_unit_masks {
             if state.unit_entry_mask != RegisterMask::EMPTY {
                 for unit_index in state.unit_entry_mask.iter_ones() {
@@ -1171,7 +1202,6 @@ fn architectural_units_from_flow(
                 }
             }
         }
-        unit_effect_indices.clear();
         let term = terminator_instruction(&block.terminator);
         let term_idx = block.instructions.len();
         let mut visit_rev = |inst_idx: usize, sel_inst: &SelectedInstruction| {
@@ -1181,79 +1211,220 @@ fn architectural_units_from_flow(
             if unit_defs.is_empty() && unit_clobbers.is_empty() && unit_uses.is_empty() {
                 return;
             }
-            unit_effect_indices.push(inst_idx);
-            let after = (first_pos + inst_idx as u32) * 2 + 1;
+            let pos = LivenessPosition(first_pos + inst_idx as u32);
+            let before = LiveRangePoint(pos.0 * 2);
+            let after = LiveRangePoint(pos.0 * 2 + 1);
             let any_live_low =
                 (live_low_words[0] | live_low_words[1] | live_low_words[2] | live_low_words[3])
                     != 0;
-            if any_live_low || live_high_count != 0 {
-                let mut use_low_words = [0u64; 4];
-                let mut use_has_high = false;
-                if !unit_uses.is_empty() {
-                    for &used in unit_uses {
-                        let index = usize::from(used.0);
-                        if index < RegisterMask::CAPACITY {
-                            use_low_words[index >> 6] |= 1u64 << (index & 63);
-                        } else {
-                            use_has_high = true;
-                        }
+            let has_uses = !unit_uses.is_empty();
+            let mut use_low_words = [0u64; 4];
+            let mut use_has_high = false;
+            if has_uses && (any_live_low || live_high_count != 0) {
+                for &used in unit_uses {
+                    let index = usize::from(used.0);
+                    if index < RegisterMask::CAPACITY {
+                        use_low_words[index >> 6] |= 1u64 << (index & 63);
+                    } else {
+                        use_has_high = true;
                     }
                 }
-                let has_uses = !unit_uses.is_empty();
-                for &killed in unit_defs.iter().chain(unit_clobbers) {
-                    let index = usize::from(killed.0);
-                    if index < RegisterMask::CAPACITY {
-                        let word = index >> 6;
-                        let bit = 1u64 << (index & 63);
-                        if (live_low_words[word] & bit) == 0 {
-                            continue;
-                        }
-                        if has_uses && (use_low_words[word] & bit) != 0 {
-                            continue;
-                        }
-                        live_low_words[word] &= !bit;
-                        let slot = fast_unit_indices[index] as usize;
-                        frag_events.push((
+            }
+            // Single reverse pass over `(Clobber, Def)`: kill live units (unless also used here)
+            // and emit deduplicated `action_events` together so wide call clobber lists are
+            // scanned once instead of twice.
+            let mut check_kill = any_live_low || live_high_count != 0;
+            for (kind, values) in [
+                (ArchitecturalUnitActionKind::Clobber, unit_clobbers),
+                (ArchitecturalUnitActionKind::Def, unit_defs),
+            ] {
+                match values {
+                    [] => continue,
+                    &[unit] => {
+                        let unit_idx = usize::from(unit.0);
+                        let slot = if unit_idx < RegisterMask::CAPACITY {
+                            let existing = fast_unit_indices[unit_idx];
+                            if existing != u32::MAX {
+                                let slot = existing as usize;
+                                if check_kill {
+                                    let word = unit_idx >> 6;
+                                    let bit = 1u64 << (unit_idx & 63);
+                                    if (live_low_words[word] & bit) != 0
+                                        && (!has_uses || (use_low_words[word] & bit) == 0)
+                                    {
+                                        live_low_words[word] &= !bit;
+                                        frag_events.push((
+                                            slot as u32,
+                                            LiveRangeFragment {
+                                                block: block.id,
+                                                start: after,
+                                                end: LiveRangePoint(open_unit_end[slot]),
+                                            },
+                                        ));
+                                        open_unit_end[slot] = u32::MAX;
+                                        check_kill = (live_low_words[0]
+                                            | live_low_words[1]
+                                            | live_low_words[2]
+                                            | live_low_words[3])
+                                            != 0
+                                            || live_high_count != 0;
+                                    }
+                                }
+                                slot
+                            } else {
+                                ensure_row(
+                                    unit,
+                                    fast_unit_indices,
+                                    high_unit_indices,
+                                    &mut rows,
+                                    open_unit_end,
+                                )
+                            }
+                        } else {
+                            let slot = ensure_row(
+                                unit,
+                                fast_unit_indices,
+                                high_unit_indices,
+                                &mut rows,
+                                open_unit_end,
+                            );
+                            if live_high_count != 0
+                                && open_unit_end[slot] != u32::MAX
+                                && (!use_has_high || !unit_uses.contains(&unit))
+                            {
+                                frag_events.push((
+                                    slot as u32,
+                                    LiveRangeFragment {
+                                        block: block.id,
+                                        start: after,
+                                        end: LiveRangePoint(open_unit_end[slot]),
+                                    },
+                                ));
+                                open_unit_end[slot] = u32::MAX;
+                                live_high_count -= 1;
+                                check_kill = (live_low_words[0]
+                                    | live_low_words[1]
+                                    | live_low_words[2]
+                                    | live_low_words[3])
+                                    != 0
+                                    || live_high_count != 0;
+                            }
+                            slot
+                        };
+                        action_events.push((
                             slot as u32,
-                            LiveRangeFragment {
+                            ArchitecturalUnitAction {
                                 block: block.id,
-                                start: LiveRangePoint(after),
-                                end: LiveRangePoint(open_unit_end[slot]),
+                                position: pos,
+                                point: after,
+                                instruction: sel_inst.id,
+                                kind,
                             },
                         ));
-                        open_unit_end[slot] = u32::MAX;
-                    } else if live_high_count != 0
-                        && (!use_has_high || !unit_uses.contains(&killed))
-                    {
-                        let slot = ensure_row(
-                            killed,
-                            fast_unit_indices,
-                            high_unit_indices,
-                            &mut rows,
-                            open_unit_end,
-                        );
-                        if open_unit_end[slot] != u32::MAX {
-                            frag_events.push((
+                    }
+                    _ => {
+                        let mut seen_low_words = [0u64; 4];
+                        let len = values.len();
+                        for rev_idx in (0..len).rev() {
+                            let unit = values[rev_idx];
+                            let unit_idx = usize::from(unit.0);
+                            let slot = if unit_idx < RegisterMask::CAPACITY {
+                                let word = unit_idx >> 6;
+                                let bit = 1u64 << (unit_idx & 63);
+                                if (seen_low_words[word] & bit) != 0 {
+                                    continue;
+                                }
+                                seen_low_words[word] |= bit;
+                                let existing = fast_unit_indices[unit_idx];
+                                if existing != u32::MAX {
+                                    let slot = existing as usize;
+                                    if check_kill
+                                        && (live_low_words[word] & bit) != 0
+                                        && (!has_uses || (use_low_words[word] & bit) == 0)
+                                    {
+                                        live_low_words[word] &= !bit;
+                                        frag_events.push((
+                                            slot as u32,
+                                            LiveRangeFragment {
+                                                block: block.id,
+                                                start: after,
+                                                end: LiveRangePoint(open_unit_end[slot]),
+                                            },
+                                        ));
+                                        open_unit_end[slot] = u32::MAX;
+                                        check_kill = (live_low_words[0]
+                                            | live_low_words[1]
+                                            | live_low_words[2]
+                                            | live_low_words[3])
+                                            != 0
+                                            || live_high_count != 0;
+                                    }
+                                    slot
+                                } else {
+                                    ensure_row(
+                                        unit,
+                                        fast_unit_indices,
+                                        high_unit_indices,
+                                        &mut rows,
+                                        open_unit_end,
+                                    )
+                                }
+                            } else {
+                                if values[rev_idx + 1..].contains(&unit) {
+                                    continue;
+                                }
+                                let slot = ensure_row(
+                                    unit,
+                                    fast_unit_indices,
+                                    high_unit_indices,
+                                    &mut rows,
+                                    open_unit_end,
+                                );
+                                if live_high_count != 0
+                                    && open_unit_end[slot] != u32::MAX
+                                    && (!use_has_high || !unit_uses.contains(&unit))
+                                {
+                                    frag_events.push((
+                                        slot as u32,
+                                        LiveRangeFragment {
+                                            block: block.id,
+                                            start: after,
+                                            end: LiveRangePoint(open_unit_end[slot]),
+                                        },
+                                    ));
+                                    open_unit_end[slot] = u32::MAX;
+                                    live_high_count -= 1;
+                                    check_kill = (live_low_words[0]
+                                        | live_low_words[1]
+                                        | live_low_words[2]
+                                        | live_low_words[3])
+                                        != 0
+                                        || live_high_count != 0;
+                                }
+                                slot
+                            };
+                            action_events.push((
                                 slot as u32,
-                                LiveRangeFragment {
+                                ArchitecturalUnitAction {
                                     block: block.id,
-                                    start: LiveRangePoint(after),
-                                    end: LiveRangePoint(open_unit_end[slot]),
+                                    position: pos,
+                                    point: after,
+                                    instruction: sel_inst.id,
+                                    kind,
                                 },
                             ));
-                            open_unit_end[slot] = u32::MAX;
-                            live_high_count -= 1;
                         }
                     }
                 }
             }
-            for &used in unit_uses {
-                let index = usize::from(used.0);
-                if index < RegisterMask::CAPACITY {
-                    let word = index >> 6;
-                    let bit = 1u64 << (index & 63);
-                    if (live_low_words[word] & bit) == 0 {
-                        live_low_words[word] |= bit;
+            // Emit `Use` actions and open live ranges for units not already live after the instruction.
+            match unit_uses {
+                [] => {}
+                &[used] => {
+                    let index = usize::from(used.0);
+                    let slot = if index < RegisterMask::CAPACITY {
+                        let word = index >> 6;
+                        let bit = 1u64 << (index & 63);
                         let slot = ensure_row(
                             used,
                             fast_unit_indices,
@@ -1261,19 +1432,88 @@ fn architectural_units_from_flow(
                             &mut rows,
                             open_unit_end,
                         );
-                        open_unit_end[slot] = after;
-                    }
-                } else {
-                    let slot = ensure_row(
-                        used,
-                        fast_unit_indices,
-                        high_unit_indices,
-                        &mut rows,
-                        open_unit_end,
-                    );
-                    if open_unit_end[slot] == u32::MAX {
-                        open_unit_end[slot] = after;
-                        live_high_count += 1;
+                        if (live_low_words[word] & bit) == 0 {
+                            live_low_words[word] |= bit;
+                            open_unit_end[slot] = after.0;
+                        }
+                        slot
+                    } else {
+                        let slot = ensure_row(
+                            used,
+                            fast_unit_indices,
+                            high_unit_indices,
+                            &mut rows,
+                            open_unit_end,
+                        );
+                        if open_unit_end[slot] == u32::MAX {
+                            open_unit_end[slot] = after.0;
+                            live_high_count += 1;
+                        }
+                        slot
+                    };
+                    action_events.push((
+                        slot as u32,
+                        ArchitecturalUnitAction {
+                            block: block.id,
+                            position: pos,
+                            point: before,
+                            instruction: sel_inst.id,
+                            kind: ArchitecturalUnitActionKind::Use,
+                        },
+                    ));
+                }
+                _ => {
+                    let mut seen_low_words = [0u64; 4];
+                    let len = unit_uses.len();
+                    for rev_idx in (0..len).rev() {
+                        let used = unit_uses[rev_idx];
+                        let index = usize::from(used.0);
+                        let slot = if index < RegisterMask::CAPACITY {
+                            let word = index >> 6;
+                            let bit = 1u64 << (index & 63);
+                            if (seen_low_words[word] & bit) != 0 {
+                                continue;
+                            }
+                            seen_low_words[word] |= bit;
+                            let slot = ensure_row(
+                                used,
+                                fast_unit_indices,
+                                high_unit_indices,
+                                &mut rows,
+                                open_unit_end,
+                            );
+                            if (live_low_words[word] & bit) == 0 {
+                                live_low_words[word] |= bit;
+                                open_unit_end[slot] = after.0;
+                            }
+                            slot
+                        } else {
+                            if unit_uses[rev_idx + 1..].contains(&used) {
+                                continue;
+                            }
+                            let slot = ensure_row(
+                                used,
+                                fast_unit_indices,
+                                high_unit_indices,
+                                &mut rows,
+                                open_unit_end,
+                            );
+                            if open_unit_end[slot] == u32::MAX {
+                                open_unit_end[slot] = after.0;
+                                live_high_count += 1;
+                            }
+                            slot
+                        };
+                        action_events.push((
+                            slot as u32,
+                            ArchitecturalUnitAction {
+                                block: block.id,
+                                position: pos,
+                                point: before,
+                                instruction: sel_inst.id,
+                                kind: ArchitecturalUnitActionKind::Use,
+                            },
+                        ));
                     }
                 }
             }
@@ -1348,77 +1588,7 @@ fn architectural_units_from_flow(
             }
         }
         frag_events[block_frag_start..].reverse();
-        for &inst_idx in unit_effect_indices.iter().rev() {
-            let sel_inst = if inst_idx < term_idx {
-                &block.instructions[inst_idx]
-            } else {
-                term
-            };
-            let pos = LivenessPosition(first_pos + inst_idx as u32);
-            let before = LiveRangePoint(pos.0 * 2);
-            let after = LiveRangePoint(pos.0 * 2 + 1);
-            for (kind, values, point) in [
-                (
-                    ArchitecturalUnitActionKind::Use,
-                    sel_inst.implicit_uses.as_slice(),
-                    before,
-                ),
-                (
-                    ArchitecturalUnitActionKind::Def,
-                    sel_inst.implicit_defs.as_slice(),
-                    after,
-                ),
-                (
-                    ArchitecturalUnitActionKind::Clobber,
-                    sel_inst.clobbers.as_slice(),
-                    after,
-                ),
-            ] {
-                if values.is_empty() {
-                    continue;
-                }
-                let mut seen_low_words = [0u64; 4];
-                for (idx, &unit) in values.iter().enumerate() {
-                    let unit_idx = usize::from(unit.0);
-                    let slot = if unit_idx < RegisterMask::CAPACITY {
-                        let word = unit_idx >> 6;
-                        let bit = 1u64 << (unit_idx & 63);
-                        if (seen_low_words[word] & bit) != 0 {
-                            continue;
-                        }
-                        seen_low_words[word] |= bit;
-                        ensure_row(
-                            unit,
-                            fast_unit_indices,
-                            high_unit_indices,
-                            &mut rows,
-                            open_unit_end,
-                        )
-                    } else {
-                        if values[..idx].contains(&unit) {
-                            continue;
-                        }
-                        ensure_row(
-                            unit,
-                            fast_unit_indices,
-                            high_unit_indices,
-                            &mut rows,
-                            open_unit_end,
-                        )
-                    };
-                    action_events.push((
-                        slot as u32,
-                        ArchitecturalUnitAction {
-                            block: block.id,
-                            position: pos,
-                            point,
-                            instruction: sel_inst.id,
-                            kind,
-                        },
-                    ));
-                }
-            }
-        }
+        action_events[block_action_start..].reverse();
         for (ordinal, successor) in terminator_successors(&block.terminator).iter().enumerate() {
             let (target, _) = flow.edge_target_and_subs(block_index, ordinal);
             if flow.can_use_unit_masks {
@@ -1481,32 +1651,40 @@ fn architectural_units_from_flow(
     sort_order.clear();
     sort_order.extend(0..unit_count);
     sort_order.sort_unstable_by_key(|&slot| rows[slot].unit);
-    slot_remap.clear();
-    slot_remap.resize(unit_count, 0u32);
     let mut sorted_rows = Vec::with_capacity(unit_count);
-    for (sorted_pos, &orig_slot) in sort_order.iter().enumerate() {
-        slot_remap[orig_slot] = sorted_pos as u32;
+    for &orig_slot in sort_order.iter() {
         sorted_rows.push(rows[orig_slot]);
     }
-    for (slot, _) in action_events.iter_mut() {
-        *slot = slot_remap[*slot as usize];
-    }
-    for (slot, _) in frag_events.iter_mut() {
-        *slot = slot_remap[*slot as usize];
-    }
-    for (slot, _) in edge_events.iter_mut() {
-        *slot = slot_remap[*slot as usize];
-    }
-    let arch_actions = scatter_csr(unit_count, action_events, counts, cursors, |idx, slice| {
-        sorted_rows[idx].actions = slice;
-    });
-    let arch_fragments = scatter_csr(unit_count, frag_events, counts, cursors, |idx, slice| {
-        sorted_rows[idx].fragments = slice;
-    });
-    let arch_edge_connectors =
-        scatter_csr(unit_count, edge_events, counts, cursors, |idx, slice| {
-            sorted_rows[idx].edge_connectors = slice;
-        });
+    let arch_actions = scatter_csr_ordered(
+        unit_count,
+        action_events,
+        sort_order,
+        counts,
+        cursors,
+        |sorted_idx, slice| {
+            sorted_rows[sorted_idx].actions = slice;
+        },
+    );
+    let arch_fragments = scatter_csr_ordered(
+        unit_count,
+        frag_events,
+        sort_order,
+        counts,
+        cursors,
+        |sorted_idx, slice| {
+            sorted_rows[sorted_idx].fragments = slice;
+        },
+    );
+    let arch_edge_connectors = scatter_csr_ordered(
+        unit_count,
+        edge_events,
+        sort_order,
+        counts,
+        cursors,
+        |sorted_idx, slice| {
+            sorted_rows[sorted_idx].edge_connectors = slice;
+        },
+    );
     Ok((
         sorted_rows,
         arch_actions,

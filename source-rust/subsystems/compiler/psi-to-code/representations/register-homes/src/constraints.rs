@@ -96,28 +96,187 @@ impl AllocationLegalityPlan {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Compact half-open slice range `[start, start + len)` into `FunctionAllocationLegality::spans`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LegalitySpanSlice {
+    pub start: u32,
+    pub len: u32,
+}
+
+impl LegalitySpanSlice {
+    pub const EMPTY: Self = Self { start: 0, len: 0 };
+
+    #[inline]
+    pub fn from_parts(start: usize, len: usize) -> Self {
+        Self {
+            start: u32::try_from(start).expect("legality span slab offset fits in u32"),
+            len: u32::try_from(len).expect("legality span slab length fits in u32"),
+        }
+    }
+
+    #[inline]
+    pub fn as_range(self) -> std::ops::Range<usize> {
+        let start = self.start as usize;
+        start..start + self.len as usize
+    }
+
+    #[inline]
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    pub fn len(self) -> usize {
+        self.len as usize
+    }
+}
+
+#[derive(Debug, Clone, Eq)]
 pub struct FunctionAllocationLegality {
     pub machine: MachineId, // Owning machine identity
     pub virtual_registers: Vec<VirtualRegisterAllocationLegality>, // Virtual-register legality rows
+    pub spans: Box<[VirtualLegalitySpan]>, // Flat slab indexed by `VirtualRegisterAllocationLegality::spans`
+    pub candidate_sets: Vec<Arc<[RegisterViewId]>>, // Deduplicated view-ID-sorted candidate sets indexed by `candidates_id`
+}
+
+impl PartialEq for FunctionAllocationLegality {
+    fn eq(&self, other: &Self) -> bool {
+        if self.machine != other.machine
+            || self.virtual_registers.len() != other.virtual_registers.len()
+        {
+            return false;
+        }
+        let same_palette = self.candidate_sets.len() == other.candidate_sets.len()
+            && self
+                .candidate_sets
+                .iter()
+                .zip(&other.candidate_sets)
+                .all(|(left, right)| Arc::ptr_eq(left, right) || left.as_ref() == right.as_ref());
+        self.virtual_registers
+            .iter()
+            .zip(&other.virtual_registers)
+            .all(|(left, right)| {
+                if left.virtual_register != right.virtual_register
+                    || left.class != right.class
+                    || left.spans.len() != right.spans.len()
+                    || left.early_clobber_points != right.early_clobber_points
+                    || left.entry_transitions != right.entry_transitions
+                {
+                    return false;
+                }
+                let left_spans = self.spans(left);
+                let right_spans = other.spans(right);
+                left_spans.iter().zip(right_spans).all(|(ls, rs)| {
+                    ls.block == rs.block
+                        && ls.start == rs.start
+                        && ls.end == rs.end
+                        && ((same_palette && ls.candidates_id == rs.candidates_id)
+                            || self.span_candidates(ls) == other.span_candidates(rs))
+                })
+            })
+    }
+}
+
+impl FunctionAllocationLegality {
+    #[inline]
+    pub fn spans(&self, register: &VirtualRegisterAllocationLegality) -> &[VirtualLegalitySpan] {
+        &self.spans[register.spans.as_range()]
+    }
+
+    #[inline]
+    pub fn span_candidates(&self, span: &VirtualLegalitySpan) -> &[RegisterViewId] {
+        self.candidate_sets[span.candidates_id as usize].as_ref()
+    }
+
+    #[inline]
+    pub fn span_candidates_arc(&self, span: &VirtualLegalitySpan) -> &Arc<[RegisterViewId]> {
+        &self.candidate_sets[span.candidates_id as usize]
+    }
+
+    #[inline]
+    pub fn intern_candidate_set(
+        sets: &mut Vec<Arc<[RegisterViewId]>>,
+        candidates: &Arc<[RegisterViewId]>,
+    ) -> u32 {
+        if let Some(index) = sets
+            .iter()
+            .rposition(|existing| Arc::ptr_eq(existing, candidates))
+        {
+            return index as u32;
+        }
+        let id = u32::try_from(sets.len()).expect("legality candidate set count fits in u32");
+        sets.push(Arc::clone(candidates));
+        id
+    }
+
+    /// Build a `FunctionAllocationLegality` from per-register span tuples.
+    #[allow(clippy::type_complexity)]
+    pub fn from_register_spans(
+        machine: MachineId,
+        rows: impl IntoIterator<
+            Item = (
+                VirtualRegisterId,
+                RegisterClassId,
+                Vec<(
+                    SelectedBlockId,
+                    LiveRangePoint,
+                    LiveRangePoint,
+                    Arc<[RegisterViewId]>,
+                )>,
+                Vec<VirtualEarlyClobberPointLegality>,
+                Vec<EntryFixedViewTransition>,
+            ),
+        >,
+    ) -> Self {
+        let mut virtual_registers = Vec::new();
+        let mut spans = Vec::new();
+        let mut candidate_sets = Vec::new();
+        for (virtual_register, class, raw_spans, early_clobber_points, entry_transitions) in rows {
+            let start = spans.len();
+            for (block, span_start, span_end, candidates) in raw_spans {
+                let candidates_id = Self::intern_candidate_set(&mut candidate_sets, &candidates);
+                spans.push(VirtualLegalitySpan {
+                    block,
+                    start: span_start,
+                    end: span_end,
+                    candidates_id,
+                });
+            }
+            virtual_registers.push(VirtualRegisterAllocationLegality {
+                virtual_register,
+                class,
+                spans: LegalitySpanSlice::from_parts(start, spans.len() - start),
+                early_clobber_points,
+                entry_transitions,
+            });
+        }
+        Self {
+            machine,
+            virtual_registers,
+            spans: spans.into_boxed_slice(),
+            candidate_sets,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VirtualRegisterAllocationLegality {
     pub virtual_register: VirtualRegisterId, // Virtual register identity
     pub class: RegisterClassId,              // Physical register class
-    pub spans: Vec<VirtualLegalitySpan>,     // Legal candidate spans across source fragments
+    pub spans: LegalitySpanSlice,            // Slice into `FunctionAllocationLegality::spans`
     pub early_clobber_points: Vec<VirtualEarlyClobberPointLegality>, // Early-clobber legality points
     pub entry_transitions: Vec<EntryFixedViewTransition>, // Incompatible fixed-view transitions
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VirtualLegalitySpan {
-    pub block: SelectedBlockId,            // Containing block identity
-    pub start: LiveRangePoint,             // Span start point (inclusive)
-    pub end: LiveRangePoint,               // Span end point (exclusive)
-    pub candidates: Arc<[RegisterViewId]>, // View-ID-sorted legal candidate views
+    pub block: SelectedBlockId, // Containing block identity
+    pub start: LiveRangePoint,  // Span start point (inclusive)
+    pub end: LiveRangePoint,    // Span end point (exclusive)
+    pub candidates_id: u32,     // Index into `FunctionAllocationLegality::candidate_sets`
 }
+
+const _: () = assert!(std::mem::size_of::<VirtualLegalitySpan>() == 16);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VirtualEarlyClobberPointLegality {

@@ -296,7 +296,8 @@ fn project(
     let mut stack: Vec<u32> = Vec::new();
     for row in &legality.virtual_registers {
         let index = row.virtual_register.0 as usize;
-        let Some(first) = row.spans.first() else {
+        let row_spans = legality.spans(row);
+        let Some(first) = row_spans.first() else {
             if link_offsets[index] != link_offsets[index + 1] {
                 return None;
             }
@@ -309,8 +310,8 @@ fn project(
             let domain = domains.len();
             let domain_u32 = domain as u32;
             domains.push(
-                first
-                    .candidates
+                legality
+                    .span_candidates(first)
                     .iter()
                     .map(|view| view.0 as usize)
                     .collect(),
@@ -330,7 +331,9 @@ fn project(
         };
         domains[domain].retain(|&candidate| {
             let view = register_model::RegisterViewId(candidate as u16);
-            row.spans.iter().all(|span| span.candidates.contains(&view))
+            row_spans
+                .iter()
+                .all(|span| legality.span_candidates(span).contains(&view))
                 && row
                     .early_clobber_points
                     .iter()
@@ -512,28 +515,27 @@ mod tests {
 
         // 64 virtual registers split into 4 equal-size components (0..16, 16..32, 32..48, 48..64)
         // using alternating tied pairs and block-edge transfers.
-        let virtual_registers: Vec<_> = (0..64u32)
-            .map(|id| VirtualRegisterAllocationLegality {
-                virtual_register: VirtualRegisterId(id),
-                class,
-                spans: vec![VirtualLegalitySpan {
-                    block: SelectedBlockId(0),
-                    start: LiveRangePoint(0),
-                    end: LiveRangePoint(2),
-                    candidates: if id == 15 {
-                        Arc::clone(&narrow_cands)
-                    } else {
-                        Arc::clone(&full_cands)
-                    },
-                }],
-                early_clobber_points: Vec::new(),
-                entry_transitions: Vec::new(),
-            })
-            .collect();
-        let legality = FunctionAllocationLegality {
+        let legality = FunctionAllocationLegality::from_register_spans(
             machine,
-            virtual_registers,
-        };
+            (0..64u32).map(|id| {
+                (
+                    VirtualRegisterId(id),
+                    class,
+                    vec![(
+                        SelectedBlockId(0),
+                        LiveRangePoint(0),
+                        LiveRangePoint(2),
+                        if id == 15 {
+                            Arc::clone(&narrow_cands)
+                        } else {
+                            Arc::clone(&full_cands)
+                        },
+                    )],
+                    Vec::new(),
+                    Vec::new(),
+                )
+            }),
+        );
 
         let mut tied_pairs = Vec::new();
         let mut edge_transfers = Vec::new();
@@ -632,7 +634,7 @@ mod tests {
 
         // Negative twin 2: empty-span virtual register referenced by a tie fails closed.
         let mut empty_tied_legality = legality;
-        empty_tied_legality.virtual_registers[0].spans.clear();
+        empty_tied_legality.virtual_registers[0].spans = register_homes::LegalitySpanSlice::EMPTY;
         assert!(project(&empty_tied_legality, &ranges, physical, &[], None, &[]).is_none());
     }
 }

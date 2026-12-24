@@ -9,7 +9,7 @@ use selected_instructions::SelectedBlockId;
 
 use super::{fixed_views, view_candidates::CandidateViews};
 use crate::AllocationLegalityError;
-use register_homes::VirtualLegalitySpan;
+use register_homes::{FunctionAllocationLegality, LegalitySpanSlice, VirtualLegalitySpan};
 use selected_instructions::{
     LiveRangeFragment, LiveRangePoint, VirtualFixedConstraint, VirtualFixedConstraintSite,
     VirtualLiveRange, VirtualOccurrence,
@@ -28,7 +28,9 @@ pub fn compute_with_scratch(
     after_direct_call: &impl Fn(SelectedBlockId, LiveRangePoint) -> bool,
     write_points: &mut Vec<LiveRangePoint>,
     boundaries: &mut Vec<LiveRangePoint>,
-) -> Result<Vec<VirtualLegalitySpan>, AllocationLegalityError> {
+    spans_buf: &mut Vec<VirtualLegalitySpan>,
+    candidate_sets: &mut Vec<Arc<[RegisterViewId]>>,
+) -> Result<LegalitySpanSlice, AllocationLegalityError> {
     let physical = views.physical();
     let pinned_owner =
         fixed_views::pinned_execution_owner(fixed_constraints, available, views.physical());
@@ -68,7 +70,7 @@ pub fn compute_with_scratch(
         boundaries.sort_unstable();
         boundaries.dedup();
     }
-    let mut spans: Vec<VirtualLegalitySpan> = Vec::with_capacity(fragments.len());
+    let spans_start = spans_buf.len();
     let has_fixed_constraints = pinned_owner.is_none() && !fixed_constraints.is_empty();
     // Fast path for registers with no fixed constraints and no pinned owner when
     // pre-merged read runs are available: step only along `read_boundaries` and
@@ -85,7 +87,8 @@ pub fn compute_with_scratch(
             if fragment.start >= fragment.end {
                 continue;
             }
-            let fragment_offset = spans.len();
+            let fragment_offset = spans_buf.len();
+            let mut last_candidates_id: Option<u32> = None;
             let mut point = fragment.start;
             let mut run_index = {
                 let read_boundaries = views.read_runs().expect("read runs present").0;
@@ -174,27 +177,38 @@ pub fn compute_with_scratch(
                     });
                 }
                 if !candidates.is_empty()
-                    && spans.len() > fragment_offset
-                    && spans.last().is_some_and(|span| {
-                        Arc::ptr_eq(&span.candidates, candidates)
-                            || span.candidates.as_ref() == candidates.as_ref()
-                    })
+                    && spans_buf.len() > fragment_offset
+                    && (last_candidates_id.is_some_and(|prev_id| {
+                        Arc::ptr_eq(&candidate_sets[prev_id as usize], candidates)
+                            || candidate_sets[prev_id as usize].as_ref() == candidates.as_ref()
+                    }))
                 {
-                    spans.last_mut().expect("current fragment has a span").end = end;
+                    spans_buf
+                        .last_mut()
+                        .expect("current fragment has a span")
+                        .end = end;
                 } else {
-                    spans.push(VirtualLegalitySpan {
+                    let candidates_id = FunctionAllocationLegality::intern_candidate_set(
+                        candidate_sets,
+                        candidates,
+                    );
+                    spans_buf.push(VirtualLegalitySpan {
                         block: fragment.block,
                         start: point,
                         end,
-                        candidates: Arc::clone(candidates),
+                        candidates_id,
                     });
+                    last_candidates_id = Some(candidates_id);
                 }
                 point = end;
             }
             run_cursor = run_index;
             fixed_cursor = fixed_index;
         }
-        return Ok(spans);
+        return Ok(LegalitySpanSlice::from_parts(
+            spans_start,
+            spans_buf.len() - spans_start,
+        ));
     }
     let mut write_cursor = 0usize;
     let mut arch_cursor = 0usize;
@@ -203,7 +217,7 @@ pub fn compute_with_scratch(
         if fragment.start >= fragment.end {
             continue;
         }
-        let fragment_offset = spans.len();
+        let fragment_offset = spans_buf.len();
         let mut last_candidates_ptr: Option<(*const RegisterViewId, usize)> = None;
         let mut point = fragment.start;
         let arch_boundaries = views.boundaries();
@@ -313,20 +327,26 @@ pub fn compute_with_scratch(
             // comparing slice contents on the common path.
             let cand_key = (candidates.as_ptr(), candidates.len());
             if !candidates.is_empty()
-                && spans.len() > fragment_offset
+                && spans_buf.len() > fragment_offset
                 && (last_candidates_ptr == Some(cand_key)
-                    || spans.last().is_some_and(|span| {
-                        Arc::ptr_eq(&span.candidates, candidates)
-                            || span.candidates.as_ref() == candidates.as_ref()
+                    || spans_buf.last().is_some_and(|span| {
+                        let existing = &candidate_sets[span.candidates_id as usize];
+                        Arc::ptr_eq(existing, candidates)
+                            || existing.as_ref() == candidates.as_ref()
                     }))
             {
-                spans.last_mut().expect("current fragment has a span").end = end;
+                spans_buf
+                    .last_mut()
+                    .expect("current fragment has a span")
+                    .end = end;
             } else {
-                spans.push(VirtualLegalitySpan {
+                let candidates_id =
+                    FunctionAllocationLegality::intern_candidate_set(candidate_sets, candidates);
+                spans_buf.push(VirtualLegalitySpan {
                     block: fragment.block,
                     start: point,
                     end,
-                    candidates: Arc::clone(candidates),
+                    candidates_id,
                 });
             }
             last_candidates_ptr = Some(cand_key);
@@ -335,5 +355,8 @@ pub fn compute_with_scratch(
         arch_cursor = architectural_index;
         fixed_cursor = fixed_index;
     }
-    Ok(spans)
+    Ok(LegalitySpanSlice::from_parts(
+        spans_start,
+        spans_buf.len() - spans_start,
+    ))
 }

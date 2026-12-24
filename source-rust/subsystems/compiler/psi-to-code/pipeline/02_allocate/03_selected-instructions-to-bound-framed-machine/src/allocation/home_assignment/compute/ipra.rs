@@ -925,7 +925,7 @@ pub(crate) fn refine_caller_legality<'a>(
     // 2. Check if any virtual register actually has a span at a narrowed call
     //    site before scanning architectural units across all sites.
     let any_affected = legality.virtual_registers.iter().any(|vreg| {
-        vreg.spans.iter().any(|span| {
+        legality.spans(vreg).iter().any(|span| {
             span.end.0 == span.start.0 + 1
                 && narrowed_sites
                     .binary_search_by_key(&(span.block, span.start), |&(site, _)| site)
@@ -977,12 +977,16 @@ pub(crate) fn refine_caller_legality<'a>(
         vec![None; class_count * site_count * 2];
 
     let mut refined_vregs = Vec::with_capacity(legality.virtual_registers.len());
+    let mut refined_spans: Vec<VirtualLegalitySpan> = Vec::with_capacity(legality.spans.len());
+    let mut refined_candidate_sets: Vec<Arc<[RegisterViewId]>> =
+        Vec::with_capacity(legality.candidate_sets.len());
     for (v_legality, v_range) in legality
         .virtual_registers
         .iter()
         .zip(&ranges.virtual_registers)
     {
-        let first_hit = v_legality.spans.iter().enumerate().find_map(|(pos, span)| {
+        let v_spans = legality.spans(v_legality);
+        let first_hit = v_spans.iter().enumerate().find_map(|(pos, span)| {
             (span.end.0 == span.start.0 + 1)
                 .then(|| {
                     narrowed_sites
@@ -992,13 +996,45 @@ pub(crate) fn refine_caller_legality<'a>(
                 })
                 .flatten()
         });
+        let span_start = refined_spans.len();
         let Some((first_pos, first_site_idx)) = first_hit else {
-            refined_vregs.push(v_legality.clone());
+            for span in v_spans {
+                let candidates_id = FunctionAllocationLegality::intern_candidate_set(
+                    &mut refined_candidate_sets,
+                    legality.span_candidates_arc(span),
+                );
+                refined_spans.push(VirtualLegalitySpan {
+                    block: span.block,
+                    start: span.start,
+                    end: span.end,
+                    candidates_id,
+                });
+            }
+            refined_vregs.push(VirtualRegisterAllocationLegality {
+                virtual_register: v_legality.virtual_register,
+                class: v_legality.class,
+                spans: register_homes::LegalitySpanSlice::from_parts(
+                    span_start,
+                    refined_spans.len() - span_start,
+                ),
+                early_clobber_points: v_legality.early_clobber_points.clone(),
+                entry_transitions: v_legality.entry_transitions.clone(),
+            });
             continue;
         };
-        let mut new_spans = Vec::with_capacity(v_legality.spans.len());
-        new_spans.extend(v_legality.spans[..first_pos].iter().cloned());
-        for (rel_idx, span) in v_legality.spans[first_pos..].iter().enumerate() {
+        for span in &v_spans[..first_pos] {
+            let candidates_id = FunctionAllocationLegality::intern_candidate_set(
+                &mut refined_candidate_sets,
+                legality.span_candidates_arc(span),
+            );
+            refined_spans.push(VirtualLegalitySpan {
+                block: span.block,
+                start: span.start,
+                end: span.end,
+                candidates_id,
+            });
+        }
+        for (rel_idx, span) in v_spans[first_pos..].iter().enumerate() {
             let site_match = if rel_idx == 0 {
                 Some(first_site_idx)
             } else if span.end.0 == span.start.0 + 1 {
@@ -1024,12 +1060,30 @@ pub(crate) fn refine_caller_legality<'a>(
                             } => point == span.start,
                         });
                 if has_fixed_at_point {
-                    new_spans.push(span.clone());
+                    let candidates_id = FunctionAllocationLegality::intern_candidate_set(
+                        &mut refined_candidate_sets,
+                        legality.span_candidates_arc(span),
+                    );
+                    refined_spans.push(VirtualLegalitySpan {
+                        block: span.block,
+                        start: span.start,
+                        end: span.end,
+                        candidates_id,
+                    });
                     continue;
                 }
                 let class_idx = usize::from(v_legality.class.0);
                 if class_idx >= class_count {
-                    new_spans.push(span.clone());
+                    let candidates_id = FunctionAllocationLegality::intern_candidate_set(
+                        &mut refined_candidate_sets,
+                        legality.span_candidates_arc(span),
+                    );
+                    refined_spans.push(VirtualLegalitySpan {
+                        block: span.block,
+                        start: span.start,
+                        end: span.end,
+                        candidates_id,
+                    });
                     continue;
                 }
                 let is_write = ranges
@@ -1049,23 +1103,39 @@ pub(crate) fn refine_caller_legality<'a>(
                         .collect();
                     Arc::from(filtered)
                 });
-                // Never fall back to `span.clone()` when `refined_cands` is empty:
+                // Never fall back to the old span when `refined_cands` is empty:
                 // doing so would re-admit views that overlap `blocked`. Emitting
                 // the empty candidate set lets domain construction fail closed.
-                new_spans.push(VirtualLegalitySpan {
+                let candidates_id = FunctionAllocationLegality::intern_candidate_set(
+                    &mut refined_candidate_sets,
+                    refined_cands,
+                );
+                refined_spans.push(VirtualLegalitySpan {
                     block: span.block,
                     start: span.start,
                     end: span.end,
-                    candidates: Arc::clone(refined_cands),
+                    candidates_id,
                 });
             } else {
-                new_spans.push(span.clone());
+                let candidates_id = FunctionAllocationLegality::intern_candidate_set(
+                    &mut refined_candidate_sets,
+                    legality.span_candidates_arc(span),
+                );
+                refined_spans.push(VirtualLegalitySpan {
+                    block: span.block,
+                    start: span.start,
+                    end: span.end,
+                    candidates_id,
+                });
             }
         }
         refined_vregs.push(VirtualRegisterAllocationLegality {
             virtual_register: v_legality.virtual_register,
             class: v_legality.class,
-            spans: new_spans,
+            spans: register_homes::LegalitySpanSlice::from_parts(
+                span_start,
+                refined_spans.len() - span_start,
+            ),
             early_clobber_points: v_legality.early_clobber_points.clone(),
             entry_transitions: v_legality.entry_transitions.clone(),
         });
@@ -1074,6 +1144,8 @@ pub(crate) fn refine_caller_legality<'a>(
     Cow::Owned(FunctionAllocationLegality {
         machine: legality.machine,
         virtual_registers: refined_vregs,
+        spans: refined_spans.into_boxed_slice(),
+        candidate_sets: refined_candidate_sets,
     })
 }
 
@@ -2368,13 +2440,13 @@ mod tests {
         // Live-across-call vreg 0 must NOT retain `x19` at the call's after_point.
         let call_after_point =
             LiveRangePoint(ranges.plan().functions[0].block_domains[0].start.0 + 3);
-        let span = refined.virtual_registers[0]
-            .spans
+        let span = refined
+            .spans(&refined.virtual_registers[0])
             .iter()
             .find(|s| s.start <= call_after_point && call_after_point < s.end)
             .expect("vreg 0 span at call after_point");
         assert!(
-            !span.candidates.contains(&x19.id),
+            !refined.span_candidates(span).contains(&x19.id),
             "callee clobber unit absent from call architectural actions must still be excluded from refined candidates"
         );
 
@@ -2395,13 +2467,13 @@ mod tests {
             &ctx,
             &table,
         );
-        let empty_span = refined_empty.virtual_registers[0]
-            .spans
+        let empty_span = refined_empty
+            .spans(&refined_empty.virtual_registers[0])
             .iter()
             .find(|s| s.start <= call_after_point && call_after_point < s.end)
             .expect("vreg 0 span at call after_point");
         assert!(
-            empty_span.candidates.is_empty(),
+            refined_empty.span_candidates(empty_span).is_empty(),
             "fully clobbered candidate set must stay empty instead of falling back to clobbered original candidates"
         );
     }

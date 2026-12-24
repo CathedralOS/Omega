@@ -2,7 +2,6 @@
 
 use register_homes::{
     AllocationLegalityPlan, AllocatorAvailabilityIdentity, FunctionAllocationLegality,
-    VirtualLegalitySpan, VirtualRegisterAllocationLegality,
 };
 use register_model::{RegisterClassId, RegisterViewId, TargetRegisterEnvironmentIdentity};
 use selected_instructions::{
@@ -73,23 +72,22 @@ fn range_receipt_counts_match_fresh_projection_after_partial_carry() {
 
 #[test]
 fn legality_receipt_counts_match_fresh_projection_after_partial_carry() {
-    let register = VirtualRegisterAllocationLegality {
-        virtual_register: VirtualRegisterId(0),
-        class: RegisterClassId(0),
-        spans: vec![VirtualLegalitySpan {
-            block: SelectedBlockId(0),
-            start: LiveRangePoint(1),
-            end: LiveRangePoint(4),
-            candidates: Arc::from([RegisterViewId(0), RegisterViewId(1)]),
-        }],
-        early_clobber_points: Vec::new(),
-        entry_transitions: Vec::new(),
-    };
     let function = |machine| {
-        Arc::new(FunctionAllocationLegality {
-            machine: MachineId::new(machine).unwrap(),
-            virtual_registers: vec![register.clone()],
-        })
+        Arc::new(FunctionAllocationLegality::from_register_spans(
+            MachineId::new(machine).unwrap(),
+            [(
+                VirtualRegisterId(0),
+                RegisterClassId(0),
+                vec![(
+                    SelectedBlockId(0),
+                    LiveRangePoint(1),
+                    LiveRangePoint(4),
+                    Arc::from([RegisterViewId(0), RegisterViewId(1)]),
+                )],
+                Vec::new(),
+                Vec::new(),
+            )],
+        ))
     };
     let mut plan = AllocationLegalityPlan {
         selected: selected_instructions::test_support::placeholder_plan(1),
@@ -98,10 +96,12 @@ fn legality_receipt_counts_match_fresh_projection_after_partial_carry() {
         functions: vec![function(1), function(2)],
     };
     let previous = crate::allocation_legality::validate::admit(plan.clone(), &[], &[]).unwrap();
-    let changed = &mut Arc::make_mut(&mut plan.functions[1]).virtual_registers[0];
+    let changed = Arc::make_mut(&mut plan.functions[1]);
     changed.spans[0].end = LiveRangePoint(8);
-    changed.spans[0].candidates =
-        Arc::from([RegisterViewId(0), RegisterViewId(1), RegisterViewId(2)]);
+    changed.spans[0].candidates_id = FunctionAllocationLegality::intern_candidate_set(
+        &mut changed.candidate_sets,
+        &Arc::from([RegisterViewId(0), RegisterViewId(1), RegisterViewId(2)]),
+    );
     let fresh = crate::allocation_legality::validate::admit(plan.clone(), &[], &[]).unwrap();
     assert_eq!(fresh.receipt().point_count(), 10);
     assert_eq!(fresh.receipt().candidate_count(), 27);

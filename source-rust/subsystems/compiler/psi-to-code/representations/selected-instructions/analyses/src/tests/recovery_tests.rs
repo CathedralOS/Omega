@@ -141,15 +141,16 @@ fn aarch64_float64_callee_saved_views_survive_call_upper_half_clobbers() {
         &keys,
     )
     .expect("d8..d15 must remain legal across CallUnit clobbering v8.high..v15.high");
-    let v1_legality = &legality.plan().functions[0].virtual_registers[1];
+    let v1_fn = &legality.plan().functions[0];
+    let v1_legality = &v1_fn.virtual_registers[1];
     // At the call point (point 3), caller-saved d0 is excluded while callee-saved d8 survives.
-    let call_span = v1_legality
-        .spans
+    let call_span = v1_fn
+        .spans(v1_legality)
         .iter()
         .find(|span| span.start.0 <= 3 && 3 < span.end.0)
         .expect("v1 must be live across the call point");
-    assert!(call_span.candidates.contains(&d8.id));
-    assert!(!call_span.candidates.contains(&d0.id));
+    assert!(v1_fn.span_candidates(call_span).contains(&d8.id));
+    assert!(!v1_fn.span_candidates(call_span).contains(&d0.id));
 }
 
 #[test]
@@ -219,7 +220,9 @@ fn reanalysis_refreshes_legality_after_an_allocator_policy_change() {
         )
     };
     let unrestricted = analyze(&all).unwrap();
-    let allowed = unrestricted.plan().functions[0].virtual_registers[0].spans[0].candidates[0];
+    let first_fn = &unrestricted.plan().functions[0];
+    let first_span = &first_fn.spans(&first_fn.virtual_registers[0])[0];
+    let allowed = first_fn.span_candidates(first_span)[0];
     let restricted = availability(
         AllocatorAvailabilityPolicy::ExplicitUnconstrainedViewAllowlistV1 {
             views: vec![allowed],

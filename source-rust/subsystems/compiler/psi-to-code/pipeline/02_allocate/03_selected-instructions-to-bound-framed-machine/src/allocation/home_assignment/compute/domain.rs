@@ -117,8 +117,8 @@ pub(crate) fn build_domains_reusing<'a>(
                     count: register.entry_transitions.len(),
                 });
             }
-            let (first_point, _) = interval_bounds(function, register)?;
-            let cands = common_candidates_repr(function, register)?;
+            let (first_point, _) = interval_bounds(function, legality, register)?;
+            let cands = common_candidates_repr(function, legality, register)?;
             domains.push(AllocationDomain {
                 leader_member: register,
                 extra_members: Vec::new(),
@@ -147,7 +147,7 @@ pub(crate) fn build_domains_reusing<'a>(
         if leader.spans.is_empty() && extra.iter().all(|member| member.spans.is_empty()) {
             continue;
         }
-        match build_domain(function, &mut leader, &mut extra) {
+        match build_domain(function, legality, &mut leader, &mut extra) {
             Ok((first_point, cands)) => domains.push(AllocationDomain {
                 leader_member: leader,
                 extra_members: extra,
@@ -373,6 +373,7 @@ fn validate_and_group_tied_components(
 
 fn build_domain<'a>(
     function: usize,
+    legality: &FunctionAllocationLegality,
     leader: &mut &'a VirtualRegisterAllocationLegality,
     extra: &mut Vec<&'a VirtualRegisterAllocationLegality>,
 ) -> Result<(LiveRangePoint, DomainCandidates), RegisterHomeError> {
@@ -410,9 +411,9 @@ fn build_domain<'a>(
                 count: member.entry_transitions.len(),
             });
         }
-        let (first, _) = interval_bounds(function, member)?;
+        let (first, _) = interval_bounds(function, legality, member)?;
         first_point = Some(first_point.map_or(first, |point: LiveRangePoint| point.min(first)));
-        let member_cands = common_candidates_repr(function, member)?;
+        let member_cands = common_candidates_repr(function, legality, member)?;
         if shared_vec.is_none() && member_cands.overflow.is_empty() {
             shared_mask &= member_cands.mask;
         } else {
@@ -472,12 +473,13 @@ fn mask_to_vec(mask: RegisterMask) -> Vec<RegisterViewId> {
     views
 }
 
-fn first_span(
+fn first_span<'a>(
     function: usize,
+    legality: &'a FunctionAllocationLegality,
     register: &VirtualRegisterAllocationLegality,
-) -> Result<&register_homes::VirtualLegalitySpan, RegisterHomeError> {
-    register
-        .spans
+) -> Result<&'a register_homes::VirtualLegalitySpan, RegisterHomeError> {
+    legality
+        .spans(register)
         .first()
         .ok_or(RegisterHomeError::NoLivePoints {
             function,
@@ -487,41 +489,50 @@ fn first_span(
 
 fn interval_bounds(
     function: usize,
+    legality: &FunctionAllocationLegality,
     register: &VirtualRegisterAllocationLegality,
 ) -> Result<(LiveRangePoint, LiveRangePoint), RegisterHomeError> {
-    let first = first_span(function, register)?;
-    let last = register.spans.last().expect("nonempty spans established");
+    let first = first_span(function, legality, register)?;
+    let last = legality
+        .spans(register)
+        .last()
+        .expect("nonempty spans established");
     Ok((first.start, last.end))
 }
 
 /// Only a complete inline set can bound the number of homes during recovery.
 pub(crate) fn inline_common_views(
+    legality: &FunctionAllocationLegality,
     register: &VirtualRegisterAllocationLegality,
 ) -> Option<RegisterMask> {
-    let candidates = common_candidates_repr(0, register).ok()?;
+    let candidates = common_candidates_repr(0, legality, register).ok()?;
     candidates.overflow.is_empty().then_some(candidates.mask)
 }
 
 fn common_candidates_repr(
     function: usize,
+    legality: &FunctionAllocationLegality,
     register: &VirtualRegisterAllocationLegality,
 ) -> Result<DomainCandidates, RegisterHomeError> {
-    let first = first_span(function, register)?;
-    let all_same_candidates = register.spans[1..]
+    let spans = legality.spans(register);
+    let first = first_span(function, legality, register)?;
+    let first_cands_arc = legality.span_candidates_arc(first);
+    let first_cands = first_cands_arc.as_ref();
+    let all_same_candidates = spans[1..]
         .iter()
-        .all(|point| std::sync::Arc::ptr_eq(&point.candidates, &first.candidates))
+        .all(|point| point.candidates_id == first.candidates_id)
         && register
             .early_clobber_points
             .iter()
-            .all(|point| std::sync::Arc::ptr_eq(&point.candidates, &first.candidates));
+            .all(|point| std::sync::Arc::ptr_eq(&point.candidates, first_cands_arc));
     if all_same_candidates {
-        if first.candidates.is_empty() {
+        if first_cands.is_empty() {
             return Err(RegisterHomeError::NoCommonCandidate {
                 function,
                 register: register.virtual_register.0,
             });
         }
-        if let Some(mask) = inline_candidates(&first.candidates) {
+        if let Some(mask) = inline_candidates(first_cands) {
             return Ok(DomainCandidates {
                 mask,
                 overflow: Vec::new(),
@@ -529,24 +540,23 @@ fn common_candidates_repr(
         }
     }
     let common = intersect_candidates_repr(
-        &first.candidates,
-        register.spans[1..]
+        first_cands,
+        spans[1..]
             .iter()
-            .filter(|point| !std::sync::Arc::ptr_eq(&point.candidates, &first.candidates))
-            .map(|point| point.candidates.as_ref())
+            .filter(|point| point.candidates_id != first.candidates_id)
+            .map(|point| legality.span_candidates(point))
             .chain(
                 register
                     .early_clobber_points
                     .iter()
-                    .filter(|point| !std::sync::Arc::ptr_eq(&point.candidates, &first.candidates))
+                    .filter(|point| !std::sync::Arc::ptr_eq(&point.candidates, first_cands_arc))
                     .map(|point| point.candidates.as_ref()),
             ),
     );
     if common.is_empty() {
-        if register
-            .spans
+        if spans
             .iter()
-            .all(|point| !point.candidates.is_empty())
+            .all(|point| !legality.span_candidates(point).is_empty())
             && register
                 .early_clobber_points
                 .iter()
@@ -662,51 +672,98 @@ mod fast_path_tests {
     use semantic_vocabulary::MachineId;
     use std::sync::Arc;
 
-    fn mk_legality(id: u32, start: u32, views: &[u16]) -> VirtualRegisterAllocationLegality {
-        VirtualRegisterAllocationLegality {
-            virtual_register: VirtualRegisterId(id),
-            class: RegisterClassId(0),
-            spans: vec![VirtualLegalitySpan {
-                block: selected_instructions::SelectedBlockId(0),
-                start: LiveRangePoint(start),
-                end: LiveRangePoint(start + 1),
-                candidates: Arc::from(
-                    views
-                        .iter()
-                        .copied()
-                        .map(RegisterViewId)
-                        .collect::<Vec<_>>(),
-                ),
-            }],
-            early_clobber_points: Vec::new(),
-            entry_transitions: Vec::new(),
+    fn mk_legality(id: u32, start: u32, views: &[u16]) -> FunctionAllocationLegality {
+        FunctionAllocationLegality::from_register_spans(
+            MachineId::new(1).unwrap(),
+            [(
+                VirtualRegisterId(id),
+                RegisterClassId(0),
+                vec![(
+                    selected_instructions::SelectedBlockId(0),
+                    LiveRangePoint(start),
+                    LiveRangePoint(start + 1),
+                    Arc::from(
+                        views
+                            .iter()
+                            .copied()
+                            .map(RegisterViewId)
+                            .collect::<Vec<_>>(),
+                    ),
+                )],
+                Vec::new(),
+                Vec::new(),
+            )],
+        )
+    }
+
+    fn merge_legality(parts: Vec<FunctionAllocationLegality>) -> FunctionAllocationLegality {
+        let mut virtual_registers = Vec::new();
+        let mut spans = Vec::new();
+        let mut candidate_sets = Vec::new();
+        for part in parts {
+            for reg in &part.virtual_registers {
+                let start = spans.len();
+                for span in part.spans(reg) {
+                    let candidates_id = FunctionAllocationLegality::intern_candidate_set(
+                        &mut candidate_sets,
+                        part.span_candidates_arc(span),
+                    );
+                    spans.push(VirtualLegalitySpan {
+                        block: span.block,
+                        start: span.start,
+                        end: span.end,
+                        candidates_id,
+                    });
+                }
+                virtual_registers.push(VirtualRegisterAllocationLegality {
+                    virtual_register: reg.virtual_register,
+                    class: reg.class,
+                    spans: register_homes::LegalitySpanSlice::from_parts(
+                        start,
+                        spans.len() - start,
+                    ),
+                    early_clobber_points: reg.early_clobber_points.clone(),
+                    entry_transitions: reg.entry_transitions.clone(),
+                });
+            }
+        }
+        FunctionAllocationLegality {
+            machine: MachineId::new(1).unwrap(),
+            virtual_registers,
+            spans: spans.into_boxed_slice(),
+            candidate_sets,
         }
     }
 
     #[test]
     fn full_inline_domain_intersects_wide_candidates_without_adding_views() {
         let all_inline = (0..256).collect::<Vec<_>>();
-        let first = mk_legality(0, 1, &all_inline);
-        let second = mk_legality(1, 2, &[128, 255, 256]);
-        let mut leader = &first;
-        let (_, candidates) = build_domain(0, &mut leader, &mut vec![&second]).unwrap();
+        let merged = merge_legality(vec![
+            mk_legality(0, 1, &all_inline),
+            mk_legality(1, 2, &[128, 255, 256]),
+        ]);
+        let mut leader = &merged.virtual_registers[0];
+        let mut extra = vec![&merged.virtual_registers[1]];
+        let (_, candidates) = build_domain(0, &merged, &mut leader, &mut extra).unwrap();
         assert!(candidates.overflow.is_empty());
         assert_eq!(
             candidates.mask,
             RegisterMask::bit(128) | RegisterMask::bit(255)
         );
-        let wide = common_candidates_repr(0, &second).unwrap();
+        let wide = common_candidates_repr(0, &merged, &merged.virtual_registers[1]).unwrap();
         assert_eq!(wide.overflow, [128, 255, 256].map(RegisterViewId));
     }
 
     #[test]
     fn build_domain_normalizes_leader_and_sorted_extra_without_reordering() {
         // Two-member case where extra < leader (swap path).
-        let r5 = mk_legality(5, 10, &[1, 2, 3]);
-        let r2 = mk_legality(2, 4, &[2, 3, 4]);
-        let mut leader = &r5;
-        let mut extra = vec![&r2];
-        let (first, cands) = build_domain(0, &mut leader, &mut extra).unwrap();
+        let merged2 = merge_legality(vec![
+            mk_legality(5, 10, &[1, 2, 3]),
+            mk_legality(2, 4, &[2, 3, 4]),
+        ]);
+        let mut leader = &merged2.virtual_registers[0];
+        let mut extra = vec![&merged2.virtual_registers[1]];
+        let (first, cands) = build_domain(0, &merged2, &mut leader, &mut extra).unwrap();
         assert_eq!(leader.virtual_register, VirtualRegisterId(2));
         assert_eq!(
             extra.iter().map(|m| m.virtual_register).collect::<Vec<_>>(),
@@ -716,13 +773,19 @@ mod fast_path_tests {
         assert_eq!(cands.mask, RegisterMask::bit(2) | RegisterMask::bit(3));
 
         // Four-member unsorted case where min is in the middle of extra.
-        let r9 = mk_legality(9, 20, &[0, 1, 2]);
-        let r7 = mk_legality(7, 15, &[1, 2]);
-        let r1 = mk_legality(1, 3, &[1, 2, 5]);
-        let r4 = mk_legality(4, 12, &[1, 2, 6]);
-        let mut leader4 = &r9;
-        let mut extra4 = vec![&r7, &r1, &r4];
-        let (first4, cands4) = build_domain(0, &mut leader4, &mut extra4).unwrap();
+        let merged4 = merge_legality(vec![
+            mk_legality(9, 20, &[0, 1, 2]),
+            mk_legality(7, 15, &[1, 2]),
+            mk_legality(1, 3, &[1, 2, 5]),
+            mk_legality(4, 12, &[1, 2, 6]),
+        ]);
+        let mut leader4 = &merged4.virtual_registers[0];
+        let mut extra4 = vec![
+            &merged4.virtual_registers[1],
+            &merged4.virtual_registers[2],
+            &merged4.virtual_registers[3],
+        ];
+        let (first4, cands4) = build_domain(0, &merged4, &mut leader4, &mut extra4).unwrap();
         assert_eq!(leader4.virtual_register, VirtualRegisterId(1));
         assert_eq!(
             extra4
@@ -739,10 +802,7 @@ mod fast_path_tests {
         assert_eq!(cands4.mask, RegisterMask::bit(1) | RegisterMask::bit(2));
 
         // Empty-interference tied component builds cleanly through build_domains.
-        let legality = FunctionAllocationLegality {
-            machine: MachineId::new(1).unwrap(),
-            virtual_registers: vec![mk_legality(0, 1, &[0, 1]), mk_legality(1, 2, &[1, 2])],
-        };
+        let legality = merge_legality(vec![mk_legality(0, 1, &[0, 1]), mk_legality(1, 2, &[1, 2])]);
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: Vec::new(),
@@ -821,14 +881,11 @@ mod fast_path_tests {
                 class: RegisterClassId(0),
             }],
         };
-        let legality = FunctionAllocationLegality {
-            machine: MachineId::new(1).unwrap(),
-            virtual_registers: vec![
-                mk_legality(0, 1, &[0, 1]),
-                mk_legality(1, 2, &[0, 1]),
-                mk_legality(2, 3, &[0, 1]),
-            ],
-        };
+        let legality = merge_legality(vec![
+            mk_legality(0, 1, &[0, 1]),
+            mk_legality(1, 2, &[0, 1]),
+            mk_legality(2, 3, &[0, 1]),
+        ]);
         let base_ranges =
             |tied: bool, early: selected_instructions::EarlyClobberConstraint| FunctionLiveRanges {
                 machine: MachineId::new(1).unwrap(),

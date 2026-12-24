@@ -988,7 +988,7 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
             root = next_row;
             steps += 1;
         }
-        if root != row_index && !source_written_while_dest_live(root, row_index) {
+        if root != row_index && (steps == 0 || !source_written_while_dest_live(root, row_index)) {
             copy_root[row_index] = root as u32;
         }
     }
@@ -1004,14 +1004,13 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
         virtual_rows[lower_row].class != virtual_rows[higher_row].class
     };
 
-    let any_removed = interference.iter().any(|edge| !should_keep(edge));
-    if !any_removed {
+    let Some(first_removed) = interference.iter().position(|edge| !should_keep(edge)) else {
         return interference;
-    }
+    };
 
     let mut filtered = VirtualInterferences::new();
-    for edge in interference.iter() {
-        if should_keep(edge) {
+    for (idx, edge) in interference.iter().enumerate() {
+        if idx < first_removed || (idx > first_removed && should_keep(edge)) {
             filtered.push(edge);
         }
     }

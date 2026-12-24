@@ -1197,7 +1197,7 @@ mod tests {
             .map(|id| VirtualRegisterAllocationLegality {
                 virtual_register: VirtualRegisterId(id),
                 class: view.class,
-                spans: Vec::new(),
+                spans: register_homes::LegalitySpanSlice::EMPTY,
                 early_clobber_points: Vec::new(),
                 entry_transitions: Vec::new(),
             })

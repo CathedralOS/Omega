@@ -1337,9 +1337,7 @@ fn focused_batch_function_index_matches_full_index_for_indexed_and_fallback_regi
 #[test]
 fn x86_evex_vector_pressure_excludes_gprs_and_keeps_overlapping_vector_views() {
     use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
-    use register_homes::{
-        FunctionAllocationLegality, VirtualLegalitySpan, VirtualRegisterAllocationLegality,
-    };
+    use register_homes::FunctionAllocationLegality;
     use selected_instructions::LiveRangeFragment;
 
     let environment = register_environment::baseline_target_register_environment(
@@ -1368,27 +1366,29 @@ fn x86_evex_vector_pressure_excludes_gprs_and_keeps_overlapping_vector_views() {
             Vec::new(),
         );
     }
-    let legality = FunctionAllocationLegality {
+    let legality = FunctionAllocationLegality::from_register_spans(
         machine,
-        virtual_registers: views
-            .iter()
-            .enumerate()
-            .map(|(index, view)| VirtualRegisterAllocationLegality {
-                virtual_register: VirtualRegisterId(index as u32),
-                class: view.class,
-                spans: [0, 10]
-                    .map(|start| VirtualLegalitySpan {
-                        block: SelectedBlockId(0),
-                        start: LiveRangePoint(start),
-                        end: LiveRangePoint(start + 10),
-                        candidates: vec![view.id].into(),
+        views.iter().enumerate().map(|(index, view)| {
+            let cands: std::sync::Arc<[register_model::RegisterViewId]> = vec![view.id].into();
+            (
+                VirtualRegisterId(index as u32),
+                view.class,
+                [0, 10]
+                    .into_iter()
+                    .map(|start| {
+                        (
+                            SelectedBlockId(0),
+                            LiveRangePoint(start),
+                            LiveRangePoint(start + 10),
+                            std::sync::Arc::clone(&cands),
+                        )
                     })
-                    .into(),
-                early_clobber_points: Vec::new(),
-                entry_transitions: Vec::new(),
-            })
-            .collect(),
-    };
+                    .collect(),
+                Vec::new(),
+                Vec::new(),
+            )
+        }),
+    );
     let index = BatchFunctionIndex::with_function_legality_depths_and_focus(
         &ranges,
         None,
@@ -1418,9 +1418,7 @@ fn x86_evex_vector_pressure_excludes_gprs_and_keeps_overlapping_vector_views() {
 fn failed_domain_isolates_disjoint_physical_unit_classes_and_retains_cross_class_pending() {
     use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
     use register_environment::baseline_target_register_environment;
-    use register_homes::{
-        FunctionAllocationLegality, VirtualLegalitySpan, VirtualRegisterAllocationLegality,
-    };
+    use register_homes::FunctionAllocationLegality;
     use register_model::RegisterViewId;
     use selected_instructions::{LiveRangeFragment, LiveRangePoint, SelectedBlockId};
     use target::NativeTarget;
@@ -1484,22 +1482,22 @@ fn failed_domain_isolates_disjoint_physical_unit_classes_and_retains_cross_class
 
     let make_legality = |id: u32, class: RegisterClassId, mut views: Vec<RegisterViewId>| {
         views.sort_unstable();
-        VirtualRegisterAllocationLegality {
-            virtual_register: VirtualRegisterId(id),
+        (
+            VirtualRegisterId(id),
             class,
-            spans: vec![VirtualLegalitySpan {
-                block: SelectedBlockId(0),
-                start: LiveRangePoint(0),
-                end: LiveRangePoint(20),
-                candidates: views.into(),
-            }],
-            early_clobber_points: Vec::new(),
-            entry_transitions: Vec::new(),
-        }
+            vec![(
+                SelectedBlockId(0),
+                LiveRangePoint(0),
+                LiveRangePoint(20),
+                views.into(),
+            )],
+            Vec::new(),
+            Vec::new(),
+        )
     };
-    let legality = FunctionAllocationLegality {
-        machine: MachineId::new(1).unwrap(),
-        virtual_registers: vec![
+    let legality = FunctionAllocationLegality::from_register_spans(
+        MachineId::new(1).unwrap(),
+        [
             make_legality(0, gpr_class, vec![x19, x20]),
             make_legality(1, vec_class, vec![q0, q1]),
             make_legality(2, gpr_class, vec![x0]),
@@ -1507,7 +1505,7 @@ fn failed_domain_isolates_disjoint_physical_unit_classes_and_retains_cross_class
             make_legality(4, gpr_class, vec![w19]),
             make_legality(5, f64_class, vec![d0]),
         ],
-    };
+    );
 
     let index = BatchFunctionIndex::with_function_legality_depths_and_focus(
         &ranges,
@@ -1572,9 +1570,7 @@ fn failed_domain_isolates_disjoint_physical_unit_classes_and_retains_cross_class
 #[test]
 fn callee_saved_shortage_prefers_constrained_competitor_over_caller_saved_temp() {
     use super::{BatchFunctionIndex, FunctionRoster, select_roster_candidate};
-    use register_homes::{
-        FunctionAllocationLegality, VirtualLegalitySpan, VirtualRegisterAllocationLegality,
-    };
+    use register_homes::FunctionAllocationLegality;
     use register_model::{RegisterOperandAccess, RegisterViewId};
     use selected_instructions::{
         LiveRangeFragment, LiveRangePoint, LivenessPosition, SelectedBlockId,
@@ -1637,27 +1633,27 @@ fn callee_saved_shortage_prefers_constrained_competitor_over_caller_saved_temp()
 
     let make_legality = |id: u32, mut candidates: Vec<RegisterViewId>| {
         candidates.sort_unstable();
-        VirtualRegisterAllocationLegality {
-            virtual_register: VirtualRegisterId(id),
-            class: gpr64,
-            spans: vec![VirtualLegalitySpan {
-                block: SelectedBlockId(0),
-                start: LiveRangePoint(0),
-                end: LiveRangePoint(10),
-                candidates: candidates.into(),
-            }],
-            early_clobber_points: Vec::new(),
-            entry_transitions: Vec::new(),
-        }
+        (
+            VirtualRegisterId(id),
+            gpr64,
+            vec![(
+                SelectedBlockId(0),
+                LiveRangePoint(0),
+                LiveRangePoint(10),
+                candidates.into(),
+            )],
+            Vec::new(),
+            Vec::new(),
+        )
     };
-    let legality = FunctionAllocationLegality {
-        machine: MachineId::new(1).unwrap(),
-        virtual_registers: vec![
+    let legality = FunctionAllocationLegality::from_register_spans(
+        MachineId::new(1).unwrap(),
+        [
             make_legality(0, vec![x19, x20]),
             make_legality(1, vec![x19, x20]),
             make_legality(2, vec![x0, x19, x20]),
         ],
-    };
+    );
 
     let index = BatchFunctionIndex::with_function_legality_depths_and_focus(
         &ranges,

@@ -15,25 +15,37 @@ pub(in crate::allocation::home_assignment::compute) use groups::refine;
 // functions (such as codec kernels) that exceed 1024 allocation domains.
 pub(in crate::allocation::home_assignment::compute::placement) const MAX_DOMAINS: usize = 4096;
 
-struct Trial<'data, 'rows> {
+/// Reusable scratch buffers for `improve_reusing` so repeated coloring calls
+/// avoid reallocating `colors`, `changes`, `membership_epoch`, and `missed`.
+#[derive(Default)]
+pub(in crate::allocation::home_assignment::compute::placement) struct ExchangeScratch {
+    colors: Vec<RegisterViewId>,
+    changes: Vec<(usize, RegisterViewId)>,
+    membership_epoch: Vec<u32>,
+    current_epoch: u32,
+    missed: Vec<(u16, usize, usize)>,
+}
+
+struct Trial<'data, 'rows, 'scratch> {
     domains: &'data [AllocationDomain<'rows>],
     conflicts: &'data PreparedConflicts,
     copies: &'data PreparedAffinities,
-    colors: Vec<RegisterViewId>, // Working color per domain; rolled back via `changes` on rejection or budget exhaustion.
-    changes: Vec<(usize, RegisterViewId)>, // Undo stack of `(domain, previous_view)` for the active trial.
-    membership_epoch: Vec<u32>, // Epoch-stamped visited markers so each exchange starts in O(1) without zeroing.
-    current_epoch: u32,
+    colors: &'scratch mut Vec<RegisterViewId>, // Working color per domain; rolled back via `changes` on rejection or budget exhaustion.
+    changes: &'scratch mut Vec<(usize, RegisterViewId)>, // Undo stack of `(domain, previous_view)` for the active trial.
+    membership_epoch: &'scratch mut Vec<u32>, // Epoch-stamped visited markers so each exchange starts in O(1) without zeroing.
+    current_epoch: &'scratch mut u32,
+    missed: &'scratch mut Vec<(u16, usize, usize)>,
     remaining: usize, // Shared step budget across all coalescing scans and view retirements.
 }
 
-impl Trial<'_, '_> {
+impl Trial<'_, '_, '_> {
     fn advance_epoch(&mut self) -> u32 {
-        self.current_epoch = self.current_epoch.wrapping_add(1);
-        if self.current_epoch == 0 {
+        *self.current_epoch = self.current_epoch.wrapping_add(1);
+        if *self.current_epoch == 0 {
             self.membership_epoch.fill(0);
-            self.current_epoch = 1;
+            *self.current_epoch = 1;
         }
-        self.current_epoch
+        *self.current_epoch
     }
 
     fn charge(&mut self) -> Option<()> {
@@ -164,7 +176,7 @@ impl Trial<'_, '_> {
     fn coalesce(&mut self) -> Option<bool> {
         // Prioritize highest loop-weighted missed copies first so hot loop
         // and base-pointer copies are coalesced before cold outer-block moves.
-        let mut missed: Vec<(u16, usize, usize)> = Vec::new();
+        self.missed.clear();
         for index in 0..self.domains.len() {
             for row in self.copies.get_domain_affinities(index) {
                 self.charge()?;
@@ -175,14 +187,14 @@ impl Trial<'_, '_> {
                 if wanted == self.colors[index] || !self.accepts(index, wanted) {
                     continue;
                 }
-                missed.push((row.weight, index, peer));
+                self.missed.push((row.weight, index, peer));
             }
         }
-        if missed.is_empty() {
+        if self.missed.is_empty() {
             return Some(false);
         }
-        if missed.len() > 1 {
-            missed.sort_unstable_by(|left, right| {
+        if self.missed.len() > 1 {
+            self.missed.sort_unstable_by(|left, right| {
                 right
                     .0
                     .cmp(&left.0)
@@ -191,7 +203,9 @@ impl Trial<'_, '_> {
             });
         }
         let mut changed = false;
-        for (_, index, peer) in missed {
+        let missed_len = self.missed.len();
+        for pos in 0..missed_len {
+            let (_, index, peer) = self.missed[pos];
             let wanted = self.colors[peer];
             if wanted == self.colors[index] || !self.accepts(index, wanted) {
                 continue;
@@ -215,7 +229,7 @@ impl Trial<'_, '_> {
         // Retire a singly occupied preserved view into unused caller-clobbered
         // capacity. No existing match may be split and no new save is introduced.
         let mut counts = [0u16; RegisterMask::CAPACITY];
-        for &view in &self.colors {
+        for &view in self.colors.iter() {
             if let Some(count) = counts.get_mut(usize::from(view.0)) {
                 *count += 1;
             }
@@ -251,26 +265,46 @@ pub(in crate::allocation::home_assignment::compute) fn improve(
     copies: &PreparedAffinities,
     preference: &PreservationPreference,
 ) {
+    let mut scratch = ExchangeScratch::default();
+    improve_reusing(domains, conflicts, homes, copies, preference, &mut scratch);
+}
+
+pub(in crate::allocation::home_assignment::compute::placement) fn improve_reusing(
+    domains: &[AllocationDomain<'_>],
+    conflicts: &PreparedConflicts,
+    homes: &mut [Option<RegisterViewId>],
+    copies: &PreparedAffinities,
+    preference: &PreservationPreference,
+    scratch: &mut ExchangeScratch,
+) {
     if domains.len() > MAX_DOMAINS || !super::super::exchanges_enabled() {
         return;
+    }
+    scratch.colors.clear();
+    scratch.colors.extend(
+        domains
+            .iter()
+            .map(|domain| homes[domain.leader().0 as usize].unwrap()),
+    );
+    scratch.changes.clear();
+    if scratch.membership_epoch.len() < domains.len() {
+        scratch.membership_epoch.resize(domains.len(), 0);
     }
     let mut trial = Trial {
         domains,
         conflicts,
         copies,
-        colors: domains
-            .iter()
-            .map(|domain| homes[domain.leader().0 as usize].unwrap())
-            .collect(),
-        changes: Vec::new(),
-        membership_epoch: vec![0; domains.len()],
-        current_epoch: 0,
+        colors: &mut scratch.colors,
+        changes: &mut scratch.changes,
+        membership_epoch: &mut scratch.membership_epoch,
+        current_epoch: &mut scratch.current_epoch,
+        missed: &mut scratch.missed,
         remaining: 8192.max(domains.len().saturating_mul(16)).min(65_536),
     };
     if trial.improve(preference).is_none() {
         trial.undo(0);
     }
-    for (domain, view) in domains.iter().zip(trial.colors) {
+    for (domain, &view) in domains.iter().zip(scratch.colors.iter()) {
         if homes[domain.leader().0 as usize] != Some(view) {
             assign(domain, view, homes);
         }

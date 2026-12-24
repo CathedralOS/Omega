@@ -29,10 +29,8 @@ pub(crate) struct FunctionFlow {
     word_count: usize, // `u64` words per block needed to cover all referenced virtual registers.
 }
 
-#[derive(Default)]
-struct BlockTransfer<'a> {
-    virtual_uses_words: &'a [(u32, u64)], // Sparse `(word_index, mask)` upward-exposed virtual uses.
-    virtual_kills_words: &'a [(u32, u64)], // Sparse `(word_index, mask)` virtual defs/kills.
+#[derive(Clone, Copy, Default)]
+struct BlockTransferMeta {
     use_lo: usize, // Lowest word index in `virtual_uses_words` (`word_count` if empty).
     use_hi: usize, // One past highest word index in `virtual_uses_words` (`0` if empty).
     unit_uses_mask: RegisterMask,
@@ -278,6 +276,7 @@ pub struct FlowScratch {
     pub(super) operations_buf: Vec<semantic_vocabulary::OperationId>,
     pub(super) calls_buf: Vec<(selected_instructions::SelectedInstructionId, usize)>,
     recycled_flow: Option<FunctionFlow>,
+    transfers: Vec<BlockTransferMeta>,
     dense_ordinals: Vec<u32>,
     sparse_ordinals: Vec<(selected_instructions::SelectedBlockId, usize)>,
     pred_counts: Vec<u32>,
@@ -480,7 +479,9 @@ impl FunctionFlow {
         let edge_targets = &mut flow.edge_targets;
         let edge_sub_offsets = &mut flow.edge_sub_offsets;
         let edge_subs = &mut flow.edge_subs;
-        let mut transfers = Vec::with_capacity(num_blocks);
+        scratch.transfers.clear();
+        scratch.transfers.reserve(num_blocks);
+        let transfers = &mut scratch.transfers;
         for (block_index, block) in function.blocks.iter().enumerate() {
             for successor in control::successors(&block.terminator) {
                 let target = resolve_block(successor.block)?;
@@ -515,13 +516,13 @@ impl FunctionFlow {
                 edge_sub_offsets.push(edge_subs.len() as u32);
             }
             edge_offsets.push(edge_targets.len() as u32);
-            let (virtual_uses_words, virtual_kills_words) = if include_virtual {
+            let virtual_uses_words = if include_virtual {
                 function
                     .blocks
                     .block_virtual_transfer(block_index)
-                    .unwrap_or((&[], &[]))
+                    .map_or(&[][..], |(uses, _)| uses)
             } else {
-                (&[][..], &[][..])
+                &[][..]
             };
             let (use_lo, use_hi) = if include_virtual && !virtual_uses_words.is_empty() {
                 let first = virtual_uses_words[0].0 as usize;
@@ -540,9 +541,7 @@ impl FunctionFlow {
             } else {
                 (word_count, 0)
             };
-            let mut transfer = BlockTransfer {
-                virtual_uses_words,
-                virtual_kills_words,
+            let mut transfer = BlockTransferMeta {
                 use_lo,
                 use_hi,
                 unit_uses_mask: RegisterMask::EMPTY,
@@ -600,15 +599,17 @@ impl FunctionFlow {
             let transfer = &transfers[0];
             let mut new_lo = word_count;
             let mut new_hi = 0usize;
-            for &(w, mask) in transfer.virtual_uses_words {
-                let wi = w as usize;
-                if wi < word_count && mask != 0 {
-                    flow.virtual_entry_bits[wi] = mask;
-                    if wi < new_lo {
-                        new_lo = wi;
-                    }
-                    if wi + 1 > new_hi {
-                        new_hi = wi + 1;
+            if let Some((virtual_uses_words, _)) = function.blocks.block_virtual_transfer(0) {
+                for &(w, mask) in virtual_uses_words {
+                    let wi = w as usize;
+                    if wi < word_count && mask != 0 {
+                        flow.virtual_entry_bits[wi] = mask;
+                        if wi < new_lo {
+                            new_lo = wi;
+                        }
+                        if wi + 1 > new_hi {
+                            new_hi = wi + 1;
+                        }
                     }
                 }
             }
@@ -850,7 +851,10 @@ impl FunctionFlow {
                     if lo < hi {
                         let b_base = block_index * word_count;
                         let entry_slice = &mut virtual_entry_bits[b_base..b_base + word_count];
-                        let uses = transfer.virtual_uses_words;
+                        let uses = function
+                            .blocks
+                            .block_virtual_transfer(block_index)
+                            .map_or(&[][..], |(uses, _)| uses);
                         let mut ui = 0usize;
                         while ui < uses.len() && (uses[ui].0 as usize) < lo {
                             ui += 1;
@@ -897,11 +901,15 @@ impl FunctionFlow {
                             let (left, right) = virtual_entry_bits.split_at_mut(b_base);
                             (&mut right[..word_count], &left[t_base..t_base + word_count])
                         };
+                        let (virtual_uses_words, virtual_kills_words) = function
+                            .blocks
+                            .block_virtual_transfer(block_index)
+                            .unwrap_or((&[], &[]));
                         let (d, new_lo, new_hi) = apply_transfer_range(
                             entry_slice,
                             target_slice,
-                            transfer.virtual_kills_words,
-                            transfer.virtual_uses_words,
+                            virtual_kills_words,
+                            virtual_uses_words,
                             lo,
                             hi,
                             word_count,
@@ -967,11 +975,15 @@ impl FunctionFlow {
                     if lo < hi {
                         let b_base = block_index * word_count;
                         let entry_slice = &mut virtual_entry_bits[b_base..b_base + word_count];
+                        let (virtual_uses_words, virtual_kills_words) = function
+                            .blocks
+                            .block_virtual_transfer(block_index)
+                            .unwrap_or((&[], &[]));
                         let (d, new_lo, new_hi) = apply_transfer_range(
                             entry_slice,
                             next_exit_bits,
-                            transfer.virtual_kills_words,
-                            transfer.virtual_uses_words,
+                            virtual_kills_words,
+                            virtual_uses_words,
                             lo,
                             hi,
                             word_count,
