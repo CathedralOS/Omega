@@ -24,15 +24,15 @@ const EDGE_NONE: u8 = 0u8;
 const EDGE_STRICT: u8 = 1u8;
 const EDGE_PRESERVE: u8 = 2u8;
 const EDGE_UNPROVED: u8 = 3u8;
-const MAX_SPARSE_CALLEES: u64 = 65535u64;
-const CALLEE_BUCKETS: u64 = 131072u64;
-const MAX_SPARSE_TAIL_CALLERS: u64 = 32768u64;
-const TAIL_CALLER_BUCKETS: u64 = 65536u64;
+const MAX_SPARSE_CALLEES: u64 = 262144u64;
+const CALLEE_BUCKETS: u64 = 524288u64;
+const MAX_SPARSE_TAIL_CALLERS: u64 = 131072u64;
+const TAIL_CALLER_BUCKETS: u64 = 262144u64;
 
 public data SparseCalleeTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; CALLEE_BUCKETS];
+    buckets: [u32; CALLEE_BUCKETS];
     keys: [u32; MAX_SPARSE_CALLEES];
     entry_buckets: [u32; MAX_SPARSE_CALLEES];
     values: [u32; MAX_SPARSE_CALLEES];
@@ -41,9 +41,9 @@ public data SparseCalleeTable {
 public data SparseTailCallerTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; TAIL_CALLER_BUCKETS];
+    buckets: [u32; TAIL_CALLER_BUCKETS];
     keys: [u32; MAX_SPARSE_TAIL_CALLERS];
-    entry_buckets: [u16; MAX_SPARSE_TAIL_CALLERS];
+    entry_buckets: [u32; MAX_SPARSE_TAIL_CALLERS];
     values: [u32; MAX_SPARSE_TAIL_CALLERS];
     callees: [u32; MAX_SPARSE_TAIL_CALLERS];
 }
@@ -51,9 +51,9 @@ public data SparseTailCallerTable {
 public data SparseBlockCallHeadTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; TAIL_CALLER_BUCKETS];
+    buckets: [u32; TAIL_CALLER_BUCKETS];
     keys: [u32; MAX_SPARSE_TAIL_CALLERS];
-    entry_buckets: [u16; MAX_SPARSE_TAIL_CALLERS];
+    entry_buckets: [u32; MAX_SPARSE_TAIL_CALLERS];
     values: [u32; MAX_SPARSE_TAIL_CALLERS];
 }
 
@@ -842,7 +842,7 @@ machine cg_hash_bucket(
 }
 
 machine cg_sparse_find(
-    buckets: @[u16],
+    buckets: @[u32],
     keys: @[u32],
     count: u64,
     slot: u64,
@@ -857,7 +857,7 @@ machine cg_sparse_find(
     }
 
     machine probe(
-        buckets: @[u16],
+        buckets: @[u32],
         keys: @[u32],
         count: u64,
         key: u32,
@@ -885,7 +885,7 @@ machine cg_sparse_find(
 }
 
 machine cg_sparse_set(
-    buckets: @mutable [u16],
+    buckets: @mutable [u32],
     keys: @mutable [u32],
     entry_buckets: @mutable [u32],
     values: @mutable [u32],
@@ -907,7 +907,7 @@ machine cg_sparse_set(
     }
 
     machine insert_probe(
-        buckets: @mutable [u16],
+        buckets: @mutable [u32],
         keys: @mutable [u32],
         entry_buckets: @mutable [u32],
         values: @mutable [u32],
@@ -937,12 +937,12 @@ machine cg_sparse_set(
                         transition value == 0u32 {
                             true -> {},
                             false -> {
-                                transition cur >= keys.length || cur >= 65535u64 || bucket > 4294967295u64 {
+                                transition cur >= keys.length || cur >= 4294967295u64 || bucket > 4294967295u64 {
                                     true -> {
                                         $overflowed = true;
                                     },
                                     false -> {
-                                        buckets[bucket] = (cur + 1u64) as u16;
+                                        buckets[bucket] = (cur + 1u64) as u32;
                                         keys[cur] = key;
                                         entry_buckets[cur] = bucket as u32;
                                         values[cur] = value;
@@ -1066,9 +1066,9 @@ public machine block_call_head_at(
 }
 
 machine cg_sparse_set_u16(
-    buckets: @mutable [u16],
+    buckets: @mutable [u32],
     keys: @mutable [u32],
-    entry_buckets: @mutable [u16],
+    entry_buckets: @mutable [u32],
     values: @mutable [u32],
     count: @mutable u64,
     overflowed: @mutable bool8,
@@ -1089,9 +1089,9 @@ machine cg_sparse_set_u16(
     }
 
     machine insert_u16(
-        buckets: @mutable [u16],
+        buckets: @mutable [u32],
         keys: @mutable [u32],
-        entry_buckets: @mutable [u16],
+        entry_buckets: @mutable [u32],
         values: @mutable [u32],
         count: @mutable u64,
         overflowed: @mutable bool8,
@@ -1120,15 +1120,15 @@ machine cg_sparse_set_u16(
                         transition value == 0u32 {
                             true -> 0u64,
                             false -> {
-                                transition cur >= keys.length || cur >= 65535u64 || bucket > 65535u64 {
+                                transition cur >= keys.length || cur >= 4294967295u64 || bucket > 4294967295u64 {
                                     true -> {
                                         $overflowed = true;
                                         0u64
                                     },
                                     false -> {
-                                        buckets[bucket] = (cur + 1u64) as u16;
+                                        buckets[bucket] = (cur + 1u64) as u32;
                                         keys[cur] = key;
-                                        entry_buckets[cur] = bucket as u16;
+                                        entry_buckets[cur] = bucket as u32;
                                         values[cur] = value;
                                         $count = cur + 1u64;
                                         cur + 1u64
