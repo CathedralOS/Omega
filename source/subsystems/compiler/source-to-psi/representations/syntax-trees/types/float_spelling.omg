@@ -148,7 +148,7 @@ public machine landing(
     transition {
         spelling.kind == FLOAT_KIND_SOURCE_BACKED -> {
             let span: |spans|::SyntaxSpan = source_range(spelling, owner, source.length);
-            text_landing(@source[span.start..span.end])
+            text_landing(@source[(span.start as u64)..(span.end as u64)])
         },
         spelling.kind == FLOAT_KIND_OWNED && spelling.owned_len <= spelling.owned_bytes.length -> text_landing(@spelling.owned_bytes[..spelling.owned_len]),
         spelling.kind == FLOAT_KIND_MATERIALIZED && spelling.format == FLOAT_FMT_F32 -> FloatLanding::F32,

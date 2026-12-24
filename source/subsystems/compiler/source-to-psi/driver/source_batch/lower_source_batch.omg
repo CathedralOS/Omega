@@ -96,7 +96,7 @@ machine bundled_module(
     ) -> bool8 {
         let span: |rel|::SyntaxSpan = name.source_span.span;
         name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length && |numeric_policy|::policy_bytes_eq(
-            @source[span.start..span.end],
+            @source[(span.start as u64)..(span.end as u64)],
             text
         )
     }
@@ -481,7 +481,7 @@ machine emit(
                     req_span.start >= req_span.end || req_span.end > source.length -> |rside|::SYMBOL_NONE,
                     _ -> {
                         let trait_sym: u32 = resolved.type_syms[ref_idx - 1u64];
-                        let name_id: u32 = |rside|::lookup_name_id(@resolved.names, @source[req_span.start..req_span.end]);
+                        let name_id: u32 = |rside|::lookup_name_id(@resolved.names, @source[(req_span.start as u64)..(req_span.end as u64)]);
                         match trait_sym != |rside|::SYMBOL_NONE && name_id != 0u32 {
                             true -> |rside|::find_child_by_name_and_kind(resolved, trait_sym, name_id, |rside|::KIND_STATE),
                             false -> |rside|::SYMBOL_NONE

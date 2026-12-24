@@ -717,7 +717,7 @@ machine expected_token(
                 |tokens|::TokenKind::Comment { .. } -> description,
                 _ -> {
                     let opening: u64 = |src|::append_bytes(out, description, " `");
-                    let spelling: u64 = |src|::append_bytes(out, opening, @source[error.start..error.end]);
+                    let spelling: u64 = |src|::append_bytes(out, opening, @source[(error.start as u64)..(error.end as u64)]);
                     |src|::append_bytes(out, spelling, "`")
                 }
             }
@@ -804,7 +804,7 @@ machine generic_message(
         },
         |generics|::Issue::PropertyBound { name, bound } -> {
             let property: @[u8] = match bound.start < bound.end && bound.end <= source.length {
-                true -> @source[bound.start..bound.end],
+                true -> @source[(bound.start as u64)..(bound.end as u64)],
                 false -> "copy"
             };
             let first: u64 = append_name(source, name, |src|::append_bytes(out, 0, "type parameter `"), out);
@@ -879,7 +879,7 @@ machine append_name(
     requires used <= out.length
     ensures result <= out.length {
     match name.start <= name.end && name.end <= source.length {
-        true -> |src|::append_bytes(out, used, @source[name.start..name.end]),
+        true -> |src|::append_bytes(out, used, @source[(name.start as u64)..(name.end as u64)]),
         false -> used
     }
 }
@@ -951,9 +951,9 @@ machine data_message(
                 false -> 0,
                 true -> {
                     let a: u64 = |src|::append_bytes(out, 0, "expected `:` after data field `");
-                    let b: u64 = |src|::append_bytes(out, a, @source[field.start..field.end]);
+                    let b: u64 = |src|::append_bytes(out, a, @source[(field.start as u64)..(field.end as u64)]);
                     let c: u64 = |src|::append_bytes(out, b, "` (alternatives are spelled `case ");
-                    let d: u64 = |src|::append_bytes(out, c, @source[field.start..field.end]);
+                    let d: u64 = |src|::append_bytes(out, c, @source[(field.start as u64)..(field.end as u64)]);
                     |src|::append_bytes(out, d, ";`)")
                 }
             }
@@ -963,7 +963,7 @@ machine data_message(
                 false -> 0,
                 true -> {
                     let a: u64 = |src|::append_bytes(out, 0, "data field `");
-                    let b: u64 = |src|::append_bytes(out, a, @source[field.start..field.end]);
+                    let b: u64 = |src|::append_bytes(out, a, @source[(field.start as u64)..(field.end as u64)]);
                     |src|::append_bytes(
                         out,
                         b,
@@ -1253,9 +1253,9 @@ public machine error_message(
                         false -> 0,
                         true -> {
                             let prefix: u64 = |src|::append_bytes(out, 0, "boundary trait method `");
-                            let name: u64 = |src|::append_bytes(out, prefix, @source[owner.start..owner.end]);
+                            let name: u64 = |src|::append_bytes(out, prefix, @source[(owner.start as u64)..(owner.end as u64)]);
                             let separator: u64 = |src|::append_bytes(out, name, "::");
-                            let target: u64 = |src|::append_bytes(out, separator, @source[method.start..method.end]);
+                            let target: u64 = |src|::append_bytes(out, separator, @source[(method.start as u64)..(method.end as u64)]);
                             |src|::append_bytes(out, target, "` must declare an explicit `reaches` clause (use `reaches none` for pure methods)")
                         }
                     }
@@ -1366,7 +1366,7 @@ public machine error_message(
             transition error.start <= error.end && error.end <= source.length {
                 true -> {
                     let a: u64 = |src|::append_bytes(out, 0, "duplicate file import alias `");
-                    let b: u64 = |src|::append_bytes(out, a, @source[error.start..error.end]);
+                    let b: u64 = |src|::append_bytes(out, a, @source[(error.start as u64)..(error.end as u64)]);
                     let c: u64 = |src|::append_bytes(out, b, "`, first imported at line ");
                     let d: u64 = |src|::append_u64_decimal(out, c, pos.line);
                     let e: u64 = |src|::append_bytes(out, d, ", column ");

@@ -122,7 +122,7 @@ machine identifier(
     let span: |rel|::SyntaxSpan = id.source_span.span;
     transition {
         id.kind != |ids|::IDENT_KIND_SOURCE_BACKED || span.start >= span.end || span.end > source.length -> false,
-        _ -> append(pool, @source[span.start..span.end])
+        _ -> append(pool, @source[(span.start as u64)..(span.end as u64)])
     }
 }
 

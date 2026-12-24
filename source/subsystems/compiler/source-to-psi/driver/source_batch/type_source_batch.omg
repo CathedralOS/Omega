@@ -469,7 +469,10 @@ machine matches_binder(
                     let right: |rel|::SyntaxSpan = lifetime.source_span.span;
                     binder.kind == |ids|::IDENT_KIND_SOURCE_BACKED && lifetime.kind == binder.kind && lifetime.source_gen == binder.source_gen
                         && binder.source_gen == reference.generation && left.start < left.end && left.end <= source.length && right.start < right.end
-                        && right.end <= source.length && |keywords|::lexeme_equals(@source[left.start..left.end], @source[right.start..right.end])
+                        && right.end <= source.length && |keywords|::lexeme_equals(
+                        @source[(left.start as u64)..(left.end as u64)],
+                        @source[(right.start as u64)..(right.end as u64)]
+                    )
                 },
                 _ -> false
             }
@@ -518,8 +521,8 @@ machine result_lifetime_deps(
         let right: |rel|::SyntaxSpan = right_id.source_span.span;
         left_id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && right_id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && left_id.source_gen == right_id.source_gen
             && left.start < left.end && left.end <= source.length && right.start < right.end && right.end <= source.length && |keywords|::lexeme_equals(
-            @source[left.start..left.end],
-            @source[right.start..right.end]
+            @source[(left.start as u64)..(left.end as u64)],
+            @source[(right.start as u64)..(right.end as u64)]
         )
     }
 
@@ -935,7 +938,7 @@ machine select_projection(
                 true -> {
                     let span: |rel|::SyntaxSpan = roots.members[first - 1].source_span.span;
                     let name: u32 = match span.start < span.end && span.end <= source.length {
-                        true -> |rside|::lookup_name_id(@resolved.names, @source[span.start..span.end]),
+                        true -> |rside|::lookup_name_id(@resolved.names, @source[(span.start as u64)..(span.end as u64)]),
                         false -> 0
                     };
                     let domain: u64 = |declarations|::attached_domain(resolved, name, owner as u32, resolved.domain_count) as u64;

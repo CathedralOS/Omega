@@ -203,7 +203,7 @@ machine group(
             let first: u64 = output.used;
             transition {
                 alias.start >= alias.end || alias.end > source.length -> false,
-                !append_matches(source, @source[alias.start..alias.end], (alias.end - alias.start) as u64, source[alias.start], source[alias.end - 1u32], items, members, rows, output, 0) ->
+                !append_matches(source, @source[(alias.start as u64)..(alias.end as u64)], (alias.end - alias.start) as u64, source[alias.start as u64], source[(alias.end - 1u32) as u64], items, members, rows, output, 0) ->
                     false,
                 _ -> {
                     let end: u64 = output.used;
@@ -252,7 +252,13 @@ machine append_matches(
                     let row: |uses|::Occurrence = rows[index];
                     let reflect: bool8 = match row.role {
                         |uses|::QualifierUse::Description { api } ->
-                            api.start < api.end && api.end <= source.length && reflect_import(source, @source[api.start..api.end], items, members, 0),
+                            api.start < api.end && api.end <= source.length && reflect_import(
+                                source,
+                                @source[(api.start as u64)..(api.end as u64)],
+                                items,
+                                members,
+                                0
+                            ),
                         _ -> false
                     };
                     output.rows[slot] = |uses|::file_qualifier(row, reflect, false, false);
@@ -297,7 +303,7 @@ machine reflect_import(
     ) -> bool8 {
         let span: |spans|::SyntaxSpan = identifier.source_span.span;
         identifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length && |keywords|::lexeme_equals(
-            @source[span.start..span.end],
+            @source[(span.start as u64)..(span.end as u64)],
             name
         )
     }

@@ -1879,7 +1879,7 @@ machine retired_root_receiver(
                     let receiver: u64 = value.receiver.arena_index as u64;
                     let target: |spans|::SyntaxSpan = value.target.source_span.span;
                     transition (slot as u64) < table.call_expressions.length && !value.target_is_static && target.start <= target.end && target.end <= source.length
-                            && |keywords|::lexeme_equals(@source[target.start..target.end], "bind") {
+                            && |keywords|::lexeme_equals(@source[(target.start as u64)..(target.end as u64)], "bind") {
                         true -> root_member(source, table, receiver, target),
                         false -> empty_span
                     }
@@ -1904,7 +1904,7 @@ machine root_member(
                 |values|::ExpressionNode::Member { slot } -> {
                     let span: |spans|::SyntaxSpan = |values|::member_at(table, slot).member.source_span.span;
                     transition (slot as u64) < table.member_expressions.length && span.start <= span.end && span.end <= source.length && |keywords|::lexeme_equals(
-                            @source[span.start..span.end],
+                            @source[(span.start as u64)..(span.end as u64)],
                             "roots"
                         ) {
                         true -> target,

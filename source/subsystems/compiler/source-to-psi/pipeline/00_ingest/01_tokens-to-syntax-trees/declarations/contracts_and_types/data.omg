@@ -596,7 +596,7 @@ machine parse_member(
     crashes? Trap {
     let span: |spans|::SyntaxSpan = member.source_span.span;
     let word: @[u8] = match span.start < span.end && span.end <= source.length {
-        true -> @source[span.start..span.end],
+        true -> @source[(span.start as u64)..(span.end as u64)],
         false -> @source[..0]
     };
     let code: u8 = |input|::cursor_code(stream, rest);
@@ -1188,7 +1188,7 @@ machine parse_inline_member(
     crashes? Trap {
     let span: |spans|::SyntaxSpan = member.source_span.span;
     let word: @[u8] = match span.start < span.end && span.end <= source.length {
-        true -> @source[span.start..span.end],
+        true -> @source[(span.start as u64)..(span.end as u64)],
         false -> @source[..0]
     };
     let code: u8 = |input|::cursor_code(stream, rest);

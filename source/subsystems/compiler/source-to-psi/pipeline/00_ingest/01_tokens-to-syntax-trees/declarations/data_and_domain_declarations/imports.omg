@@ -98,8 +98,8 @@ machine compare(
         offset >= right.length -> Order::After,
         left.start >= source.length || offset >= source.length - left.start -> Order::Before,
         right.start >= source.length || offset >= source.length - right.start -> Order::After,
-        source[left.start + offset] < source[right.start + offset] -> Order::Before,
-        source[left.start + offset] > source[right.start + offset] -> Order::After,
+        source[(left.start as u64) + (offset as u64)] < source[(right.start as u64) + (offset as u64)] -> Order::Before,
+        source[(left.start as u64) + (offset as u64)] > source[(right.start as u64) + (offset as u64)] -> Order::After,
         _ -> compare(source, left, right, offset + 1u64)
     }
 }

@@ -614,7 +614,7 @@ machine descending_view(
             transition finish.start < finish.end && finish.end <= source.length {
                 false -> false,
                 true -> {
-                    let name: @[u8] = @source[finish.start..finish.end];
+                    let name: @[u8] = @source[(finish.start as u64)..(finish.end as u64)];
                     transition {
                         order.kind == |ids|::IDENT_KIND_OWNED && (order.owned_start as u64) <= owned.length && (order.owned_len as u64) <= owned.length - (order.owned_start as u64) ->
                             |rules|::is_descending_nat_view_tail(
@@ -622,7 +622,7 @@ machine descending_view(
                                 name
                             ),
                         prefix.start < prefix.end && prefix.end <= source.length ->
-                            |rules|::is_descending_nat_view_tail(@source[prefix.start..prefix.end], name),
+                            |rules|::is_descending_nat_view_tail(@source[(prefix.start as u64)..(prefix.end as u64)], name),
                         _ -> false
                     }
                 }
