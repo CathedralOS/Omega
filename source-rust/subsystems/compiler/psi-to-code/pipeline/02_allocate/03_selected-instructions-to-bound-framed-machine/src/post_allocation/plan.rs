@@ -240,76 +240,123 @@ fn validate_roots(sources: &PlanSources<'_>) -> Result<(), PostAllocationMachine
     Ok(())
 }
 
-// Stable-sorted view over a function's home assignments so lookups find the
-// first matching entry in O(1) for dense virtual-register IDs (or O(log n)
-// via `partition_point`) without altering duplicate-home precedence.
-enum PreparedHomes<'homes> {
+/// Reusable O(1) epoch-stamped lookup table mapping `VirtualRegisterId` to the
+/// first matching assignment index across all functions in `lower_functions`.
+#[derive(Default)]
+struct HomeLookupScratch {
+    slots: Vec<(u32, u32)>, // (epoch, assignment_index)
+    epoch: u32,
+}
+
+impl HomeLookupScratch {
+    fn prepare<'homes>(
+        &mut self,
+        homes: &'homes FunctionRegisterHomes,
+    ) -> PreparedHomes<'homes, '_> {
+        let sorted_storage;
+        let (assignments, max_id) = if homes
+            .assignments
+            .is_sorted_by_key(|home| home.virtual_register)
+        {
+            let max_id = homes
+                .assignments
+                .last()
+                .map_or(0, |home| home.virtual_register.0 as usize);
+            (PreparedAssignments::Borrowed(&homes.assignments), max_id)
+        } else {
+            let mut sorted = homes.assignments.iter().collect::<Vec<_>>();
+            sorted.sort_by_key(|home| home.virtual_register);
+            let max_id = sorted
+                .last()
+                .map_or(0, |home| home.virtual_register.0 as usize);
+            sorted_storage = sorted;
+            (PreparedAssignments::Sorted(sorted_storage), max_id)
+        };
+        let len = homes.assignments.len();
+        let dense_limit = len.saturating_mul(4).saturating_add(256);
+        let dense_slots = if len > 0 && max_id <= dense_limit {
+            if self.epoch == u32::MAX {
+                self.slots.fill((0, 0));
+                self.epoch = 1;
+            } else {
+                self.epoch += 1;
+            }
+            let epoch = self.epoch;
+            if self.slots.len() <= max_id {
+                self.slots.resize(max_id + 1, (0, 0));
+            }
+            match &assignments {
+                PreparedAssignments::Borrowed(slice) => {
+                    for (idx, home) in slice.iter().enumerate() {
+                        let slot = &mut self.slots[home.virtual_register.0 as usize];
+                        if slot.0 != epoch {
+                            *slot = (epoch, idx as u32);
+                        }
+                    }
+                }
+                PreparedAssignments::Sorted(vec) => {
+                    for (idx, home) in vec.iter().enumerate() {
+                        let slot = &mut self.slots[home.virtual_register.0 as usize];
+                        if slot.0 != epoch {
+                            *slot = (epoch, idx as u32);
+                        }
+                    }
+                }
+            }
+            Some((self.slots.as_slice(), epoch))
+        } else {
+            None
+        };
+        PreparedHomes {
+            assignments,
+            dense_slots,
+        }
+    }
+}
+
+enum PreparedAssignments<'homes> {
     Borrowed(&'homes [VirtualRegisterHome]), // Already sorted by `virtual_register`.
     Sorted(Vec<&'homes VirtualRegisterHome>), // Stable-sorted index when upstream order wasn't monotonic.
 }
 
-impl<'homes> PreparedHomes<'homes> {
-    fn new(homes: &'homes FunctionRegisterHomes) -> Self {
-        if homes
-            .assignments
-            .is_sorted_by_key(|home| home.virtual_register)
-        {
-            Self::Borrowed(&homes.assignments)
-        } else {
-            let mut assignments = homes.assignments.iter().collect::<Vec<_>>();
-            assignments.sort_by_key(|home| home.virtual_register);
-            Self::Sorted(assignments)
+// Stable-sorted view over a function's home assignments paired with an optional
+// epoch-stamped O(1) dense index so lookups avoid `partition_point` on sparse gaps.
+struct PreparedHomes<'homes, 'scratch> {
+    assignments: PreparedAssignments<'homes>,
+    dense_slots: Option<(&'scratch [(u32, u32)], u32)>,
+}
+
+impl<'homes, 'scratch> PreparedHomes<'homes, 'scratch> {
+    #[cfg(test)]
+    fn borrowed_slice(assignments: &'homes [VirtualRegisterHome]) -> Self {
+        Self {
+            assignments: PreparedAssignments::Borrowed(assignments),
+            dense_slots: None,
         }
     }
 
+    #[inline]
     fn get(&self, register: VirtualRegisterId) -> Option<&'homes VirtualRegisterHome> {
         let dense = register.0 as usize;
-        match self {
-            Self::Borrowed(assignments) => {
-                if let Some(home) = assignments
-                    .get(dense)
-                    .filter(|home| home.virtual_register == register)
-                    && dense
-                        .checked_sub(1)
-                        .is_none_or(|prev| assignments[prev].virtual_register < register)
-                {
-                    return Some(home);
-                }
-                if let Some(prev) = dense.checked_sub(1)
-                    && let Some(home) = assignments
-                        .get(prev)
-                        .filter(|home| home.virtual_register == register)
-                    && prev
-                        .checked_sub(1)
-                        .is_none_or(|earlier| assignments[earlier].virtual_register < register)
-                {
-                    return Some(home);
-                }
+        if let Some((slots, epoch)) = self.dense_slots {
+            let &(slot_epoch, idx) = slots.get(dense)?;
+            if slot_epoch != epoch {
+                return None;
+            }
+            let idx = idx as usize;
+            return match &self.assignments {
+                PreparedAssignments::Borrowed(slice) => slice.get(idx),
+                PreparedAssignments::Sorted(vec) => vec.get(idx).copied(),
+            };
+        }
+        match &self.assignments {
+            PreparedAssignments::Borrowed(assignments) => {
                 let index = assignments.partition_point(|home| home.virtual_register < register);
                 assignments
                     .get(index)
                     .filter(|home| home.virtual_register == register)
             }
-            Self::Sorted(assignments) => {
-                if let Some(&home) = assignments
-                    .get(dense)
-                    .filter(|home| home.virtual_register == register)
-                    && dense
-                        .checked_sub(1)
-                        .is_none_or(|prev| assignments[prev].virtual_register < register)
-                {
-                    return Some(home);
-                }
-                if let Some(prev) = dense.checked_sub(1)
-                    && let Some(&home) = assignments
-                        .get(prev)
-                        .filter(|home| home.virtual_register == register)
-                    && prev
-                        .checked_sub(1)
-                        .is_none_or(|earlier| assignments[earlier].virtual_register < register)
-                {
-                    return Some(home);
-                }
+            PreparedAssignments::Sorted(assignments) => {
                 let index = assignments.partition_point(|home| home.virtual_register < register);
                 assignments
                     .get(index)
@@ -387,75 +434,76 @@ fn lower_functions(
         };
     }
     let mut candidates: Vec<(usize, usize, Arc<[Arc<MachineAlternative>]>)> = Vec::new();
-    let lower_one =
-        |function_index: usize,
-         candidates: &mut Vec<(usize, usize, Arc<[Arc<MachineAlternative>]>)>| {
-            candidates.clear();
-            let function = &selected.functions[function_index];
-            let home_function = homes
-                .functions
-                .get(function_index)
-                .filter(|home| home.machine == function.machine)
-                .or_else(|| homes.function(function.machine))
-                .ok_or(PostAllocationMachineError::FunctionMismatch {
-                    function: function_index,
-                })
-                .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
-            let prepared_effects = effects
-                .prepare_function(function_index)
-                .map_err(MachineEffectStageError::Analysis)
-                .map_err(PostAllocationMachineError::MachineEffects)
-                .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
-            let prepared_homes = PreparedHomes::new(home_function);
-            let mut blocks = Vec::with_capacity(function.blocks.len());
-            for (block_index, block) in function.blocks.iter().enumerate() {
-                let mut instructions = Vec::with_capacity(block.instructions.len() + 1);
-                for (inst_index, sel_inst) in selected_instructions(block).enumerate() {
-                    let record_candidate = rules.admits(sel_inst.kind);
-                    let built = prepared_effects
-                        .for_instruction(sel_inst, |alternatives| {
-                            let built = build_instruction(
-                                function_index,
-                                sel_inst,
-                                alternatives,
-                                &prepared_homes,
-                                physical,
-                                &view_info,
-                            );
-                            if record_candidate && built.is_ok() {
-                                candidates.push((block_index, inst_index, Arc::from(alternatives)));
-                            }
-                            built
-                        })
-                        .map_err(MachineEffectStageError::Analysis)
-                        .map_err(PostAllocationMachineError::MachineEffects)
-                        .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?
-                        .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
-                    instructions.push(built);
-                }
-                blocks.push(PostAllocationMachineBlock {
-                    block: block.id,
-                    instructions,
-                });
+    let mut home_lookup = HomeLookupScratch::default();
+    let lower_one = |function_index: usize,
+                     candidates: &mut Vec<(usize, usize, Arc<[Arc<MachineAlternative>]>)>,
+                     home_lookup: &mut HomeLookupScratch| {
+        candidates.clear();
+        let function = &selected.functions[function_index];
+        let home_function = homes
+            .functions
+            .get(function_index)
+            .filter(|home| home.machine == function.machine)
+            .or_else(|| homes.function(function.machine))
+            .ok_or(PostAllocationMachineError::FunctionMismatch {
+                function: function_index,
+            })
+            .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
+        let prepared_effects = effects
+            .prepare_function(function_index)
+            .map_err(MachineEffectStageError::Analysis)
+            .map_err(PostAllocationMachineError::MachineEffects)
+            .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
+        let prepared_homes = home_lookup.prepare(home_function);
+        let mut blocks = Vec::with_capacity(function.blocks.len());
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            let mut instructions = Vec::with_capacity(block.instructions.len() + 1);
+            for (inst_index, sel_inst) in selected_instructions(block).enumerate() {
+                let record_candidate = rules.admits(sel_inst.kind);
+                let built = prepared_effects
+                    .for_instruction(sel_inst, |alternatives| {
+                        let built = build_instruction(
+                            function_index,
+                            sel_inst,
+                            alternatives,
+                            &prepared_homes,
+                            physical,
+                            &view_info,
+                        );
+                        if record_candidate && built.is_ok() {
+                            candidates.push((block_index, inst_index, Arc::from(alternatives)));
+                        }
+                        built
+                    })
+                    .map_err(MachineEffectStageError::Analysis)
+                    .map_err(PostAllocationMachineError::MachineEffects)
+                    .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?
+                    .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
+                instructions.push(built);
             }
-            let mut lowered_function = PostAllocationMachineFunction {
-                machine: function.machine,
-                outgoing_arguments: function.outgoing_arguments.clone(),
-                local_storage_slots: function.local_storage_slots.clone(),
-                blocks,
-            };
-            let run = rules
-                .run_with_candidates(
-                    function_index,
-                    &selected.functions[function_index],
-                    &mut lowered_function,
-                    candidates,
-                )
-                .map_err(OptimizedPostAllocationMachinePipelineError::Optimization)?;
-            Ok((lowered_function, run))
+            blocks.push(PostAllocationMachineBlock {
+                block: block.id,
+                instructions,
+            });
+        }
+        let mut lowered_function = PostAllocationMachineFunction {
+            machine: function.machine,
+            outgoing_arguments: function.outgoing_arguments.clone(),
+            local_storage_slots: function.local_storage_slots.clone(),
+            blocks,
         };
+        let run = rules
+            .run_with_candidates(
+                function_index,
+                &selected.functions[function_index],
+                &mut lowered_function,
+                candidates,
+            )
+            .map_err(OptimizedPostAllocationMachinePipelineError::Optimization)?;
+        Ok((lowered_function, run))
+    };
     (0..selected.functions.len())
-        .map(|function_index| lower_one(function_index, &mut candidates))
+        .map(|function_index| lower_one(function_index, &mut candidates, &mut home_lookup))
         .collect()
 }
 
@@ -468,7 +516,7 @@ fn build_instruction(
     function_index: usize,
     selected: &SelectedInstruction,
     alternatives: &[Arc<MachineAlternative>],
-    homes: &PreparedHomes<'_>,
+    homes: &PreparedHomes<'_, '_>,
     physical: &ValidatedPhysicalRegisterModel,
     view_info: &[ViewInfo],
 ) -> Result<PostAllocationMachineInstruction, PostAllocationMachineError> {
@@ -842,7 +890,7 @@ mod tests {
                 3,
                 &selected,
                 &effects.alternatives,
-                &super::PreparedHomes::Borrowed(&[]),
+                &super::PreparedHomes::borrowed_slice(&[]),
                 physical(),
                 &[],
             ),

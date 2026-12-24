@@ -159,6 +159,49 @@ impl<'derivation, 'plan> PreparedFunctionEffects<'derivation, 'plan> {
         instruction: &SelectedInstruction,
         consume: impl FnOnce(&[std::sync::Arc<MachineAlternative>]) -> T,
     ) -> Result<T, MachineEffectError> {
+        if instruction.kind.call_target().is_none()
+            && !matches!(
+                instruction.kind,
+                SelectedInstructionKind::NormalizedForeignCall { .. }
+            )
+        {
+            if matches!(instruction.kind, SelectedInstructionKind::Store { byte_size, .. } if !matches!(byte_size, 1 | 2 | 4 | 8))
+            {
+                return Err(MachineEffectError::ConstraintEffectMismatch {
+                    instruction: instruction.id,
+                });
+            }
+            if !instruction.provenance.work_settles_only_claimed_sites() {
+                return Err(MachineEffectError::WorkProvenanceMismatch {
+                    instruction: instruction.id,
+                });
+            }
+            let constraint = self.constraints_by_key.find(instruction.constraint).ok_or(
+                MachineEffectError::ConstraintEffectMismatch {
+                    instruction: instruction.id,
+                },
+            )?;
+            check_operands(self.function, &instruction.operands, &constraint.operands).map_err(
+                |detail| MachineEffectError::ConstraintOperandMismatch {
+                    machine: self.function.machine,
+                    instruction: instruction.id,
+                    semantic: machine_semantic_kind(instruction.kind),
+                    constraint: instruction.constraint,
+                    detail,
+                },
+            )?;
+            if instruction.implicit_uses != constraint.implicit_uses
+                || instruction.implicit_defs != constraint.implicit_defs
+                || instruction.clobbers != constraint.clobbers
+            {
+                return Err(MachineEffectError::ConstraintEffectMismatch {
+                    instruction: instruction.id,
+                });
+            }
+            let declaration =
+                exact_declaration(self.function.machine, instruction, self.declarations_by_key)?;
+            return Ok(consume(&declaration.alternatives));
+        }
         let declaration = self.validate_instruction(instruction)?;
         Ok(consume(&declaration.alternatives))
     }
@@ -593,7 +636,9 @@ impl<'a> ConstraintLookupTable<'a> {
 }
 
 /// Flat power-of-2 open-addressed index over `MachineEffectDeclaration` rows keyed by
-/// `(MachineSemanticKind, RegisterConstraintKey)`. Duplicate keys store `None` so
+/// `(MachineSemanticKind, RegisterConstraintKey)`. A secondary table keyed by
+/// `RegisterConstraintKey` alone skips byte-by-byte semantic hashing whenever a
+/// constraint maps to exactly one declaration. Duplicate keys store `None` so
 /// `exact_declaration` reports `AmbiguousDeclaration` in O(1).
 struct DeclarationLookupTable<'a> {
     slots: Vec<
@@ -603,6 +648,13 @@ struct DeclarationLookupTable<'a> {
         )>,
     >,
     mask: usize,
+    by_constraint: Vec<
+        Option<(
+            register_model::RegisterConstraintKey,
+            Option<&'a MachineEffectDeclaration>,
+        )>,
+    >,
+    constraint_mask: usize,
 }
 
 impl<'a> DeclarationLookupTable<'a> {
@@ -610,6 +662,7 @@ impl<'a> DeclarationLookupTable<'a> {
         let cap = (rows.len().saturating_mul(2)).max(16).next_power_of_two();
         let mask = cap - 1;
         let mut slots = vec![None; cap];
+        let mut by_constraint = vec![None; cap];
         for row in rows {
             let key = (row.semantic, row.constraint);
             let mut slot = (hash_declaration_key(row.semantic, row.constraint) as usize) & mask;
@@ -626,8 +679,29 @@ impl<'a> DeclarationLookupTable<'a> {
                     }
                 }
             }
+            let mut cslot = (hash_constraint_key(row.constraint) as usize) & mask;
+            loop {
+                match by_constraint[cslot] {
+                    Some((existing_constraint, ref mut value))
+                        if existing_constraint == row.constraint =>
+                    {
+                        *value = None;
+                        break;
+                    }
+                    Some(_) => cslot = (cslot + 1) & mask,
+                    None => {
+                        by_constraint[cslot] = Some((row.constraint, Some(row)));
+                        break;
+                    }
+                }
+            }
         }
-        Self { slots, mask }
+        Self {
+            slots,
+            mask,
+            by_constraint,
+            constraint_mask: mask,
+        }
     }
 
     #[inline]
@@ -636,6 +710,19 @@ impl<'a> DeclarationLookupTable<'a> {
         semantic: MachineSemanticKind,
         constraint: register_model::RegisterConstraintKey,
     ) -> Option<Option<&'a MachineEffectDeclaration>> {
+        let mut cslot = (hash_constraint_key(constraint) as usize) & self.constraint_mask;
+        loop {
+            match self.by_constraint[cslot] {
+                Some((existing_constraint, Some(row))) if existing_constraint == constraint => {
+                    return (row.semantic == semantic).then_some(Some(row));
+                }
+                Some((existing_constraint, None)) if existing_constraint == constraint => {
+                    break;
+                }
+                Some(_) => cslot = (cslot + 1) & self.constraint_mask,
+                None => return None,
+            }
+        }
         let target = (semantic, constraint);
         let mut slot = (hash_declaration_key(semantic, constraint) as usize) & self.mask;
         loop {

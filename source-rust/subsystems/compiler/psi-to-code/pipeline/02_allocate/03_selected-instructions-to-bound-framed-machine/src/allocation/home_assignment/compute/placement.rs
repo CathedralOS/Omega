@@ -1527,21 +1527,15 @@ fn preferred_view_mask(
         if common_mask == RegisterMask::EMPTY {
             continue;
         }
-        let neighbor_affinities = prepared.affinities.get_domain_affinities(neighbor);
+        // `assigned_partner_mask[neighbor]` holds the exact bitmask of already-assigned
+        // affinity partners of `neighbor`; iterate its set bits directly instead of
+        // re-walking `neighbor_affinities`.
         let rev_pair = pair.reversed();
-        for affinity in neighbor_affinities {
-            if let Some(view) = state
-                .homes
-                .get(affinity.partner.0 as usize)
-                .copied()
-                .flatten()
-            {
-                let view_index = usize::from(view.0);
-                if common_mask.contains(view_index)
-                    && conflicts.conflict_mask(rev_pair, view).contains(view_index)
-                {
-                    stolen_mask.set(view_index);
-                }
+        for view_index in common_mask.iter_ones() {
+            let view = RegisterViewId(view_index);
+            let idx = usize::from(view_index);
+            if conflicts.conflict_mask(rev_pair, view).contains(idx) {
+                stolen_mask.set(idx);
             }
         }
     }
