@@ -218,6 +218,144 @@ machine match_sub_edge(
     }
 }
 
+machine match_sum_edge(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
+    carrier_ty: u32,
+    caller: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    sum_id: u32,
+    upper_id: u32,
+    edge_strict: bool8,
+    a_op: Addend,
+    b_op: Addend,
+    want_strict: bool8,
+    want_upper_local: u32,
+    want_upper_length: bool8
+) -> DifferenceBound {
+    let sum_idx: u64 = |bounds|::unique_immutable_init(program, sum_id) as u64;
+    transition sum_idx == 0u64 || sum_idx >(program.inst_count as u64) || sum_idx > program.insts.length || sum_idx > verdict.exact_arithmetic_proved.length
+            || !verdict.exact_arithmetic_proved[sum_idx - 1u64] {
+        true -> DifferenceBound { .. },
+        false -> {
+            let sum: |ir|::LoweredInst = program.insts[sum_idx - 1u64];
+            transition sum.op != |ir|::OP_ADD || sum.imm_u64 != 0u64 || |bounds|::unwrap_integer_carrier(facts, sum.type_id) != carrier_ty {
+                true -> DifferenceBound { .. },
+                false -> {
+                    let u_op: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, upper_id);
+                    let x_op: Addend = addend(program, facts, verdict, sum.arg_a);
+                    let y_op: Addend = addend(program, facts, verdict, sum.arg_b);
+                    let u_is_len: bool8 = is_length_expr(program, upper_id);
+                    transition {
+                        u_op.float_kind != |bounds|::FLOAT_NONE || x_op.value.float_kind != |bounds|::FLOAT_NONE || y_op.value.float_kind != |bounds|::FLOAT_NONE ->
+                            DifferenceBound { .. },
+                        u_op.delta != 0i128 -> DifferenceBound { .. },
+                        want_upper_local != 0u32 && (u_op.local != want_upper_local || (want_upper_length && !u_is_len)) -> DifferenceBound { .. },
+                        _ -> {
+                            let m1: AddendMatch = match same_addend(program, history, x_op, a_op) {
+                                true -> match_addend(program, history, caller, branches, positive, negative, y_op, b_op, edge_strict),
+                                false -> AddendMatch { .. }
+                            };
+                            let m2: AddendMatch = match same_addend(program, history, x_op, b_op) {
+                                true -> match_addend(program, history, caller, branches, positive, negative, y_op, a_op, edge_strict),
+                                false -> AddendMatch { .. }
+                            };
+                            let m3: AddendMatch = match same_addend(program, history, y_op, a_op) {
+                                true -> match_addend(program, history, caller, branches, positive, negative, x_op, b_op, edge_strict),
+                                false -> AddendMatch { .. }
+                            };
+                            let m4: AddendMatch = match same_addend(program, history, y_op, b_op) {
+                                true -> match_addend(program, history, caller, branches, positive, negative, x_op, a_op, edge_strict),
+                                false -> AddendMatch { .. }
+                            };
+                            let matched: bool8 = m1.matched || m2.matched || m3.matched || m4.matched;
+                            let strict: bool8 = (m1.matched && m1.strict) || (m2.matched && m2.strict) || (m3.matched && m3.strict) || (m4.matched && m4.strict);
+                            match matched && (!want_strict || strict) {
+                                true ->
+                                    DifferenceBound {
+                                        proved: true,
+                                        strict: strict,
+                                        upper_local: u_op.local,
+                                        upper_is_length: u_is_len,
+                                        upper_range: u_op.range
+                                    },
+                                false -> DifferenceBound { .. }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_ordered_edge(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
+    carrier_ty: u32,
+    caller: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    low_id: u32,
+    high_id: u32,
+    edge_strict: bool8,
+    a_op: Addend,
+    b_op: Addend,
+    want_strict: bool8,
+    want_upper_local: u32,
+    want_upper_length: bool8
+) -> DifferenceBound {
+    let by_sub: DifferenceBound = match_sub_edge(
+        program,
+        facts,
+        verdict,
+        history,
+        carrier_ty,
+        caller,
+        branches,
+        positive,
+        negative,
+        high_id,
+        low_id,
+        edge_strict,
+        a_op,
+        b_op,
+        want_strict,
+        want_upper_local,
+        want_upper_length
+    );
+    match by_sub.proved {
+        true -> by_sub,
+        false ->
+            match_sum_edge(
+                program,
+                facts,
+                verdict,
+                history,
+                carrier_ty,
+                caller,
+                branches,
+                positive,
+                negative,
+                low_id,
+                high_id,
+                edge_strict,
+                a_op,
+                b_op,
+                want_strict,
+                want_upper_local,
+                want_upper_length
+            )
+    }
+}
+
 machine eval_branch_edge(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -244,7 +382,7 @@ machine eval_branch_edge(
     let right_lt_left: bool8 = (yes && op == |ir|::OP_GT) || (!yes && op == |ir|::OP_LE);
     let first_bound: DifferenceBound = match {
         left_le_right || eq_edge ->
-            match_sub_edge(
+            match_ordered_edge(
                 program,
                 facts,
                 verdict,
@@ -254,8 +392,8 @@ machine eval_branch_edge(
                 branches,
                 positive,
                 negative,
-                edge.right_value,
                 edge.left_value,
+                edge.right_value,
                 false,
                 a_op,
                 b_op,
@@ -264,7 +402,7 @@ machine eval_branch_edge(
                 want_upper_length
             ),
         left_lt_right ->
-            match_sub_edge(
+            match_ordered_edge(
                 program,
                 facts,
                 verdict,
@@ -274,8 +412,8 @@ machine eval_branch_edge(
                 branches,
                 positive,
                 negative,
-                edge.right_value,
                 edge.left_value,
+                edge.right_value,
                 true,
                 a_op,
                 b_op,
@@ -284,7 +422,7 @@ machine eval_branch_edge(
                 want_upper_length
             ),
         right_le_left ->
-            match_sub_edge(
+            match_ordered_edge(
                 program,
                 facts,
                 verdict,
@@ -294,8 +432,8 @@ machine eval_branch_edge(
                 branches,
                 positive,
                 negative,
-                edge.left_value,
                 edge.right_value,
+                edge.left_value,
                 false,
                 a_op,
                 b_op,
@@ -304,7 +442,7 @@ machine eval_branch_edge(
                 want_upper_length
             ),
         right_lt_left ->
-            match_sub_edge(
+            match_ordered_edge(
                 program,
                 facts,
                 verdict,
@@ -314,8 +452,8 @@ machine eval_branch_edge(
                 branches,
                 positive,
                 negative,
-                edge.left_value,
                 edge.right_value,
+                edge.left_value,
                 true,
                 a_op,
                 b_op,
@@ -328,7 +466,7 @@ machine eval_branch_edge(
     match first_bound.proved || !eq_edge {
         true -> first_bound,
         false ->
-            match_sub_edge(
+            match_ordered_edge(
                 program,
                 facts,
                 verdict,
@@ -338,8 +476,8 @@ machine eval_branch_edge(
                 branches,
                 positive,
                 negative,
-                edge.left_value,
                 edge.right_value,
+                edge.left_value,
                 false,
                 a_op,
                 b_op,
