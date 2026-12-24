@@ -109,6 +109,12 @@ public machine match_arms(
             }
         },
         _ -> {
+            match depth < stack.match_decompositions.length {
+                true -> {
+                    stack.match_decompositions[depth] = |values|::TableDestructurePattern { .. };
+                },
+                false -> {}
+            };
             let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             mutable next: |arms|::Frame = |arms|::Frame {
                 phase: |arms|::Phase::Condition,

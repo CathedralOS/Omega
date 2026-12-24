@@ -19,5 +19,6 @@ machine build(
     _ = builder.tests.group::<|ctest|::ContextTests::run>();
     _ = builder.tests.group::<|parse_test|::ExpressionListTests::run>();
     _ = builder.tests.group::<|parse_test|::FastUnaryPrefixTests::run>();
+    _ = builder.tests.group::<|parse_test|::MatchDecompositionResetTests::run>();
     _ = builder.tests.group::<|primary_test|::Stage01PrimaryExpressionsTests::run>();
 }
