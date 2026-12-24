@@ -794,9 +794,11 @@ machine same(
 }
 
 // Intersect only comparisons whose chosen edge dominates this use.
-// Block slots are local to a machine and can span the entire lowered
-// block page. Keep both SSA and branch dominance in that same domain.
-const WORDS: u64 = (|ir|::MAX_LOWERED_BLOCKS + 63u64) / 64u64;
+// Block slots are local to a machine (`check_workspace::MAX_MACHINE_BLOCKS`).
+// Keep both SSA and branch dominance in that per-machine domain so each
+// `Dominators` row stays compact instead of spanning all lowered blocks.
+const MAX_BLOCK_SET_SLOTS: u64 = 4096u64;
+const WORDS: u64 = (MAX_BLOCK_SET_SLOTS + 63u64) / 64u64;
 
 public data BlockSet [copy] {
     // One past the highest possibly set slot. Avoid scanning unused rows.
@@ -810,7 +812,7 @@ public machine include(
     prior: BlockSet,
     slot: u64
 ) -> BlockSet
-    requires slot < |ir|::MAX_LOWERED_BLOCKS {
+    requires slot < MAX_BLOCK_SET_SLOTS {
     mutable set: BlockSet = prior;
     let word: u64 = slot >> 6u64;
     match slot >= set.limit {

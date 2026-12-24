@@ -870,7 +870,10 @@ machine record_block_join_history(
     }
 }
 
-// Returns queue.length + 1u64 as a sentinel when target_block is reached or malformed.
+const SMALL_REACH_BLOCKS: u64 = 64u64;
+
+// Returns queue.length + 1u64 when target_block is reached or malformed,
+// and queue.length + 2u64 when a smaller fast-path buffer needs fallback.
 machine push_reach_preds(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     target_block: u64,
@@ -881,7 +884,7 @@ machine push_reach_preds(
     end: u64
 ) -> u64
     requires tail <= queue.length && edge <= end && end <= workspace.pred_sources.length
-    requires visited.length == |check_workspace|::MAX_MACHINE_BLOCKS && queue.length == |check_workspace|::MAX_MACHINE_BLOCKS
+    requires visited.length == queue.length && queue.length <= |check_workspace|::MAX_MACHINE_BLOCKS
     ensures result >= tail
     terminates by end - edge {
     transition edge == end {
@@ -889,9 +892,10 @@ machine push_reach_preds(
         false -> {
             let pred: u64 = workspace.pred_sources[edge];
             transition {
-                pred == target_block || pred >= visited.length -> queue.length + 1u64,
+                pred == target_block -> queue.length + 1u64,
+                pred >= visited.length -> queue.length + 2u64,
                 visited[pred] -> push_reach_preds(workspace, target_block, visited, queue, tail, edge + 1u64, end),
-                tail >= queue.length -> queue.length + 1u64,
+                tail >= queue.length -> queue.length + 2u64,
                 _ -> {
                     visited[pred] = true;
                     queue[tail] = pred as u32;
@@ -902,6 +906,7 @@ machine push_reach_preds(
     }
 }
 
+// Returns 0u8 (unreachable), 1u8 (reached or malformed), or 2u8 (needs large buffer).
 machine walk_block_reaches(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     target_block: u64,
@@ -909,14 +914,11 @@ machine walk_block_reaches(
     queue: @mutable [u32],
     head: u64,
     tail: u64
-) -> bool8
-    requires head <= tail
-        && tail <= queue.length
-        && visited.length == |check_workspace|::MAX_MACHINE_BLOCKS
-        && queue.length == |check_workspace|::MAX_MACHINE_BLOCKS
+) -> u8
+    requires head <= tail && tail <= queue.length && visited.length == queue.length && queue.length <= |check_workspace|::MAX_MACHINE_BLOCKS
     terminates by queue.length - head {
     transition head == tail {
-        true -> false,
+        true -> 0u8,
         false -> {
             let current: u64 = queue[head] as u64;
             let begin: u64 = match current < |check_workspace|::MAX_MACHINE_BLOCKS {
@@ -928,15 +930,38 @@ machine walk_block_reaches(
                 false -> 0u64
             };
             transition current >= |check_workspace|::MAX_MACHINE_BLOCKS || begin > end || end > workspace.pred_sources.length {
-                true -> true,
+                true -> 1u8,
                 false -> {
                     let next_tail: u64 = push_reach_preds(workspace, target_block, visited, queue, tail, begin, end);
-                    transition next_tail > queue.length {
-                        true -> true,
-                        false -> walk_block_reaches(workspace, target_block, visited, queue, head + 1u64, next_tail)
+                    transition {
+                        next_tail == queue.length + 1u64 -> 1u8,
+                        next_tail > queue.length -> 2u8,
+                        _ -> walk_block_reaches(workspace, target_block, visited, queue, head + 1u64, next_tail)
                     }
                 }
             }
+        }
+    }
+}
+
+// Isolated behind a 1-step recursion barrier so acyclic inlining does not hoist
+// the 20 KiB full-capacity arrays into `block_reaches`'s 320 B hot prologue.
+machine block_reaches_large(
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    target_block: u64,
+    start_block: u64,
+    enter: u8
+) -> bool8
+    requires target_block < |check_workspace|::MAX_MACHINE_BLOCKS && start_block < |check_workspace|::MAX_MACHINE_BLOCKS && enter <= 1u8
+    terminates by 1u8 - enter {
+    transition enter == 0u8 {
+        true -> block_reaches_large(workspace, target_block, start_block, 1u8),
+        false -> {
+            mutable visited: [bool8; |check_workspace|::MAX_MACHINE_BLOCKS];
+            mutable queue: [u32; |check_workspace|::MAX_MACHINE_BLOCKS];
+            visited[start_block] = true;
+            queue[0u64] = start_block as u32;
+            walk_block_reaches(workspace, target_block, @mutable visited[..], @mutable queue[..], 0u64, 1u64) != 0u8
         }
     }
 }
@@ -947,11 +972,20 @@ machine block_reaches(
     start_block: u64
 ) -> bool8
     requires target_block < |check_workspace|::MAX_MACHINE_BLOCKS && start_block < |check_workspace|::MAX_MACHINE_BLOCKS {
-    mutable visited: [bool8; |check_workspace|::MAX_MACHINE_BLOCKS];
-    mutable queue: [u32; |check_workspace|::MAX_MACHINE_BLOCKS];
-    visited[start_block] = true;
-    queue[0u64] = start_block as u32;
-    walk_block_reaches(workspace, target_block, @mutable visited[..], @mutable queue[..], 0u64, 1u64)
+    transition target_block < SMALL_REACH_BLOCKS && start_block < SMALL_REACH_BLOCKS {
+        false -> block_reaches_large(workspace, target_block, start_block, 0u8),
+        true -> {
+            mutable visited: [bool8; SMALL_REACH_BLOCKS];
+            mutable queue: [u32; SMALL_REACH_BLOCKS];
+            visited[start_block] = true;
+            queue[0u64] = start_block as u32;
+            let status: u8 = walk_block_reaches(workspace, target_block, @mutable visited[..], @mutable queue[..], 0u64, 1u64);
+            transition status == 2u8 {
+                true -> block_reaches_large(workspace, target_block, start_block, 0u8),
+                false -> status == 1u8
+            }
+        }
+    }
 }
 
 machine moved_on_path(
