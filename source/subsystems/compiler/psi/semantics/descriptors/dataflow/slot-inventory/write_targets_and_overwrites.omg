@@ -85,28 +85,10 @@ public machine destination_overwrites_resident_slices(
     overwrite_overlap_slice_loop(dest, res, 0u64)
 }
 
-public machine destination_overwrites_resident(
-    dest: [StructSeg; 8],
-    dest_len: u64,
-    res: [StructSeg; 8],
-    res_len: u64
-) -> bool8
-    requires dest_len <= 8u64
-    requires res_len <= 8u64 {
-    destination_overwrites_resident_slices(@dest[0u64..dest_len], @res[0u64..res_len])
-}
-
 // StorageWriteTarget tags: 0 = Storage(root, segs), 1 = NativeAddress(id), 2 = Unlocated
 public data WriteTargetHeader [copy] {
     kind: u64;
     id: u64;
-}
-
-public data WriteTarget [copy] {
-    kind: u64;
-    id: u64;
-    path_len: u64;
-    segs: [u64; 4];
 }
 
 machine prefix_u64_slice_loop(
@@ -152,20 +134,6 @@ public machine write_target_contains_slices(
             }
         }
     }
-}
-
-public machine write_target_contains(
-    outer: WriteTarget,
-    inner: WriteTarget
-) -> bool8
-    requires outer.path_len <= 4u64
-    requires inner.path_len <= 4u64 {
-    write_target_contains_slices(
-        WriteTargetHeader { kind: outer.kind, id: outer.id },
-        @outer.segs[0u64..outer.path_len],
-        WriteTargetHeader { kind: inner.kind, id: inner.id },
-        @inner.segs[0u64..inner.path_len]
-    )
 }
 
 // StructuralAccess tags:
@@ -228,13 +196,4 @@ public machine path_is_writable_slice(
         true -> false,
         false -> writable_path_slice_loop(steps, 0u64, root_access != 0u64, root_access)
     }
-}
-
-public machine path_is_writable(
-    root_access: u64,
-    steps: [PathAccessStep; 8],
-    len: u64
-) -> bool8
-    requires len <= 8u64 {
-    path_is_writable_slice(root_access, @steps[0u64..len])
 }

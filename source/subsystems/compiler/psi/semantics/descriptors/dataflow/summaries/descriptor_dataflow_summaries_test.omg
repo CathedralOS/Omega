@@ -22,31 +22,67 @@ machine assert_true(
 public machine test_machine_rank_fast_path_and_sparse_lookup()
     satisfies DescriptorDataflowSummariesTests::run
     crashes? Trap {
-    let dense: |ms|::MachineRoster = |ms|::MachineRoster {
-        len: 4u64,
-        ids: [10u64, 11u64, 12u64, 13u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let sparse: |ms|::MachineRoster = |ms|::MachineRoster {
-        len: 4u64,
-        ids: [10u64, 25u64, 100u64, 400u64, 0u64, 0u64, 0u64, 0u64]
-    };
+    let dense: [u64; 4] = [10u64, 11u64, 12u64, 13u64];
+    let sparse: [u64; 4] = [10u64, 25u64, 100u64, 400u64];
 
-    assert_true(|ms|::lookup_machine_rank(dense, 10u64) == 0u64 && |ms|::lookup_machine_rank(dense, 12u64) == 2u64 && |ms|::lookup_machine_rank(dense, 15u64) == 8u64
-        && |ms|::lookup_machine_rank(sparse, 100u64) == 2u64 && |ms|::lookup_machine_rank(sparse, 400u64) == 3u64 && |ms|::lookup_machine_rank(sparse, 50u64) == 8u64);
+    let d0: |ms|::MachineRankLookup = |ms|::lookup_machine_rank_slice(@dense[..], 10u64);
+    let d2: |ms|::MachineRankLookup = |ms|::lookup_machine_rank_slice(@dense[..], 12u64);
+    let d_miss: |ms|::MachineRankLookup = |ms|::lookup_machine_rank_slice(@dense[..], 15u64);
+    let s2: |ms|::MachineRankLookup = |ms|::lookup_machine_rank_slice(@sparse[..], 100u64);
+    let s3: |ms|::MachineRankLookup = |ms|::lookup_machine_rank_slice(@sparse[..], 400u64);
+    let s_miss: |ms|::MachineRankLookup = |ms|::lookup_machine_rank_slice(@sparse[..], 50u64);
+    assert_true(d0.found && d0.rank == 0u64 && d2.found && d2.rank == 2u64 && !d_miss.found && s2.found && s2.rank == 2u64 && s3.found && s3.rank == 3u64
+        && !s_miss.found);
 }
 
 public machine test_reusable_summary_transitive_invalidation()
     satisfies DescriptorDataflowSummariesTests::run
     crashes? Trap {
-    // Machines 0..4: 0 calls 1 (bit 1 -> 2), 1 calls 2 (bit 2 -> 4), 2 leaf, 3 independent leaf.
-    let graph: |ms|::SummaryGraph = |ms|::SummaryGraph {
-        len: 4u64,
-        published_mask: 15u64,
-        callee_masks: [2u64, 4u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    // Mutating machine 2 (mask 4) transitively invalidates 2, 1, and 0; only machine 3 (mask 8) survives.
-    let surviving: u64 = |ms|::surviving_summaries_after_mutation(graph, 4u64);
-    let unchanged: u64 = |ms|::surviving_summaries_after_mutation(graph, 0u64);
+    // Machines 0..4: 0 calls 1, 1 calls 2, 2 leaf, 3 independent leaf.
+    let published: [bool8; 4] = [true, true, true, true];
+    let mutated_2: [bool8; 4] = [false, false, true, false];
+    let mutated_none: [bool8; 4] = [false, false, false, false];
+    let callee_offsets: [u64; 5] = [0u64, 1u64, 2u64, 2u64, 2u64];
+    let callee_edges: [u64; 2] = [1u64, 2u64];
+    mutable rev_counts: [u64; 4];
+    mutable rev_offsets: [u64; 5];
+    mutable rev_cursor: [u64; 4];
+    mutable rev_callers: [u64; 2];
+    mutable worklist: [u64; 4];
+    mutable invalidated: [bool8; 4];
+    mutable surviving_out: [bool8; 4];
+
+    // Mutating machine 2 transitively invalidates 2, 1, and 0; only machine 3 survives.
+    let res_mut: |ms|::SurvivingSummariesResult = |ms|::surviving_summaries_after_mutation_csr(
+        @published[..],
+        @mutated_2[..],
+        @callee_offsets[..],
+        @callee_edges[..],
+        @mutable rev_counts[..],
+        @mutable rev_offsets[..],
+        @mutable rev_cursor[..],
+        @mutable rev_callers[..],
+        @mutable worklist[..],
+        @mutable invalidated[..],
+        @mutable surviving_out[..]
+    );
+    assert_true(res_mut.ok && res_mut.surviving_count == 1u64 && !surviving_out[0u64] && !surviving_out[1u64] && !surviving_out[2u64] && surviving_out[3u64]);
+
+    let res_unchanged: |ms|::SurvivingSummariesResult = |ms|::surviving_summaries_after_mutation_csr(
+        @published[..],
+        @mutated_none[..],
+        @callee_offsets[..],
+        @callee_edges[..],
+        @mutable rev_counts[..],
+        @mutable rev_offsets[..],
+        @mutable rev_cursor[..],
+        @mutable rev_callers[..],
+        @mutable worklist[..],
+        @mutable invalidated[..],
+        @mutable surviving_out[..]
+    );
+    assert_true(res_unchanged.ok && res_unchanged.surviving_count == 4u64 && surviving_out[0u64] && surviving_out[1u64] && surviving_out[2u64]
+        && surviving_out[3u64]);
 
     let fam_ok: |ms|::ServesCheckInput = |ms|::ServesCheckInput {
         slot_kind: |ms|::SLOT_BORROWED_STORAGE,
@@ -79,8 +115,7 @@ public machine test_reusable_summary_transitive_invalidation()
         any_row_dynamic: false
     };
 
-    assert_true(surviving == 8u64 && unchanged == 15u64 && |ms|::summaries_serves_check(fam_ok) && !|ms|::summaries_serves_check(fam_dyn_bad)
-        && |ms|::summaries_serves_check(caller_ok));
+    assert_true(|ms|::summaries_serves_check(fam_ok) && !|ms|::summaries_serves_check(fam_dyn_bad) && |ms|::summaries_serves_check(caller_ok));
 }
 
 public machine test_input_debts_symbolic_array_and_provider_chain()
@@ -106,16 +141,13 @@ public machine test_input_debts_symbolic_array_and_provider_chain()
     assert_true(|idp|::input_contents_step(symbolic, shared, true, true, 4u64, @prefix[..1u64], 2u64) == |idp|::SYM_EXPAND_ELEMENT);
     assert_true(|idp|::input_contents_step(symbolic, shared, true, true, 4u64, @prefix[..], 1u64) == |idp|::SYM_EXPAND_ELEMENT);
 
-    let callee_chain: |idp|::ProviderChain = |idp|::ProviderChain {
-        len: 2u64,
-        sites: [20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        dep_mask: 3u64
-    };
-    let extended: |idp|::ProviderChain = |idp|::substitute_provider_chain(10u64, callee_chain, 5u64);
+    let callee_sites: [u64; 2] = [20u64, 30u64];
+    mutable extended_sites: [u64; 3];
+    let extended: |idp|::ProviderChainSliceResult = |idp|::substitute_provider_chain_slices(10u64, @callee_sites[..], @mutable extended_sites[..]);
 
     assert_true(shared_rec.add_direct_parameter_debt && shared_rec.collect_borrowed_contents && !owned_rec.add_direct_parameter_debt && owned_rec.collect_borrowed_contents
         && write_only.add_direct_parameter_debt && !write_only.collect_borrowed_contents && sym_expand == |idp|::SYM_EXPAND_ELEMENT && sym_mut_bad == |idp|::SYM_REJECT
-        && extended.len == 3u64 && extended.sites[0u64] == 10u64 && extended.sites[1u64] == 20u64 && extended.sites[2u64] == 30u64 && extended.dep_mask == 5u64);
+        && extended.ok && extended.out_len == 3u64 && extended_sites[0u64] == 10u64 && extended_sites[1u64] == 20u64 && extended_sites[2u64] == 30u64);
 }
 
 public machine test_written_effect_ordinal_index()
@@ -153,50 +185,84 @@ public machine test_summary_invalidation_bfs_chains_cycles_and_unpublished_gap()
     crashes? Trap {
     // 0 -> 1 -> 2 <-> 3 (all published); 4 -> 5 (clean island, published);
     // 6 (published) -> 7 (unpublished!) -> 3 (mutated): 6 must survive because 7 is unpublished.
-    let graph: |ms|::SummaryGraph = |ms|::SummaryGraph {
-        len: 8u64,
-        published_mask: 127u64, // bits 0..=6 published, bit 7 unpublished
-        callee_masks: [2u64, 4u64, 8u64, 4u64, 32u64, 0u64, 128u64, 8u64]
-    };
-    // Mutating rank 3 (bit 3 = 8) invalidates {0, 1, 2, 3}; surviving published are {4, 5, 6} = 16 + 32 + 64 = 112.
-    let surviving: u64 = |ms|::surviving_summaries_after_mutation(graph, 8u64);
-    assert_true(surviving == 112u64);
+    let published: [bool8; 8] = [true, true, true, true, true, true, true, false];
+    let mutated: [bool8; 8] = [false, false, false, true, false, false, false, false];
+    let callee_offsets: [u64; 9] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 5u64, 6u64, 7u64];
+    let callee_edges: [u64; 7] = [1u64, 2u64, 3u64, 2u64, 5u64, 7u64, 3u64];
+    mutable rev_counts: [u64; 8];
+    mutable rev_offsets: [u64; 9];
+    mutable rev_cursor: [u64; 8];
+    mutable rev_callers: [u64; 7];
+    mutable worklist: [u64; 8];
+    mutable invalidated: [bool8; 8];
+    mutable surviving_out: [bool8; 8];
+
+    // Mutating rank 3 invalidates {0, 1, 2, 3}; surviving published are {4, 5, 6}.
+    let res: |ms|::SurvivingSummariesResult = |ms|::surviving_summaries_after_mutation_csr(
+        @published[..],
+        @mutated[..],
+        @callee_offsets[..],
+        @callee_edges[..],
+        @mutable rev_counts[..],
+        @mutable rev_offsets[..],
+        @mutable rev_cursor[..],
+        @mutable rev_callers[..],
+        @mutable worklist[..],
+        @mutable invalidated[..],
+        @mutable surviving_out[..]
+    );
+    assert_true(res.ok && res.surviving_count == 3u64 && !surviving_out[0u64] && !surviving_out[1u64] && !surviving_out[2u64] && !surviving_out[3u64]
+        && surviving_out[4u64] && surviving_out[5u64] && surviving_out[6u64] && !surviving_out[7u64]);
 }
 
 public machine test_fail_closed_rosters_masks_orders_and_tags()
     satisfies DescriptorDataflowSummariesTests::run
     crashes? Trap {
-    // Unsorted or duplicate roster fails closed to 8.
-    let unsorted_roster: |ms|::MachineRoster = |ms|::MachineRoster {
-        len: 3u64,
-        ids: [10u64, 15u64, 12u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let dup_roster: |ms|::MachineRoster = |ms|::MachineRoster {
-        len: 2u64,
-        ids: [10u64, 10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    assert_true(|ms|::lookup_machine_rank(unsorted_roster, 10u64) == 8u64);
-    assert_true(|ms|::lookup_machine_rank(dup_roster, 10u64) == 8u64);
+    // Unsorted or duplicate roster fails closed.
+    let unsorted_roster: [u64; 3] = [10u64, 15u64, 12u64];
+    let dup_roster: [u64; 2] = [10u64, 10u64];
+    assert_true(!|ms|::lookup_machine_rank_slice(@unsorted_roster[..], 10u64).found);
+    assert_true(!|ms|::lookup_machine_rank_slice(@dup_roster[..], 10u64).found);
 
-    // Out-of-range bits (>= graph.len) in published_mask, mutated_mask, or callee_masks fail closed to 0.
-    let bad_pub_graph: |ms|::SummaryGraph = |ms|::SummaryGraph {
-        len: 2u64,
-        published_mask: 5u64,
-        callee_masks: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let bad_callee_graph: |ms|::SummaryGraph = |ms|::SummaryGraph {
-        len: 2u64,
-        published_mask: 3u64,
-        callee_masks: [4u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let good_graph: |ms|::SummaryGraph = |ms|::SummaryGraph {
-        len: 2u64,
-        published_mask: 3u64,
-        callee_masks: [2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    assert_true(|ms|::surviving_summaries_after_mutation(bad_pub_graph, 0u64) == 0u64);
-    assert_true(|ms|::surviving_summaries_after_mutation(bad_callee_graph, 1u64) == 0u64);
-    assert_true(|ms|::surviving_summaries_after_mutation(good_graph, 4u64) == 0u64);
+    // Malformed CSR offsets or out-of-range callee ranks fail closed.
+    let pub2: [bool8; 2] = [true, true];
+    let mut2: [bool8; 2] = [false, false];
+    let bad_offsets: [u64; 3] = [0u64, 2u64, 1u64];
+    let good_offsets: [u64; 3] = [0u64, 1u64, 1u64];
+    let bad_edges: [u64; 1] = [2u64];
+    mutable rev_counts: [u64; 2];
+    mutable rev_offsets: [u64; 3];
+    mutable rev_cursor: [u64; 2];
+    mutable rev_callers: [u64; 1];
+    mutable worklist: [u64; 2];
+    mutable invalidated: [bool8; 2];
+    mutable surviving_out: [bool8; 2];
+    assert_true(!|ms|::surviving_summaries_after_mutation_csr(
+        @pub2[..],
+        @mut2[..],
+        @bad_offsets[..],
+        @bad_edges[..],
+        @mutable rev_counts[..],
+        @mutable rev_offsets[..],
+        @mutable rev_cursor[..],
+        @mutable rev_callers[..],
+        @mutable worklist[..],
+        @mutable invalidated[..],
+        @mutable surviving_out[..]
+    ).ok);
+    assert_true(!|ms|::surviving_summaries_after_mutation_csr(
+        @pub2[..],
+        @mut2[..],
+        @good_offsets[..],
+        @bad_edges[..],
+        @mutable rev_counts[..],
+        @mutable rev_offsets[..],
+        @mutable rev_cursor[..],
+        @mutable rev_callers[..],
+        @mutable worklist[..],
+        @mutable invalidated[..],
+        @mutable surviving_out[..]
+    ).ok);
 
     // Unsorted or out-of-range written-effect order fails closed without mutating state.
     mutable written: [|ms|::WrittenEffectRow; 3] = [
@@ -228,19 +294,51 @@ public machine test_wired_all_descriptor_dataflow_summaries_entrypoints()
     assert_true(|ep|::symbolic_array_unknown_check(99u64, |idp|::ACCESS_SHARED, true, true) == |idp|::SYM_REJECT);
 
     // module_summaries.omg through facade
-    let roster: |ms|::MachineRoster = |ms|::MachineRoster {
-        len: 2u64,
-        ids: [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    assert_true(|ep|::lookup_machine_rank(roster, 20u64) == 1u64);
-    assert_true(|ep|::lookup_machine_rank(roster, 99u64) == 8u64);
-    let graph: |ms|::SummaryGraph = |ms|::SummaryGraph {
-        len: 2u64,
-        published_mask: 3u64,
-        callee_masks: [2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    assert_true(|ep|::surviving_summaries_after_mutation(graph, 0u64) == 3u64);
-    assert_true(|ep|::surviving_summaries_after_mutation(graph, 2u64) == 0u64);
+    let roster: [u64; 2] = [10u64, 20u64];
+    let hit: |ms|::MachineRankLookup = |ep|::lookup_machine_rank_slice(@roster[..], 20u64);
+    assert_true(hit.found && hit.rank == 1u64);
+    assert_true(!|ep|::lookup_machine_rank_slice(@roster[..], 99u64).found);
+
+    let published: [bool8; 2] = [true, true];
+    let mutated_none: [bool8; 2] = [false, false];
+    let mutated_1: [bool8; 2] = [false, true];
+    let callee_offsets: [u64; 3] = [0u64, 1u64, 1u64];
+    let callee_edges: [u64; 1] = [1u64];
+    mutable rev_counts: [u64; 2];
+    mutable rev_offsets: [u64; 3];
+    mutable rev_cursor: [u64; 2];
+    mutable rev_callers: [u64; 1];
+    mutable worklist: [u64; 2];
+    mutable invalidated: [bool8; 2];
+    mutable surviving_out: [bool8; 2];
+    let res_ok: |ms|::SurvivingSummariesResult = |ep|::surviving_summaries_after_mutation_csr(
+        @published[..],
+        @mutated_none[..],
+        @callee_offsets[..],
+        @callee_edges[..],
+        @mutable rev_counts[..],
+        @mutable rev_offsets[..],
+        @mutable rev_cursor[..],
+        @mutable rev_callers[..],
+        @mutable worklist[..],
+        @mutable invalidated[..],
+        @mutable surviving_out[..]
+    );
+    assert_true(res_ok.ok && res_ok.surviving_count == 2u64);
+    let res_inv: |ms|::SurvivingSummariesResult = |ep|::surviving_summaries_after_mutation_csr(
+        @published[..],
+        @mutated_1[..],
+        @callee_offsets[..],
+        @callee_edges[..],
+        @mutable rev_counts[..],
+        @mutable rev_offsets[..],
+        @mutable rev_cursor[..],
+        @mutable rev_callers[..],
+        @mutable worklist[..],
+        @mutable invalidated[..],
+        @mutable surviving_out[..]
+    );
+    assert_true(res_inv.ok && res_inv.surviving_count == 0u64);
 }
 
 public machine test_unbounded_summaries_provider_roster_and_csr_invalidation()

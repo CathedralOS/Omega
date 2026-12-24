@@ -49,15 +49,6 @@ public machine union_dep_words_slices(
     |idp|::union_dep_words_slices(dst, src)
 }
 
-public machine substitute_provider_chain(
-    caller_site: u64,
-    callee_chain: |idp|::ProviderChain,
-    substituted_dep_mask: u64
-) -> |idp|::ProviderChain
-    requires callee_chain.len <= 7u64 {
-    |idp|::substitute_provider_chain(caller_site, callee_chain, substituted_dep_mask)
-}
-
 // --- module_summaries.omg ---
 
 public machine lookup_machine_rank_slice(
@@ -65,14 +56,6 @@ public machine lookup_machine_rank_slice(
     target: u64
 ) -> |ms|::MachineRankLookup {
     |ms|::lookup_machine_rank_slice(ids, target)
-}
-
-public machine lookup_machine_rank(
-    roster: |ms|::MachineRoster,
-    target: u64
-) -> u64
-    requires roster.len <= 8u64 {
-    |ms|::lookup_machine_rank(roster, target)
 }
 
 public machine surviving_summaries_after_mutation_csr(
@@ -101,14 +84,6 @@ public machine surviving_summaries_after_mutation_csr(
         invalidated,
         surviving_out
     )
-}
-
-public machine surviving_summaries_after_mutation(
-    graph: |ms|::SummaryGraph,
-    mutated_mask: u64
-) -> u64
-    requires graph.len <= 8u64 {
-    |ms|::surviving_summaries_after_mutation(graph, mutated_mask)
 }
 
 public machine summaries_serves_check(
