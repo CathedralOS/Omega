@@ -1818,7 +1818,7 @@ impl Denotation {
             return Ok(());
         }
         if equation_count <= 8 {
-            let all_mask = (1u8 << equation_count) - 1;
+            let all_mask = u8::MAX >> (8 - equation_count);
             let mut closed_mask = 0u8;
             let mut closed_equations = [equations[0]; 8];
             let mut closed_len = 0usize;
