@@ -27,7 +27,7 @@ public machine address_word_count(
         true -> {
             pages + 1u64
         },
-        _ -> pages
+        false -> pages
     }
 }
 
@@ -41,7 +41,7 @@ public machine offset_step_word_count(
         true -> {
             pages + 1u64
         },
-        _ -> pages
+        false -> pages
     }
 }
 
@@ -55,7 +55,7 @@ public machine step_word(
     requires immediate <= 4095u64 && destination < 32u8 && base < 32u8 {
     let sh: u32 = match shifted {
         true -> SHIFT_TWELVE,
-        _ -> 0u32
+        false -> 0u32
     };
     opcode | sh | ((immediate as u32) << 10u32) | ((base as u32) << 5u32) | (destination as u32)
 }
@@ -75,7 +75,7 @@ public machine append_word(
             out[pos + 3u64] = ((word >> 24u32) & 255u32) as u8;
             AppendBytesResult { ok: true, next_len: pos + 4u64 }
         },
-        _ -> AppendBytesResult { ok: false, next_len: pos }
+        false -> AppendBytesResult { ok: false, next_len: pos }
     }
 }
 
@@ -104,16 +104,16 @@ public machine append_page_step_bytes(
         terminates by remaining {
         transition remaining == 0u64 {
             true -> AppendBytesResult { ok: true, next_len: pos },
-            _ -> {
+            false -> {
                 let chunk: u64 = match remaining < IMMEDIATE_LIMIT {
                     true -> remaining,
-                    _ -> IMMEDIATE_LIMIT
+                    false -> IMMEDIATE_LIMIT
                 };
                 let w: u32 = step_word(opcode, true, chunk, destination, source);
                 let r: AppendBytesResult = append_word(out, pos, w);
                 transition r.ok {
                     true -> walk(out, r.next_len, opcode, destination, destination, remaining - chunk),
-                    _ -> r
+                    false -> r
                 }
             }
         }
@@ -136,16 +136,16 @@ public machine append_offset_step_bytes(
             let low: u64 = amount & IMMEDIATE_LIMIT;
             transition low == 0u64 {
                 true -> pr,
-                _ -> {
+                false -> {
                     let src: u8 = match pr.next_len == pos {
                         true -> base,
-                        _ -> destination
+                        false -> destination
                     };
                     append_word(out, pr.next_len, step_word(opcode, false, low, destination, src))
                 }
             }
         },
-        _ -> pr
+        false -> pr
     }
 }
 
@@ -163,10 +163,10 @@ public machine append_address_bytes(
         true -> {
             transition r.next_len == pos {
                 true -> append_word(out, pos, step_word(ADD_IMMEDIATE, false, 0u64, destination, base)),
-                _ -> r
+                false -> r
             }
         },
-        _ -> r
+        false -> r
     }
 }
 
@@ -210,13 +210,13 @@ public machine encode_aligned_frame_address(
                     let r2: AppendBytesResult = append_word(out, r1.next_len, and_word);
                     transition r2.ok {
                         true -> append_offset_step_bytes(out, r2.next_len, ADD_IMMEDIATE, destination, destination, member_offset as u64),
-                        _ -> r2
+                        false -> r2
                     }
                 },
-                _ -> r1
+                false -> r1
             }
         },
-        _ -> AppendBytesResult { ok: false, next_len: 0u64 }
+        false -> AppendBytesResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -257,7 +257,7 @@ public machine append_canonical_materialization(
     ensures result.next_len <= out.length {
     transition value == 0u64 {
         true -> append_word(out, pos, word_movz(rd, 0u16, 0u8)),
-        _ -> {
+        false -> {
             let c0: u16 = (value & 65535u64) as u16;
             let c1: u16 = ((value >> 16u64) & 65535u64) as u16;
             let c2: u16 = ((value >> 32u64) & 65535u64) as u16;
@@ -266,62 +266,62 @@ public machine append_canonical_materialization(
             let nz: u8 = (
                 match c0 != 0u16 {
                     true -> 1u8,
-                    _ -> 0u8
+                    false -> 0u8
                 }
             ) + (
                 match c1 != 0u16 {
                     true -> 1u8,
-                    _ -> 0u8
+                    false -> 0u8
                 }
             ) + (
                 match c2 != 0u16 {
                     true -> 1u8,
-                    _ -> 0u8
+                    false -> 0u8
                 }
             ) + (
                 match c3 != 0u16 {
                     true -> 1u8,
-                    _ -> 0u8
+                    false -> 0u8
                 }
             );
             let nf: u8 = (
                 match c0 != 65535u16 {
                     true -> 1u8,
-                    _ -> 0u8
+                    false -> 0u8
                 }
             ) + (
                 match c1 != 65535u16 {
                     true -> 1u8,
-                    _ -> 0u8
+                    false -> 0u8
                 }
             ) + (
                 match c2 != 65535u16 {
                     true -> 1u8,
-                    _ -> 0u8
+                    false -> 0u8
                 }
             ) + (
                 match c3 != 65535u16 {
                     true -> 1u8,
-                    _ -> 0u8
+                    false -> 0u8
                 }
             );
             let use_movn: bool8 = nf < nz;
             let skip_val: u16 = match use_movn {
                 true -> 65535u16,
-                _ -> 0u16
+                false -> 0u16
             };
             let first: u8 = match c0 != skip_val {
                 true -> 0u8,
-                _ -> {
+                false -> {
                     match c1 != skip_val {
                         true -> 1u8,
-                        _ -> {
+                        false -> {
                             match c2 != skip_val {
                                 true -> 2u8,
-                                _ -> {
+                                false -> {
                                     match c3 != skip_val {
                                         true -> 3u8,
-                                        _ -> 0u8
+                                        false -> 0u8
                                     }
                                 }
                             }
@@ -332,12 +332,12 @@ public machine append_canonical_materialization(
             let first_chunk: u16 = chunks[first as u64];
             let head_word: u32 = match use_movn {
                 true -> word_movn(rd, ~first_chunk, first),
-                _ -> word_movz(rd, first_chunk, first)
+                false -> word_movz(rd, first_chunk, first)
             };
             let r0: AppendBytesResult = append_word(out, pos, head_word);
             transition r0.ok {
                 true -> emit_tail(out, r0.next_len, rd, @chunks[..], skip_val, first + 1u8),
-                _ -> r0
+                false -> r0
             }
         }
     }
@@ -361,13 +361,13 @@ public machine append_canonical_materialization(
                         let r: AppendBytesResult = append_word(out, pos, word_movk(rd, c, shift));
                         transition r.ok {
                             true -> emit_tail(out, r.next_len, rd, chunks, skip_val, shift + 1u8),
-                            _ -> r
+                            false -> r
                         }
                     },
-                    _ -> emit_tail(out, pos, rd, chunks, skip_val, shift + 1u8)
+                    false -> emit_tail(out, pos, rd, chunks, skip_val, shift + 1u8)
                 }
             },
-            _ -> AppendBytesResult { ok: true, next_len: pos }
+            false -> AppendBytesResult { ok: true, next_len: pos }
         }
     }
 }

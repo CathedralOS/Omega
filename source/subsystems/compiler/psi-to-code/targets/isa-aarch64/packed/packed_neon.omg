@@ -82,7 +82,7 @@ machine push_w(
             out[pos + 3u64] = b[3u64];
             |io|::AppendBytesResult { ok: true, next_len: pos + 4u64 }
         },
-        _ -> fail_at(pos)
+        false -> fail_at(pos)
     }
 }
 
@@ -97,7 +97,7 @@ machine push_w2(
     let r0: |io|::AppendBytesResult = push_w(out, pos, w0);
     transition r0.ok && r0.next_len <= out.length {
         true -> push_w(out, r0.next_len, w1),
-        _ -> fail_at(pos)
+        false -> fail_at(pos)
     }
 }
 
@@ -113,7 +113,7 @@ machine push_w3(
     let r0: |io|::AppendBytesResult = push_w2(out, pos, w0, w1);
     transition r0.ok && r0.next_len <= out.length {
         true -> push_w(out, r0.next_len, w2),
-        _ -> fail_at(pos)
+        false -> fail_at(pos)
     }
 }
 
@@ -130,7 +130,7 @@ machine push_w4(
     let r0: |io|::AppendBytesResult = push_w2(out, pos, w0, w1);
     transition r0.ok && r0.next_len <= out.length {
         true -> push_w2(out, r0.next_len, w2, w3),
-        _ -> fail_at(pos)
+        false -> fail_at(pos)
     }
 }
 
@@ -206,7 +206,7 @@ public machine encode_packed_vector_mem(
                 _ -> fail_at(0u64)
             }
         },
-        _ -> fail_at(0u64)
+        false -> fail_at(0u64)
     }
 }
 
@@ -228,28 +228,28 @@ public machine encode_packed_vector_indexed_mem(
                         true -> {
                             let s_bit: u32 = match scale == 16u8 {
                                 true -> 4096u32, // 0x0000_1000
-                                _ -> 0u32
+                                false -> 0u32
                             };
                             let op: u32 = match is_load {
                                 true -> 1021339648u32, // 0x3ce0_6800
-                                _ -> 1017145344u32 // 0x3ca0_6800
+                                false -> 1017145344u32 // 0x3ca0_6800
                             };
                             push_w(out, 0u64, word_neon_rrr(op | s_bit, vec, base, idx))
                         },
-                        _ -> fail_at(0u64)
+                        false -> fail_at(0u64)
                     }
                 },
-                _ -> {
+                false -> {
                     // 32-bit scaled indexed (LSL #2)
                     let op: u32 = match is_load {
                         true -> 3160438784u32, // 0xbc60_7800
-                        _ -> 3156244480u32 // 0xbc20_7800
+                        false -> 3156244480u32 // 0xbc20_7800
                     };
                     push_w(out, 0u64, word_neon_rrr(op, vec, base, idx))
                 }
             }
         },
-        _ -> fail_at(0u64)
+        false -> fail_at(0u64)
     }
 }
 
@@ -266,12 +266,12 @@ public machine encode_packed_128_pair(
         true -> {
             let op: u32 = match is_load {
                 true -> 2906652672u32, // 0xad40_0000
-                _ -> 2902458368u32 // 0xad00_0000
+                false -> 2902458368u32 // 0xad00_0000
             };
             let imm7: u32 = byte_offset / 16u32;
             push_w(out, 0u64, op | (imm7 << 15u32) | ((vec2 as u32) << 10u32) | ((base as u32) << 5u32) | (vec1 as u32))
         },
-        _ -> fail_at(0u64)
+        false -> fail_at(0u64)
     }
 }
 
@@ -306,7 +306,7 @@ public machine encode_packed_broadcast_gpr(
     let op: u32 = broadcast_gpr_op(lane_bytes, half_width);
     transition op != 0u32 && src_gpr <= 30u8 && dst_vec < 32u8 {
         true -> push_w(out, 0u64, word_neon_rr(op, dst_vec, src_gpr)),
-        _ -> fail_at(0u64)
+        false -> fail_at(0u64)
     }
 }
 
@@ -324,37 +324,37 @@ public machine encode_packed_bridge(
                 kind == BRIDGE_FROM_GPR64_ZEXT -> {
                     transition src <= 30u8 {
                         true -> push_w(out, 0u64, word_neon_rr(2657550336u32, dst, src)), // 0x9e67_0000 fmov dd, xs
-                        _ -> fail_at(0u64)
+                        false -> fail_at(0u64)
                     }
                 },
                 kind == BRIDGE_TO_GPR64 -> {
                     transition dst <= 30u8 {
                         true -> push_w(out, 0u64, |sfs|::word_fmov_to_g(true, dst, src)),
-                        _ -> fail_at(0u64)
+                        false -> fail_at(0u64)
                     }
                 },
                 kind == BRIDGE_HIGH_TO_GPR64 -> {
                     transition dst <= 30u8 {
                         true -> push_w(out, 0u64, 1310211072u32 | ((src as u32) << 5u32) | (dst as u32)), // 0x4e18_3c00 umov xd, vs.d[1]
-                        _ -> fail_at(0u64)
+                        false -> fail_at(0u64)
                     }
                 },
                 kind == BRIDGE_F64_TO_V128 || kind == BRIDGE_V128_TO_F64 || kind == BRIDGE_COPY_F64 -> {
                     transition dst == src {
                         true -> |io|::AppendBytesResult { ok: true, next_len: 0u64 },
-                        _ -> push_w(out, 0u64, 509624320u32 | ((src as u32) << 5u32) | (dst as u32)) // 0x1e60_4000 fmov dd, ds
+                        false -> push_w(out, 0u64, 509624320u32 | ((src as u32) << 5u32) | (dst as u32)) // 0x1e60_4000 fmov dd, ds
                     }
                 },
                 kind == BRIDGE_COPY_V128 -> {
                     transition dst == src {
                         true -> |io|::AppendBytesResult { ok: true, next_len: 0u64 },
-                        _ -> push_w(out, 0u64, word_neon_rrr(1319115776u32, dst, src, src)) // 0x4ea0_1c00 mov vd.16b, vs.16b
+                        false -> push_w(out, 0u64, word_neon_rrr(1319115776u32, dst, src, src)) // 0x4ea0_1c00 mov vd.16b, vs.16b
                     }
                 },
                 _ -> fail_at(0u64)
             }
         },
-        _ -> fail_at(0u64)
+        false -> fail_at(0u64)
     }
 }
 
@@ -397,10 +397,10 @@ public machine encode_packed_movemask_reg(
                                         word_neon_rrr(1310768128u32, 31u8, 31u8, 31u8),
                                         235027456u32 | (31u32 << 5u32) | d32 // 0x0e02_3c00 umov wd, v31.h[0]
                                     ),
-                                _ -> fail_at(0u64)
+                                false -> fail_at(0u64)
                             }
                         },
-                        _ -> fail_at(0u64)
+                        false -> fail_at(0u64)
                     }
                 },
                 kind == MOVEMASK_U32X4 -> {
@@ -430,10 +430,10 @@ public machine encode_packed_movemask_reg(
                                         1320269824u32 | (31u32 << 5u32) | 31u32, // 0x4eb1_b800 addv s31, v31.4s
                                         235158528u32 | (31u32 << 5u32) | d32 // 0x0e04_3c00 umov wd, v31.s[0]
                                     ),
-                                _ -> fail_at(0u64)
+                                false -> fail_at(0u64)
                             }
                         },
-                        _ -> fail_at(0u64)
+                        false -> fail_at(0u64)
                     }
                 },
                 kind == MOVEMASK_U64X2 -> {
@@ -457,13 +457,13 @@ public machine encode_packed_movemask_reg(
                             );
                             r1
                         },
-                        _ -> fail_at(0u64)
+                        false -> fail_at(0u64)
                     }
                 },
                 _ -> fail_at(0u64)
             }
         },
-        _ -> fail_at(0u64)
+        false -> fail_at(0u64)
     }
 }
 
@@ -530,7 +530,7 @@ public machine encode_packed_shuffle_u32x4_reg(
                     )
             }
         },
-        _ -> fail_at(0u64)
+        false -> fail_at(0u64)
     }
 }
 
@@ -553,7 +553,7 @@ machine append_shuffle_general_i16x8_loop(
                 true -> {
                     let src_reg: u32 = match lane >= 8u8 {
                         true -> in1 as u32,
-                        _ -> in0 as u32
+                        false -> in0 as u32
                     };
                     let src_idx: u32 = (lane & 7u8) as u32;
                     let dst_idx: u32 = i as u32;
@@ -561,13 +561,13 @@ machine append_shuffle_general_i16x8_loop(
                     let r0: |io|::AppendBytesResult = push_w(out, pos, w);
                     transition r0.ok && r0.next_len <= out.length {
                         true -> append_shuffle_general_i16x8_loop(lanes, i + 1u64, in0, in1, dst, r0.next_len, out),
-                        _ -> fail_at(pos)
+                        false -> fail_at(pos)
                     }
                 },
-                _ -> fail_at(pos)
+                false -> fail_at(pos)
             }
         },
-        _ -> |io|::AppendBytesResult { ok: true, next_len: pos }
+        false -> |io|::AppendBytesResult { ok: true, next_len: pos }
     }
 }
 
@@ -581,7 +581,7 @@ public machine encode_packed_shuffle_general_i16x8_reg(
     ensures result.next_len <= out.length {
     transition lanes.length == 8u64 && in0 < 32u8 && in1 < 32u8 && dst < 32u8 && dst != in0 && dst != in1 {
         true -> append_shuffle_general_i16x8_loop(lanes, 0u64, in0, in1, dst, 0u64, out),
-        _ -> fail_at(0u64)
+        false -> fail_at(0u64)
     }
 }
 
@@ -613,25 +613,25 @@ machine pick_two_scratches_27_31(
     // Returns (t0 << 8) | t1 where t0, t1 in 27..=31 are disjoint from {a, b, c}.
     let t0: u8 = match 27u8 != a && 27u8 != b && 27u8 != c {
         true -> 27u8,
-        _ ->
+        false ->
             match 28u8 != a && 28u8 != b && 28u8 != c {
                 true -> 28u8,
-                _ ->
+                false ->
                     match 29u8 != a && 29u8 != b && 29u8 != c {
                         true -> 29u8,
-                        _ -> 30u8
+                        false -> 30u8
                     }
             }
     };
     let t1: u8 = match 31u8 != a && 31u8 != b && 31u8 != c && 31u8 != t0 {
         true -> 31u8,
-        _ ->
+        false ->
             match 30u8 != a && 30u8 != b && 30u8 != c && 30u8 != t0 {
                 true -> 30u8,
-                _ ->
+                false ->
                     match 29u8 != a && 29u8 != b && 29u8 != c && 29u8 != t0 {
                         true -> 29u8,
-                        _ -> 28u8
+                        false -> 28u8
                     }
             }
     };
@@ -658,15 +658,15 @@ public machine encode_packed_acc_reg(
                     let signed: bool8 = kind == ACC_SDOT_I8X16;
                     let mull_lo: u32 = match signed {
                         true -> 237027328u32, // 0x0e20_c000
-                        _ -> 773898240u32 // 0x2e20_c000
+                        false -> 773898240u32 // 0x2e20_c000
                     };
                     let mull_hi: u32 = match signed {
                         true -> 1310769152u32, // 0x4e20_c000
-                        _ -> 1847640064u32 // 0x6e20_c000
+                        false -> 1847640064u32 // 0x6e20_c000
                     };
                     let addlp: u32 = match signed {
                         true -> 1314924544u32, // 0x4e60_2800
-                        _ -> 1851795456u32 // 0x6e60_2800
+                        false -> 1851795456u32 // 0x6e60_2800
                     };
                     let r0: |io|::AppendBytesResult = push_w4(
                         out,
@@ -684,10 +684,10 @@ public machine encode_packed_acc_reg(
                                 word_neon_rrr(1319156736u32, t0, t0, t1), // 0x4ea0_bc00 addp.4s
                                 word_neon_rrr(1319142400u32, d, c, t0) // 0x4ea0_8400 add.4s
                             ),
-                        _ -> fail_at(0u64)
+                        false -> fail_at(0u64)
                     }
                 },
-                _ -> {
+                false -> {
                     let op: u32 = acc_op_word(kind);
                     transition {
                         d == c -> push_w(out, 0u64, word_neon_rrr(op, d, a, b)),
@@ -704,7 +704,7 @@ public machine encode_packed_acc_reg(
                 }
             }
         },
-        _ -> fail_at(0u64)
+        false -> fail_at(0u64)
     }
 }
 
@@ -725,7 +725,7 @@ public machine encode_packed_bit_select_reg(
                 _ -> push_w2(out, 0u64, word_neon_rrr(1319115776u32, d, m, m), word_neon_rrr(1851792384u32, d, t, f))
             }
         },
-        _ -> fail_at(0u64)
+        false -> fail_at(0u64)
     }
 }
 
@@ -733,14 +733,13 @@ machine narrow_pair_shift_ok(
     kind: u8,
     count: u8
 ) -> bool8 {
-    transition {
-        kind == NARROW_PAIR_SQRSHRN_I32_I16 -> {
-            count >= 1u8 && count <= 16u8
-        },
-        kind == NARROW_PAIR_SQSHRUN_I16_U8 -> {
-            count >= 1u8 && count <= 8u8
-        },
-        _ -> true
+    match kind == NARROW_PAIR_SQRSHRN_I32_I16 {
+        true -> count >= 1u8 && count <= 16u8,
+        false ->
+            match kind == NARROW_PAIR_SQSHRUN_I16_U8 {
+                true -> count >= 1u8 && count <= 8u8,
+                false -> true
+            }
     }
 }
 
@@ -788,15 +787,15 @@ public machine encode_packed_narrow_pair_reg(
             let lo: u32 = narrow_pair_lo_word(kind, count, l, d);
             let hi_src: u8 = match d != r {
                 true -> r,
-                _ -> 31u8
+                false -> 31u8
             };
             let hi: u32 = narrow_pair_hi_word(kind, count, hi_src, d);
             transition d != r {
                 true -> push_w2(out, 0u64, lo, hi),
-                _ -> push_w3(out, 0u64, word_neon_rrr(1319115776u32, 31u8, r, r), lo, hi)
+                false -> push_w3(out, 0u64, word_neon_rrr(1319115776u32, 31u8, r, r), lo, hi)
             }
         },
-        _ -> fail_at(0u64)
+        false -> fail_at(0u64)
     }
 }
 
@@ -812,15 +811,15 @@ public machine encode_packed_shift_bytes_reg(
         true -> {
             let vn: u32 = match is_left && count > 0u8 {
                 true -> 31u32,
-                _ -> s as u32
+                false -> s as u32
             };
             let vm: u32 = match is_left && count > 0u8 {
                 true -> s as u32,
-                _ -> 31u32
+                false -> 31u32
             };
             let imm4: u32 = match is_left && count > 0u8 {
                 true -> (16u8 - count) as u32,
-                _ -> count as u32
+                false -> count as u32
             };
             push_w2(
                 out,
@@ -829,7 +828,7 @@ public machine encode_packed_shift_bytes_reg(
                 1845493760u32 | (vm << 16u32) | (imm4 << 11u32) | (vn << 5u32) | (d as u32) // 0x6e00_0000 ext
             )
         },
-        _ -> fail_at(0u64)
+        false -> fail_at(0u64)
     }
 }
 
@@ -851,7 +850,7 @@ public machine encode_packed_reduce_float_reg(
                 _ -> push_w(out, 0u64, word_neon_rr(2121320448u32, d, s)) // 0x7e70_c800
             }
         },
-        _ -> fail_at(0u64)
+        false -> fail_at(0u64)
     }
 }
 
@@ -873,6 +872,6 @@ public machine encode_packed_mem_binary_16(
                 op_word,
                 1031798784u32 | ((dst_ptr as u32) << 5u32) // str q0, [dst]
             ),
-        _ -> fail_at(0u64)
+        false -> fail_at(0u64)
     }
 }

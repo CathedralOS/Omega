@@ -30,12 +30,12 @@ public machine expected_stack_probe_touches(
             let r: u64 = frame_size_bytes % X86_64_STACK_PROBE_INTERVAL_BYTES;
             transition r == 0u64 {
                 true -> q,
-                _ -> {
+                false -> {
                     q + 1u64
                 }
             }
         },
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -47,14 +47,14 @@ public machine validate_x86_64_frame_protocol(
 ) -> u8 {
     transition !model_matches {
         true -> FRAME_ERR_MODEL_MISMATCH,
-        _ -> {
+        false -> {
             transition frame_size_bytes > 2147483647u64 {
                 true -> FRAME_ERR_INVALID_FRAME_SIZE,
-                _ -> {
+                false -> {
                     let expected: u64 = expected_stack_probe_touches(frame_size_bytes);
                     transition probe.interval_bytes != X86_64_STACK_PROBE_INTERVAL_BYTES || (probe.touches as u64) != expected {
                         true -> FRAME_ERR_NON_CANONICAL_PROBE,
-                        _ -> validate_slots(frame_size_bytes, slots, 0u64, 0u64)
+                        false -> validate_slots(frame_size_bytes, slots, 0u64, 0u64)
                     }
                 }
             }
@@ -74,17 +74,17 @@ public machine validate_x86_64_frame_protocol(
                 let s: X86_64FrameSlot = slots[slot_index];
                 transition s.size_bytes > 18446744073709551615u64 - s.offset_bytes {
                     true -> FRAME_ERR_OFFSET_OUT_OF_RANGE,
-                    _ -> {
+                    false -> {
                         let end: u64 = s.offset_bytes + s.size_bytes;
                         let valid_sa: bool8 = (s.size_bytes == 8u64 && (s.offset_bytes % 8u64) == 0u64) || (s.size_bytes == 16u64 && (s.offset_bytes % 16u64) == 0u64);
                         transition !valid_sa || end > frame_size_bytes || (slot_index != 0u64 && s.offset_bytes < prev_end) {
                             true -> FRAME_ERR_NON_CANONICAL_SLOTS,
-                            _ -> validate_slots(frame_size_bytes, slots, slot_index + 1u64, end)
+                            false -> validate_slots(frame_size_bytes, slots, slot_index + 1u64, end)
                         }
                     }
                 }
             },
-            _ -> FRAME_OK
+            false -> FRAME_OK
         }
     }
 }

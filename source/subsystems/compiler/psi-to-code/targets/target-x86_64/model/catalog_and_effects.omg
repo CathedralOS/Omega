@@ -344,10 +344,10 @@ public machine check_x86_64_catalog_model(
 ) -> u8 {
     transition arch != |tp|::ARCH_X86_64 {
         true -> CAT_ERR_ARCH_MISMATCH,
-        _ -> {
+        false -> {
             match is_canonical_identity {
                 true -> CAT_ERR_NONE,
-                _ -> CAT_ERR_NON_CANONICAL_MODEL
+                false -> CAT_ERR_NON_CANONICAL_MODEL
             }
         }
     }
@@ -359,11 +359,11 @@ public machine validate_x86_64_machine_effect_target(
 ) -> u8 {
     transition target.architecture != |tp|::ARCH_X86_64 || catalog_arch != |tp|::ARCH_X86_64 {
         true -> EFF_ERR_ARCH_MISMATCH,
-        _ -> {
+        false -> {
             let abi: u8 = |ck|::x86_64_selected_abi(target);
             match abi == |ck|::ABI_NONE {
                 true -> EFF_ERR_UNSUPPORTED_ABI,
-                _ -> EFF_ERR_NONE
+                false -> EFF_ERR_NONE
             }
         }
     }
@@ -462,7 +462,7 @@ machine write_xmm_range_units(
             unit_pool[base + xmm_index] = (64u64 + xmm_index * 2u64) as u16;
             write_xmm_range_units(unit_pool, base, xmm_index + 1u64, xmm_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -485,10 +485,10 @@ machine write_ymm_range_units(
                     unit_pool[dst + 1u64] = u_lo + 1u16;
                     write_ymm_range_units(unit_pool, base, ymm_index + 1u64, ymm_count)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -637,7 +637,7 @@ public machine append_packed_lane_row(
     transition cur.ok && clob_set <= PACKED_CLOB_YMM0123 && row_i < rows.length && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64
             && operands <= 16u64 && inputs <= operands {
         true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, operands, inputs, clob_set),
-        _ -> fail
+        false -> fail
     }
 
     machine apply(
@@ -679,7 +679,7 @@ public machine append_packed_lane_row(
                     unit_len: clob_e
                 }
             },
-            _ -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
+            false -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
         }
     }
 
@@ -696,12 +696,12 @@ public machine append_packed_lane_row(
             true -> {
                 let acc: u8 = match operand_index < inputs {
                     true -> |cc|::OP_ACCESS_USE,
-                    _ -> |cc|::OP_ACCESS_DEF
+                    false -> |cc|::OP_ACCESS_DEF
                 };
                 op_pool[base + operand_index] = alloc_op(operand_index as u16, acc, |pm|::CLASS_GPR64, false);
                 write_lane_ops(op_pool, base, operand_index + 1u64, operands, inputs)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -723,7 +723,7 @@ public machine append_packed_reg_row(
     transition cur.ok && shape <= PACKED_SHAPE_VEC128_PAIR_TO_VEC256 && clob_set <= PACKED_CLOB_YMM0123 && row_i < rows.length && row_i <= 65535u64
             && op_s <= 1000000000u64 && u_s <= 1000000000u64 {
         true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, shape, clob_set),
-        _ -> fail
+        false -> fail
     }
 
     machine apply(
@@ -764,7 +764,7 @@ public machine append_packed_reg_row(
                     unit_len: clob_e
                 }
             },
-            _ -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
+            false -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
         }
     }
 
@@ -951,7 +951,7 @@ public machine append_vzeroupper_row(
     let fail: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s };
     transition cur.ok && row_i < rows.length && row_i <= 65535u64 && u_s <= 1000000000u64 {
         true -> apply(rows, unit_pool, row_i, op_s, u_s),
-        _ -> fail
+        false -> fail
     }
 
     machine apply(
@@ -980,7 +980,7 @@ public machine append_vzeroupper_row(
                     unit_len: u_s + 16u64
                 }
             },
-            _ -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
+            false -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
         }
     }
 
@@ -996,7 +996,7 @@ public machine append_vzeroupper_row(
                 unit_pool[base + reg_index] = (65u64 + reg_index * 2u64) as u16;
                 write_ymm_high(unit_pool, base, reg_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1044,7 +1044,7 @@ public machine append_core_instruction_row(
     transition cur.ok && op_shape <= OP_SHAPE_ATOMIC_BITWISE && imp_tag <= IMP_CTRL_USE_DEF && clob_tag <= CLOB_RAX_RDX_R10_R11 && row_i < rows.length
             && row_i <= 65535u64 && op_s <= 1000000000u64 && u_s <= 1000000000u64 {
         true -> apply(rows, op_pool, unit_pool, row_i, op_s, u_s, key, op_shape, imp_tag, clob_tag),
-        _ -> fail
+        false -> fail
     }
 
     machine apply(
@@ -1070,26 +1070,30 @@ public machine append_core_instruction_row(
         let op_e: u64 = op_s + n_ops;
         transition op_s + 4u64 <= op_pool.length && u_s + 32u64 <= unit_pool.length {
             true -> {
-                write_core_ops(op_pool, op_s, op_shape);
-                let use_e: u64 = write_imp_uses(unit_pool, u_s, imp_tag);
-                let def_e: u64 = write_imp_defs(unit_pool, use_e, imp_tag);
-                let clob_e: u64 = write_core_clobs(unit_pool, def_e, clob_tag);
-                rows[row_i] = |cc|::RegisterInstructionConstraint {
-                    id: row_i as u16,
-                    key: key,
-                    operands: |rv|::SliceRange { start: op_s, end: op_e },
-                    implicit_uses: |rv|::SliceRange { start: u_s, end: use_e },
-                    implicit_defs: |rv|::SliceRange { start: use_e, end: def_e },
-                    clobbers: |rv|::SliceRange { start: def_e, end: clob_e }
-                };
-                |ck|::CallRowPoolCursor {
-                    ok: true,
-                    row_len: row_i + 1u64,
-                    op_len: op_e,
-                    unit_len: clob_e
+                transition write_core_ops(op_pool, op_s, op_shape) {
+                    false -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s },
+                    true -> {
+                        let use_e: u64 = write_imp_uses(unit_pool, u_s, imp_tag);
+                        let def_e: u64 = write_imp_defs(unit_pool, use_e, imp_tag);
+                        let clob_e: u64 = write_core_clobs(unit_pool, def_e, clob_tag);
+                        rows[row_i] = |cc|::RegisterInstructionConstraint {
+                            id: row_i as u16,
+                            key: key,
+                            operands: |rv|::SliceRange { start: op_s, end: op_e },
+                            implicit_uses: |rv|::SliceRange { start: u_s, end: use_e },
+                            implicit_defs: |rv|::SliceRange { start: use_e, end: def_e },
+                            clobbers: |rv|::SliceRange { start: def_e, end: clob_e }
+                        };
+                        |ck|::CallRowPoolCursor {
+                            ok: true,
+                            row_len: row_i + 1u64,
+                            op_len: op_e,
+                            unit_len: clob_e
+                        }
+                    }
                 }
             },
-            _ -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
+            false -> |ck|::CallRowPoolCursor { ok: false, row_len: row_i, op_len: op_s, unit_len: u_s }
         }
     }
 
@@ -1097,76 +1101,90 @@ public machine append_core_instruction_row(
         op_pool: @mutable [|cc|::RegisterOperandConstraint],
         b: u64,
         op_shape: u8
-    )
+    ) -> bool8
         requires b <= 1000000000u64 && b + 4u64 <= op_pool.length {
         let u: u8 = |cc|::OP_ACCESS_USE;
         let d: u8 = |cc|::OP_ACCESS_DEF;
         let g: u16 = |pm|::CLASS_GPR64;
         let v: u16 = |pm|::CLASS_VECTOR128;
         match op_shape {
-            0u8 -> {},
+            0u8 -> true,
             1u8 -> {
                 op_pool[b] = alloc_op(0u16, d, g, false);
+                true
             },
             2u8 -> {
                 op_pool[b] = alloc_op(0u16, u, g, false);
+                true
             },
             3u8 -> {
                 op_pool[b] = alloc_op(0u16, u, g, false);
                 op_pool[b + 1u64] = alloc_op(1u16, d, g, false);
+                true
             },
             4u8 -> {
                 op_pool[b] = alloc_op(0u16, u, g, false);
                 op_pool[b + 1u64] = alloc_op(1u16, u, g, false);
+                true
             },
             5u8 -> {
                 op_pool[b] = alloc_op(0u16, u, g, false);
                 op_pool[b + 1u64] = alloc_op(1u16, u, g, false);
                 op_pool[b + 2u64] = alloc_op(2u16, d, g, false);
+                true
             },
             6u8 -> {
                 op_pool[b] = fixed_op(0u16, u, g, |pm|::VIEW_RAX);
+                true
             },
             7u8 -> {
                 op_pool[b] = alloc_op(0u16, u, g, false);
                 op_pool[b + 1u64] = alloc_op(1u16, d, g, true);
+                true
             },
             8u8 -> {
                 op_pool[b] = alloc_op(0u16, u, g, false);
                 op_pool[b + 1u64] = alloc_op(1u16, u, g, false);
                 op_pool[b + 2u64] = alloc_op(2u16, d, g, true);
+                true
             },
             9u8 -> {
                 op_pool[b] = alloc_op(0u16, u, g, false);
                 op_pool[b + 1u64] = fixed_op(1u16, u, g, |pm|::VIEW_RCX);
                 op_pool[b + 2u64] = alloc_op(2u16, d, g, false);
+                true
             },
             10u8 -> {
                 op_pool[b] = fixed_op(0u16, u, g, |pm|::VIEW_RAX);
                 op_pool[b + 1u64] = fixed_op(1u16, u, g, |pm|::VIEW_RCX);
                 op_pool[b + 2u64] = fixed_op(2u16, d, g, |pm|::VIEW_RAX);
                 op_pool[b + 3u64] = fixed_op(3u16, d, g, |pm|::VIEW_RDX);
+                true
             },
             11u8 -> {
                 op_pool[b] = alloc_op(0u16, u, v, false);
                 op_pool[b + 1u64] = alloc_op(1u16, u, v, false);
                 op_pool[b + 2u64] = alloc_op(2u16, d, v, false);
+                true
             },
             12u8 -> {
                 op_pool[b] = alloc_op(0u16, u, v, false);
                 op_pool[b + 1u64] = alloc_op(1u16, d, v, false);
+                true
             },
             13u8 -> {
                 op_pool[b] = alloc_op(0u16, u, v, false);
                 op_pool[b + 1u64] = alloc_op(1u16, u, v, false);
                 op_pool[b + 2u64] = alloc_op(2u16, d, g, false);
+                true
             },
             14u8 -> {
                 op_pool[b] = fixed_op(0u16, u, g, |pm|::VIEW_RDX);
                 op_pool[b + 1u64] = fixed_op(1u16, u, g, |pm|::VIEW_RCX);
                 op_pool[b + 2u64] = fixed_op(2u16, d, g, |pm|::VIEW_R8);
+                true
             },
-            _ -> {}
+            _ -> false
         }
     }
 
@@ -1363,7 +1381,7 @@ public machine build_x86_64_core_catalog_sample(
     let k_restfc: |cc|::RegisterConstraintKey = |ck|::key_insn(KEY_RESTORE_FLOAT_CTRL_IDX);
     transition required.length < 20u64 {
         true -> |ck|::CallRowPoolCursor { ok: false, row_len: 0u64, op_len: 0u64, unit_len: 0u64 },
-        _ -> {
+        false -> {
             required[0u64] = k_ret;
             required[1u64] = k_ret_u;
             required[2u64] = k_mat;
@@ -2103,15 +2121,15 @@ public machine x86_64_accessor_scalar_effect(
 ) -> X86MachineEffectDecl {
     let mem: u8 = match write {
         true -> MEM_WRITE_POINTER,
-        _ -> MEM_READ_POINTER
+        false -> MEM_READ_POINTER
     };
     let reads: u16 = match write {
         true -> 3u16,
-        _ -> 1u16
+        false -> 1u16
     };
     let writes: u16 = match write {
         true -> 0u16,
-        _ -> 2u16
+        false -> 2u16
     };
     let min_b: u16 = match write {
         false -> {
@@ -2123,7 +2141,7 @@ public machine x86_64_accessor_scalar_effect(
                 _ -> 2u16
             }
         },
-        _ -> {
+        true -> {
             match bytes {
                 1u8 -> 2u16,
                 2u8 -> 3u16,
@@ -2143,7 +2161,7 @@ public machine x86_64_accessor_scalar_effect(
                 _ -> 9u16
             }
         },
-        _ -> {
+        true -> {
             match bytes {
                 1u8 -> 8u16,
                 2u8 -> 9u16,
@@ -2205,7 +2223,7 @@ public machine x86_64_user_direct_call_decl(
                 read_count: read_count,
                 write_count: write_count
             },
-        _ ->
+        false ->
             X86ScalarCallDecl {
                 ok: true,
                 is_tail: false,
@@ -2259,7 +2277,7 @@ public machine x86_64_normalized_foreign_call_decl(
     };
     transition supervisor && callbacks.length > 0u64 {
         true -> fail,
-        _ -> walk_cb(callbacks, 0u64, 0u16, 0u16, 0u16, 0u16, supervisor, table_dispatch, read_count, write_count, fail)
+        false -> walk_cb(callbacks, 0u64, 0u16, 0u16, 0u16, 0u16, supervisor, table_dispatch, read_count, write_count, fail)
     }
 
     machine walk_cb(
@@ -2282,12 +2300,12 @@ public machine x86_64_normalized_foreign_call_decl(
                 let cb: ForeignCallbackSpec = callbacks[callback_index];
                 transition !cb.op_matches {
                     true -> fail,
-                    _ -> {
+                    false -> {
                         match cb.is_field {
                             true -> {
                                 transition fld_d >= 65535u16 || cb.field_bytes == 0u16 || cb_bytes > 65535u16 - cb.field_bytes {
                                     true -> fail,
-                                    _ ->
+                                    false ->
                                         walk_cb(
                                             callbacks,
                                             callback_index + 1u64,
@@ -2303,19 +2321,19 @@ public machine x86_64_normalized_foreign_call_decl(
                                         )
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 match cb.is_stack {
                                     true -> {
                                         transition stk_d >= 65535u16 || cb.stack_byte_offset > 2147483647u32 {
                                             true -> fail,
-                                            _ -> {
+                                            false -> {
                                                 let sb: u16 = match cb.stack_byte_offset <= 127u32 {
                                                     true -> 12u16,
-                                                    _ -> 15u16
+                                                    false -> 15u16
                                                 };
                                                 transition cb_bytes > 65535u16 - sb {
                                                     true -> fail,
-                                                    _ ->
+                                                    false ->
                                                         walk_cb(
                                                             callbacks,
                                                             callback_index + 1u64,
@@ -2333,10 +2351,10 @@ public machine x86_64_normalized_foreign_call_decl(
                                             }
                                         }
                                     },
-                                    _ -> {
+                                    false -> {
                                         transition reg_d >= 65535u16 || cb_bytes > 65528u16 {
                                             true -> fail,
-                                            _ ->
+                                            false ->
                                                 walk_cb(
                                                     callbacks,
                                                     callback_index + 1u64,
@@ -2358,7 +2376,7 @@ public machine x86_64_normalized_foreign_call_decl(
                     }
                 }
             },
-            _ -> finalize(reg_d, fld_d, stk_d, cb_bytes, supervisor, table_dispatch, read_count, write_count, fail)
+            false -> finalize(reg_d, fld_d, stk_d, cb_bytes, supervisor, table_dispatch, read_count, write_count, fail)
         }
     }
 
@@ -2375,26 +2393,26 @@ public machine x86_64_normalized_foreign_call_decl(
     ) -> X86ScalarCallDecl {
         transition !supervisor && !table_dispatch && cb_bytes > 65530u16 {
             true -> fail,
-            _ -> {
+            false -> {
                 let v0: u32 = match reg_d != 0u16 {
                     true -> 1u32,
-                    _ -> 0u32
+                    false -> 0u32
                 };
                 let v1: u32 = match fld_d != 0u16 {
                     true -> 2u32,
-                    _ -> 0u32
+                    false -> 0u32
                 };
                 let v2: u32 = match stk_d != 0u16 {
                     true -> 4u32,
-                    _ -> 0u32
+                    false -> 0u32
                 };
                 let variant: u32 = v0 | v1 | v2;
                 let byte_count: u16 = match supervisor {
                     true -> 12u16,
-                    _ -> {
+                    false -> {
                         match table_dispatch {
                             true -> 10u16,
-                            _ -> {
+                            false -> {
                                 5u16 + cb_bytes
                             }
                         }
@@ -2403,22 +2421,22 @@ public machine x86_64_normalized_foreign_call_decl(
                 let has_priv: bool8 = fld_d != 0u16 || stk_d != 0u16;
                 let mem: u8 = match has_priv {
                     true -> MEM_PRIVATE_CALLBACK_MAT,
-                    _ -> {
+                    false -> {
                         match table_dispatch {
                             true -> MEM_READ_POINTER,
-                            _ -> |fe|::MEM_NONE
+                            false -> |fe|::MEM_NONE
                         }
                     }
                 };
                 let enc_mem: u8 = match supervisor {
                     true -> |fe|::MEM_NONE,
-                    _ -> {
+                    false -> {
                         match table_dispatch {
                             true -> MEM_READ_TABLE_FIELD,
-                            _ -> {
+                            false -> {
                                 match has_priv {
                                     true -> MEM_PRIVATE_CALLBACK_MAT,
-                                    _ -> MEM_WRITE_RET_ADDR_BELOW_SP
+                                    false -> MEM_WRITE_RET_ADDR_BELOW_SP
                                 }
                             }
                         }
@@ -2426,32 +2444,32 @@ public machine x86_64_normalized_foreign_call_decl(
                 };
                 let trap: u8 = match has_priv || table_dispatch {
                     true -> |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
-                    _ -> |fe|::TRAP_NEVER
+                    false -> |fe|::TRAP_NEVER
                 };
                 let stack_eff: u8 = match supervisor {
                     true -> STACK_UNCHANGED,
-                    _ -> STACK_CALL_RET_ADDR_LIFECYCLE
+                    false -> STACK_CALL_RET_ADDR_LIFECYCLE
                 };
                 let call_eff: u8 = match supervisor {
                     true -> CALL_EFFECT_SUPERVISOR_NORMAL,
-                    _ -> CALL_EFFECT_EXTERNAL_NORMAL
+                    false -> CALL_EFFECT_EXTERNAL_NORMAL
                 };
                 let ctrl: u8 = match supervisor {
                     true -> CTRL_SUPERVISOR_CALL,
-                    _ -> {
+                    false -> {
                         match table_dispatch {
                             true -> CTRL_INDIRECT_EXTERNAL_CALL,
-                            _ -> CTRL_DIRECT_CALL
+                            false -> CTRL_DIRECT_CALL
                         }
                     }
                 };
                 let align: u16 = match supervisor {
                     true -> 0u16,
-                    _ -> 16u16
+                    false -> 16u16
                 };
                 let ret_b: u16 = match supervisor {
                     true -> 0u16,
-                    _ -> 8u16
+                    false -> 8u16
                 };
                 X86ScalarCallDecl {
                     ok: true,
@@ -2486,13 +2504,13 @@ public machine x86_64_normalized_foreign_call_base_key(
     let abi: u8 = |ck|::x86_64_selected_abi(target);
     transition abi == |ck|::ABI_NONE {
         true -> |ck|::OptKey { some: false, key: |ck|::key_call(0u32) },
-        _ -> {
+        false -> {
             match is_supervisor {
                 true -> |ck|::OptKey { some: true, key: |ck|::key_syscall(100u32) },
-                _ -> {
+                false -> {
                     match abi == |ck|::ABI_SYSTEM_V {
                         true -> |ck|::OptKey { some: true, key: |ck|::key_call(3000u32) },
-                        _ -> |ck|::OptKey { some: true, key: |ck|::key_call(3300u32) }
+                        false -> |ck|::OptKey { some: true, key: |ck|::key_call(3300u32) }
                     }
                 }
             }

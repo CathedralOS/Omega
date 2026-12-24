@@ -61,7 +61,7 @@ machine copy_u8(
             dst[pos + byte_index] = src[byte_index];
             copy_u8(dst, pos, src, byte_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -78,7 +78,7 @@ machine copy_u16(
             dst[pos + unit_index] = src[unit_index];
             copy_u16(dst, pos, src, unit_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -96,7 +96,7 @@ machine append_u16_slice(
     ensures result.next_pos <= dst.length {
     transition src.length > dst.length - pos {
         true -> AppendU16Out { ok: false, next_pos: pos },
-        _ -> {
+        false -> {
             copy_u16(dst, pos, src, 0u64);
             AppendU16Out { ok: true, next_pos: pos + src.length }
         }
@@ -132,7 +132,7 @@ machine push_group(
                 units: cur.units,
                 total_bytes: cur.total_bytes
             },
-        _ -> {
+        false -> {
             let v: |rv|::RegisterView = model_views[view_id as u64];
             let ur: |rv|::SliceRange = v.units;
             transition ur.start > ur.end || ur.end > model_unit_pool.length {
@@ -143,7 +143,7 @@ machine push_group(
                         units: cur.units,
                         total_bytes: cur.total_bytes
                     },
-                _ -> {
+                false -> {
                     let u_slice: @[u16] = model_unit_pool[ur.start..ur.end];
                     let nlen: u64 = name.length;
                     transition nlen > name_pool_out.length - cur.names {
@@ -154,7 +154,7 @@ machine push_group(
                                 units: cur.units,
                                 total_bytes: cur.total_bytes
                             },
-                        _ -> {
+                        false -> {
                             let uapp: AppendU16Out = append_u16_slice(unit_pool_out, cur.units, u_slice);
                             transition !uapp.ok {
                                 true -> GroupBuildCursor {
@@ -164,12 +164,12 @@ machine push_group(
                                         units: cur.units,
                                         total_bytes: cur.total_bytes
                                     },
-                                _ -> {
+                                false -> {
                                     let next_names: u64 = cur.names + nlen;
                                     copy_u8(name_pool_out, cur.names, name, 0u64);
                                     let sz: u64 = match is_vector {
                                         true -> 16u64,
-                                        _ -> 8u64
+                                        false -> 8u64
                                     };
                                     groups_out[cur.groups] = |ps|::PreservationStorageGroup {
                                         id: cur.groups as u16,
@@ -183,7 +183,7 @@ machine push_group(
                                         true -> {
                                             cur.total_bytes + sz
                                         },
-                                        _ -> 1000000u64
+                                        false -> 1000000u64
                                     };
                                     GroupBuildCursor {
                                         ok: true,
@@ -358,22 +358,22 @@ public machine x86_64_preservation_storage_catalog(
 ) -> X86PreservationCatalogResult {
     transition !|af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> fail_cat(X86_PRES_ERR_PHYSICAL_MODEL_MISMATCH, |ps|::PRES_STOR_OK),
-        _ -> {
+        false -> {
             let conv_opt: |pm|::OptConventionIndex = |pm|::x86_64_preservation_convention_index_for_target(target);
             transition !conv_opt.some || conv_opt.index >= model_conventions.length {
                 true -> fail_cat(X86_PRES_ERR_UNSUPPORTED_TARGET, |ps|::PRES_STOR_OK),
-                _ -> {
+                false -> {
                     let built: GroupBuildCursor = match conv_opt.index == |pm|::CONV_INDEX_SYSTEM_V {
                         true -> build_system_v_groups(groups_out, group_name_pool_out, group_unit_pool_out, model_views, model_unit_pool),
-                        _ -> build_microsoft_groups(groups_out, group_name_pool_out, group_unit_pool_out, model_views, model_unit_pool)
+                        false -> build_microsoft_groups(groups_out, group_name_pool_out, group_unit_pool_out, model_views, model_unit_pool)
                     };
                     transition !built.ok {
                         true -> fail_cat(X86_PRES_ERR_BUFFER_TOO_SMALL, |ps|::PRES_STOR_OK),
-                        _ -> {
+                        false -> {
                             let cname_r: |rv|::SliceRange = model_conventions[conv_opt.index].name;
                             transition cname_r.start > cname_r.end || cname_r.end > model_name_pool.length {
                                 true -> fail_cat(X86_PRES_ERR_UNSUPPORTED_TARGET, |ps|::PRES_STOR_OK),
-                                _ -> {
+                                false -> {
                                     let vr: |ps|::PreservationStorageResult = |ps|::validate_preservation_storage_catalog(
                                         enc,
                                         scratch,
@@ -392,7 +392,7 @@ public machine x86_64_preservation_storage_catalog(
                                     );
                                     transition vr.error != |ps|::PRES_STOR_OK {
                                         true -> fail_cat(X86_PRES_ERR_INVALID_CATALOG, vr.error),
-                                        _ ->
+                                        false ->
                                             X86PreservationCatalogResult {
                                                 error: X86_PRES_OK,
                                                 validation_error: |ps|::PRES_STOR_OK,

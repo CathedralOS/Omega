@@ -290,8 +290,11 @@ machine program_shape_valid(
         !program.admitted || program.target_arch != |bound|::BOUND_ARCH_ALPHA -> false,
         program.function_count == 0 || program.function_count > program.functions.length -> false,
         program.block_count == 0 || program.block_count > program.blocks.length -> false,
-        program.instruction_count > program.instructions.length -> false,
-        _ -> true
+        _ ->
+            match program.instruction_count > program.instructions.length {
+                true -> false,
+                false -> true
+            }
     }
 }
 

@@ -142,7 +142,7 @@ machine push_selected(
             out[count] = inst;
             count + 1u64
         },
-        _ -> count
+        false -> count
     }
 }
 
@@ -179,10 +179,10 @@ public machine rv_vec_element_width_for_scalar(
         true -> {
             transition bits == 32u16 {
                 true -> RvVecElementWidthResult { width: |enc|::VEC_WIDTH_E32, is_float: true, valid: true },
-                _ -> RvVecElementWidthResult { width: 0u8, is_float: true, valid: false }
+                false -> RvVecElementWidthResult { width: 0u8, is_float: true, valid: false }
             }
         },
-        _ -> {
+        false -> {
             match bits {
                 8u16 -> RvVecElementWidthResult { width: |enc|::VEC_WIDTH_E8, is_float: false, valid: true },
                 16u16 -> RvVecElementWidthResult { width: |enc|::VEC_WIDTH_E16, is_float: false, valid: true },
@@ -204,11 +204,11 @@ machine find_alias_target(
     terminates by alias_count - idx {
     transition idx >= alias_count {
         true -> place,
-        _ -> {
+        false -> {
             let entry: RvPlaceAlias = aliases[idx];
             transition entry.from_place == place {
                 true -> entry.to_place,
-                _ -> find_alias_target(aliases, alias_count, place, idx + 1u64)
+                false -> find_alias_target(aliases, alias_count, place, idx + 1u64)
             }
         }
     }
@@ -224,11 +224,11 @@ machine resolve_alias_hops(
     terminates by remaining_hops {
     transition remaining_hops == 0u8 {
         true -> place,
-        _ -> {
+        false -> {
             let next_place: u64 = find_alias_target(aliases, alias_count, place, 0u64);
             transition next_place == place {
                 true -> place,
-                _ -> resolve_alias_hops(aliases, alias_count, next_place, remaining_hops - 1u8)
+                false -> resolve_alias_hops(aliases, alias_count, next_place, remaining_hops - 1u8)
             }
         }
     }
@@ -257,10 +257,10 @@ machine bump_use(
                 true -> {
                     use_counts[target] = cur + 1u64;
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -275,14 +275,14 @@ machine count_node_uses(
             bump_use(use_counts, expr_count, node.index0);
             bump_use(use_counts, expr_count, node.index1);
         },
-        _ -> {
+        false -> {
             transition node.kind == EXPR_MACC {
                 true -> {
                     bump_use(use_counts, expr_count, node.index0);
                     bump_use(use_counts, expr_count, node.index1);
                     bump_use(use_counts, expr_count, node.index2);
                 },
-                _ -> {}
+                false -> {}
             }
         }
     }
@@ -298,7 +298,7 @@ machine count_uses_loop(
     terminates by expr_count - idx {
     transition idx >= expr_count {
         true -> {},
-        _ -> {
+        false -> {
             count_node_uses(exprs[idx], use_counts, expr_count);
             count_uses_loop(exprs, expr_count, use_counts, idx + 1u64)
         }
@@ -343,13 +343,13 @@ machine try_fuse_pair(
                                 },
                                 fused: true
                             },
-                        _ -> FuseTryResult { expr: empty, fused: false }
+                        false -> FuseTryResult { expr: empty, fused: false }
                     }
                 },
-                _ -> FuseTryResult { expr: empty, fused: false }
+                false -> FuseTryResult { expr: empty, fused: false }
             }
         },
-        _ -> FuseTryResult { expr: empty, fused: false }
+        false -> FuseTryResult { expr: empty, fused: false }
     }
 }
 
@@ -365,7 +365,7 @@ machine fuse_vmacc_loop(
     terminates by expr_count - idx {
     transition idx >= expr_count {
         true -> fused_count,
-        _ -> {
+        false -> {
             let node: RvVecExpr = exprs[idx];
             transition node.kind == EXPR_BINARY && node.op == |enc|::VEC_BIN_ADD {
                 true -> {
@@ -375,19 +375,19 @@ machine fuse_vmacc_loop(
                             exprs[idx] = left_try.expr;
                             fuse_vmacc_loop(exprs, use_counts, expr_count, idx + 1u64, fused_count + 1u64)
                         },
-                        _ -> {
+                        false -> {
                             let right_try: FuseTryResult = try_fuse_pair(exprs, use_counts, expr_count, node.index1, node.index0);
                             transition right_try.fused {
                                 true -> {
                                     exprs[idx] = right_try.expr;
                                     fuse_vmacc_loop(exprs, use_counts, expr_count, idx + 1u64, fused_count + 1u64)
                                 },
-                                _ -> fuse_vmacc_loop(exprs, use_counts, expr_count, idx + 1u64, fused_count)
+                                false -> fuse_vmacc_loop(exprs, use_counts, expr_count, idx + 1u64, fused_count)
                             }
                         }
                     }
                 },
-                _ -> fuse_vmacc_loop(exprs, use_counts, expr_count, idx + 1u64, fused_count)
+                false -> fuse_vmacc_loop(exprs, use_counts, expr_count, idx + 1u64, fused_count)
             }
         }
     }
@@ -418,7 +418,7 @@ machine mark_index_live(
         true -> {
             live[idx] = true;
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -431,7 +431,7 @@ machine clear_live_loop(
     terminates by expr_count - idx {
     transition idx >= expr_count {
         true -> {},
-        _ -> {
+        false -> {
             live[idx] = false;
             clear_live_loop(live, expr_count, idx + 1u64)
         }
@@ -453,19 +453,19 @@ machine propagate_node_live(
                     mark_index_live(live, expr_count, node.index0);
                     mark_index_live(live, expr_count, node.index1);
                 },
-                _ -> {
+                false -> {
                     transition node.kind == EXPR_MACC {
                         true -> {
                             mark_index_live(live, expr_count, node.index0);
                             mark_index_live(live, expr_count, node.index1);
                             mark_index_live(live, expr_count, node.index2);
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 }
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -479,7 +479,7 @@ machine propagate_live_reverse(
     terminates by rem {
     transition rem == 0u64 {
         true -> {},
-        _ -> {
+        false -> {
             let idx: u64 = rem - 1u64;
             propagate_node_live(exprs, expr_count, live, idx);
             propagate_live_reverse(exprs, expr_count, live, idx)
@@ -501,7 +501,7 @@ machine mark_root_live(
             mark_index_live(live, expr_count, macc_left);
             mark_index_live(live, expr_count, macc_right);
         },
-        _ -> {
+        false -> {
             mark_index_live(live, expr_count, root_or_addend);
         }
     }
@@ -570,7 +570,7 @@ machine emit_places_setup_loop(
     terminates by place_count - idx {
     transition idx >= place_count {
         true -> count,
-        _ -> {
+        false -> {
             let next_count: u64 = emit_place_setup_step(out, count, places[idx], idx);
             emit_places_setup_loop(out, next_count, places, place_count, idx + 1u64)
         }
@@ -591,22 +591,22 @@ machine emit_broadcast_step(
     let ftemp0: |bnd|::RvRegSpec = fixed_float_reg(|enc|::RV_FT0);
     transition src.kind == BCAST_INT_VALUE {
         true -> push_selected(out, count, make_selected(OP_VEC_BROADCAST_INT, vdst, value_reg(src.value_id), zero, 0i64, 0u64, 0u8, 0u8)),
-        _ -> {
+        false -> {
             transition src.kind == BCAST_INT_CONST {
                 true -> {
                     // Optimization: broadcast 0 directly from x0 without `addi t2, x0, 0`.
                     transition src.bits == 0i64 {
                         true -> push_selected(out, count, make_selected(OP_VEC_BROADCAST_INT, vdst, zero, zero, 0i64, 0u64, 0u8, 0u8)),
-                        _ -> {
+                        false -> {
                             let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_CONSTANT, vl_bytes, zero, zero, src.bits, 0u64, 0u8, 0u8));
                             push_selected(out, c1, make_selected(OP_VEC_BROADCAST_INT, vdst, vl_bytes, zero, 0i64, 0u64, 0u8, 0u8))
                         }
                     }
                 },
-                _ -> {
+                false -> {
                     transition src.kind == BCAST_FLOAT_VALUE {
                         true -> push_selected(out, count, make_selected(OP_VEC_BROADCAST_FLOAT, vdst, value_reg(src.value_id), zero, 0i64, 0u64, 0u8, 0u8)),
-                        _ -> {
+                        false -> {
                             // Optimization: +0.0f32 (bits == 0) moves directly from x0 to ft0.
                             transition src.bits == 0i64 {
                                 true -> {
@@ -617,7 +617,7 @@ machine emit_broadcast_step(
                                     );
                                     push_selected(out, c1, make_selected(OP_VEC_BROADCAST_FLOAT, vdst, ftemp0, zero, 0i64, 0u64, 0u8, 0u8))
                                 },
-                                _ -> {
+                                false -> {
                                     let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_CONSTANT, vl_bytes, zero, zero, src.bits, 0u64, 0u8, 0u8));
                                     let c2: u64 = push_selected(
                                         out,
@@ -648,7 +648,7 @@ machine emit_broadcasts_loop(
     terminates by broadcast_count - idx {
     transition idx >= broadcast_count {
         true -> count,
-        _ -> {
+        false -> {
             let vreg: u8 = broadcast_vbase + (idx as u8);
             let next_count: u64 = emit_broadcast_step(out, count, broadcasts[idx], vreg);
             emit_broadcasts_loop(out, next_count, broadcasts, broadcast_count, broadcast_vbase, idx + 1u64)
@@ -669,7 +669,7 @@ machine lookup_vreg(
     requires expr_count <= expr_vregs.length {
     transition idx < expr_count {
         true -> expr_vregs[idx],
-        _ -> 0u8
+        false -> 0u8
     }
 }
 
@@ -696,7 +696,7 @@ machine emit_expr_step(
             expr_vregs[idx] = broadcast_vbase + b_idx;
             ExprEmitState { count: count, next_temp: next_temp }
         },
-        _ -> {
+        false -> {
             transition expr.kind == EXPR_LOAD {
                 true -> {
                     transition next_temp < 32u8 {
@@ -710,10 +710,10 @@ machine emit_expr_step(
                             );
                             ExprEmitState { count: next_count, next_temp: next_temp + 1u8 }
                         },
-                        _ -> ExprEmitState { count: count, next_temp: next_temp }
+                        false -> ExprEmitState { count: count, next_temp: next_temp }
                     }
                 },
-                _ -> {
+                false -> {
                     transition expr.kind == EXPR_BINARY {
                         true -> {
                             transition next_temp < 32u8 {
@@ -728,10 +728,10 @@ machine emit_expr_step(
                                     );
                                     ExprEmitState { count: next_count, next_temp: next_temp + 1u8 }
                                 },
-                                _ -> ExprEmitState { count: count, next_temp: next_temp }
+                                false -> ExprEmitState { count: count, next_temp: next_temp }
                             }
                         },
-                        _ -> {
+                        false -> {
                             let acc_v: u8 = lookup_vreg(expr_vregs, expr_count, expr.index0);
                             let ml_v: u8 = lookup_vreg(expr_vregs, expr_count, expr.index1);
                             let mr_v: u8 = lookup_vreg(expr_vregs, expr_count, expr.index2);
@@ -784,11 +784,11 @@ machine emit_exprs_loop(
     terminates by expr_count - idx {
     transition idx >= expr_count {
         true -> count,
-        _ -> {
+        false -> {
             let should_skip: bool8 = !live[idx] || (skip_root_mul && idx == skip_idx);
             transition should_skip {
                 true -> emit_exprs_loop(out, count, width, broadcast_vbase, skip_root_mul, skip_idx, exprs, live, expr_vregs, expr_count, idx + 1u64, next_temp),
-                _ -> {
+                false -> {
                     let st: ExprEmitState = emit_expr_step(out, count, width, broadcast_vbase, exprs[idx], expr_vregs, expr_count, idx, next_temp);
                     emit_exprs_loop(
                         out,
@@ -822,7 +822,7 @@ machine emit_ptr_advance_loop(
     terminates by place_count - idx {
     transition idx >= place_count {
         true -> count,
-        _ -> {
+        false -> {
             let ptr: |bnd|::RvRegSpec = fixed_int_reg(ptr_reg_for_index(idx));
             let next_count: u64 = push_selected(out, count, make_selected(|isel|::OP_BINARY, ptr, ptr, step_reg, 0i64, 0u64, |enc|::ALU_ADD, 0u8));
             emit_ptr_advance_loop(out, next_count, place_count, step_reg, idx + 1u64)
@@ -844,7 +844,7 @@ machine emit_reduce_normalize(
     let src: |bnd|::RvRegSpec = value_reg(acc_id);
     transition acc_bits >= 64u8 || acc_bits == 0u8 {
         true -> count,
-        _ -> {
+        false -> {
             let shift: u8 = 64u8 - acc_bits;
             let c1: u64 = push_selected(out, count, make_selected(|prog|::OP_SHIFT_LEFT, dst, src, zero, 0i64, 0u64, shift, 0u8));
             let signed_flag: u8 = match acc_signed {

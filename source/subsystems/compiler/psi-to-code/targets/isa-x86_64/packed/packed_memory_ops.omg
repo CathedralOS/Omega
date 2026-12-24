@@ -157,17 +157,17 @@ machine append_legacy_movdqu(
             buffer[1u64] = rex;
             2u64
         },
-        _ -> 1u64
+        false -> 1u64
     };
     buffer[p0] = 15u8; // 0x0f
     buffer[p0 + 1u64] = match is_load {
         true -> 111u8, // 0x6f
-        _ -> 127u8 // 0x7f
+        false -> 127u8 // 0x7f
     };
     let low_base: u8 = base_gpr & 7u8;
     let mod_bits: u8 = match low_base == 5u8 {
         true -> 64u8,
-        _ -> 0u8
+        false -> 0u8
     };
     buffer[p0 + 2u64] = mod_bits | ((xmm_reg & 7u8) << 3u8) | low_base;
     let total_len: u64 = match low_base == 4u8 {
@@ -175,13 +175,13 @@ machine append_legacy_movdqu(
             buffer[p0 + 3u64] = 36u8; // 0x24 SIB
             p0 + 4u64
         },
-        _ ->
+        false ->
             match low_base == 5u8 {
                 true -> {
                     buffer[p0 + 3u64] = 0u8; // disp8 = 0
                     p0 + 4u64
                 },
-                _ -> p0 + 3u64
+                false -> p0 + 3u64
             }
     };
     copy_fixed_bytes_loop(output, position, @buffer[..], 0u64, total_len)
@@ -220,7 +220,7 @@ public machine append_crypto_instruction(
                     buffer[0u64] = 102u8; // 0x66
                     1u64
                 },
-                _ -> 0u64
+                false -> 0u64
             };
             let rex: u8 = 64u8 | ((destination_xmm >> 3u8) << 2u8) | (source_xmm >> 3u8);
             let p1: u64 = match rex != 64u8 {
@@ -228,7 +228,7 @@ public machine append_crypto_instruction(
                     buffer[p0] = rex;
                     p0 + 1u64
                 },
-                _ -> p0
+                false -> p0
             };
             buffer[p1] = 15u8; // 0x0f
             buffer[p1 + 1u64] = 56u8; // 0x38
@@ -542,7 +542,7 @@ machine append_dot_add_core(
                             ];
                             append_vex_sequence(output, s0.next_len, @signed_specs[..], 0u64, 10u64)
                         },
-                        _ -> {
+                        false -> {
                             let unsigned_specs: [|ps|::VexSpec; 6] = [
                                 |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 96u8, scratch1, xmm_a, scratch0),
                                 |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 96u8, scratch2, xmm_b, scratch0),
@@ -739,10 +739,10 @@ public machine encode_packed_mem_movemask(
                 true -> {
                     let mask_spec: |ps|::VexSpec = match lane_kind == MOVEMASK_U8X16 {
                         true -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 215u8, scratch_gpr, 0u8, 0u8), // vpmovmskb
-                        _ ->
+                        false ->
                             match lane_kind == MOVEMASK_U32X4 {
                                 true -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 80u8, scratch_gpr, 0u8, 0u8), // vmovmskps
-                                _ -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 80u8, scratch_gpr, 0u8, 0u8) // vmovmskpd
+                                false -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 80u8, scratch_gpr, 0u8, 0u8) // vmovmskpd
                             }
                     };
                     let s1: |sfe|::AppendResult = |ps|::append_vex_spec(output, s0.next_len, mask_spec);
@@ -753,7 +753,7 @@ public machine encode_packed_mem_movemask(
                             let store_len: u64 = store_enc.len as u64;
                             match store_enc.ok && store_len <= 15u64 {
                                 true -> copy_fixed_bytes_loop(output, s1.next_len, @store_enc.bytes[..], 0u64, store_len),
-                                _ -> fail_at(0u64)
+                                false -> fail_at(0u64)
                             }
                         }
                     }
@@ -835,11 +835,11 @@ machine append_fast_shuffle_body(
         _ -> {
             let first_op: u8 = match pattern == FAST_SHUFFLE_LO_PAIR_DUP_LO || pattern == FAST_SHUFFLE_LO_PAIR_DUP_HI {
                 true -> 98u8,
-                _ -> 106u8
+                false -> 106u8
             };
             let second_op: u8 = match pattern == FAST_SHUFFLE_LO_PAIR_DUP_LO || pattern == FAST_SHUFFLE_HI_PAIR_DUP_LO {
                 true -> 108u8,
-                _ -> 109u8
+                false -> 109u8
             };
             let pair_specs: [|ps|::VexSpec; 2] = [
                 |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, first_op, 0u8, 0u8, 1u8),
@@ -899,7 +899,7 @@ machine append_mem_shuffle_general_loop(
                 true -> {
                     let source_xmm: u8 = match source_lane >= 8u8 {
                         true -> 1u8,
-                        _ -> 0u8
+                        false -> 0u8
                     };
                     let pair: [|ps|::VexSpec; 2] = [
                         // vpextrw scratch_gpr, source_xmm, (source_lane & 7)
@@ -1077,7 +1077,7 @@ public machine encode_packed_mem_unary(
                 operation_kind == MEM_UNARY_WIDEN_U8X8_TO_I16X8 || operation_kind == MEM_UNARY_WIDEN_U8X4_TO_I16X8 -> {
                     let load_spec: |ps|::VexSpec = match operation_kind == MEM_UNARY_WIDEN_U8X8_TO_I16X8 {
                         true -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, 126u8, 0u8, source_pointer, 0i32), // vmovq
-                        _ -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 110u8, 0u8, source_pointer, 0i32) // vmovd
+                        false -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 110u8, 0u8, source_pointer, 0i32) // vmovd
                     };
                     let specs: [|ps|::VexSpec; 4] = [
                         load_spec,
@@ -1090,7 +1090,7 @@ public machine encode_packed_mem_unary(
                 operation_kind == MEM_UNARY_NARROW_I16X8_TO_U8X8_SAT || operation_kind == MEM_UNARY_NARROW_I16X8_TO_U8X4_SAT -> {
                     let store_spec: |ps|::VexSpec = match operation_kind == MEM_UNARY_NARROW_I16X8_TO_U8X8_SAT {
                         true -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 214u8, 0u8, destination_pointer, 0i32), // vmovq
-                        _ -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 126u8, 0u8, destination_pointer, 0i32) // vmovd
+                        false -> |ps|::vex_mem(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, 126u8, 0u8, destination_pointer, 0i32) // vmovd
                     };
                     let specs: [|ps|::VexSpec; 3] = [
                         vex_vmovdqu_load(0u8, source_pointer),
@@ -1109,19 +1109,19 @@ public machine encode_packed_mem_unary(
                 _ -> {
                     let body: |ps|::VexSpec = match operation_kind == MEM_UNARY_ABS_I16X8 {
                         true -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 29u8, 0u8, 0u8, 0u8),
-                        _ ->
+                        false ->
                             match operation_kind == MEM_UNARY_ABS_I8X16 {
                                 true -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 28u8, 0u8, 0u8, 0u8),
-                                _ ->
+                                false ->
                                     match operation_kind == MEM_UNARY_ABS_I32X4 {
                                         true -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 30u8, 0u8, 0u8, 0u8),
-                                        _ ->
+                                        false ->
                                             match operation_kind == MEM_UNARY_SQRT_F32X4 {
                                                 true -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 81u8, 0u8, 0u8, 0u8),
-                                                _ ->
+                                                false ->
                                                     match operation_kind == MEM_UNARY_SQRT_F64X2 {
                                                         true -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 81u8, 0u8, 0u8, 0u8),
-                                                        _ -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 91u8, 0u8, 0u8, 0u8)
+                                                        false -> |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 91u8, 0u8, 0u8, 0u8)
                                                     }
                                             }
                                     }

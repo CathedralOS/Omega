@@ -44,7 +44,7 @@ machine i32_le(
 ) -> [u8; 4] {
     let raw: u32 = match v >= 0i32 {
         true -> v as u32,
-        _ -> (4294967296i64 + (v as i64)) as u32
+        false -> (4294967296i64 + (v as i64)) as u32
     };
     |cb|::u32_to_le_bytes(raw)
 }
@@ -55,7 +55,7 @@ machine i8_byte(
     requires v >= -128i32 && v <= 127i32 {
     match v >= 0i32 {
         true -> v as u8,
-        _ -> (256i32 + v) as u8
+        false -> (256i32 + v) as u8
     }
 }
 
@@ -71,13 +71,13 @@ machine copy_bytes_loop(
     terminates by count - idx {
     transition idx == count {
         true -> |sfe|::AppendResult { ok: true, next_len: pos },
-        _ -> {
+        false -> {
             transition pos < out.length {
                 true -> {
                     out[pos] = src[idx];
                     copy_bytes_loop(out, pos + 1u64, src, idx + 1u64, count)
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+                false -> |sfe|::AppendResult { ok: false, next_len: pos }
             }
         }
     }
@@ -91,30 +91,23 @@ machine vex_imm_valid(
     imm: u8
 ) -> bool8 {
     transition {
-        opcode == 113u8 -> {
-            imm < 16u8
-        },
-        opcode == 115u8 -> {
-            transition {
-                reg == 3u8 || reg == 7u8 -> {
-                    imm < 16u8
-                },
-                reg == 2u8 || reg == 6u8 -> {
-                    imm < 64u8
-                },
-                _ -> true
+        opcode == 113u8 -> imm < 16u8,
+        opcode == 115u8 ->
+            match reg == 3u8 || reg == 7u8 {
+                true -> imm < 16u8,
+                false ->
+                    match reg == 2u8 || reg == 6u8 {
+                        true -> imm < 64u8,
+                        false -> true
+                    }
+            },
+        opcode == 114u8 -> imm < 32u8,
+        opcode == 196u8 || opcode == 197u8 -> imm < 8u8,
+        _ ->
+            match opcode == 34u8 {
+                true -> imm < 2u8,
+                false -> true
             }
-        },
-        opcode == 114u8 -> {
-            imm < 32u8
-        },
-        opcode == 196u8 || opcode == 197u8 -> {
-            imm < 8u8
-        },
-        opcode == 34u8 -> {
-            imm < 2u8
-        },
-        _ -> true
     }
 }
 
@@ -131,7 +124,7 @@ machine finish_vex_imm(
             out_buf[pos] = imm8;
             VexEncoded { ok: true, len: (pos + 1u64) as u8, bytes: out_buf }
         },
-        _ -> VexEncoded { ok: true, len: pos as u8, bytes: out_buf }
+        false -> VexEncoded { ok: true, len: pos as u8, bytes: out_buf }
     }
 }
 
@@ -145,12 +138,12 @@ public machine encode_vex_fixed(
             mutable buf: [u8; 15];
             let inv_r: u8 = match spec.reg < 8u8 {
                 true -> 128u8,
-                _ -> 0u8
+                false -> 0u8
             };
             let inv_vvvv: u8 = (15u8 - spec.vvvv) << 3u8;
             let l_bit: u8 = match spec.is_256 {
                 true -> 4u8,
-                _ -> 0u8
+                false -> 0u8
             };
             let use_2byte: bool8 = spec.map == 1u8 && !spec.w && spec.rm < 8u8;
             let p_len: u64 = match use_2byte {
@@ -159,14 +152,14 @@ public machine encode_vex_fixed(
                     buf[1u64] = inv_r | inv_vvvv | l_bit | spec.pp;
                     2u64
                 },
-                _ -> {
+                false -> {
                     let inv_b: u8 = match spec.rm < 8u8 {
                         true -> 32u8,
-                        _ -> 0u8
+                        false -> 0u8
                     };
                     let w_bit: u8 = match spec.w {
                         true -> 128u8,
-                        _ -> 0u8
+                        false -> 0u8
                     };
                     buf[0u64] = 196u8;
                     buf[1u64] = inv_r | 64u8 | inv_b | spec.map;
@@ -182,16 +175,16 @@ public machine encode_vex_fixed(
                     buf[p_len + 1u64] = 192u8 | low_reg | low_rm;
                     finish_vex_imm(buf, p_len + 2u64, spec.has_imm8, spec.imm8)
                 },
-                _ -> {
+                false -> {
                     let disp: i32 = spec.mem_disp;
                     let is_d0: bool8 = disp == 0i32 && low_rm != 5u8;
                     let is_d8: bool8 = !is_d0 && disp >= -128i32 && disp <= 127i32;
                     let mode: u8 = match is_d0 {
                         true -> 0u8,
-                        _ -> {
+                        false -> {
                             match is_d8 {
                                 true -> 64u8,
-                                _ -> 128u8
+                                false -> 128u8
                             }
                         }
                     };
@@ -201,17 +194,17 @@ public machine encode_vex_fixed(
                             buf[p_len + 2u64] = 36u8;
                             p_len + 3u64
                         },
-                        _ -> p_len + 2u64
+                        false -> p_len + 2u64
                     };
                     match is_d0 {
                         true -> finish_vex_imm(buf, after_sib, spec.has_imm8, spec.imm8),
-                        _ -> {
+                        false -> {
                             match disp >= -128i32 && disp <= 127i32 {
                                 true -> {
                                     buf[after_sib] = i8_byte(disp);
                                     finish_vex_imm(buf, after_sib + 1u64, spec.has_imm8, spec.imm8)
                                 },
-                                _ -> {
+                                false -> {
                                     let d: [u8; 4] = i32_le(disp);
                                     buf[after_sib] = d[0u64];
                                     buf[after_sib + 1u64] = d[1u64];
@@ -225,7 +218,7 @@ public machine encode_vex_fixed(
                 }
             }
         },
-        _ -> {
+        false -> {
             mutable zero: [u8; 15];
             VexEncoded { ok: false, len: 0u8, bytes: zero }
         }
@@ -243,7 +236,7 @@ public machine append_vex_spec(
     let n: u64 = enc.len as u64;
     transition enc.ok && n <= 15u64 {
         true -> copy_bytes_loop(out, pos, @enc.bytes[..], 0u64, n),
-        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+        false -> |sfe|::AppendResult { ok: false, next_len: pos }
     }
 }
 
@@ -259,11 +252,11 @@ machine append_vex_list_loop(
     terminates by count - idx {
     transition idx == count {
         true -> |sfe|::AppendResult { ok: true, next_len: pos },
-        _ -> {
+        false -> {
             let r: |sfe|::AppendResult = append_vex_spec(out, pos, specs[idx]);
             transition !r.ok {
                 true -> r,
-                _ -> append_vex_list_loop(out, r.next_len, specs, idx + 1u64, count)
+                false -> append_vex_list_loop(out, r.next_len, specs, idx + 1u64, count)
             }
         }
     }
@@ -388,12 +381,12 @@ public machine encode_store_dword_from_gpr(
             buf[0u64] = rex;
             1u64
         },
-        _ -> 0u64
+        false -> 0u64
     };
     let low_rm: u8 = base & 7u8;
     let mode: u8 = match low_rm == 5u8 {
         true -> 64u8,
-        _ -> 0u8
+        false -> 0u8
     };
     buf[p0] = 137u8;
     buf[p0 + 1u64] = mode | ((src & 7u8) << 3u8) | low_rm;
@@ -402,13 +395,13 @@ public machine encode_store_dword_from_gpr(
             buf[p0 + 2u64] = 36u8;
             p0 + 3u64
         },
-        _ -> {
+        false -> {
             match low_rm == 5u8 {
                 true -> {
                     buf[p0 + 2u64] = 0u8;
                     p0 + 3u64
                 },
-                _ -> p0 + 2u64
+                false -> p0 + 2u64
             }
         }
     };
@@ -429,7 +422,7 @@ public machine encode_packed_indexed32(
             mutable buf: [u8; 15];
             let r_inv: u8 = match xmm < 8u8 {
                 true -> 128u8,
-                _ -> 0u8
+                false -> 0u8
             };
             let p_len: u64 = match index < 8u8 && base < 8u8 {
                 true -> {
@@ -437,14 +430,14 @@ public machine encode_packed_indexed32(
                     buf[1u64] = r_inv | 121u8;
                     2u64
                 },
-                _ -> {
+                false -> {
                     let x_inv: u8 = match index < 8u8 {
                         true -> 64u8,
-                        _ -> 0u8
+                        false -> 0u8
                     };
                     let b_inv: u8 = match base < 8u8 {
                         true -> 32u8,
-                        _ -> 0u8
+                        false -> 0u8
                     };
                     buf[0u64] = 196u8;
                     buf[1u64] = r_inv | x_inv | b_inv | 1u8;
@@ -454,12 +447,12 @@ public machine encode_packed_indexed32(
             };
             buf[p_len] = match is_load {
                 true -> 110u8,
-                _ -> 126u8
+                false -> 126u8
             };
             let needs_disp8: bool8 = (base & 7u8) == 5u8;
             let modb: u8 = match needs_disp8 {
                 true -> 64u8,
-                _ -> 0u8
+                false -> 0u8
             };
             buf[p_len + 1u64] = modb | ((xmm & 7u8) << 3u8) | 4u8;
             buf[p_len + 2u64] = 128u8 | ((index & 7u8) << 3u8) | (base & 7u8);
@@ -468,11 +461,11 @@ public machine encode_packed_indexed32(
                     buf[p_len + 3u64] = 0u8;
                     p_len + 4u64
                 },
-                _ -> p_len + 3u64
+                false -> p_len + 3u64
             };
             copy_bytes_loop(out, 0u64, @buf[..], 0u64, final_len)
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -492,13 +485,13 @@ public machine encode_packed_indexed128(
         true -> {
             let ss: u8 = match scale == 1u8 {
                 true -> 0u8,
-                _ -> {
+                false -> {
                     match scale == 2u8 {
                         true -> 64u8,
-                        _ -> {
+                        false -> {
                             match scale == 4u8 {
                                 true -> 128u8,
-                                _ -> 192u8
+                                false -> 192u8
                             }
                         }
                     }
@@ -507,7 +500,7 @@ public machine encode_packed_indexed128(
             mutable buf: [u8; 15];
             let r_inv: u8 = match xmm < 8u8 {
                 true -> 128u8,
-                _ -> 0u8
+                false -> 0u8
             };
             let p_len: u64 = match index < 8u8 && base < 8u8 {
                 true -> {
@@ -515,14 +508,14 @@ public machine encode_packed_indexed128(
                     buf[1u64] = r_inv | 122u8;
                     2u64
                 },
-                _ -> {
+                false -> {
                     let x_inv: u8 = match index < 8u8 {
                         true -> 64u8,
-                        _ -> 0u8
+                        false -> 0u8
                     };
                     let b_inv: u8 = match base < 8u8 {
                         true -> 32u8,
-                        _ -> 0u8
+                        false -> 0u8
                     };
                     buf[0u64] = 196u8;
                     buf[1u64] = r_inv | x_inv | b_inv | 1u8;
@@ -532,16 +525,16 @@ public machine encode_packed_indexed128(
             };
             buf[p_len] = match is_load {
                 true -> 111u8,
-                _ -> 127u8
+                false -> 127u8
             };
             let is_d0: bool8 = byte_offset == 0i32 && (base & 7u8) != 5u8;
             let is_d8: bool8 = !is_d0 && byte_offset >= -128i32 && byte_offset <= 127i32;
             let modb: u8 = match is_d0 {
                 true -> 0u8,
-                _ -> {
+                false -> {
                     match is_d8 {
                         true -> 64u8,
-                        _ -> 128u8
+                        false -> 128u8
                     }
                 }
             };
@@ -549,13 +542,13 @@ public machine encode_packed_indexed128(
             buf[p_len + 2u64] = ss | ((index & 7u8) << 3u8) | (base & 7u8);
             let final_len: u64 = match is_d0 {
                 true -> p_len + 3u64,
-                _ -> {
+                false -> {
                     match byte_offset >= -128i32 && byte_offset <= 127i32 {
                         true -> {
                             buf[p_len + 3u64] = i8_byte(byte_offset);
                             p_len + 4u64
                         },
-                        _ -> {
+                        false -> {
                             let d: [u8; 4] = i32_le(byte_offset);
                             buf[p_len + 3u64] = d[0u64];
                             buf[p_len + 4u64] = d[1u64];
@@ -568,7 +561,7 @@ public machine encode_packed_indexed128(
             };
             copy_bytes_loop(out, 0u64, @buf[..], 0u64, final_len)
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -648,19 +641,19 @@ public machine append_float_minmax_num_at(
     ensures result.next_len <= output.length {
     let pp: u8 = match is_f64 {
         true -> VEX_PP_66,
-        _ -> VEX_PP_NONE
+        false -> VEX_PP_NONE
     };
     let mm_opc: u8 = match is_max {
         true -> 95u8,
-        _ -> 93u8
+        false -> 93u8
     };
     let neutralize_opc: u8 = match is_max {
         true -> 235u8,
-        _ -> 223u8
+        false -> 223u8
     };
     let merge_opc: u8 = match is_max {
         true -> 219u8,
-        _ -> 235u8
+        false -> 235u8
     };
     let seq: [VexSpec; 8] = [
         vex_reg_bin(is_ymm, VEX_MAP_0F, pp, false, mm_opc, 2u8, 0u8, 1u8),
@@ -718,10 +711,10 @@ public machine encode_hsum_f32x8_to_f32(
     ensures result.next_len <= out.length {
     let hi: u8 = match dst_xmm != src_ymm {
         true -> dst_xmm,
-        _ -> {
+        false -> {
             match src_ymm == 0u8 {
                 true -> 1u8,
-                _ -> 0u8
+                false -> 0u8
             }
         }
     };
