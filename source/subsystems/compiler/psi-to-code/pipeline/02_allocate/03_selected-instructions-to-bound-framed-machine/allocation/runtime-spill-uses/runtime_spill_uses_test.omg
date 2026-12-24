@@ -141,13 +141,41 @@ public machine test_post_def_use_retention_along_shared_span()
 public machine test_block_dominance_tree_and_require_dominated_uses()
     satisfies RuntimeSpillUsesTests::run
     crashes? Trap {
-    mutable ws: |dom|::BlockDominanceWorkspace;
+    mutable header: |dom|::BlockDominanceHeader;
+    mutable enter: [u32; 8];
+    mutable exit: [u32; 8];
+    mutable rank: [u32; 8];
+    mutable postorder: [u32; 8];
+    mutable walk_block: [u32; 8];
+    mutable walk_cursor: [u32; 8];
+    mutable pred_offsets: [u32; 9];
+    mutable pred_edges: [u32; 16];
+    mutable immediate: [u32; 8];
+    mutable first_child: [u32; 8];
+    mutable next_sibling: [u32; 8];
 
     // 1. Single-block fast path (`dominance.rs::tests`).
     let single: [|dom|::DomBlockSuccs; 1] = [|dom|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }];
-    require_ok(|dom|::build_block_dominance(0u64, 0u64, 1u64, @single[..], @mutable ws) == |dom|::DOM_STATUS_OK);
-    require_ok(|dom|::dominance_is_reachable(@ws, 0u64));
-    require_ok(|dom|::dominance_dominates(@ws, 0u64, 0u64));
+    require_ok(|dom|::build_block_dominance_with_scratch(
+        0u64,
+        0u64,
+        1u64,
+        @single[..],
+        @mutable header,
+        @mutable enter[..],
+        @mutable exit[..],
+        @mutable rank[..],
+        @mutable postorder[..],
+        @mutable walk_block[..],
+        @mutable walk_cursor[..],
+        @mutable pred_offsets[..],
+        @mutable pred_edges[..],
+        @mutable immediate[..],
+        @mutable first_child[..],
+        @mutable next_sibling[..]
+    ) == |dom|::DOM_STATUS_OK);
+    require_ok(|dom|::dominance_is_reachable_from(header.block_count, @enter[..], 0u64));
+    require_ok(|dom|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 0u64, 0u64));
 
     // 2. Diamond + loop back-edge + unreachable block 4:
     //    b0 -> {b1, b2}, b1 -> b3, b2 -> b3, b3 -> {b0, b3}, b4 unreachable.
@@ -158,29 +186,63 @@ public machine test_block_dominance_tree_and_require_dominated_uses()
         |dom|::DomBlockSuccs { succ_count: 2u8, succ0: 0u32, succ1: 3u32 },
         |dom|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
     ];
-    require_ok(|dom|::build_block_dominance(2u64, 0u64, 5u64, @cfg[..], @mutable ws) == |dom|::DOM_STATUS_OK);
-    require_ok(ws.function_index == 2u64);
-    require_ok(|dom|::dominance_dominates(@ws, 0u64, 1u64));
-    require_ok(|dom|::dominance_dominates(@ws, 0u64, 2u64));
-    require_ok(|dom|::dominance_dominates(@ws, 0u64, 3u64));
-    require_ok(!|dom|::dominance_dominates(@ws, 1u64, 3u64));
-    require_ok(!|dom|::dominance_dominates(@ws, 2u64, 3u64));
-    require_ok(!|dom|::dominance_is_reachable(@ws, 4u64));
-    require_ok(!|dom|::dominance_dominates(@ws, 0u64, 4u64));
+    require_ok(|dom|::build_block_dominance_with_scratch(
+        2u64,
+        0u64,
+        5u64,
+        @cfg[..],
+        @mutable header,
+        @mutable enter[..],
+        @mutable exit[..],
+        @mutable rank[..],
+        @mutable postorder[..],
+        @mutable walk_block[..],
+        @mutable walk_cursor[..],
+        @mutable pred_offsets[..],
+        @mutable pred_edges[..],
+        @mutable immediate[..],
+        @mutable first_child[..],
+        @mutable next_sibling[..]
+    ) == |dom|::DOM_STATUS_OK);
+    require_ok(header.function_index == 2u64);
+    require_ok(|dom|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 0u64, 1u64));
+    require_ok(|dom|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 0u64, 2u64));
+    require_ok(|dom|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 0u64, 3u64));
+    require_ok(!|dom|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 1u64, 3u64));
+    require_ok(!|dom|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 2u64, 3u64));
+    require_ok(!|dom|::dominance_is_reachable_from(header.block_count, @enter[..], 4u64));
+    require_ok(!|dom|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 0u64, 4u64));
 
-    // Unreachable block 4 is admitted by require_dominated_uses; b1 does not dominate b3.
+    // Unreachable block 4 is admitted by require_dominated_uses_from; b1 does not dominate b3.
     let ok_uses: [u64; 3] = [1u64, 3u64, 4u64];
-    require_ok(|dom|::require_dominated_uses(@ws, 2u64, 5u64, 0u64, @ok_uses[..]) == |dom|::DOM_STATUS_OK);
+    require_ok(|dom|::require_dominated_uses_from(header, @enter[..], @exit[..], 2u64, 5u64, 0u64, @ok_uses[..]) == |dom|::DOM_STATUS_OK);
     let bad_uses: [u64; 1] = [3u64];
-    require_ok(|dom|::require_dominated_uses(@ws, 2u64, 5u64, 1u64, @bad_uses[..]) == |dom|::DOM_STATUS_UNSUPPORTED_USE);
+    require_ok(|dom|::require_dominated_uses_from(header, @enter[..], @exit[..], 2u64, 5u64, 1u64, @bad_uses[..]) == |dom|::DOM_STATUS_UNSUPPORTED_USE);
     // Function mismatch rejected.
-    require_ok(|dom|::require_dominated_uses(@ws, 9u64, 5u64, 0u64, @ok_uses[..]) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
+    require_ok(|dom|::require_dominated_uses_from(header, @enter[..], @exit[..], 9u64, 5u64, 0u64, @ok_uses[..]) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
     // Out-of-bounds successor rejected during build.
     let bad_cfg: [|dom|::DomBlockSuccs; 2] = [
         |dom|::DomBlockSuccs { succ_count: 1u8, succ0: 9u32, succ1: 0u32 },
         |dom|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
     ];
-    require_ok(|dom|::build_block_dominance(3u64, 0u64, 2u64, @bad_cfg[..], @mutable ws) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
+    require_ok(|dom|::build_block_dominance_with_scratch(
+        3u64,
+        0u64,
+        2u64,
+        @bad_cfg[..],
+        @mutable header,
+        @mutable enter[..],
+        @mutable exit[..],
+        @mutable rank[..],
+        @mutable postorder[..],
+        @mutable walk_block[..],
+        @mutable walk_cursor[..],
+        @mutable pred_offsets[..],
+        @mutable pred_edges[..],
+        @mutable immediate[..],
+        @mutable first_child[..],
+        @mutable next_sibling[..]
+    ) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
 }
 
 public machine test_snapshot_copy_source_use_and_case_payload_address()
@@ -770,16 +832,44 @@ public machine test_unit_effects_deferral_and_spill_constraints()
 public machine test_runtime_spill_uses_fail_closed_guards()
     satisfies RuntimeSpillUsesTests::run
     crashes? Trap {
-    // 1. Failed build_block_dominance leaves ws.block_count == 0 so require_dominated_uses refuses
+    // 1. Failed build_block_dominance_with_scratch leaves header.block_count == 0 so require_dominated_uses_from refuses
     //    with DOM_STATUS_SOURCE_MISMATCH instead of seeing stale function_index/block_count.
-    mutable ws: |dom|::BlockDominanceWorkspace;
+    mutable header: |dom|::BlockDominanceHeader;
+    mutable enter: [u32; 4];
+    mutable exit: [u32; 4];
+    mutable rank: [u32; 4];
+    mutable postorder: [u32; 4];
+    mutable walk_block: [u32; 4];
+    mutable walk_cursor: [u32; 4];
+    mutable pred_offsets: [u32; 5];
+    mutable pred_edges: [u32; 8];
+    mutable immediate: [u32; 4];
+    mutable first_child: [u32; 4];
+    mutable next_sibling: [u32; 4];
     let bad_blocks: [|dom|::DomBlockSuccs; 2] = [
         |dom|::DomBlockSuccs { succ_count: 1u8, succ0: 1u32, succ1: 0u32 },
         |dom|::DomBlockSuccs { succ_count: 1u8, succ0: 99u32, succ1: 0u32 }
     ];
-    require_ok(|dom|::build_block_dominance(7u64, 0u64, 2u64, @bad_blocks[..], @mutable ws) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
+    require_ok(|dom|::build_block_dominance_with_scratch(
+        7u64,
+        0u64,
+        2u64,
+        @bad_blocks[..],
+        @mutable header,
+        @mutable enter[..],
+        @mutable exit[..],
+        @mutable rank[..],
+        @mutable postorder[..],
+        @mutable walk_block[..],
+        @mutable walk_cursor[..],
+        @mutable pred_offsets[..],
+        @mutable pred_edges[..],
+        @mutable immediate[..],
+        @mutable first_child[..],
+        @mutable next_sibling[..]
+    ) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
     let check_uses: [u64; 1] = [1u64];
-    require_ok(|dom|::require_dominated_uses(@ws, 7u64, 2u64, 0u64, @check_uses[..]) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
+    require_ok(|dom|::require_dominated_uses_from(header, @enter[..], @exit[..], 7u64, 2u64, 0u64, @check_uses[..]) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
 
     // 2. Unknown OperandEvent.access (99u8) refuses instead of matching ACCESS_USE_DEF.
     let bad_access_op: [|u|::OperandEvent; 1] = [|u|::OperandEvent { inst_idx: 1u64, operand_idx: 0u16, access: 99u8, matches_victim_class: true, is_primary_def: false, is_established_store: false, is_valid_established_store_kind: false, is_fixed_view: false, has_tied_to: false, is_early_clobber: false, has_tied_def_early_clobber_with_co_use: false, has_invalid_tied_def: false }];
@@ -1518,31 +1608,8 @@ public machine test_call_boundary_loop_depths_preheader_and_disjoint_claiming()
     let latch_sources: [u64; 1] = [4u64];
     // Dominance matrix (5x5): B0 dominates all; each block dominates itself; B3 dominates B4.
     let dom: [bool8; 25] = [
-        true,
-        true,
-        true,
-        true,
-        true,
-        false,
-        true,
-        false,
-        false,
-        false,
-        false,
-        false,
-        true,
-        false,
-        false,
-        false,
-        false,
-        false,
-        true,
-        true,
-        false,
-        false,
-        false,
-        false,
-        true
+        true, true, true, true, true, false, true, false, false, false, false, false, true, false, false, false, false, false, true, true, false, false, false,
+        false, true
     ];
     let no_clobber: [bool8; 5] = [false, false, false, false, false];
     let clobber_b2: [bool8; 5] = [false, false, true, false, false];
@@ -1551,22 +1618,7 @@ public machine test_call_boundary_loop_depths_preheader_and_disjoint_claiming()
     mutable seen: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
     mutable walk_st: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
     mutable stack: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable members: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
@@ -2123,14 +2175,12 @@ public machine test_wired_all_runtime_spill_uses_entrypoints()
     require_ok(!|u|::rsu_is_spill_slot_reload_def(|cb|::CB_ORIGIN_INST_RESULT, |cb|::CB_INST_LOAD64_FRAME, false));
 
     // 2. dominance: self-dominance on reachable block; out-of-range block fails closed.
-    mutable dom_ws: |dom|::BlockDominanceWorkspace;
-    dom_ws.block_count = 1u64;
-    dom_ws.enter[0u64] = 1u32;
-    dom_ws.exit[0u64] = 2u32;
-    require_ok(|u|::rsu_dominance_is_reachable(@dom_ws, 0u64));
-    require_ok(!|u|::rsu_dominance_is_reachable(@dom_ws, 1u64));
-    require_ok(|u|::rsu_dominance_dominates(@dom_ws, 0u64, 0u64));
-    require_ok(!|u|::rsu_dominance_dominates(@dom_ws, 0u64, 1u64));
+    let dom_enter: [u32; 1] = [1u32];
+    let dom_exit: [u32; 1] = [2u32];
+    require_ok(|u|::rsu_dominance_is_reachable_from(1u64, @dom_enter[..], 0u64));
+    require_ok(!|u|::rsu_dominance_is_reachable_from(1u64, @dom_enter[..], 1u64));
+    require_ok(|u|::rsu_dominance_dominates_from(1u64, @dom_enter[..], @dom_exit[..], 0u64, 0u64));
+    require_ok(!|u|::rsu_dominance_dominates_from(1u64, @dom_enter[..], @dom_exit[..], 0u64, 1u64));
 
     // 3. runtime_spill_uses: post-def retention retains fixed first use and skips unretainable use.
     let no_unpinned: [|u|::RetainableUseRow; 0] = [];

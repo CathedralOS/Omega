@@ -231,35 +231,56 @@ public machine test_call_boundary_reachability_and_acyclic_backedge_gate()
     // and via-clobber (via B2), so B3 is NOT strictly call-free.
     let succ_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
     let succ_targets: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
-    let clobber_mask: u64 = 1u64 << 2u64;
-    let reach: |sp|::CallBoundaryReachability = |sp|::compute_call_boundary_reachability(4u64, 0u64, false, @succ_offsets[..], @succ_targets[..], clobber_mask);
-    require_ok(reach.call_free_entry_mask == ((1u64 << 1u64) | (1u64 << 2u64) | (1u64 << 3u64)));
-    require_ok(reach.via_clobber_entry_mask == (1u64 << 3u64));
-    require_ok(reach.strictly_call_free_mask == ((1u64 << 1u64) | (1u64 << 2u64)));
+    let block_has_clobber: [bool8; 4] = [false, false, true, false];
+    mutable call_free: [bool8; 4];
+    mutable via_clobber: [bool8; 4];
+    mutable strictly_cf: [bool8; 4];
+    mutable worklist: [u64; 4];
+    require_ok(|sp|::compute_call_boundary_reachability_into(
+        4u64,
+        0u64,
+        false,
+        @succ_offsets[..],
+        @succ_targets[..],
+        @block_has_clobber[..],
+        @mutable call_free[..],
+        @mutable via_clobber[..],
+        @mutable strictly_cf[..],
+        @mutable worklist[..]
+    ));
+    require_ok(!call_free[0u64] && call_free[1u64] && call_free[2u64] && call_free[3u64]);
+    require_ok(!via_clobber[0u64] && !via_clobber[1u64] && !via_clobber[2u64] && via_clobber[3u64]);
+    require_ok(!strictly_cf[0u64] && strictly_cf[1u64] && strictly_cf[2u64] && !strictly_cf[3u64]);
 
-    // Acyclic diamond has zero dominating backedges.
-    let dom_acyclic: [u64; 4] = [1u64, 3u64, 5u64, 9u64];
-    require_ok(!|sp|::has_any_natural_loop_backedge(4u64, @succ_offsets[..], @succ_targets[..], @dom_acyclic[..]));
+    // Acyclic diamond has zero dominating backedges (dom tree: B0 -> {B1, B2, B3}).
+    let dom_tin: [u32; 4] = [0u32, 1u32, 3u32, 5u32];
+    let dom_tout: [u32; 4] = [7u32, 2u32, 4u32, 6u32];
+    require_ok(!|sp|::has_any_natural_loop_backedge_euler(4u64, @succ_offsets[..], @succ_targets[..], @dom_tin[..], @dom_tout[..]));
 
     // Adding backedge B3 -> B0 creates a dominating backedge.
     let loop_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 5u64];
     let loop_targets: [u64; 5] = [1u64, 2u64, 3u64, 3u64, 0u64];
-    require_ok(|sp|::has_any_natural_loop_backedge(4u64, @loop_offsets[..], @loop_targets[..], @dom_acyclic[..]));
+    require_ok(|sp|::has_any_natural_loop_backedge_euler(4u64, @loop_offsets[..], @loop_targets[..], @dom_tin[..], @dom_tout[..]));
 
     // Corrupted CSR (inverted offsets or OOB target) fails closed in both reachability and acyclic gate.
     let bad_offsets: [u64; 5] = [0u64, 3u64, 2u64, 4u64, 4u64];
-    let bad_reach: |sp|::CallBoundaryReachability = |sp|::compute_call_boundary_reachability(
+    require_ok(!|sp|::compute_call_boundary_reachability_into(
         4u64,
         0u64,
         false,
         @bad_offsets[..],
         @succ_targets[..],
-        clobber_mask
-    );
-    require_ok(bad_reach.strictly_call_free_mask == 0u64 && bad_reach.via_clobber_entry_mask == 15u64);
-    require_ok(|sp|::has_any_natural_loop_backedge(4u64, @bad_offsets[..], @succ_targets[..], @dom_acyclic[..]));
+        @block_has_clobber[..],
+        @mutable call_free[..],
+        @mutable via_clobber[..],
+        @mutable strictly_cf[..],
+        @mutable worklist[..]
+    ));
+    require_ok(!strictly_cf[0u64] && !strictly_cf[1u64] && !strictly_cf[2u64] && !strictly_cf[3u64]);
+    require_ok(via_clobber[0u64] && via_clobber[1u64] && via_clobber[2u64] && via_clobber[3u64]);
+    require_ok(|sp|::has_any_natural_loop_backedge_euler(4u64, @bad_offsets[..], @succ_targets[..], @dom_tin[..], @dom_tout[..]));
     let bad_targets: [u64; 4] = [1u64, 99u64, 3u64, 3u64];
-    require_ok(|sp|::has_any_natural_loop_backedge(4u64, @succ_offsets[..], @bad_targets[..], @dom_acyclic[..]));
+    require_ok(|sp|::has_any_natural_loop_backedge_euler(4u64, @succ_offsets[..], @bad_targets[..], @dom_tin[..], @dom_tout[..]));
 }
 
 public machine test_reload_span_fast_exit_and_sparse_block_lookup()

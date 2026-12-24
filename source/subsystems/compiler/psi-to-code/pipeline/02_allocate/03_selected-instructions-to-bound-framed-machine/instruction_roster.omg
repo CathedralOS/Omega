@@ -59,50 +59,6 @@ machine scan_sorted_and_unique(
     }
 }
 
-// Stable insertion sort by `instruction_id` (preserves block order for duplicate ids).
-machine insert_row_stable(
-    rows: @mutable [RosterRow],
-    pos: u64,
-    key: RosterRow
-)
-    requires pos < rows.length
-    terminates by pos {
-    transition pos > 0u64 {
-        true -> {
-            let prev: RosterRow = rows[pos - 1u64];
-            match prev.instruction_id > key.instruction_id {
-                true -> {
-                    rows[pos] = prev;
-                    insert_row_stable(rows, pos - 1u64, key)
-                },
-                false -> {
-                    rows[pos] = key;
-                }
-            }
-        },
-        false -> {
-            rows[0u64] = key;
-        }
-    }
-}
-
-machine stable_sort_rows_loop(
-    rows: @mutable [RosterRow],
-    len: u64,
-    idx: u64
-)
-    requires len <= rows.length && idx <= len
-    terminates by len - idx {
-    transition idx < len {
-        true -> {
-            let key: RosterRow = rows[idx];
-            insert_row_stable(rows, idx, key);
-            stable_sort_rows_loop(rows, len, idx + 1u64)
-        },
-        false -> {}
-    }
-}
-
 machine check_unique_sorted(
     rows: @[RosterRow],
     len: u64,
@@ -117,47 +73,6 @@ machine check_unique_sorted(
                 false -> check_unique_sorted(rows, len, idx + 1u64)
             },
         false -> true
-    }
-}
-
-// Mirrors `SelectedInstructionRoster::new`: detects already-sorted/unique rows,
-// stably sorts if needed, and computes `dense_base` for O(1) direct indexing.
-public machine build_instruction_roster(
-    rows: @mutable [RosterRow],
-    len: u64
-) -> RosterMeta
-    requires len <= rows.length {
-    transition len == 0u64 {
-        true -> RosterMeta {
-                len: 0u64,
-                has_dense_base: false,
-                dense_base: 0u32,
-                unique_ids: true
-            },
-        false -> {
-            let first_id: u32 = rows[0u64].instruction_id;
-            let flags: u8 = scan_sorted_and_unique(rows, len, 1u64, first_id, true, true);
-            let was_sorted: bool8 = (flags & 1u8) != 0u8;
-            let unique_ids: bool8 = match was_sorted {
-                true -> (flags & 2u8) != 0u8,
-                false -> {
-                    stable_sort_rows_loop(rows, len, 1u64);
-                    check_unique_sorted(rows, len, 1u64)
-                }
-            };
-            let sorted_first: u32 = rows[0u64].instruction_id;
-            let sorted_last: u32 = rows[len - 1u64].instruction_id;
-            let is_dense: bool8 = unique_ids && sorted_last >= sorted_first && ((sorted_last - sorted_first) as u64) + 1u64 == len;
-            RosterMeta {
-                len: len,
-                has_dense_base: is_dense,
-                dense_base: match is_dense {
-                    true -> sorted_first,
-                    false -> 0u32
-                },
-                unique_ids: unique_ids
-            }
-        }
     }
 }
 
