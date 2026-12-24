@@ -505,7 +505,8 @@ machine try_inline_call_in_block(
     caller_fn: u64,
     caller_block: u64,
     call_offset: u64,
-    next_vreg: @mutable u64
+    next_vreg: @mutable u64,
+    next_vreg_ready: @mutable bool8
 ) -> bool8
     requires caller_fn < fn_count
         && fn_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS
@@ -513,59 +514,96 @@ machine try_inline_call_in_block(
         && blk_count <= |selected_ir|::MAX_SELECTED_BLOCKS {
     let bstart: u64 = program.blocks[caller_block].instructions_start;
     let blen: u64 = program.blocks[caller_block].instructions_len;
-    let caller_id: u64 = program.functions[caller_fn].machine_id;
-    let call_inst: |selected_ir|::SelectedInstructionEntry = match bstart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && blen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - bstart
-            && call_offset < blen {
-        true -> program.instructions[bstart + call_offset],
-        false -> |selected_ir|::SelectedInstructionEntry { .. }
-    };
-    let is_candidate: bool8 = call_inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT && call_inst.call_target_id != 0u64 && call_inst.call_target_id != caller_id
-        && call_inst.result_storage_bytes == 0u16 && call_inst.high_result_vreg == 0u16;
-    let callee_fn: u64 = match is_candidate {
-        true -> find_callee_index(program, fn_count, call_inst.call_target_id, 0u64),
-        false -> fn_count
-    };
-    transition callee_fn >= fn_count {
+    transition bstart > |selected_ir|::MAX_SELECTED_INSTRUCTIONS || blen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - bstart || call_offset >= blen {
         true -> false,
         false -> {
-            let callee: @|selected_ir|::SelectedFunctionEntry = @program.functions[callee_fn];
-            let cblk_idx: u64 = callee.blocks_start;
-            let cparams: u64 = callee.parameter_count;
-            let args_start: u64 = call_inst.arguments.start as u64;
-            let args_count: u64 = call_inst.arguments.count as u64;
-            let shape_ok: bool8 = callee.blocks_len == 1u64 && !callee.indirect_result && cblk_idx < blk_count && cblk_idx != caller_block && cparams == args_count
-                && cparams <= LEAF_INLINE_MAX_PARAMS && args_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && args_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - args_start
-                && |selected_ir|::contains_arguments(@program.arguments, call_inst.arguments);
-            transition !shape_ok || cblk_idx >= blk_count {
+            let call_opcode: u8 = program.instructions[bstart + call_offset].opcode;
+            transition call_opcode != |selected_ir|::SEL_OP_CALL_DIRECT {
                 true -> false,
                 false -> {
-                    let cstart: u64 = program.blocks[cblk_idx].instructions_start;
-                    let clen: u64 = program.blocks[cblk_idx].instructions_len;
-                    let cterm_kind: u8 = program.terminators[cblk_idx].terminator_kind;
-                    let ret_vreg: u64 = program.terminators[cblk_idx].condition_vreg;
-                    let is_ret_val: bool8 = cterm_kind == |selected_ir|::SEL_TERM_RETURN_VALUE;
-                    let is_ret_unit: bool8 = cterm_kind == |selected_ir|::SEL_TERM_RETURN_UNIT;
-                    transition clen > LEAF_INLINE_MAX_OPS || (!is_ret_val && !is_ret_unit) || cstart > |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-                            || clen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - cstart || bstart > |selected_ir|::MAX_SELECTED_INSTRUCTIONS || blen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - bstart
-                            || call_offset >= blen || cparams != (call_inst.arguments.count as u64) || cparams > LEAF_INLINE_MAX_PARAMS || (call_inst.arguments.start as u64) > |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-                            || (call_inst.arguments.count as u64) > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - (call_inst.arguments.start as u64) {
+                    let caller_id: u64 = program.functions[caller_fn].machine_id;
+                    let call_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[bstart + call_offset];
+                    let is_candidate: bool8 = call_inst.call_target_id != 0u64 && call_inst.call_target_id != caller_id && call_inst.result_storage_bytes == 0u16
+                        && call_inst.high_result_vreg == 0u16;
+                    let callee_fn: u64 = match is_candidate {
+                        true -> find_callee_index(program, fn_count, call_inst.call_target_id, 0u64),
+                        false -> fn_count
+                    };
+                    transition callee_fn >= fn_count {
                         true -> false,
-                        false ->
-                            splice_inlined_callee(
-                                program,
-                                caller_block,
-                                blk_count,
-                                bstart,
-                                blen,
-                                call_offset,
-                                call_inst,
-                                cstart,
-                                clen,
-                                cparams,
-                                is_ret_val,
-                                ret_vreg,
-                                next_vreg
-                            )
+                        false -> {
+                            let callee: @|selected_ir|::SelectedFunctionEntry = @program.functions[callee_fn];
+                            let cblk_idx: u64 = callee.blocks_start;
+                            let cparams: u64 = callee.parameter_count;
+                            let args_start: u64 = call_inst.arguments.start as u64;
+                            let args_count: u64 = call_inst.arguments.count as u64;
+                            let shape_ok: bool8 = callee.blocks_len == 1u64 && !callee.indirect_result && cblk_idx < blk_count && cblk_idx != caller_block
+                                && cparams == args_count && cparams <= LEAF_INLINE_MAX_PARAMS && args_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+                                && args_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - args_start && |selected_ir|::contains_arguments(
+                                @program.arguments,
+                                call_inst.arguments
+                            );
+                            transition !shape_ok || cblk_idx >= blk_count {
+                                true -> false,
+                                false -> {
+                                    let cstart: u64 = program.blocks[cblk_idx].instructions_start;
+                                    let clen: u64 = program.blocks[cblk_idx].instructions_len;
+                                    let cterm_kind: u8 = program.terminators[cblk_idx].terminator_kind;
+                                    let ret_vreg: u64 = program.terminators[cblk_idx].condition_vreg;
+                                    let is_ret_val: bool8 = cterm_kind == |selected_ir|::SEL_TERM_RETURN_VALUE;
+                                    let is_ret_unit: bool8 = cterm_kind == |selected_ir|::SEL_TERM_RETURN_UNIT;
+                                    transition clen > LEAF_INLINE_MAX_OPS || (!is_ret_val && !is_ret_unit) || cstart > |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+                                            || clen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - cstart || bstart > |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+                                            || blen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - bstart || call_offset >= blen || cparams != (call_inst.arguments.count as u64)
+                                            || cparams > LEAF_INLINE_MAX_PARAMS || (call_inst.arguments.start as u64) > |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+                                            || (call_inst.arguments.count as u64) > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - (call_inst.arguments.start as u64) {
+                                        true -> false,
+                                        false -> {
+                                            match !$next_vreg_ready {
+                                                true -> {
+                                                    let fbstart: u64 = program.functions[caller_fn].blocks_start;
+                                                    let fblen: u64 = program.functions[caller_fn].blocks_len;
+                                                    match fbstart <= blk_count && fblen <= blk_count - fbstart {
+                                                        true -> {
+                                                            let max_v: u64 = max_vreg_in_function(
+                                                                program,
+                                                                blk_count,
+                                                                fbstart + fblen,
+                                                                fbstart,
+                                                                program.functions[caller_fn].parameter_count
+                                                            );
+                                                            $next_vreg = max_v +| 1u64;
+                                                            $next_vreg_ready = true;
+                                                        },
+                                                        false -> {}
+                                                    }
+                                                },
+                                                false -> {}
+                                            };
+                                            transition !$next_vreg_ready {
+                                                true -> false,
+                                                false ->
+                                                    splice_inlined_callee(
+                                                        program,
+                                                        caller_block,
+                                                        blk_count,
+                                                        bstart,
+                                                        blen,
+                                                        call_offset,
+                                                        call_inst,
+                                                        cstart,
+                                                        clen,
+                                                        cparams,
+                                                        is_ret_val,
+                                                        ret_vreg,
+                                                        next_vreg
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -582,6 +620,7 @@ machine scan_block_calls(
     offset: u64,
     remaining: u64,
     next_vreg: @mutable u64,
+    next_vreg_ready: @mutable bool8,
     changed: bool8
 ) -> bool8
     requires caller_fn < fn_count
@@ -593,8 +632,19 @@ machine scan_block_calls(
     transition remaining == 0u64 || offset >= blen {
         true -> changed,
         false -> {
-            let inlined: bool8 = try_inline_call_in_block(program, fn_count, blk_count, caller_fn, caller_block, offset, next_vreg);
-            scan_block_calls(program, fn_count, blk_count, caller_fn, caller_block, offset + 1u64, remaining - 1u64, next_vreg, changed || inlined)
+            let inlined: bool8 = try_inline_call_in_block(program, fn_count, blk_count, caller_fn, caller_block, offset, next_vreg, next_vreg_ready);
+            scan_block_calls(
+                program,
+                fn_count,
+                blk_count,
+                caller_fn,
+                caller_block,
+                offset + 1u64,
+                remaining - 1u64,
+                next_vreg,
+                next_vreg_ready,
+                changed || inlined
+            )
         }
     }
 }
@@ -626,9 +676,19 @@ public machine inline_leaf_calls(
                 transition bstart > total_blks || blen > total_blks - bstart {
                     true -> changed,
                     false -> {
-                        let max_v: u64 = max_vreg_in_function(prog, total_blks, bstart + blen, bstart, prog.functions[fn_idx].parameter_count);
-                        mutable next_vreg: u64 = max_v +| 1u64;
-                        let fn_changed: bool8 = walk_blocks(prog, total_fns, total_blks, fn_idx, bstart + blen, bstart, @mutable next_vreg, false);
+                        mutable next_vreg: u64 = 0u64;
+                        mutable next_vreg_ready: bool8 = false;
+                        let fn_changed: bool8 = walk_blocks(
+                            prog,
+                            total_fns,
+                            total_blks,
+                            fn_idx,
+                            bstart + blen,
+                            bstart,
+                            @mutable next_vreg,
+                            @mutable next_vreg_ready,
+                            false
+                        );
                         walk_functions(prog, total_fns, total_blks, fn_idx + 1u64, changed || fn_changed)
                     }
                 }
@@ -644,6 +704,7 @@ public machine inline_leaf_calls(
         bend: u64,
         bidx: u64,
         next_vreg: @mutable u64,
+        next_vreg_ready: @mutable bool8,
         changed: bool8
     ) -> bool8
         requires fn_idx < total_fns
@@ -655,8 +716,19 @@ public machine inline_leaf_calls(
         transition bidx >= bend {
             true -> changed,
             false -> {
-                let blk_changed: bool8 = scan_block_calls(prog, total_fns, total_blks, fn_idx, bidx, 0u64, prog.blocks[bidx].instructions_len, next_vreg, false);
-                walk_blocks(prog, total_fns, total_blks, fn_idx, bend, bidx + 1u64, next_vreg, changed || blk_changed)
+                let blk_changed: bool8 = scan_block_calls(
+                    prog,
+                    total_fns,
+                    total_blks,
+                    fn_idx,
+                    bidx,
+                    0u64,
+                    prog.blocks[bidx].instructions_len,
+                    next_vreg,
+                    next_vreg_ready,
+                    false
+                );
+                walk_blocks(prog, total_fns, total_blks, fn_idx, bend, bidx + 1u64, next_vreg, next_vreg_ready, changed || blk_changed)
             }
         }
     }
