@@ -845,6 +845,741 @@ fn collect_scalar_requesters(
     Ok(())
 }
 
+struct DirectServiceParents<'module> {
+    services: &'module [terminal_psi::ServiceDeclaration],
+    offsets: Vec<usize>,
+    slots: Vec<usize>,
+}
+
+impl<'module> DirectServiceParents<'module> {
+    fn new(services: &'module [terminal_psi::ServiceDeclaration]) -> Option<Self> {
+        let edge_count = services.iter().map(|service| service.parents.len()).sum();
+        let mut graph = Self {
+            services,
+            offsets: Vec::new(),
+            slots: Vec::with_capacity(edge_count),
+        };
+        if edge_count == 0 {
+            return Some(graph);
+        }
+        graph.offsets.reserve_exact(services.len() + 1);
+        graph.offsets.push(0);
+        let mut parents_first = true;
+        for (slot, service) in services.iter().enumerate() {
+            if service.parents.windows(2).any(|pair| pair[0] >= pair[1]) {
+                return None;
+            }
+            for &parent in &service.parents {
+                let parent_slot = graph.position(parent)?;
+                parents_first &= parent_slot < slot;
+                graph.slots.push(parent_slot);
+            }
+            graph.offsets.push(graph.slots.len());
+        }
+        if !parents_first && !graph.check_acyclic() {
+            return None;
+        }
+        Some(graph)
+    }
+
+    fn position(&self, service: semantic_vocabulary::ServiceId) -> Option<usize> {
+        if let Some(slot) = service
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            && self.services.get(slot).is_some_and(|row| row.id == service)
+        {
+            return Some(slot);
+        }
+        self.services
+            .binary_search_by_key(&service, |row| row.id)
+            .ok()
+    }
+
+    fn parents(&self, slot: usize) -> &[usize] {
+        if self.slots.is_empty() {
+            return &[];
+        }
+        &self.slots[self.offsets[slot]..self.offsets[slot + 1]]
+    }
+
+    fn validate_row(&self, row: &[semantic_vocabulary::ServiceId]) -> bool {
+        if row.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return false;
+        }
+        for &service in row {
+            let Some(slot) = self.position(service) else {
+                return false;
+            };
+            for &parent in self.parents(slot) {
+                let parent_id = self.services[parent].id;
+                if row.get(parent) != Some(&parent_id) && row.binary_search(&parent_id).is_err() {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn check_acyclic(&self) -> bool {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Visit {
+            Unseen,
+            Active,
+            Done,
+        }
+        let mut visits = vec![Visit::Unseen; self.services.len()];
+        let mut stack = Vec::new();
+        for root in 0..self.services.len() {
+            if visits[root] != Visit::Unseen {
+                continue;
+            }
+            visits[root] = Visit::Active;
+            stack.push((root, 0usize));
+            while let Some((slot, next_parent)) = stack.last_mut() {
+                let parents = self.parents(*slot);
+                if *next_parent >= parents.len() {
+                    visits[*slot] = Visit::Done;
+                    stack.pop();
+                    continue;
+                }
+                let parent = parents[*next_parent];
+                *next_parent += 1;
+                match visits[parent] {
+                    Visit::Active => return false,
+                    Visit::Done => {}
+                    Visit::Unseen => {
+                        visits[parent] = Visit::Active;
+                        stack.push((parent, 0));
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+struct DirectBodyServices {
+    machines: Vec<semantic_vocabulary::MachineId>,
+    row_offsets: Vec<usize>,
+    row_services: Vec<semantic_vocabulary::ServiceId>,
+}
+
+impl DirectBodyServices {
+    fn get(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+    ) -> Result<&[semantic_vocabulary::ServiceId], &'static str> {
+        let position = direct_machine_position(&self.machines, machine)
+            .ok_or("body service summary has no such machine")?;
+        if self.row_services.is_empty() {
+            return Ok(&[]);
+        }
+        Ok(&self.row_services[self.row_offsets[position]..self.row_offsets[position + 1]])
+    }
+}
+
+enum BodyServiceSource {
+    Full(terminal_semantics::body_services::BodyServiceReaches),
+    Direct(DirectBodyServices),
+}
+
+impl BodyServiceSource {
+    fn get(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+    ) -> Result<&[semantic_vocabulary::ServiceId], &'static str> {
+        match self {
+            Self::Full(full) => full.get(machine),
+            Self::Direct(direct) => direct.get(machine),
+        }
+    }
+}
+
+#[inline]
+fn direct_machine_position(
+    machines: &[semantic_vocabulary::MachineId],
+    machine: semantic_vocabulary::MachineId,
+) -> Option<usize> {
+    if let Some(slot) = machine
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && machines.get(slot) == Some(&machine)
+    {
+        return Some(slot);
+    }
+    machines.binary_search(&machine).ok()
+}
+
+struct DirectReachedInvocation {
+    caller: semantic_vocabulary::MachineId,
+    site: terminal_semantics::callable_values::CallableInvocationSite,
+    boundary: Option<semantic_vocabulary::BoundaryMachineId>,
+    selected_machine: Option<semantic_vocabulary::MachineId>,
+}
+
+/// Fast direct-edge reachability + service-reach computation for `check_provider_reach_roots`.
+///
+/// Bypasses `analyses.bound_callable_values` (which builds a full `DescriptorMachine`
+/// storage-flow graph across every machine in the module) whenever the reached subgraph
+/// contains zero dynamic `CallMachine` invocations and zero `OwnedActivation::Step*`
+/// workers, and module metadata satisfies canonical ordering + acyclicity checks.
+fn try_direct_collect_reach_and_services<'a>(
+    module: &TerminalModule,
+    graph: &terminal_semantics::synchronous_calls::SynchronousCallGraph<'_>,
+    entries: &[Callable],
+    implementations: &[CallableBoundaryImplementation],
+    implementations_sorted: bool,
+    target: Option<&str>,
+) -> Option<(
+    Vec<(CallGraph<'a>, Vec<DirectReachedInvocation>)>,
+    DirectBodyServices,
+)> {
+    if module
+        .machines
+        .windows(2)
+        .any(|rows| rows[0].id >= rows[1].id)
+        || module
+            .interfaces
+            .services
+            .windows(2)
+            .any(|rows| rows[0].id >= rows[1].id)
+    {
+        return None;
+    }
+    let mut installed: Vec<(
+        semantic_vocabulary::BoundaryMachineId,
+        semantic_vocabulary::MachineId,
+    )> = Vec::with_capacity(implementations.len());
+    for row in implementations {
+        installed.push((row.boundary, row.machine));
+    }
+    if installed.len() > 1 {
+        if !installed.is_sorted_by_key(|(b, _)| *b) {
+            installed.sort_unstable_by_key(|(b, _)| *b);
+        }
+        if installed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return None;
+        }
+    }
+    let service_parents = DirectServiceParents::new(&module.interfaces.services)?;
+    for boundary in &module.interfaces.boundary_machines {
+        if !service_parents.validate_row(&boundary.published_service_ceiling) {
+            return None;
+        }
+    }
+    for contract in &module.execution.callables.contracts {
+        if !service_parents.validate_row(&contract.envelope.service_reach) {
+            return None;
+        }
+    }
+    let machines: Vec<semantic_vocabulary::MachineId> =
+        module.machines.iter().map(|machine| machine.id).collect();
+    let word_count = module.interfaces.services.len().div_ceil(64);
+    let mut bitsets = vec![0u64; machines.len() * word_count];
+    let mut callers = terminal_semantics::body_services::ServiceCallers::new(machines.len());
+    let mut service_scanned = vec![false; machines.len()];
+    let mut service_marks = vec![0u32; module.interfaces.services.len()];
+    let mut service_gen = 0u32;
+    let mut service_stack: Vec<usize> = Vec::new();
+    let mut block_queue: Vec<usize> = Vec::new();
+    let mut block_epoch: Vec<u32> = Vec::new();
+    let mut epoch = 0u32;
+    let mut block_index_pairs: Vec<(semantic_vocabulary::BlockId, usize)> = Vec::new();
+    let mut entry_results: Vec<(CallGraph, Vec<DirectReachedInvocation>)> =
+        Vec::with_capacity(entries.len());
+    let mut scalar_hits: Vec<(semantic_vocabulary::MachineId, Vec<Callable>)> = Vec::new();
+
+    let fast_boundary =
+        |id: semantic_vocabulary::BoundaryMachineId| -> Option<&terminal_psi::BoundaryMachineDeclaration> {
+            if let Some(slot) = (id.get() as usize).checked_sub(1)
+                && let Some(candidate) = module.interfaces.boundary_machines.get(slot)
+                && candidate.id == id
+            {
+                return Some(candidate);
+            }
+            module.boundary_machine(id)
+        };
+    let check_boundary = |id: semantic_vocabulary::BoundaryMachineId,
+                          scalar_len: usize,
+                          structural_len: usize|
+     -> Option<&terminal_psi::BoundaryMachineDeclaration> {
+        let boundary = fast_boundary(id)?;
+        if matches!(
+            boundary.declaration.as_ref().map(|d| d.execution),
+            Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                language_core::sealed_intrinsics::ActivationOperation::StepFixed
+                    | language_core::sealed_intrinsics::ActivationOperation::StepFixedProgress
+                    | language_core::sealed_intrinsics::ActivationOperation::StepSplit
+                    | language_core::sealed_intrinsics::ActivationOperation::StepSplitProgress
+            ))
+        ) {
+            return None;
+        }
+        if boundary.scalar_parameters.len() != scalar_len
+            || boundary.structural_parameters.len() != structural_len
+        {
+            return None;
+        }
+        Some(boundary)
+    };
+    let expand_service = |service: semantic_vocabulary::ServiceId,
+                          row_bits: &mut [u64],
+                          service_marks: &mut [u32],
+                          service_gen: &mut u32,
+                          service_stack: &mut Vec<usize>|
+     -> Option<()> {
+        let start = service_parents.position(service)?;
+        row_bits[start / 64] |= 1u64 << (start % 64);
+        if service_parents.parents(start).is_empty() {
+            return Some(());
+        }
+        *service_gen = service_gen.wrapping_add(1);
+        if *service_gen == 0 {
+            service_marks.fill(0);
+            *service_gen = 1;
+        }
+        service_marks[start] = *service_gen;
+        service_stack.push(start);
+        while let Some(slot) = service_stack.pop() {
+            row_bits[slot / 64] |= 1u64 << (slot % 64);
+            for &parent in service_parents.parents(slot) {
+                if service_marks[parent] != *service_gen {
+                    service_marks[parent] = *service_gen;
+                    service_stack.push(parent);
+                }
+            }
+        }
+        Some(())
+    };
+    let lookup_installed =
+        |id: semantic_vocabulary::BoundaryMachineId| -> Option<semantic_vocabulary::MachineId> {
+            installed
+                .binary_search_by_key(&id, |(b, _)| *b)
+                .ok()
+                .map(|idx| installed[idx].1)
+        };
+
+    for &entry in entries {
+        let root = match entry {
+            Callable::Machine(id) => id,
+            Callable::Boundary(id) => {
+                lookup_implementation(implementations, implementations_sorted, id)?.machine
+            }
+        };
+        let mut calls = CallGraph::new();
+        if entry != Callable::Machine(root) {
+            record_call(
+                &mut calls,
+                entry,
+                Callable::Machine(root),
+                std::iter::empty(),
+            );
+        }
+        let mut invocations: Vec<DirectReachedInvocation> = Vec::new();
+        let mut traversed = vec![false; machines.len()];
+        let mut queued = vec![false; machines.len()];
+        let mut root_seen = vec![false; machines.len()];
+        let mut queue: Vec<semantic_vocabulary::MachineId> = Vec::new();
+        let root_pos = direct_machine_position(&machines, root)?;
+        root_seen[root_pos] = true;
+        queued[root_pos] = true;
+        queue.push(root);
+        let mut cursor = 0usize;
+        let mut new_batch: Vec<semantic_vocabulary::MachineId> = Vec::new();
+
+        loop {
+            new_batch.clear();
+            while cursor < queue.len() {
+                let machine_id = queue[cursor];
+                cursor += 1;
+                let machine_pos = direct_machine_position(&machines, machine_id)?;
+                if traversed[machine_pos] {
+                    continue;
+                }
+                traversed[machine_pos] = true;
+                new_batch.push(machine_id);
+                let machine = &module.machines[machine_pos];
+                let blocks = &machine.blocks;
+                let block_count = blocks.len();
+                if block_count == 0 {
+                    return None;
+                }
+                // Compute CFG-reachable blocks of this machine.
+                let dense_blocks = blocks
+                    .iter()
+                    .enumerate()
+                    .all(|(pos, block)| block.id.get() as usize == pos + 1);
+                if block_epoch.len() < block_count {
+                    block_epoch.resize(block_count, 0);
+                }
+                epoch = epoch.wrapping_add(1);
+                if epoch == 0 {
+                    block_epoch.fill(0);
+                    epoch = 1;
+                }
+                let entry_pos = if dense_blocks {
+                    let raw = machine.entry.get() as usize;
+                    (raw >= 1 && raw <= block_count).then_some(raw - 1)
+                } else {
+                    block_index_pairs.clear();
+                    block_index_pairs.extend(
+                        blocks
+                            .iter()
+                            .enumerate()
+                            .map(|(pos, block)| (block.id, pos)),
+                    );
+                    if block_index_pairs.len() > 1
+                        && !block_index_pairs.is_sorted_by_key(|&(id, _)| id)
+                    {
+                        block_index_pairs.sort_unstable_by_key(|&(id, _)| id);
+                    }
+                    block_index_pairs
+                        .binary_search_by_key(&machine.entry, |&(id, _)| id)
+                        .ok()
+                        .map(|idx| block_index_pairs[idx].1)
+                }?;
+                block_queue.clear();
+                block_epoch[entry_pos] = epoch;
+                block_queue.push(entry_pos);
+                let mut block_cursor = 0usize;
+                while block_cursor < block_queue.len() {
+                    let pos = block_queue[block_cursor];
+                    block_cursor += 1;
+                    for (_, successor) in blocks[pos].terminator.successor_edge_iter() {
+                        let succ_pos = if dense_blocks {
+                            let raw = successor.get() as usize;
+                            (raw >= 1 && raw <= block_count).then_some(raw - 1)
+                        } else {
+                            block_index_pairs
+                                .binary_search_by_key(&successor, |&(id, _)| id)
+                                .ok()
+                                .map(|idx| block_index_pairs[idx].1)
+                        };
+                        if let Some(sp) = succ_pos
+                            && block_epoch[sp] != epoch
+                        {
+                            block_epoch[sp] = epoch;
+                            block_queue.push(sp);
+                        }
+                    }
+                }
+                let need_services = !service_scanned[machine_pos];
+                if need_services {
+                    service_scanned[machine_pos] = true;
+                }
+                let row_start = machine_pos * word_count;
+                let row_end = row_start + word_count;
+                for (block_pos, block) in blocks.iter().enumerate() {
+                    let is_reachable = block_epoch[block_pos] == epoch;
+                    if !is_reachable && !need_services {
+                        continue;
+                    }
+                    for operation in &block.operations {
+                        if matches!(
+                            operation.kind,
+                            terminal_psi::OperationKind::CallMachine { .. }
+                        ) {
+                            return None;
+                        }
+                        if need_services && word_count > 0 {
+                            let required =
+                                terminal_semantics::storage::native_borrows::required_services(
+                                    module, operation,
+                                )
+                                .ok()?;
+                            for service in required {
+                                expand_service(
+                                    service,
+                                    &mut bitsets[row_start..row_end],
+                                    &mut service_marks,
+                                    &mut service_gen,
+                                    &mut service_stack,
+                                )?;
+                            }
+                            if let Some(terminal_psi::ExternalReach::InstructionService(Some(
+                                service,
+                            ))) = operation.kind.external_reach()
+                            {
+                                expand_service(
+                                    service,
+                                    &mut bitsets[row_start..row_end],
+                                    &mut service_marks,
+                                    &mut service_gen,
+                                    &mut service_stack,
+                                )?;
+                            }
+                        }
+                        if let Some(inv) = operation.declared_invocation() {
+                            match inv.callee {
+                                Callable::Machine(callee) => {
+                                    let callee_pos = direct_machine_position(&machines, callee)?;
+                                    if need_services {
+                                        callers.record(machine_pos, callee_pos);
+                                    }
+                                    if is_reachable {
+                                        invocations.push(DirectReachedInvocation {
+                                            caller: machine_id,
+                                            site: terminal_semantics::callable_values::CallableInvocationSite::Invocation(
+                                                semantic_vocabulary::InvocationSite::Operation(operation.id),
+                                            ),
+                                            boundary: None,
+                                            selected_machine: Some(callee),
+                                        });
+                                        if !queued[callee_pos] {
+                                            queued[callee_pos] = true;
+                                            queue.push(callee);
+                                        }
+                                    }
+                                }
+                                Callable::Boundary(boundary_id) => {
+                                    let boundary = check_boundary(
+                                        boundary_id,
+                                        inv.arguments.len(),
+                                        inv.structural_arguments.len(),
+                                    )?;
+                                    let installed_machine = lookup_installed(boundary_id);
+                                    if need_services {
+                                        if boundary.service_reach_is_installation_bound
+                                            && let Some(target_machine) = installed_machine
+                                        {
+                                            let callee_pos =
+                                                direct_machine_position(&machines, target_machine)?;
+                                            callers.record(machine_pos, callee_pos);
+                                        } else if word_count > 0 {
+                                            for &service in &boundary.published_service_ceiling {
+                                                let slot = service_parents.position(service)?;
+                                                bitsets[row_start + slot / 64] |=
+                                                    1u64 << (slot % 64);
+                                            }
+                                        }
+                                    }
+                                    if is_reachable {
+                                        invocations.push(DirectReachedInvocation {
+                                            caller: machine_id,
+                                            site: terminal_semantics::callable_values::CallableInvocationSite::Invocation(
+                                                semantic_vocabulary::InvocationSite::Operation(operation.id),
+                                            ),
+                                            boundary: Some(boundary_id),
+                                            selected_machine: installed_machine,
+                                        });
+                                        if let Some(target_machine) = installed_machine {
+                                            let callee_pos =
+                                                direct_machine_position(&machines, target_machine)?;
+                                            if !queued[callee_pos] {
+                                                queued[callee_pos] = true;
+                                                queue.push(target_machine);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some((site, inv)) = block.terminator.declared_invocation() {
+                        if let Callable::Boundary(boundary_id) = inv.callee {
+                            let boundary = check_boundary(
+                                boundary_id,
+                                inv.arguments.len(),
+                                inv.structural_arguments.len(),
+                            )?;
+                            let installed_machine = lookup_installed(boundary_id);
+                            if need_services {
+                                if boundary.service_reach_is_installation_bound
+                                    && let Some(target_machine) = installed_machine
+                                {
+                                    let callee_pos =
+                                        direct_machine_position(&machines, target_machine)?;
+                                    callers.record(machine_pos, callee_pos);
+                                } else if word_count > 0 {
+                                    for &service in &boundary.published_service_ceiling {
+                                        let slot = service_parents.position(service)?;
+                                        bitsets[row_start + slot / 64] |= 1u64 << (slot % 64);
+                                    }
+                                }
+                            }
+                            if is_reachable {
+                                invocations.push(DirectReachedInvocation {
+                                    caller: machine_id,
+                                    site: terminal_semantics::callable_values::CallableInvocationSite::Invocation(site),
+                                    boundary: Some(boundary_id),
+                                    selected_machine: installed_machine,
+                                });
+                                if let Some(target_machine) = installed_machine {
+                                    let callee_pos =
+                                        direct_machine_position(&machines, target_machine)?;
+                                    if !queued[callee_pos] {
+                                        queued[callee_pos] = true;
+                                        queue.push(target_machine);
+                                    }
+                                }
+                            }
+                        } else {
+                            return None;
+                        }
+                    } else if let Some(inv) = block.terminator.module_invocation()
+                        && let terminal_psi::Terminator::InvokeNoNormal { edge, .. } =
+                            &block.terminator
+                    {
+                        let callee = inv.callee;
+                        let callee_pos = direct_machine_position(&machines, callee)?;
+                        if need_services {
+                            callers.record(machine_pos, callee_pos);
+                        }
+                        if is_reachable {
+                            invocations.push(DirectReachedInvocation {
+                                caller: machine_id,
+                                site: terminal_semantics::callable_values::CallableInvocationSite::Invocation(
+                                    semantic_vocabulary::InvocationSite::InvokeNoNormal(*edge),
+                                ),
+                                boundary: None,
+                                selected_machine: Some(callee),
+                            });
+                            if !queued[callee_pos] {
+                                queued[callee_pos] = true;
+                                queue.push(callee);
+                            }
+                        }
+                    }
+                    for (edge, actions) in block.terminator.cleanup_rosters() {
+                        for (ordinal, action) in actions.iter().enumerate() {
+                            if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
+                                action
+                            {
+                                let callee = cleanup.cleanup_machine;
+                                let callee_pos = direct_machine_position(&machines, callee)?;
+                                if need_services {
+                                    callers.record(machine_pos, callee_pos);
+                                }
+                                if is_reachable {
+                                    let ordinal = u32::try_from(ordinal).ok()?;
+                                    invocations.push(DirectReachedInvocation {
+                                        caller: machine_id,
+                                        site: terminal_semantics::callable_values::CallableInvocationSite::CleanupAction {
+                                            edge,
+                                            action_ordinal: ordinal,
+                                        },
+                                        boundary: None,
+                                        selected_machine: Some(callee),
+                                    });
+                                    if !queued[callee_pos] {
+                                        queued[callee_pos] = true;
+                                        queue.push(callee);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if new_batch.is_empty() {
+                break;
+            }
+            let batch_scalars = graph.scalar_evaluation_roots(&new_batch, target).ok()?;
+            if batch_scalars.is_empty() {
+                break;
+            }
+            let mut added_root = false;
+            scalar_hits.clear();
+            collect_scalar_requesters(
+                graph,
+                &new_batch,
+                Some(batch_scalars),
+                target,
+                &mut scalar_hits,
+            )
+            .ok()?;
+            for (requester, scalars) in scalar_hits.drain(..) {
+                for scalar in scalars {
+                    record_call(
+                        &mut calls,
+                        Callable::Machine(requester),
+                        scalar,
+                        std::iter::empty(),
+                    );
+                    match scalar {
+                        Callable::Machine(machine) => {
+                            let pos = direct_machine_position(&machines, machine)?;
+                            if !root_seen[pos] {
+                                root_seen[pos] = true;
+                                added_root = true;
+                                if !queued[pos] {
+                                    queued[pos] = true;
+                                    queue.push(machine);
+                                }
+                            }
+                        }
+                        Callable::Boundary(boundary) => {
+                            if let Some(body) = lookup_implementation(
+                                implementations,
+                                implementations_sorted,
+                                boundary,
+                            ) {
+                                let pos = direct_machine_position(&machines, body.machine)?;
+                                if !root_seen[pos] {
+                                    root_seen[pos] = true;
+                                    added_root = true;
+                                    if !queued[pos] {
+                                        queued[pos] = true;
+                                        queue.push(body.machine);
+                                    }
+                                }
+                                record_call(
+                                    &mut calls,
+                                    scalar,
+                                    Callable::Machine(body.machine),
+                                    std::iter::empty(),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            if !added_root {
+                break;
+            }
+        }
+        entry_results.push((calls, invocations));
+    }
+
+    callers.propagate_bitsets(&mut bitsets, word_count);
+    let mut row_offsets = Vec::new();
+    let mut row_services = Vec::new();
+    if word_count > 0 {
+        let mut total_services = 0usize;
+        for row in bitsets.chunks_exact(word_count) {
+            total_services += row
+                .iter()
+                .map(|word| word.count_ones() as usize)
+                .sum::<usize>();
+        }
+        if total_services > 0 {
+            row_offsets.reserve_exact(machines.len() + 1);
+            row_services.reserve_exact(total_services);
+            row_offsets.push(0);
+            for row in bitsets.chunks_exact(word_count) {
+                for (word_index, mut word) in row.iter().copied().enumerate() {
+                    while word != 0 {
+                        let bit = word.trailing_zeros() as usize;
+                        word &= word - 1;
+                        row_services.push(module.interfaces.services[word_index * 64 + bit].id);
+                    }
+                }
+                row_offsets.push(row_services.len());
+            }
+        }
+    }
+    Some((
+        entry_results,
+        DirectBodyServices {
+            machines,
+            row_offsets,
+            row_services,
+        },
+    ))
+}
+
 pub fn check_provider_reach(
     provider_reach: &super::logical_reach::ProviderReach<'_>,
     entry: Callable,
@@ -909,13 +1644,33 @@ pub fn check_provider_reach_roots(
                 .map(|row| (row.boundary, row.machine)),
         )
         .map_err(error)?;
-    let program = analyses
-        .bound_callable_values(implementations)
-        .map_err(error)?;
     let accessor_boundaries = collect_generated_accessor_boundaries(module);
-    let derived =
-        terminal_semantics::body_services::body_service_reaches_in(analyses, implementations)
+    let direct_fast = try_direct_collect_reach_and_services(
+        module,
+        &graph,
+        entries,
+        implementations,
+        implementations_sorted,
+        target,
+    );
+    let (program, mut direct_entries, derived) = match direct_fast {
+        Some((entry_results, direct_derived)) => (
+            None,
+            Some(entry_results.into_iter()),
+            BodyServiceSource::Direct(direct_derived),
+        ),
+        None => {
+            let program = analyses
+                .bound_callable_values(implementations)
+                .map_err(error)?;
+            let derived = terminal_semantics::body_services::body_service_reaches_in(
+                analyses,
+                implementations,
+            )
             .map_err(error)?;
+            (Some(program), None, BodyServiceSource::Full(derived))
+        }
+    };
     let scope_headers = ScopeHeaderIndex::build(&module.scalars.scalar_applications.proof_scope);
     let mut headers = CallableHeaders::new();
     let mut registered: RegisteredAliases<'_> = Vec::new();
@@ -973,7 +1728,7 @@ pub fn check_provider_reach_roots(
             &mut self,
             callable: Callable,
             module: &'m TerminalModule,
-            derived: &'m terminal_semantics::body_services::BodyServiceReaches,
+            derived: &'m BodyServiceSource,
             implementations: &[CallableBoundaryImplementation],
             implementations_sorted: bool,
             atom_services: &[(UnsafeAtom, semantic_vocabulary::ServiceId)],
@@ -1093,133 +1848,186 @@ pub fn check_provider_reach_roots(
     let mut scalar_hits = Vec::new();
 
     for &entry in entries {
-        let root = match entry {
-            Callable::Machine(id) => id,
-            Callable::Boundary(id) => {
-                lookup_implementation(implementations, implementations_sorted, id)
-                    .map(|row| row.machine)
-                    .ok_or_else(|| {
-                        error("dependency reach needs the installed body of the package entry")
-                    })?
-            }
-        };
-        let mut calls = CallGraph::new();
-        if entry != Callable::Machine(root) {
-            record_call(
-                &mut calls,
-                entry,
-                Callable::Machine(root),
-                std::iter::empty(),
-            );
-        }
-        let mut roots = vec![root];
-        let mut root_seen = SeenMachineSet::default();
-        root_seen.insert(root);
-        let mut traversed = SeenMachineSet::default();
-        let reached = loop {
-            let reached =
-                reachable_callable_invocations(&program, roots.iter().copied()).map_err(error)?;
-            let new = reached
-                .reached_machines
-                .iter()
-                .copied()
-                .filter(|&machine| traversed.insert(machine))
-                .collect::<Vec<_>>();
-            if new.is_empty() {
-                break reached;
-            }
-            let batch_scalars = graph.scalar_evaluation_roots(&new, target).map_err(error)?;
-            if batch_scalars.is_empty() {
-                break reached;
-            }
-            let prior = roots.len();
-            scalar_hits.clear();
-            collect_scalar_requesters(&graph, &new, Some(batch_scalars), target, &mut scalar_hits)?;
-            for (requester, scalars) in scalar_hits.drain(..) {
-                for scalar in scalars {
+        let mut calls = if let Some(iter) = direct_entries.as_mut() {
+            let (calls, direct_invocations) = iter.next().expect("one direct reach row per entry");
+            let mut calls = calls;
+            for row in direct_invocations {
+                let caller = Callable::Machine(row.caller);
+                let site = imported_calls.get(&(row.caller, row.site));
+                let source = if let Some(id) = row.boundary {
+                    if contains_sorted_boundary(&accessor_boundaries, id) {
+                        continue;
+                    }
+                    let boundary = Callable::Boundary(id);
+                    if let Some(origins) = site {
+                        record_call(&mut calls, caller, boundary, origins);
+                    } else {
+                        calls
+                            .pending_for_caller(caller)
+                            .push((boundary, CallOrigin::Direct));
+                    }
+                    boundary
+                } else {
+                    caller
+                };
+                if let Some(machine) = row.selected_machine {
+                    let target = Callable::Machine(machine);
+                    if source == caller && site.is_none() {
+                        calls
+                            .pending_for_caller(caller)
+                            .push((target, CallOrigin::Direct));
+                        continue;
+                    }
                     record_call(
                         &mut calls,
-                        Callable::Machine(requester),
-                        scalar,
-                        std::iter::empty(),
+                        source,
+                        target,
+                        if source == caller { site } else { None }
+                            .into_iter()
+                            .flatten(),
                     );
-                    match scalar {
-                        Callable::Machine(machine) => {
-                            if root_seen.insert(machine) {
-                                roots.push(machine);
-                            }
-                        }
-                        Callable::Boundary(boundary) => {
-                            if let Some(body) = lookup_implementation(
-                                implementations,
-                                implementations_sorted,
-                                boundary,
-                            ) {
-                                if root_seen.insert(body.machine) {
-                                    roots.push(body.machine);
+                }
+            }
+            calls
+        } else {
+            let program = program
+                .as_ref()
+                .expect("bound callable values prepared for fallback path");
+            let root = match entry {
+                Callable::Machine(id) => id,
+                Callable::Boundary(id) => {
+                    lookup_implementation(implementations, implementations_sorted, id)
+                        .map(|row| row.machine)
+                        .ok_or_else(|| {
+                            error("dependency reach needs the installed body of the package entry")
+                        })?
+                }
+            };
+            let mut calls = CallGraph::new();
+            if entry != Callable::Machine(root) {
+                record_call(
+                    &mut calls,
+                    entry,
+                    Callable::Machine(root),
+                    std::iter::empty(),
+                );
+            }
+            let mut roots = vec![root];
+            let mut root_seen = SeenMachineSet::default();
+            root_seen.insert(root);
+            let mut traversed = SeenMachineSet::default();
+            let reached = loop {
+                let reached = reachable_callable_invocations(program, roots.iter().copied())
+                    .map_err(error)?;
+                let new = reached
+                    .reached_machines
+                    .iter()
+                    .copied()
+                    .filter(|&machine| traversed.insert(machine))
+                    .collect::<Vec<_>>();
+                if new.is_empty() {
+                    break reached;
+                }
+                let batch_scalars = graph.scalar_evaluation_roots(&new, target).map_err(error)?;
+                if batch_scalars.is_empty() {
+                    break reached;
+                }
+                let prior = roots.len();
+                scalar_hits.clear();
+                collect_scalar_requesters(
+                    &graph,
+                    &new,
+                    Some(batch_scalars),
+                    target,
+                    &mut scalar_hits,
+                )?;
+                for (requester, scalars) in scalar_hits.drain(..) {
+                    for scalar in scalars {
+                        record_call(
+                            &mut calls,
+                            Callable::Machine(requester),
+                            scalar,
+                            std::iter::empty(),
+                        );
+                        match scalar {
+                            Callable::Machine(machine) => {
+                                if root_seen.insert(machine) {
+                                    roots.push(machine);
                                 }
-                                record_call(
-                                    &mut calls,
-                                    scalar,
-                                    Callable::Machine(body.machine),
-                                    std::iter::empty(),
-                                );
+                            }
+                            Callable::Boundary(boundary) => {
+                                if let Some(body) = lookup_implementation(
+                                    implementations,
+                                    implementations_sorted,
+                                    boundary,
+                                ) {
+                                    if root_seen.insert(body.machine) {
+                                        roots.push(body.machine);
+                                    }
+                                    record_call(
+                                        &mut calls,
+                                        scalar,
+                                        Callable::Machine(body.machine),
+                                        std::iter::empty(),
+                                    );
+                                }
                             }
                         }
                     }
                 }
-            }
-            if roots.len() == prior {
-                break reached;
-            }
-            if !roots.is_sorted() {
-                roots.sort_unstable();
-            }
-        };
-        for row in reached.invocations {
-            let caller = Callable::Machine(row.caller);
-            let direct = row.invocation.boundary.is_some()
-                || matches!(
-                    row.target,
-                    terminal_semantics::callable_values::ReachedCallableTarget::Declaration(_)
-                );
-            let site = direct
-                .then(|| imported_calls.get(&(row.caller, row.invocation.site)))
-                .flatten();
-            let source = if let Some(id) = row.invocation.boundary {
-                if contains_sorted_boundary(&accessor_boundaries, id) {
-                    continue;
+                if roots.len() == prior {
+                    break reached;
                 }
-                let boundary = Callable::Boundary(id);
-                if let Some(origins) = site {
-                    record_call(&mut calls, caller, boundary, origins);
-                } else {
-                    calls
-                        .pending_for_caller(caller)
-                        .push((boundary, CallOrigin::Direct));
+                if !roots.is_sorted() {
+                    roots.sort_unstable();
                 }
-                boundary
-            } else {
-                caller
             };
-            for machine in row.selected_machines {
-                let target = Callable::Machine(machine);
-                if source == caller && direct && site.is_none() {
-                    calls
-                        .pending_for_caller(caller)
-                        .push((target, CallOrigin::Direct));
-                    continue;
+            for row in reached.invocations {
+                let caller = Callable::Machine(row.caller);
+                let direct = row.invocation.boundary.is_some()
+                    || matches!(
+                        row.target,
+                        terminal_semantics::callable_values::ReachedCallableTarget::Declaration(_)
+                    );
+                let site = direct
+                    .then(|| imported_calls.get(&(row.caller, row.invocation.site)))
+                    .flatten();
+                let source = if let Some(id) = row.invocation.boundary {
+                    if contains_sorted_boundary(&accessor_boundaries, id) {
+                        continue;
+                    }
+                    let boundary = Callable::Boundary(id);
+                    if let Some(origins) = site {
+                        record_call(&mut calls, caller, boundary, origins);
+                    } else {
+                        calls
+                            .pending_for_caller(caller)
+                            .push((boundary, CallOrigin::Direct));
+                    }
+                    boundary
+                } else {
+                    caller
+                };
+                for machine in row.selected_machines {
+                    let target = Callable::Machine(machine);
+                    if source == caller && direct && site.is_none() {
+                        calls
+                            .pending_for_caller(caller)
+                            .push((target, CallOrigin::Direct));
+                        continue;
+                    }
+                    record_call(
+                        &mut calls,
+                        source,
+                        target,
+                        if source == caller { site } else { None }
+                            .into_iter()
+                            .flatten(),
+                    );
                 }
-                record_call(
-                    &mut calls,
-                    source,
-                    target,
-                    if source == caller { site } else { None }
-                        .into_iter()
-                        .flatten(),
-                );
             }
-        }
+            calls
+        };
         calls.finalize();
         let graph_callables = calls.iter().flat_map(|(caller, targets)| {
             std::iter::once(caller).chain(targets.iter().map(|&(callee, _)| callee))
