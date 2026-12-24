@@ -376,26 +376,21 @@ machine extract_proposal_targets_scan(
                 true -> lf + 1u64,
                 false -> proposal_bytes.length
             };
-            transition next_cursor > cursor && next_cursor <= proposal_bytes.length && proposal_bytes.length - next_cursor < proposal_bytes.length - cursor {
-                false -> count,
-                true -> {
-                    transition starts_with(line, "refresh ") {
-                        true -> count,
-                        false -> {
-                            transition starts_with(line, "target ") && line.length > 7u64 {
+            transition starts_with(line, "refresh ") {
+                true -> count,
+                false -> {
+                    transition starts_with(line, "target ") && line.length > 7u64 {
+                        true -> {
+                            let target_id: u64 = |pm_driver|::parse_target_profile_id(@line[7u64..line.length]);
+                            transition target_id > 0u64 && count < out_targets.length {
                                 true -> {
-                                    let target_id: u64 = |pm_driver|::parse_target_profile_id(@line[7u64..line.length]);
-                                    transition target_id > 0u64 && count < out_targets.length {
-                                        true -> {
-                                            out_targets[count] = target_id;
-                                            extract_proposal_targets_scan(proposal_bytes, next_cursor, out_targets, count + 1u64)
-                                        },
-                                        false -> extract_proposal_targets_scan(proposal_bytes, next_cursor, out_targets, count)
-                                    }
+                                    out_targets[count] = target_id;
+                                    extract_proposal_targets_scan(proposal_bytes, next_cursor, out_targets, count + 1u64)
                                 },
                                 false -> extract_proposal_targets_scan(proposal_bytes, next_cursor, out_targets, count)
                             }
-                        }
+                        },
+                        false -> extract_proposal_targets_scan(proposal_bytes, next_cursor, out_targets, count)
                     }
                 }
             }

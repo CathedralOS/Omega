@@ -1391,11 +1391,7 @@ public machine validate_representation_policy(
                         let g_err: u8 = check_group_items(selections, demands, idx, end);
                         match g_err != CALL_OK {
                             true -> g_err,
-                            false ->
-                                match demands.length - end < demands.length - idx {
-                                    true -> validate_demands(selections, demands, end),
-                                    false -> CALL_ERR_REPR_DEMAND_COVERAGE
-                                }
+                            false -> validate_demands(selections, demands, end)
                         }
                     }
                 }
