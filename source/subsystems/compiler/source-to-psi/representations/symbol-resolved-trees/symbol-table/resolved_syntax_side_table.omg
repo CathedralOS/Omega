@@ -1451,7 +1451,6 @@ public machine named_declaration(
         transition {
             remaining == 0 || id == 0 || symbol > resolved.symbol_count || id > resolved.symbol_kind.length -> SYMBOL_NONE,
             resolved.symbol_kind[id - 1] != KIND_TYPE_ALIAS -> symbol,
-            id > resolved.alias_targets.length -> SYMBOL_NONE,
             _ -> follow(resolved, resolved.alias_targets[id - 1].named_symbol, remaining - 1)
         }
     }

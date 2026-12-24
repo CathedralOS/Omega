@@ -793,21 +793,23 @@ machine clear_prepared_symbol_prefix(
         requires limit <= column.length && index <= limit
         terminates by limit - index {
         transition (limit >= 4u64 && index <= limit - 4u64) {
-    true -> {
+            true -> {
                 column[index] = 0u8;
                 column[index + 1u64] = 0u8;
                 column[index + 2u64] = 0u8;
                 column[index + 3u64] = 0u8;
                 clear_u8_prefix(column, index + 4u64, limit)
             },
-    false -> { transition (index < limit) {
-    true -> {
-                column[index] = 0u8;
-                clear_u8_prefix(column, index + 1u64, limit)
-            },
-    false -> {}
-} }
-}
+            false -> {
+                transition (index < limit) {
+                    true -> {
+                        column[index] = 0u8;
+                        clear_u8_prefix(column, index + 1u64, limit)
+                    },
+                    false -> {}
+                }
+            }
+        }
     }
 
     machine clear_u32_prefix(
@@ -818,21 +820,23 @@ machine clear_prepared_symbol_prefix(
         requires limit <= column.length && index <= limit
         terminates by limit - index {
         transition (limit >= 4u64 && index <= limit - 4u64) {
-    true -> {
+            true -> {
                 column[index] = 0u32;
                 column[index + 1u64] = 0u32;
                 column[index + 2u64] = 0u32;
                 column[index + 3u64] = 0u32;
                 clear_u32_prefix(column, index + 4u64, limit)
             },
-    false -> { transition (index < limit) {
-    true -> {
-                column[index] = 0u32;
-                clear_u32_prefix(column, index + 1u64, limit)
-            },
-    false -> {}
-} }
-}
+            false -> {
+                transition (index < limit) {
+                    true -> {
+                        column[index] = 0u32;
+                        clear_u32_prefix(column, index + 1u64, limit)
+                    },
+                    false -> {}
+                }
+            }
+        }
     }
 
     machine clear_bodies_prefix(
@@ -2393,13 +2397,8 @@ machine link_open_call_entry(
                 },
                 false -> {
                     let tail_slot: u64 = (tail as u64) - 1u64;
-                    match tail_slot < MAX_SPEC_ARGS {
-                        true -> {
-                            prepared.open_call_next[tail_slot] = entry_id as u16;
-                            prepared.open_call_last[caller_slot] = stamped;
-                        },
-                        false -> {}
-                    };
+                    prepared.open_call_next[tail_slot] = entry_id as u16;
+                    prepared.open_call_last[caller_slot] = stamped;
                 }
             }
         }
