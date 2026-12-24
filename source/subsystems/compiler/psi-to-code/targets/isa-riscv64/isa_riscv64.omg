@@ -1091,3 +1091,41 @@ public machine riscv64_vector_allows_loop_op(
 ) -> bool8 {
     |vsel|::rv_vector_allows_loop_op(op_kind)
 }
+
+public machine riscv64_save_floating_control_word(
+    destination: u8
+) -> u32 {
+    |enc|::rv_save_floating_control_word(destination)
+}
+
+public machine riscv64_restore_floating_control_word(
+    source: u8
+) -> u32 {
+    |enc|::rv_restore_floating_control_word(source)
+}
+
+public machine riscv64_fence_word(
+    predecessor_mask: u8,
+    successor_mask: u8
+) -> u32 {
+    |enc|::rv_fence_word(predecessor_mask, successor_mask)
+}
+
+public machine riscv64_select_save_floating_control_into(
+    destination: u8,
+    out: @mutable [u32]
+) -> u64 {
+    |enc|::rv_select_save_floating_control_into(destination, out)
+}
+
+public machine riscv64_select_restore_floating_control_into(
+    source: u8,
+    out: @mutable [u32]
+) -> u64 {
+    |enc|::rv_select_restore_floating_control_into(source, out)
+}
+
+public machine riscv64_interruption_fence_is_noop(
+) -> bool8 {
+    |enc|::rv_interruption_fence_is_noop()
+}

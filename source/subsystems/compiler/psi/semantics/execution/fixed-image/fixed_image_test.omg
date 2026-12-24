@@ -448,3 +448,83 @@ public machine test_executable_installation_and_interruption_fence()
     bad_ev.same_context_proved_by_root = false;
     assert_true(|fi|::validate_interruption_fence_evidence(bad_ev) == |fi|::INT_FENCE_ERR_CROSS_CONTEXT);
 }
+
+public machine test_load_provider_and_boundary_contract_columns()
+    satisfies PsiSemanticsFixedImageTests::run
+    crashes? Trap {
+    // 1. BA1-04: Provider<R> load_provider admission & custody binding
+    let req_ok: |fi|::ProviderLoadRequest = |fi|::ProviderLoadRequest {
+        verified_component_admitted: true,
+        description_image_digest: 777u64,
+        actual_image_digest: 777u64,
+        exported_requirement_id: 12u64,
+        target_profile: 3u8,
+        placement_phase: |fi|::PLACEMENT_INSTALLED_RX,
+        wx_mode: |fi|::WX_HARDWARE_ENFORCED,
+        installed_era_pin: 5u64,
+        policy_admits_imports: true
+    };
+    assert_true(|fi|::validate_load_provider_admission(req_ok, 12u64, 3u8) == |fi|::PROVIDER_LOAD_OK);
+    mutable bad_req: |fi|::ProviderLoadRequest = req_ok;
+    bad_req.actual_image_digest = 888u64;
+    assert_true(|fi|::validate_load_provider_admission(bad_req, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH);
+    bad_req = req_ok;
+    bad_req.verified_component_admitted = false;
+    assert_true(|fi|::validate_load_provider_admission(bad_req, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT);
+    bad_req = req_ok;
+    bad_req.placement_phase = |fi|::PLACEMENT_FROZEN_RO_NO_EXEC;
+    assert_true(|fi|::validate_load_provider_admission(bad_req, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_PLACEMENT_INCOMPLETE);
+    bad_req = req_ok;
+    bad_req.installed_era_pin = 0u64;
+    assert_true(|fi|::validate_load_provider_admission(bad_req, 12u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_MISSING_ERA_PIN);
+    assert_true(|fi|::validate_load_provider_admission(req_ok, 13u64, 3u8) == |fi|::PROVIDER_LOAD_ERR_REQUIREMENT_MISMATCH);
+
+    // 2. AUD3-07: six structural boundary-contract verification columns
+    let nonempty_flags: |fi|::ObligationFlags = |fi|::ObligationFlags {
+        unconditional_termination: false,
+        has_numeric_intrinsic: false,
+        has_attachment: false,
+        result_lifetimes_empty_some: true,
+        result_reference_regions_empty: false,
+        scalar_ensures_empty: true,
+        normal_qualifications_empty: false,
+        scalar_domain_requirements_empty: false,
+        membership_requires_empty: true,
+        membership_ensures_empty: true,
+        reference_outputs_empty: false,
+        content_guarantees_empty: false,
+        program_local_root_introductions_empty: false,
+        fixed_service_reach_empty: true,
+        published_service_ceiling_empty: true,
+        published_synchronous_entries_empty: true,
+        service_reach_is_installation_bound: false
+    };
+    let ok_bc: |fi|::BoundaryContractCheckInput = |fi|::BoundaryContractCheckInput {
+        flags: nonempty_flags,
+        normal_qualifications_verified: true,
+        scalar_domain_requirements_verified: true,
+        reference_outputs_verified: true,
+        content_guarantees_verified: true,
+        result_reference_regions_verified: true,
+        program_local_root_introductions_authorized: true
+    };
+    assert_true(|fi|::verify_boundary_contract_obligations(ok_bc) == |fi|::BOUNDARY_CONTRACT_OK);
+    mutable bad_bc: |fi|::BoundaryContractCheckInput = ok_bc;
+    bad_bc.normal_qualifications_verified = false;
+    assert_true(|fi|::verify_boundary_contract_obligations(bad_bc) == |fi|::BOUNDARY_CONTRACT_ERR_NORMAL_QUALIFICATIONS);
+    bad_bc = ok_bc;
+    bad_bc.scalar_domain_requirements_verified = false;
+    assert_true(|fi|::verify_boundary_contract_obligations(bad_bc) == |fi|::BOUNDARY_CONTRACT_ERR_SCALAR_DOMAINS);
+    bad_bc = ok_bc;
+    bad_bc.reference_outputs_verified = false;
+    assert_true(|fi|::verify_boundary_contract_obligations(bad_bc) == |fi|::BOUNDARY_CONTRACT_ERR_REFERENCE_OUTPUTS);
+    bad_bc = ok_bc;
+    bad_bc.content_guarantees_verified = false;
+    assert_true(|fi|::verify_boundary_contract_obligations(bad_bc) == |fi|::BOUNDARY_CONTRACT_ERR_CONTENT_GUARANTEES);
+    bad_bc = ok_bc;
+    bad_bc.result_reference_regions_verified = false;
+    assert_true(|fi|::verify_boundary_contract_obligations(bad_bc) == |fi|::BOUNDARY_CONTRACT_ERR_RESULT_REGIONS);
+    bad_bc = ok_bc;
+    bad_bc.program_local_root_introductions_authorized = false;
+    assert_true(|fi|::verify_boundary_contract_obligations(bad_bc) == |fi|::BOUNDARY_CONTRACT_ERR_ROOT_INTRODUCTIONS);
+}

@@ -851,3 +851,66 @@ public machine rv_vector_move_to_scalar(
 ) -> u32 {
     rv_vector_op(16u32, 2u32, destination, source, 0u8)
 }
+
+// RV64 Zicsr floating-point control/status (`fcsr`, CSR `0x003`) and MISC-MEM
+// `FENCE` encodings. `Atomic::interruption_fence` is a same-context compiler
+// barrier emitting zero hardware instructions.
+public const RV_CSR_FCSR: u32 = 3u32;
+public const RV_OPCODE_MISC_MEM: u32 = 15u32;
+public const RV_OPCODE_SYSTEM: u32 = 115u32;
+public const RV_FENCE_RW: u8 = 3u8;
+public const RV_FENCE_IORW: u8 = 15u8;
+
+public machine rv_save_floating_control_word(
+    destination: u8
+) -> u32
+    reaches none {
+    (RV_CSR_FCSR << 20u32) | (2u32 << 12u32) | (((destination as u32) & 31u32) << 7u32) | RV_OPCODE_SYSTEM
+}
+
+public machine rv_restore_floating_control_word(
+    source: u8
+) -> u32
+    reaches none {
+    (RV_CSR_FCSR << 20u32) | (((source as u32) & 31u32) << 15u32) | (1u32 << 12u32) | RV_OPCODE_SYSTEM
+}
+
+public machine rv_fence_word(
+    predecessor_mask: u8,
+    successor_mask: u8
+) -> u32
+    reaches none {
+    (((predecessor_mask as u32) & 15u32) << 24u32) | (((successor_mask as u32) & 15u32) << 20u32) | RV_OPCODE_MISC_MEM
+}
+
+public machine rv_select_save_floating_control_into(
+    destination: u8,
+    out: @mutable [u32]
+) -> u64 {
+    match destination >= 32u8 || out.length < 1u64 {
+        true -> 0u64,
+        false -> {
+            out[0u64] = rv_save_floating_control_word(destination);
+            1u64
+        }
+    }
+}
+
+public machine rv_select_restore_floating_control_into(
+    source: u8,
+    out: @mutable [u32]
+) -> u64 {
+    match source >= 32u8 || out.length < 1u64 {
+        true -> 0u64,
+        false -> {
+            out[0u64] = rv_restore_floating_control_word(source);
+            1u64
+        }
+    }
+}
+
+public machine rv_interruption_fence_is_noop(
+) -> bool8
+    reaches none {
+    true
+}
