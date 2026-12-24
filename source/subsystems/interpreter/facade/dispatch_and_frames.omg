@@ -268,20 +268,22 @@ public machine execute_vm_scalar_step_and_edge(
 }
 
 machine push_frames_bounded_loop(
-    store: |fstore|::FrameStore,
+    state: |fstore|::FrameStoreState,
+    slots: @mutable [|fstore|::FrameSlot],
     caller_tag: u64,
     remaining_pushes: u64
-) -> |fstore|::FrameStore
+) -> |fstore|::FrameStoreState
     requires remaining_pushes <= 12u64
     terminates by remaining_pushes {
     match remaining_pushes == 0u64 {
-        true -> store,
+        true -> state,
         false -> {
             let next_tag: u64 = match caller_tag < 18446744073709551615u64 {
                 true -> caller_tag + 1u64,
                 false -> caller_tag
             };
-            push_frames_bounded_loop(|fstore|::push_frame(store, caller_tag), next_tag, remaining_pushes - 1u64)
+            let pushed: |fstore|::PushSliceResult = |fstore|::push_frame_slice(state, slots, caller_tag);
+            push_frames_bounded_loop(pushed.state, slots, next_tag, remaining_pushes - 1u64)
         }
     }
 }
@@ -291,7 +293,7 @@ machine push_frames_bounded_loop(
 public machine push_and_validate_call_frame(
     request: @CallFrameLifecycleRequest
 ) -> CallFrameLifecycleOutcome {
-    match request.push_count == 0u64 || request.push_count >= |fstore|::MAX_FRAMES {
+    match request.push_count == 0u64 || request.push_count >= 8u64 {
         true ->
             CallFrameLifecycleOutcome {
                 status: DISPATCH_ERR_FRAME_OVERFLOW_OR_EMPTY,
@@ -302,17 +304,24 @@ public machine push_and_validate_call_frame(
                 spill_decoded_bits: 0u64
             },
         false -> {
-            let initial_store: |fstore|::FrameStore = |fstore|::new_frame_store();
-            let pushed_store: |fstore|::FrameStore = push_frames_bounded_loop(initial_store, request.caller_tag, request.push_count);
-            let popped: |fstore|::PopResult = match request.pop_after_push {
-                true -> |fstore|::pop_frame(pushed_store),
-                false -> |fstore|::PopResult { ok: true, saved_tag: request.caller_tag, store: pushed_store }
+            mutable frame_slots: [|fstore|::FrameSlot; 8];
+            |fstore|::init_frame_slots_slice(@mutable frame_slots[..]);
+            let initial_state: |fstore|::FrameStoreState = |fstore|::new_frame_store_state();
+            let pushed_state: |fstore|::FrameStoreState = push_frames_bounded_loop(
+                initial_state,
+                @mutable frame_slots[..],
+                request.caller_tag,
+                request.push_count
+            );
+            let popped: |fstore|::PopSliceResult = match request.pop_after_push {
+                true -> |fstore|::pop_frame_slice(pushed_state, @mutable frame_slots[..]),
+                false -> |fstore|::PopSliceResult { ok: true, saved_tag: request.caller_tag, state: pushed_state }
             };
             match !popped.ok {
                 true ->
                     CallFrameLifecycleOutcome {
                         status: DISPATCH_ERR_FRAME_OVERFLOW_OR_EMPTY,
-                        frame_depth_after: pushed_store.current,
+                        frame_depth_after: pushed_state.current,
                         popped_tag: 0u64,
                         cleanup_delta_active: false,
                         retired_argument_count: 0u64,
@@ -337,7 +346,7 @@ public machine push_and_validate_call_frame(
                         true ->
                             CallFrameLifecycleOutcome {
                                 status: DISPATCH_ERR_CALL_TRANSFER_REJECTED,
-                                frame_depth_after: popped.store.current,
+                                frame_depth_after: popped.state.current,
                                 popped_tag: popped.saved_tag,
                                 cleanup_delta_active: delta_active,
                                 retired_argument_count: 0u64,
@@ -359,7 +368,7 @@ public machine push_and_validate_call_frame(
                                 true ->
                                     CallFrameLifecycleOutcome {
                                         status: DISPATCH_ERR_STRUCTURAL_CALL_CONTRACT,
-                                        frame_depth_after: popped.store.current,
+                                        frame_depth_after: popped.state.current,
                                         popped_tag: popped.saved_tag,
                                         cleanup_delta_active: delta_active,
                                         retired_argument_count: transfer_plan.retired_count,
@@ -371,7 +380,7 @@ public machine push_and_validate_call_frame(
                                         true ->
                                             CallFrameLifecycleOutcome {
                                                 status: DISPATCH_ERR_OWNED_CLEANUP_CONTRACT,
-                                                frame_depth_after: popped.store.current,
+                                                frame_depth_after: popped.state.current,
                                                 popped_tag: popped.saved_tag,
                                                 cleanup_delta_active: delta_active,
                                                 retired_argument_count: transfer_plan.retired_count,
@@ -392,7 +401,7 @@ public machine push_and_validate_call_frame(
                                                 true ->
                                                     CallFrameLifecycleOutcome {
                                                         status: DISPATCH_ERR_FRAME_SPILL_REJECTED,
-                                                        frame_depth_after: popped.store.current,
+                                                        frame_depth_after: popped.state.current,
                                                         popped_tag: popped.saved_tag,
                                                         cleanup_delta_active: delta_active,
                                                         retired_argument_count: transfer_plan.retired_count,
@@ -401,7 +410,7 @@ public machine push_and_validate_call_frame(
                                                 false ->
                                                     CallFrameLifecycleOutcome {
                                                         status: DISPATCH_OK,
-                                                        frame_depth_after: popped.store.current,
+                                                        frame_depth_after: popped.state.current,
                                                         popped_tag: popped.saved_tag,
                                                         cleanup_delta_active: delta_active,
                                                         retired_argument_count: transfer_plan.retired_count,
