@@ -745,7 +745,244 @@ machine match_ordered_edge(
     }
 }
 
+machine eval_cmp_edge(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
+    carrier_ty: u32,
+    caller: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    op: u8,
+    left_value: u32,
+    right_value: u32,
+    yes: bool8,
+    a_op: Addend,
+    b_op: Addend,
+    want_strict: bool8,
+    want_upper_local: u32,
+    want_upper_length: bool8
+) -> DifferenceBound {
+    let fake_edge: |bounds|::Branch = |bounds|::Branch { op: op, left_value: left_value, right_value: right_value, .. };
+    eval_single_branch_edge(
+        program,
+        facts,
+        verdict,
+        history,
+        carrier_ty,
+        caller,
+        branches,
+        positive,
+        negative,
+        fake_edge,
+        yes,
+        a_op,
+        b_op,
+        want_strict,
+        want_upper_local,
+        want_upper_length
+    )
+}
+
+machine eval_branch_worklist(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
+    carrier_ty: u32,
+    caller: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    ids: @mutable [u32; 16],
+    yes: bool8,
+    count: u64,
+    fuel: u64,
+    a_op: Addend,
+    b_op: Addend,
+    want_strict: bool8,
+    want_upper_local: u32,
+    want_upper_length: bool8
+) -> DifferenceBound
+    requires count <= 16u64
+    terminates by fuel {
+    transition {
+        count == 0u64 || fuel == 0u64 -> DifferenceBound { .. },
+        _ -> {
+            let next_count: u64 = count - 1u64;
+            let raw: u32 = |bounds|::unique_immutable_init(program, ids[next_count]);
+            let rid: u64 = raw as u64;
+            transition rid == 0u64 || rid > program.insts.length {
+                true ->
+                    eval_branch_worklist(
+                        program,
+                        facts,
+                        verdict,
+                        history,
+                        carrier_ty,
+                        caller,
+                        branches,
+                        positive,
+                        negative,
+                        ids,
+                        yes,
+                        next_count,
+                        fuel - 1u64,
+                        a_op,
+                        b_op,
+                        want_strict,
+                        want_upper_local,
+                        want_upper_length
+                    ),
+                false -> {
+                    let row: |ir|::LoweredInst = program.insts[rid - 1u64];
+                    transition {
+                        ((yes && row.op == |ir|::OP_LOG_AND) || (!yes && row.op == |ir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                            ids[next_count] = row.arg_a;
+                            ids[next_count + 1u64] = row.arg_b;
+                            eval_branch_worklist(
+                                program,
+                                facts,
+                                verdict,
+                                history,
+                                carrier_ty,
+                                caller,
+                                branches,
+                                positive,
+                                negative,
+                                ids,
+                                yes,
+                                next_count + 2u64,
+                                fuel - 1u64,
+                                a_op,
+                                b_op,
+                                want_strict,
+                                want_upper_local,
+                                want_upper_length
+                            )
+                        },
+                        _ -> {
+                            let hit: DifferenceBound = eval_cmp_edge(
+                                program,
+                                facts,
+                                verdict,
+                                history,
+                                carrier_ty,
+                                caller,
+                                branches,
+                                positive,
+                                negative,
+                                row.op,
+                                row.arg_a,
+                                row.arg_b,
+                                yes,
+                                a_op,
+                                b_op,
+                                want_strict,
+                                want_upper_local,
+                                want_upper_length
+                            );
+                            transition hit.proved {
+                                true -> hit,
+                                false ->
+                                    eval_branch_worklist(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        history,
+                                        carrier_ty,
+                                        caller,
+                                        branches,
+                                        positive,
+                                        negative,
+                                        ids,
+                                        yes,
+                                        next_count,
+                                        fuel - 1u64,
+                                        a_op,
+                                        b_op,
+                                        want_strict,
+                                        want_upper_local,
+                                        want_upper_length
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine eval_branch_edge(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
+    carrier_ty: u32,
+    caller: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    edge: |bounds|::Branch,
+    yes: bool8,
+    a_op: Addend,
+    b_op: Addend,
+    want_strict: bool8,
+    want_upper_local: u32,
+    want_upper_length: bool8
+) -> DifferenceBound {
+    transition (yes && edge.op == |ir|::OP_LOG_AND) || (!yes && edge.op == |ir|::OP_LOG_OR) {
+        true -> {
+            mutable ids: [u32; 16];
+            ids[0] = edge.left_value;
+            ids[1] = edge.right_value;
+            eval_branch_worklist(
+                program,
+                facts,
+                verdict,
+                history,
+                carrier_ty,
+                caller,
+                branches,
+                positive,
+                negative,
+                @mutable ids,
+                yes,
+                2u64,
+                32u64,
+                a_op,
+                b_op,
+                want_strict,
+                want_upper_local,
+                want_upper_length
+            )
+        },
+        false ->
+            eval_single_branch_edge(
+                program,
+                facts,
+                verdict,
+                history,
+                carrier_ty,
+                caller,
+                branches,
+                positive,
+                negative,
+                edge,
+                yes,
+                a_op,
+                b_op,
+                want_strict,
+                want_upper_local,
+                want_upper_length
+            )
+    }
+}
+
+machine eval_single_branch_edge(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
