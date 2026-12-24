@@ -81,12 +81,12 @@ pub struct SynchronousCallGraph<'module> {
 enum CallableValueSource<'module> {
     /// Built from the module on first use, with this graph's boundary bodies
     /// applied.
-    Built(OnceLock<Result<CallableValueRows, String>>),
+    Built(OnceLock<Result<CallableValueRows, std::sync::Arc<str>>>),
     /// The shared analyses' program, read through this graph's boundary
     /// bodies once they are checked against it.
     Shared {
         analyses: &'module ModuleAnalyses<'module>,
-        bindings: OnceLock<Result<Vec<CallableBoundaryImplementation>, String>>,
+        bindings: OnceLock<Result<Vec<CallableBoundaryImplementation>, std::sync::Arc<str>>>,
     },
 }
 
@@ -377,10 +377,11 @@ impl<'module> SynchronousCallGraph<'module> {
                         &implementations()?,
                     )
                     .map(CallableValueProgram::into_rows)
+                    .map_err(std::sync::Arc::from)
                 })
                 .as_ref()
                 .map(|rows| rows.view(self.module, None))
-                .map_err(Clone::clone),
+                .map_err(|error| error.as_ref().to_owned()),
             CallableValueSource::Shared { analyses, bindings } => {
                 let bindings = bindings
                     .get_or_init(|| {
@@ -390,9 +391,10 @@ impl<'module> SynchronousCallGraph<'module> {
                             &implementations()?,
                         )
                         .map(BoundCallableValues::into_bindings)
+                        .map_err(std::sync::Arc::from)
                     })
                     .as_ref()
-                    .map_err(Clone::clone)?;
+                    .map_err(|error| error.as_ref().to_owned())?;
                 let values = analyses
                     .callable_values()
                     .map_err(|error| error.clone().in_module(self.module))?;

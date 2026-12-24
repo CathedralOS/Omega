@@ -452,7 +452,7 @@ fn selected_logical_providers(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClosedLogicalProviders {
     program: terminal_psi::TerminalPsiIdentity, // Pins these choices to one accepted Terminal Psi artifact.
-    target: String,
+    target: std::sync::Arc<str>,
     reached: Vec<BoundaryMachineId>,
     providers: Vec<LogicalProvider>,
 }
@@ -468,7 +468,7 @@ impl ClosedLogicalProviders {
     ) -> Result<Self, ProviderSelectionError> {
         Ok(Self {
             program,
-            target: target.to_owned(),
+            target: std::sync::Arc::from(target),
             reached: reached.to_vec(),
             providers: selected_logical_providers(module, target, reached)?,
         })

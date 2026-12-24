@@ -219,7 +219,7 @@ pub fn boundary_call_reach_in_with_callbacks<'p>(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallableValuePreparationError {
     StorageFlow(crate::descriptor_results::DescriptorGraphError),
-    Projection(String),
+    Projection(std::borrow::Cow<'static, str>),
 }
 
 impl CallableValuePreparationError {
@@ -256,20 +256,20 @@ impl CallableValuePreparationError {
                 "callable provenance cannot reconstruct current Terminal storage flow: {}",
                 error.in_module(module),
             ),
-            Self::Projection(message) => message,
+            Self::Projection(message) => message.into_owned(),
         }
     }
 }
 
 impl From<String> for CallableValuePreparationError {
     fn from(message: String) -> Self {
-        Self::Projection(message)
+        Self::Projection(std::borrow::Cow::Owned(message))
     }
 }
 
 impl From<&str> for CallableValuePreparationError {
     fn from(message: &str) -> Self {
-        Self::Projection(message.to_owned())
+        Self::Projection(std::borrow::Cow::Owned(message.to_owned()))
     }
 }
 
