@@ -73,8 +73,8 @@ public machine prepare_file_headers(
                                 let sym: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DATA);
                                 |stage04_prepare|::prepare_predicates(sym, @roots.tables, resolved, typed, definition.requires_facts, false, prepared);
                             },
-    |records|::DataItem::Alias { .. } -> {}
-},
+                            |records|::DataItem::Alias { .. } -> {}
+                        },
                     |parser|::Root::Measure { declaration } -> {
                         let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MEASURE);
                         |stage04_prepare|::prepare_measure(@roots.tables, resolved, typed, declaration, symbol, prepared);
@@ -91,15 +91,15 @@ public machine prepare_file_headers(
                             prepared
                         );
                     },
-    |parser|::Root::Mathematical { .. } -> {},
-    |parser|::Root::Constant { .. } -> {},
-    |parser|::Root::Conformance { .. } -> {},
-    |parser|::Root::Trait { .. } -> {},
-    |parser|::Root::Capability { .. } -> {},
-    |parser|::Root::Package { .. } -> {},
-    |parser|::Root::Machine { .. } -> {},
-    |parser|::Root::Use { .. } -> {}
-};
+                    |parser|::Root::Mathematical { .. } -> {},
+                    |parser|::Root::Constant { .. } -> {},
+                    |parser|::Root::Conformance { .. } -> {},
+                    |parser|::Root::Trait { .. } -> {},
+                    |parser|::Root::Capability { .. } -> {},
+                    |parser|::Root::Package { .. } -> {},
+                    |parser|::Root::Machine { .. } -> {},
+                    |parser|::Root::Use { .. } -> {}
+                };
                 prepare_non_machine_predicates(roots, resolved, typed, symbols, index + 1, prepared)
             }
         }
@@ -279,8 +279,8 @@ machine prepare_roots(
                                 false -> {}
                             };
                         },
-    |records|::DataItem::Alias { .. } -> {}
-},
+                        |records|::DataItem::Alias { .. } -> {}
+                    },
                 |parser|::Root::Measure { declaration } -> {
                     // Bind computed calls after every machine header is available.
                     match !declarations {
@@ -312,12 +312,12 @@ machine prepare_roots(
                         false -> {}
                     }
                 },
-    |parser|::Root::Mathematical { .. } -> {},
-    |parser|::Root::Constant { .. } -> {},
-    |parser|::Root::Capability { .. } -> {},
-    |parser|::Root::Package { .. } -> {},
-    |parser|::Root::Use { .. } -> {}
-};
+                |parser|::Root::Mathematical { .. } -> {},
+                |parser|::Root::Constant { .. } -> {},
+                |parser|::Root::Capability { .. } -> {},
+                |parser|::Root::Package { .. } -> {},
+                |parser|::Root::Use { .. } -> {}
+            };
             prepare_roots(roots, resolved, typed, symbols, phase, index + 1, prepared)
         }
     }
@@ -366,7 +366,8 @@ machine prepare_roots(
                             },
                             false ->
                                 match take_body(resolved, symbol, phase, prepared) {
-                                    true -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, requirement, symbol, prepared),
+                                    true ->
+                                        |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, requirement, symbol, prepared),
                                     false -> {}
                                 }
                         }
@@ -407,7 +408,16 @@ machine prepare_roots(
                                     true -> |stage04_prepare|::register_boundary_contract(@roots.tables, resolved, requirement, symbol, prepared),
                                     false ->
                                         match !declares(phase) && typed.boundary_owner[id - 1] == owner && requirement.clauses.count > 0 {
-                                            true -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, requirement, symbol, prepared),
+                                            true ->
+                                                |stage04_prepare|::prepare_machine_body(
+                                                    @roots.tables,
+                                                    resolved,
+                                                    typed,
+                                                    @roots.clauses,
+                                                    requirement,
+                                                    symbol,
+                                                    prepared
+                                                ),
                                             false -> {}
                                         }
                                 }
@@ -471,8 +481,8 @@ machine prepare_roots(
                                         )
                                 };
                             },
-    |machine_decl|::ConformanceMember::Selection { .. } -> {}
-};
+                            |machine_decl|::ConformanceMember::Selection { .. } -> {}
+                        };
                         prepare_conformance_members(roots, resolved, typed, members, owner, phase, offset + 1, prepared)
                     }
                 }
@@ -564,10 +574,10 @@ machine check_callback_premises(
                         false -> {}
                     };
                 },
-    |pside|::OpenTarget::Requirement { .. } -> {},
-    |pside|::OpenTarget::BoundaryContract { .. } -> {},
-    |pside|::OpenTarget::Boundary { .. } -> {}
-};
+                |pside|::OpenTarget::Requirement { .. } -> {},
+                |pside|::OpenTarget::BoundaryContract { .. } -> {},
+                |pside|::OpenTarget::Boundary { .. } -> {}
+            };
             check_callback_premises(roots, resolved, caller, clauses, start, remaining - 1, prepared)
         }
     }
@@ -1651,9 +1661,8 @@ machine write_rows(
             transition block < blocks.length && slot < blocks[block].calls.length && slot < blocks[block].expr_const.length {
                 false -> false,
                 true -> {
-                    let storage: @mutable PreparedPage = @mutable blocks[block];
-                    storage.calls[slot] = page.calls[index];
-                    storage.expr_const[slot] = page.expr_const[index];
+                    blocks[block].calls[slot] = page.calls[index];
+                    blocks[block].expr_const[slot] = page.expr_const[index];
                     write_rows(blocks, page, start, count, index + 1)
                 }
             }
@@ -1689,8 +1698,7 @@ machine visit_packed(
                 !(result in ModuleResult::Complete) -> result,
                 !write_rows(blocks, page, start, count, 0) -> ModuleResult::Capacity,
                 _ -> {
-                    let storage: @mutable PreparedPage = @mutable blocks[block];
-                    storage.ranges[index % |batch|::RANGES_PER_BLOCK] = PreparedRange {
+                    blocks[block].ranges[index % |batch|::RANGES_PER_BLOCK] = PreparedRange {
                         source_id: page.source_id,
                         generation: page.generation,
                         module_scope: page.module_scope,
