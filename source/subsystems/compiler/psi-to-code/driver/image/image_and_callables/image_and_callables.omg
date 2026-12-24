@@ -10,8 +10,6 @@ costing, and cohort/UEFI entry admission policies from:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
-public const MAX_CALLBACK_OCCURRENCES: u64 = 16u64;
-
 public const DEMAND_OK: u64 = 0u64;
 public const DEMAND_ERR_OUT_OF_RANGE_PLACEMENT: u64 = 1u64;
 public const DEMAND_ERR_DUPLICATE_PLACEMENT: u64 = 2u64;
@@ -38,18 +36,8 @@ public data PrivateReferenceRow [copy] {
     admitted_matches_occurrence: bool8;
 }
 
-public data PrivateBodyDemandTable [copy] {
-    occurrence_count: u64;
-    occurrences: [CallbackOccurrenceRow; 16];
-    has_placement: [bool8; 16];
-    by_placement: [u64; 16];
-    queued: [bool8; 16];
-    pending: [u64; 16];
-    pending_count: u64;
-}
-
 // Initializes the private-body callback occurrence demand roster into caller-provided
-// slices of arbitrary length, lifting the 16-occurrence PrivateBodyDemandTable cap.
+// slices of arbitrary length.
 // Fails closed with DEMAND_ERR_CAPACITY_EXCEEDED when any slice is smaller than rows.length.
 public machine demand_init_roster_with_scratch(
     rows: @[CallbackOccurrenceRow],
@@ -136,28 +124,6 @@ public machine demand_init_roster_with_scratch(
             }
         }
     }
-}
-
-public machine demand_init_roster(
-    rows: @[CallbackOccurrenceRow],
-    table: @mutable PrivateBodyDemandTable
-) -> u64
-    reaches none {
-    mutable occ_count: u64 = 0u64;
-    mutable pend_count: u64 = 0u64;
-    let status: u64 = demand_init_roster_with_scratch(
-        rows,
-        @mutable table.occurrences[..],
-        @mutable table.has_placement[..],
-        @mutable table.by_placement[..],
-        @mutable table.queued[..],
-        @mutable table.pending[..],
-        @mutable occ_count,
-        @mutable pend_count
-    );
-    table.occurrence_count = occ_count;
-    table.pending_count = pend_count;
-    status
 }
 
 // Enqueues private callback references against caller-provided demand slices
@@ -400,32 +366,6 @@ public machine demand_enqueue_references_with_scratch(
             }
         }
     }
-}
-
-public machine demand_enqueue_references(
-    body_psi_id: u64,
-    callbacks_psi_id: u64,
-    interrupts_psi_id: u64,
-    references: @[PrivateReferenceRow],
-    table: @mutable PrivateBodyDemandTable
-) -> u64
-    reaches none {
-    mutable pend_count: u64 = table.pending_count;
-    let status: u64 = demand_enqueue_references_with_scratch(
-        body_psi_id,
-        callbacks_psi_id,
-        interrupts_psi_id,
-        references,
-        @table.occurrences[..],
-        table.occurrence_count,
-        @table.has_placement[..],
-        @table.by_placement[..],
-        @mutable table.queued[..],
-        @mutable table.pending[..],
-        @mutable pend_count
-    );
-    table.pending_count = pend_count;
-    status
 }
 
 public machine bridge_entry_stack_cost(

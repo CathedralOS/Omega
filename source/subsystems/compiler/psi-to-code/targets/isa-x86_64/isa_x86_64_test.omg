@@ -314,7 +314,18 @@ public machine test_selected_emit_and_control(
             target_label: 0u8
         }
     ];
-    let asm: |sfe|::AppendResult = |sfe|::assemble_labeled_stream(@steps[..], @mutable bufs.sel_buf[..]);
+    mutable label_ids: [u8; 4];
+    mutable label_offs: [u64; 4];
+    mutable patch_offs: [u64; 4];
+    mutable patch_targets: [u8; 4];
+    let asm: |sfe|::AppendResult = |sfe|::assemble_labeled_stream_into(
+        @steps[..],
+        @mutable bufs.sel_buf[..],
+        @mutable label_ids[..],
+        @mutable label_offs[..],
+        @mutable patch_offs[..],
+        @mutable patch_targets[..]
+    );
     // Layout: [0..3] test rax,rax; [3..9] je +5 (target=14); [9..14] jmp -14 (target=0); [14..17] inc rax.
     assert_true(asm.ok && asm.next_len == 17u64);
     assert_true(bufs.sel_buf[3u64] == 15u8 && bufs.sel_buf[4u64] == 132u8 && bufs.sel_buf[5u64] == 5u8 && bufs.sel_buf[6u64] == 0u8);
@@ -2655,10 +2666,6 @@ public machine test_unbounded_labeled_stream_into(
         @mutable patch_targets[..]
     );
     assert_true(!bad_patches.ok);
-
-    // Negative twin 3: legacy 32-slot wrapper fails closed on 48 labels/patches.
-    let bad_legacy: |sfe|::AppendResult = |sfe|::assemble_labeled_stream(@steps[..], @mutable out[..]);
-    assert_true(!bad_legacy.ok);
     let _unused: u64 = bufs.sel_buf.length;
 }
 
