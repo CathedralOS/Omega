@@ -55,7 +55,7 @@ impl<'a> SideTableContext<'a> {
             .result
             .and_then(|result| result.qualification().policy)
         {
-            declaration.callable = format!("{name} in {policy:?}");
+            declaration.callable = std::sync::Arc::from(format!("{name} in {policy:?}"));
         }
         let disambiguated_base = if self
             .boundaries
@@ -63,7 +63,7 @@ impl<'a> SideTableContext<'a> {
             .iter()
             .any(|(_, row)| row.declaration.callable == declaration.callable)
         {
-            let base = declaration.callable.clone();
+            let base = std::sync::Arc::clone(&declaration.callable);
             let mut suffix = self.boundaries.rows.len() + 1;
             loop {
                 let candidate = format!("{base}#{suffix}");
@@ -71,9 +71,9 @@ impl<'a> SideTableContext<'a> {
                     .boundaries
                     .rows
                     .iter()
-                    .any(|(_, row)| row.declaration.callable == candidate)
+                    .any(|(_, row)| row.declaration.callable.as_ref() == candidate.as_str())
                 {
-                    declaration.callable = candidate;
+                    declaration.callable = std::sync::Arc::from(candidate);
                     break;
                 }
                 suffix += 1;
@@ -97,8 +97,7 @@ impl<'a> SideTableContext<'a> {
             execution: None,
         });
         if let Some(base) = disambiguated_base {
-            self.disambiguated_boundaries
-                .push((boundary_id, std::sync::Arc::from(base)));
+            self.disambiguated_boundaries.push((boundary_id, base));
         }
         boundary_id
     }
@@ -391,7 +390,7 @@ impl<'a> SideTableContext<'a> {
             .boundaries
             .rows
             .iter()
-            .filter(|(_, row)| row.declaration.callable == name);
+            .filter(|(_, row)| row.declaration.callable.as_ref() == name);
         let first = matching.next()?.0;
         matching.next().is_none().then_some(first)
     }
@@ -867,7 +866,7 @@ impl<'a> SideTableContext<'a> {
             },
         };
         self.callables.contracts.push(CallableContract {
-            identity,
+            identity: std::sync::Arc::from(identity),
             requires_origins,
             requirement: None,
             signature,
@@ -897,9 +896,9 @@ impl<'a> SideTableContext<'a> {
         let descriptor = self.callables.record_selection(MachineSelection {
             contract,
             machine,
-            application,
+            application: std::sync::Arc::from(application),
             conformance: None,
-            requirement,
+            requirement: requirement.map(std::sync::Arc::from),
         });
         let _ = self.callables.bind_machine_envelope(
             machine,

@@ -491,8 +491,8 @@ impl BodyLowerer<'_, '_> {
                 let concrete_descriptor = self.context.intern_machine_descriptor(
                     selection.machine,
                     concrete_contract,
-                    selection.application,
-                    selection.requirement,
+                    selection.application.as_ref().to_owned(),
+                    selection.requirement.as_deref().map(str::to_owned),
                 );
                 fields[field_pos].1.kind = ExpressionKind::MachineValue {
                     contract: concrete_contract,

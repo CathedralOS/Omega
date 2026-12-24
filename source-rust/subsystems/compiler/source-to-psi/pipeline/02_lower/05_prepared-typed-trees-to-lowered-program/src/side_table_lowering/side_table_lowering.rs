@@ -926,9 +926,9 @@ impl PlannedDeclaration<'_> {
     )> {
         if let Some(source) = &self.scalar {
             let owner_str = source.machine_identity().to_owned();
-            let entry_str = source.state.clone();
+            let entry_str = source.state.as_ref().to_owned();
             let semantic_str = source.semantic_identity().to_owned();
-            let callable_str = source.callable.clone();
+            let callable_str = source.callable.as_ref().to_owned();
             let owner_id = identities.intern(&owner_str);
             let callable_id = identities.intern(&callable_str);
             return Some((

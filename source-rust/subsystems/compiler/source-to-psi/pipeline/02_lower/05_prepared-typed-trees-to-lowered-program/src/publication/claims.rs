@@ -15,7 +15,7 @@ use terminal_psi::{
 // directly. Only sparse or reordered modules need an owned lookup table.
 enum MachineOrdinals {
     Dense(usize), // Machine IDs are 1..=len in publication order, so slot = id - 1.
-    Sparse(Box<[(MachineId, usize)]>), // Sorted by MachineId for binary search when IDs are sparse or reordered.
+    Sparse(Vec<(MachineId, usize)>), // Sorted by MachineId for binary search when IDs are sparse or reordered.
 }
 
 impl MachineOrdinals {
@@ -28,7 +28,7 @@ impl MachineOrdinals {
         {
             return Some(Self::Dense(module.machines.len()));
         }
-        let mut pairs: Box<[_]> = module
+        let mut pairs: Vec<_> = module
             .machines
             .iter()
             .enumerate()

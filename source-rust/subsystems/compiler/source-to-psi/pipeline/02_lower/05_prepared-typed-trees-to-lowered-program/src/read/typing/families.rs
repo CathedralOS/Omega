@@ -14,7 +14,7 @@ use symbols::SymbolHandle;
 #[derive(Debug, Clone)]
 pub(crate) struct EvidenceUse {
     pub(crate) machine: SymbolHandle,
-    pub(crate) name: String,
+    pub(crate) name: std::sync::Arc<str>,
     /// The machine's value parameters, in declared order.
     pub(crate) parameters: Vec<FamilyValue>,
     /// What the machine requires of its value parameters: parameter `i` is
@@ -54,7 +54,11 @@ pub(crate) struct Construction {
 pub(crate) enum EvidenceTerm {
     Parameter(u32),
     Literal(i128),
-    Binary(IndexOp, Box<EvidenceTerm>, Box<EvidenceTerm>),
+    Binary(
+        IndexOp,
+        std::sync::Arc<EvidenceTerm>,
+        std::sync::Arc<EvidenceTerm>,
+    ),
 }
 
 /// A data declaration indexed by values, as the signature needs it.
@@ -82,7 +86,7 @@ pub(crate) struct FamilyRecord {
 /// An index of a family or a payload value of one of its cases.
 #[derive(Debug, Clone)]
 pub(crate) struct FamilyValue {
-    pub(crate) name: String,
+    pub(crate) name: std::sync::Arc<str>,
     pub(crate) domain: FamilyDomain,
     /// The field of the case this value is, for a payload value.
     pub(crate) field: Option<StructuralFieldId>,
@@ -117,7 +121,7 @@ pub(crate) fn index_place(position: usize) -> Option<semantic_vocabulary::PlaceI
 
 #[derive(Debug, Clone)]
 pub(crate) struct FamilyCase {
-    pub(crate) name: String,
+    pub(crate) name: std::sync::Arc<str>,
     pub(crate) case: StructuralCaseId,
     /// The payload fields that are values, in declared order.
     pub(crate) payload: Vec<FamilyValue>,
@@ -155,7 +159,11 @@ pub(crate) enum FamilyTerm {
     /// Any other name: a formal or a local of the machine that names the
     /// type, by its symbol.
     Name(SymbolHandle),
-    Binary(IndexOp, Box<FamilyTerm>, Box<FamilyTerm>),
+    Binary(
+        IndexOp,
+        std::sync::Arc<FamilyTerm>,
+        std::sync::Arc<FamilyTerm>,
+    ),
 }
 
 /// A theorem over a family, as the signature needs it.

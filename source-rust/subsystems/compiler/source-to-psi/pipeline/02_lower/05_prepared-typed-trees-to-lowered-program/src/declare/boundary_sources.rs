@@ -24,14 +24,14 @@ pub(crate) enum BoundaryOrigin {
 // reader resolved; publication hashes them together with the lowered public contract.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct BoundaryDeclarationSource {
-    pub callable: String,
+    pub callable: std::sync::Arc<str>,
     pub(crate) origin: BoundaryOrigin,
-    pub(super) machine: String,
-    pub(crate) state: String,
-    pub(super) semantic: String,
-    pub(super) parameter_types: Vec<String>, // Runtime parameters only (erased formals excluded).
+    pub(super) machine: std::sync::Arc<str>,
+    pub(crate) state: std::sync::Arc<str>,
+    pub(super) semantic: std::sync::Arc<str>,
+    pub(super) parameter_types: Vec<std::sync::Arc<str>>, // Runtime parameters only (erased formals excluded).
     pub(super) parameter_modes: Vec<(bool, bool, language_core::BindingRelevance)>, // `(mutable, const, relevance)` parallel to `parameter_types`.
-    pub(super) result_type: String,
+    pub(super) result_type: std::sync::Arc<str>,
     pub(super) may_suspend: bool,
     pub(super) may_block: bool,
 }
@@ -46,8 +46,8 @@ impl BoundaryDeclarationSource {
     }
 
     pub(crate) fn set_declared_types(&mut self, parameters: Vec<String>, result: String) {
-        self.parameter_types = parameters;
-        self.result_type = result;
+        self.parameter_types = parameters.into_iter().map(std::sync::Arc::from).collect();
+        self.result_type = std::sync::Arc::from(result);
     }
 
     pub(crate) fn empty() -> Self {
@@ -57,9 +57,9 @@ impl BoundaryDeclarationSource {
     /// Builds a valid, non-empty declaration identity record for a side-table-lowered
     /// boundary machine so canonical Psi roundtrip admission validates every coordinate.
     pub(crate) fn for_side_table_boundary(name: &str, signature: &Signature) -> Self {
-        let machine = name.to_owned();
-        let state = format!("{name}::entry");
-        let semantic = format!("side_table::boundary::{name}");
+        let machine: std::sync::Arc<str> = std::sync::Arc::from(name);
+        let state = std::sync::Arc::from(format!("{name}::entry"));
+        let semantic = std::sync::Arc::from(format!("side_table::boundary::{name}"));
         let parameter_types = signature
             .parameters
             .iter()
@@ -72,21 +72,22 @@ impl BoundaryDeclarationSource {
                     && let Some(identity) =
                         terminal_semantics::calls::owned_activation::scalar_identity(scalar)
                 {
-                    return identity;
+                    return std::sync::Arc::from(identity);
                 }
-                format!("param_{index}")
+                std::sync::Arc::from(format!("param_{index}"))
             })
             .collect();
         let result_type = match signature.result {
-            None => String::from("unit"),
+            None => std::sync::Arc::from("unit"),
             Some(crate::body::ValueType::Scalar(scalar, _)) => {
                 terminal_semantics::calls::owned_activation::scalar_identity(scalar)
-                    .unwrap_or_else(|| String::from("result"))
+                    .map(std::sync::Arc::from)
+                    .unwrap_or_else(|| std::sync::Arc::from("result"))
             }
-            Some(_) => String::from("result"),
+            Some(_) => std::sync::Arc::from("result"),
         };
         Self {
-            callable: name.to_owned(),
+            callable: std::sync::Arc::clone(&machine),
             origin: BoundaryOrigin::Other,
             machine,
             state,
@@ -143,19 +144,19 @@ impl BoundaryDeclarationSource {
                 ],
             ));
         }
-        source.callable = compound(
+        source.callable = std::sync::Arc::from(compound(
             Tag::NamedCallable,
             [
                 atom(Tag::Path, &machine),
                 atom(Tag::Parameters, &coordinates.join(",")),
                 atom(Tag::ResultDispatch, ""),
             ],
-        );
-        source.state = state;
-        source.semantic = package_declaration_identity(
+        ));
+        source.state = std::sync::Arc::from(state);
+        source.semantic = std::sync::Arc::from(package_declaration_identity(
             package,
             &callable_declaration_path(path, &source.callable),
-        );
+        ));
         source.parameter_modes = modes;
         Some(source)
     }

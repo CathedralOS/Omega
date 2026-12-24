@@ -633,12 +633,7 @@ impl BuildPreludeDeclarations {
         let builtin_unsigned_width_symbols = context.export_builtin_unsigned_width_symbols();
         let builtin_signed_width_symbols = context.export_builtin_signed_width_symbols();
         let indexed_records = context.indexed.records.clone();
-        let indexed_names = context
-            .indexed
-            .names
-            .iter()
-            .map(|name| std::sync::Arc::from(name.as_str()))
-            .collect();
+        let indexed_names = context.indexed.names.clone();
         let prefix_math_def_count = resolved.mathematical_definitions.len();
         let prefix_non_scalar_math_defs = collect_prelude_non_scalar_math_defs(&context);
         let prefix_array_extent_symbols = collect_prelude_array_extent_machine_symbols(&context);

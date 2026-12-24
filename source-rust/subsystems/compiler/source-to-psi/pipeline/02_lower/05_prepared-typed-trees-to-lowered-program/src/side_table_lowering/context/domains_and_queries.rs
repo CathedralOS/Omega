@@ -419,16 +419,20 @@ impl<'a> SideTableContext<'a> {
             definition.name.as_str(syntax),
             labels.join(",")
         );
-        if self.nominal.iter().any(|row| row.identity == label) {
+        if self
+            .nominal
+            .iter()
+            .any(|row| row.identity.as_ref() == label.as_str())
+        {
             return Err(invalid());
         }
         self.nominal
             .push(crate::qualifications::NominalApplication {
                 instance,
                 carrier,
-                identity: label,
+                identity: std::sync::Arc::from(label),
                 predicate,
-                subject,
+                subject: std::sync::Arc::from(subject),
             });
         self.nominal_indices.push(arguments);
         Ok(Some(instance))
@@ -653,7 +657,7 @@ impl<'a> SideTableContext<'a> {
         let declaration = symbols::SymbolHandle::from_arena_index(symbol.saturating_sub(1));
         if let Some(application) = self.scalar_applications.iter().find(|application| {
             application.instance.declaration == declaration
-                && application.name == name
+                && application.name.as_ref() == name.as_str()
                 && application.arguments.is_empty()
                 && application.carrier == scalar
         }) {
@@ -674,7 +678,7 @@ impl<'a> SideTableContext<'a> {
             .push(crate::qualifications::ScalarApplication {
                 borrowed_carriers: Vec::new(),
                 instance,
-                name,
+                name: std::sync::Arc::from(name),
                 arguments: Vec::new(),
                 carrier: scalar,
                 clauses: vec![semantic_vocabulary::Proposition::Truth],

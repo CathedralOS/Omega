@@ -2352,7 +2352,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         crate::reject(self.machine_id, source, "missing atomic resident predicate")
                     })?;
                 clauses.extend_from_slice(&application.clauses);
-                names.push(application.name.as_str());
+                names.push(application.name.as_ref());
             }
             Some(crate::body::ResidentEstablishment {
                 clauses,

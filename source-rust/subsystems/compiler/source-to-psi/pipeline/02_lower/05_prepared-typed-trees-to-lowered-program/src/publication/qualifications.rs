@@ -23,7 +23,7 @@ use crate::{Unserved, refuse};
 pub(crate) enum NominalPredicate {
     Marker,
     Bytes(semantic_vocabulary::ByteSequencePredicate),
-    Condition(Box<semantic_vocabulary::Proposition>),
+    Condition(std::sync::Arc<semantic_vocabulary::Proposition>),
 }
 
 /// A closed domain with a concrete structural carrier.
@@ -32,8 +32,8 @@ pub(crate) struct NominalApplication {
     pub predicate: NominalPredicate,
     pub instance: DomainInstance,
     pub carrier: StructuralTypeId,
-    pub subject: String,
-    pub identity: String,
+    pub subject: std::sync::Arc<str>,
+    pub identity: std::sync::Arc<str>,
 }
 
 impl StructuralDomains {
@@ -191,7 +191,7 @@ pub(crate) struct Qualifications {
 pub(crate) struct ScalarApplication {
     pub borrowed_carriers: Vec<StructuralTypeId>,
     pub instance: DomainInstance,
-    pub name: String,
+    pub name: std::sync::Arc<str>,
     pub arguments: Vec<u64>,
     pub carrier: ScalarType,
     pub clauses: Vec<semantic_vocabulary::Proposition>,
@@ -206,7 +206,7 @@ impl ScalarApplication {
     }
 
     pub(crate) fn label(&self) -> String {
-        let mut label = self.name.clone();
+        let mut label = self.name.as_ref().to_owned();
         if !self.arguments.is_empty() {
             let arguments = self
                 .arguments
@@ -1927,7 +1927,7 @@ impl Qualifications {
         applications: &[ScalarApplication],
         machine: MachineId,
         records: &arena::IdTable<StructuralTypeId, crate::RecordType>,
-        primitive_homes: &[(ValueType, String, StructuralTypeId)],
+        primitive_homes: &[(ValueType, std::sync::Arc<str>, StructuralTypeId)],
     ) -> Checked<()> {
         let mut pending: Vec<(
             StructuralTypeId,
@@ -2058,7 +2058,7 @@ impl Qualifications {
             } else if let Some((_, home, _)) =
                 primitive_homes.iter().find(|&&(_, _, id)| id == carrier_id)
             {
-                home.as_str()
+                home.as_ref()
             } else {
                 continue;
             };

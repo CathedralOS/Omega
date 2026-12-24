@@ -564,7 +564,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         operand: Box::new(elem),
                                         clauses: vec![(**predicate).clone()],
                                         const_values: Vec::new(),
-                                        stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(application.identity.clone()),
+                                        stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(application.identity.as_ref().to_owned()),
                                     },
                                 };
                             }
@@ -1090,7 +1090,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         merged_sig.crashes = expected_contract.signature.crashes;
                         merged_sig.termination = expected_contract.signature.termination;
                         let merged_contract_id = self.context.intern_callable_contract(
-                            expr_contract.identity,
+                            expr_contract.identity.as_ref().to_owned(),
                             merged_sig,
                             expr_contract.requires_origins,
                             expected_contract.envelope.invocations,

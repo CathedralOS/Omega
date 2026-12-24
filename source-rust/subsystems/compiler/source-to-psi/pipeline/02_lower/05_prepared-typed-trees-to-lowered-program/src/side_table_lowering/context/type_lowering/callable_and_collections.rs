@@ -869,7 +869,9 @@ impl<'a> SideTableContext<'a> {
                             domain,
                             constraint.arguments,
                             spec_type_args,
-                            crate::qualifications::NominalPredicate::Condition(Box::new(predicate)),
+                            crate::qualifications::NominalPredicate::Condition(
+                                std::sync::Arc::new(predicate),
+                            ),
                         )?
                         && !qualification.domains.contains(instance)
                     {

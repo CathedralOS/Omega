@@ -1889,7 +1889,8 @@ pub(super) fn register_specialized_generic_boundary_machines(
                         .get_mut(boundary_id)
                         .expect("just allocated boundary")
                         .declaration;
-                    declaration.callable = format!("{}#{ordinal}", declaration.callable);
+                    declaration.callable =
+                        std::sync::Arc::from(format!("{}#{ordinal}", declaration.callable));
                 }
                 registered_specializations.push((
                     symbol_id,

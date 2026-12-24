@@ -49,7 +49,7 @@ impl EvidenceScope {
         // A homonymous local or a write cannot stand for that entry value.
         for value in &values {
             if formals.iter().any(|&handle| {
-                syntax.items.state_parameter(handle).name.as_str(syntax) == value.name
+                syntax.items.state_parameter(handle).name.as_str(syntax) == value.name.as_ref()
             }) || locals
                 .iter()
                 .any(|&handle| match syntax.statements.statement(handle) {
@@ -59,10 +59,10 @@ impl EvidenceScope {
                             .local_data(*local_handle)
                             .name
                             .as_str(syntax)
-                            == value.name
+                            == value.name.as_ref()
                     }
                     StatementNode::Assignment(assignment) => {
-                        name(syntax, assignment.target) == Some(&value.name)
+                        name(syntax, assignment.target) == Some(value.name.as_ref())
                     }
                     _ => false,
                 })
@@ -78,7 +78,7 @@ impl EvidenceScope {
         scope.usage = Some(context.indexed.uses.len());
         context.indexed.uses.push(EvidenceUse {
             machine: machine_symbol(id),
-            name: machine.name.as_str(syntax).to_owned(),
+            name: std::sync::Arc::from(machine.name.as_str(syntax)),
             parameters: values,
             requires,
             constructions: Vec::new(),
@@ -119,7 +119,7 @@ impl EvidenceScope {
             .parameters
             .iter()
             .position(|param| {
-                Some(param.name.as_str()) == ident && param.integer() == Some(expected)
+                Some(param.name.as_ref()) == ident && param.integer() == Some(expected)
             })
             .ok_or_else(invalid)?;
         Ok(EvidenceTerm::Parameter(index as u32))
@@ -327,7 +327,11 @@ impl EvidenceScope {
                         .push(payload.get(*index as usize).cloned().ok_or_else(invalid)?);
                 }
                 self.require(syntax, scope, id, written.value, &required)?;
-            } else if let Some(value) = case.payload.iter().find(|value| value.name == field_name) {
+            } else if let Some(value) = case
+                .payload
+                .iter()
+                .find(|value| value.name.as_ref() == field_name)
+            {
                 payload.push(self.term(
                     context,
                     id,
