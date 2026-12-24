@@ -906,7 +906,12 @@ machine tighten_from_linear_guards(
                             match left_a.local != 0 && left_b.local != 0 && left_a.field == 0 && left_b.field == 0 && right.field == 0 && !left_a.is_length
                                     && !left_b.is_length && !right.is_length {
                                 true -> apply_linear_balance(states, left_a.local, left_b.local, right.local, right_const, equal),
-                                false -> {}
+                                false ->
+                                    match left_a.local != 0 && left_b.local == 0 && right.local != 0 && left_a.field == 0 && right.field == 0
+                                            && !left_a.is_length && !right.is_length {
+                                        true -> apply_single_linear_shift(states, left_a.local, right.local, right_const, equal),
+                                        false -> {}
+                                    }
                             },
                         |lpir|::ScalarGuard::Ordered { .. } -> {},
                         |lpir|::ScalarGuard::Alternative { .. } -> {},
@@ -1011,6 +1016,63 @@ machine tighten_from_linear_guards(
                         intersect_local(states, b_loc, b_min, rhs.maximum -% a_lo)
                     },
                     false -> {}
+                };
+            }
+        }
+    }
+
+    machine apply_single_linear_shift(
+        states: @mutable |check_workspace|::LocalStateTable,
+        a_loc: u32,
+        r_loc: u32,
+        r_const: u64,
+        equal: bool8
+    ) {
+        let a_idx: u64 = a_loc as u64;
+        let r_idx: u64 = r_loc as u64;
+        let u64_max: i128 = 18446744073709551615i128;
+        let c: i128 = r_const as i128;
+        match a_idx > 0u64 && r_idx > 0u64 && |check_workspace|::state_slot_in_window(states, a_idx - 1u64) && |check_workspace|::state_slot_in_window(
+                states,
+                r_idx - 1u64
+            ) {
+            false -> {},
+            true -> {
+                let r_iv: |cverdict|::Interval = |check_workspace|::state_range_at(states, r_idx - 1u64);
+                match r_iv.known && r_iv.minimum >= 0i128 && r_iv.minimum <= r_iv.maximum && r_iv.maximum <= u64_max {
+                    true -> {
+                        let raw_hi: i128 = r_iv.maximum +% c;
+                        let a_hi: i128 = match raw_hi > u64_max {
+                            true -> u64_max,
+                            false -> raw_hi
+                        };
+                        let a_lo: i128 = match equal {
+                            true -> r_iv.minimum +% c,
+                            false -> 0i128
+                        };
+                        match a_lo <= a_hi {
+                            true -> intersect_local(states, a_loc, a_lo, a_hi),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match equal {
+                    false -> {},
+                    true -> {
+                        intersect_local(states, a_loc, c, u64_max);
+                        let a_iv: |cverdict|::Interval = |check_workspace|::state_range_at(states, a_idx - 1u64);
+                        match a_iv.known && a_iv.minimum >= 0i128 && a_iv.minimum <= a_iv.maximum && a_iv.maximum <= u64_max && a_iv.maximum >= c {
+                            true -> {
+                                let r_lo: i128 = match a_iv.minimum >= c {
+                                    true -> a_iv.minimum -% c,
+                                    false -> 0i128
+                                };
+                                intersect_local(states, r_loc, r_lo, a_iv.maximum -% c);
+                            },
+                            false -> {}
+                        };
+                    }
                 };
             }
         }
