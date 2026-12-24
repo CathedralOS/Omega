@@ -557,32 +557,6 @@ public machine validate_catalog_dependencies_with_scratch(
     }
 }
 
-public machine validate_catalog_dependencies(
-    deps: @[CatalogDepRow; 16],
-    dep_len: u64,
-    sources: @[SourceCustodyEntry; 32],
-    src_len: u64,
-    subject_target: u64,
-    subject_pkgs: u64,
-    subject_reqs: u64,
-    max_pkgs: u64,
-    max_reqs: u64
-) -> u64 {
-    mutable sorted_scratch: [SourceCustodyEntry; 32];
-    validate_catalog_dependencies_with_scratch(
-        @deps[..],
-        dep_len,
-        @sources[..],
-        src_len,
-        subject_target,
-        subject_pkgs,
-        subject_reqs,
-        max_pkgs,
-        max_reqs,
-        @mutable sorted_scratch[..]
-    )
-}
-
 machine compare_u64(
     left_value: u64,
     right_value: u64
@@ -860,14 +834,4 @@ public machine project_catalog_dependencies_with_scratch(
             }
         }
     }
-}
-
-public machine project_catalog_dependencies(
-    observations: @[ProjectedCatalogDependency; 16],
-    observation_count: u64,
-    maximum_dependency_requests: u64,
-    projected: @mutable [ProjectedCatalogDependency; 16]
-) -> CatalogProjectionSummary {
-    mutable staging: [ProjectedCatalogDependency; 16];
-    project_catalog_dependencies_with_scratch(@observations[..], observation_count, maximum_dependency_requests, @mutable staging[..], @mutable projected[..])
 }
