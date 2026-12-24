@@ -73,6 +73,10 @@ public machine clear(
     |tickets|::begin(@mutable session.host.roots, |tickets|::Owner { .. }, |tickets|::Receiver { .. });
     session.host.receiver_type = 0;
     session.host.site_count = 0;
+    session.host.allow_network = false;
+    session.host.allow_program_launch = false;
+    session.host.parent_grant_count = 0;
+    session.host.remapped_count = 0;
     session.host.artifact_only_requests = 0;
     session.host.validation_count = 0;
     session.host.used = 0;

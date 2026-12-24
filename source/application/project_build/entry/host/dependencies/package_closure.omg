@@ -188,7 +188,7 @@ machine retain_requests_scoped(
         !reflected && (described != 0 || known != 0 || host.roots.option_count != 0) -> ADMISSION_REFLECTED_INVALID,
         !unsafe_ok -> ADMISSION_UNSAFE_INVALID,
         count > host.dependencies.length -> ADMISSION_DEPENDENCY_COUNT,
-        !ordinary(@host.dependencies[..count], reflected, host.service_ids.length, pending_services != 0, host.deferred.length, 0) ->
+        !ordinary(@host.dependencies[..count], reflected, host.service_ids.length, pending_services != 0, host.deferred.length, host.programs.length, host.remaps.length, 0) ->
             ADMISSION_NON_ORDINARY_DEPENDENCY,
         _ -> ADMISSION_NONE
     };
@@ -235,6 +235,8 @@ machine retain_requests_scoped(
         capacity: u64,
         allow_deferred: bool8,
         deferred_capacity: u64,
+        program_capacity: u64,
+        remap_capacity: u64,
         index: u64
     ) -> bool8
         requires index <= rows.length
@@ -243,9 +245,12 @@ machine retain_requests_scoped(
             index == rows.length -> true,
             !(rows[index].source in |requests|::Source::Path) && !(rows[index].source in |requests|::Source::Bundled) || (!reflected && rows[index].service_count != 0) || (rows[index].deferred_count != 0 && !allow_deferred) ->
                 false,
+            rows[index].inherit_network || rows[index].program_count != 0 || rows[index].remap_count != 0 -> false,
             rows[index].service_start > capacity || rows[index].service_count > capacity - rows[index].service_start -> false,
             rows[index].deferred_start > deferred_capacity || rows[index].deferred_count > deferred_capacity - rows[index].deferred_start -> false,
-            _ -> ordinary(rows, reflected, capacity, allow_deferred, deferred_capacity, index + 1)
+            rows[index].program_start > program_capacity || rows[index].program_count > program_capacity - rows[index].program_start -> false,
+            rows[index].remap_start > remap_capacity || rows[index].remap_count > remap_capacity - rows[index].remap_start -> false,
+            _ -> ordinary(rows, reflected, capacity, allow_deferred, deferred_capacity, program_capacity, remap_capacity, index + 1)
         }
     }
 }
