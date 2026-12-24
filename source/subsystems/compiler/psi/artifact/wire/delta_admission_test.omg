@@ -1,0 +1,187 @@
+// Tests for Tier 6A O(1) delta-admission (`delta_admission.omg`).
+//
+// Proves:
+// 1. Editing 1 machine's body changes only its `content_sha256` while `abi_hash`
+//    stays identical across all machines -> 0 callers invalidated.
+// 2. Editing 1 machine's contract/signature flips its `abi_hash` -> invalidates
+//    only that machine and its direct reverse-CSR callers in `CsrTable`.
+// 3. Unequal declaration tables, zero digests, and malformed CSR tables fail closed.
+
+use {omega_arena}/csr_table.omg as csr;
+use {omega_arena}/epoch_marks.omg as em;
+use {wire}/hashes/digest_encoder.omg as de;
+use interface_summary.omg as sec6;
+use delta_admission.omg as delta;
+
+public trait DeltaAdmissionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool8
+)
+    crashes? Trap
+    ensures cond {
+    match cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Graph: 0 (A) calls 1 (B); 3 (D) calls 0 (A); 2 (C) is unrelated.
+// Reverse CSR rows: B(1) -> [A(0)], A(0) -> [D(3)], C(2) -> [], D(3) -> [].
+public machine test_delta_admission_body_vs_abi_and_fail_closed()
+    satisfies DeltaAdmissionTests::run
+    crashes? Trap {
+    mutable enc: |de|::DomainDigestEncoder;
+
+    // Build reverse-caller CSR table.
+    mutable offsets: [u32; 5] = zero_value::<[u32; 5]>();
+    mutable cursors: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable callers: [u32; 2] = zero_value::<[u32; 2]>();
+    require_true(|csr|::csr_begin_count(4u32, @mutable offsets[..]).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_count(4u32, @mutable offsets[..], 1u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_count(4u32, @mutable offsets[..], 0u32).code == |csr|::CSR_OK);
+    mutable rev_hdr: |csr|::CsrHeader = zero_value::<|csr|::CsrHeader>();
+    require_true(|csr|::csr_start_fill(4u32, @mutable offsets[..], @mutable cursors[..], callers.length, @mutable rev_hdr).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_push_u32(@rev_hdr, @offsets[..], @mutable cursors[..], @mutable callers[..], 1u32, 0u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_push_u32(@rev_hdr, @offsets[..], @mutable cursors[..], @mutable callers[..], 0u32, 3u32).code == |csr|::CSR_OK);
+    require_true(|csr|::csr_fill_finish(@rev_hdr, @offsets[..], @cursors[..]).code == |csr|::CSR_OK);
+
+    let hdr_a: [u8; 4] = [0u8, 1u8, 0u8, 32u8];
+    let hdr_b: [u8; 4] = [1u8, 1u8, 0u8, 32u8];
+    let hdr_b_changed: [u8; 4] = [1u8, 1u8, 0u8, 64u8];
+    let hdr_c: [u8; 4] = [2u8, 1u8, 0u8, 32u8];
+    let hdr_d: [u8; 4] = [3u8, 1u8, 0u8, 32u8];
+
+    let body_a: [u8; 4] = [10u8, 0u8, 0u8, 1u8];
+    let body_b: [u8; 4] = [11u8, 0u8, 0u8, 42u8];
+    let body_b_edit: [u8; 4] = [11u8, 0u8, 0u8, 43u8];
+    let body_c: [u8; 4] = [12u8, 0u8, 0u8, 1u8];
+    let body_d: [u8; 4] = [13u8, 0u8, 0u8, 1u8];
+
+    let base_abi: [u64; 4] = [
+        |sec6|::compute_machine_row_abi_hash(@mutable enc, @hdr_a[..], 0u64, 0u64, 0u32, 1u32),
+        |sec6|::compute_machine_row_abi_hash(@mutable enc, @hdr_b[..], 0u64, 0u64, 0u32, 1u32),
+        |sec6|::compute_machine_row_abi_hash(@mutable enc, @hdr_c[..], 0u64, 0u64, 0u32, 1u32),
+        |sec6|::compute_machine_row_abi_hash(@mutable enc, @hdr_d[..], 0u64, 0u64, 0u32, 1u32)
+    ];
+    let base_content: [[u8; 32]; 4] = [
+        |sec6|::compute_machine_row_content_sha256(@mutable enc, @body_a[..]),
+        |sec6|::compute_machine_row_content_sha256(@mutable enc, @body_b[..]),
+        |sec6|::compute_machine_row_content_sha256(@mutable enc, @body_c[..]),
+        |sec6|::compute_machine_row_content_sha256(@mutable enc, @body_d[..])
+    ];
+
+    mutable dirty_marks: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable dirty_hdr: |em|::EpochMarksHeader = |em|::epoch_marks_new_zeroed(4u64);
+    mutable verdicts: [u8; 4] = zero_value::<[u8; 4]>();
+
+    // Case 1: Body-only edit to B (1). Only B's content digest changes; 0 callers invalidated.
+    mutable body_edit_content: [[u8; 32]; 4] = base_content;
+    body_edit_content[1u64] = |sec6|::compute_machine_row_content_sha256(@mutable enc, @body_b_edit[..]);
+    let res1: |delta|::DeltaAdmitResult = |delta|::delta_admit_compute(
+        4u32,
+        true,
+        @base_abi[..],
+        @base_abi[..],
+        @base_content[..],
+        @body_edit_content[..],
+        @rev_hdr,
+        @offsets[..],
+        @callers[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable verdicts[..]
+    );
+    require_true(res1.status == |delta|::DELTA_OK);
+    require_true(res1.reused_count == 3u64 && res1.recheck_body_count == 1u64 && res1.recheck_abi_count == 0u64);
+    require_true(verdicts[0u64] == |delta|::DELTA_ADMIT_REUSE);
+    require_true(verdicts[1u64] == |delta|::DELTA_ADMIT_RECHECK_BODY);
+    require_true(verdicts[2u64] == |delta|::DELTA_ADMIT_REUSE);
+    require_true(verdicts[3u64] == |delta|::DELTA_ADMIT_REUSE);
+
+    // Case 2: Signature/contract edit to B (1). Only B and direct caller A (0) are invalidated; C (2) and D (3) remain reusable.
+    mutable sig_edit_abi: [u64; 4] = base_abi;
+    sig_edit_abi[1u64] = |sec6|::compute_machine_row_abi_hash(@mutable enc, @hdr_b_changed[..], 0u64, 0u64, 0u32, 1u32);
+    let res2: |delta|::DeltaAdmitResult = |delta|::delta_admit_compute(
+        4u32,
+        true,
+        @base_abi[..],
+        @sig_edit_abi[..],
+        @base_content[..],
+        @body_edit_content[..],
+        @rev_hdr,
+        @offsets[..],
+        @callers[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable verdicts[..]
+    );
+    require_true(res2.status == |delta|::DELTA_OK);
+    require_true(res2.reused_count == 2u64 && res2.recheck_body_count == 0u64 && res2.recheck_abi_count == 2u64);
+    require_true(verdicts[0u64] == |delta|::DELTA_ADMIT_RECHECK_ABI);
+    require_true(verdicts[1u64] == |delta|::DELTA_ADMIT_RECHECK_ABI);
+    require_true(verdicts[2u64] == |delta|::DELTA_ADMIT_REUSE);
+    require_true(verdicts[3u64] == |delta|::DELTA_ADMIT_REUSE);
+
+    // Case 3: Unequal declaration tables fail closed across all machines even with identical digests.
+    let res3: |delta|::DeltaAdmitResult = |delta|::delta_admit_compute(
+        4u32,
+        false,
+        @base_abi[..],
+        @base_abi[..],
+        @base_content[..],
+        @base_content[..],
+        @rev_hdr,
+        @offsets[..],
+        @callers[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable verdicts[..]
+    );
+    require_true(res3.status == |delta|::DELTA_OK);
+    require_true(res3.reused_count == 0u64 && res3.recheck_abi_count == 4u64);
+
+    // Case 4: Zero abi_hash fails closed and invalidates direct callers.
+    mutable zero_abi: [u64; 4] = base_abi;
+    zero_abi[1u64] = 0u64;
+    let res4: |delta|::DeltaAdmitResult = |delta|::delta_admit_compute(
+        4u32,
+        true,
+        @base_abi[..],
+        @zero_abi[..],
+        @base_content[..],
+        @base_content[..],
+        @rev_hdr,
+        @offsets[..],
+        @callers[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable verdicts[..]
+    );
+    require_true(res4.status == |delta|::DELTA_OK);
+    require_true(res4.recheck_abi_count == 2u64 && res4.reused_count == 2u64);
+    require_true(verdicts[0u64] == |delta|::DELTA_ADMIT_RECHECK_ABI && verdicts[1u64] == |delta|::DELTA_ADMIT_RECHECK_ABI);
+
+    // Case 5: Malformed CSR offsets fail closed with DELTA_ERR_BAD_CSR.
+    mutable bad_offsets: [u32; 5] = [0u32, 2u32, 1u32, 1u32, 2u32];
+    let res5: |delta|::DeltaAdmitResult = |delta|::delta_admit_compute(
+        4u32,
+        true,
+        @base_abi[..],
+        @sig_edit_abi[..],
+        @base_content[..],
+        @body_edit_content[..],
+        @rev_hdr,
+        @bad_offsets[..],
+        @callers[..],
+        @mutable dirty_hdr,
+        @mutable dirty_marks[..],
+        @mutable verdicts[..]
+    );
+    require_true(res5.status == |delta|::DELTA_ERR_BAD_CSR);
+}

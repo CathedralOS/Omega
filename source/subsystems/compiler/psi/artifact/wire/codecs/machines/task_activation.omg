@@ -2,9 +2,11 @@
 Psi/artifact/wire/task_activation.omg:
 1:1 Omega port of task activation demand validation from
 `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/calls/task_activation.rs`.
-Replaces BTreeMap/BTreeSet with flat sorted arrays for preparation uniqueness,
-frame roster lookups, state sets, unresolved call coordinates, and live carry places.
+Uses `omega_arena/direct_probe.omg` for O(1) preparation, state, and live-carry
+place membership with O(1) epoch resets per frame and crossing.
 */
+
+use {omega_arena}/direct_probe.omg as dp;
 
 public const TA_OK: u8 = 0u8;
 public const TA_ERR_DUP_PREPARATION: u8 = 1u8;
@@ -78,140 +80,6 @@ public data FrameKeyEntry [copy] {
 data CollectResult [copy] {
     status: u8;
     len: u64;
-}
-
-machine ta_u32_lb(
-    arr: @[u32],
-    lo: u64,
-    span: u64,
-    target: u32
-) -> u64
-    requires lo <= arr.length && span <= arr.length - lo
-    reaches none
-    terminates by span {
-    transition span > 0u64 {
-        true -> {
-            let half: u64 = span / 2u64;
-            transition half < span && half <= arr.length - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    transition arr[mid] < target {
-                        true -> {
-                            let rem: u64 = span - half;
-                            transition rem > 0u64 && mid + 1u64 <= arr.length && rem - 1u64 <= arr.length - (mid + 1u64) {
-                                true -> ta_u32_lb(arr, mid + 1u64, rem - 1u64, target),
-                                false -> lo
-                            }
-                        },
-                        false -> ta_u32_lb(arr, lo, half, target)
-                    }
-                },
-                false -> lo
-            }
-        },
-        false -> lo
-    }
-}
-
-machine ta_u32_shift(
-    arr: @mutable [u32],
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < arr.length
-    reaches none
-    terminates by cur - pos {
-    transition cur > pos {
-        true -> {
-            arr[cur] = arr[cur - 1u64];
-            ta_u32_shift(arr, pos, cur - 1u64)
-        },
-        false -> {}
-    }
-}
-
-// Insert unique u32 into sorted `arr[0..len]`; returns 0=inserted, 1=duplicate, 2=overflow.
-machine ta_u32_insert_unique(
-    arr: @mutable [u32],
-    len: u64,
-    val: u32
-) -> u8
-    requires len <= arr.length
-    reaches none {
-    transition len == 0u64 {
-        true -> {
-            transition arr.length > 0u64 {
-                true -> {
-                    arr[0u64] = val;
-                    0u8
-                },
-                false -> 2u8
-            }
-        },
-        false -> {
-            transition len < arr.length {
-                true -> {
-                    transition arr[len - 1u64] < val {
-                        true -> {
-                            arr[len] = val;
-                            0u8
-                        },
-                        false -> {
-                            let pos: u64 = ta_u32_lb(arr, 0u64, len, val);
-                            transition pos < len {
-                                true -> {
-                                    transition arr[pos] == val {
-                                        true -> 1u8,
-                                        false -> {
-                                            ta_u32_shift(arr, pos, len);
-                                            arr[pos] = val;
-                                            0u8
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    transition pos <= len {
-                                        true -> {
-                                            ta_u32_shift(arr, pos, len);
-                                            arr[pos] = val;
-                                            0u8
-                                        },
-                                        false -> 2u8
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    let pos: u64 = ta_u32_lb(arr, 0u64, len, val);
-                    transition pos < len {
-                        true -> {
-                            transition arr[pos] == val {
-                                true -> 1u8,
-                                false -> 2u8
-                            }
-                        },
-                        false -> 2u8
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine ta_u32_contains(
-    arr: @[u32],
-    len: u64,
-    val: u32
-) -> bool8
-    requires len <= arr.length
-    reaches none {
-    let pos: u64 = ta_u32_lb(arr, 0u64, len, val);
-    transition pos < len {
-        true -> arr[pos] == val,
-        false -> false
-    }
 }
 
 machine ta_frame_lb(
@@ -392,30 +260,25 @@ machine ta_find_root_frame_slice(
 
 machine ta_collect_states_slice(
     states: @[u32],
-    frame_states: @mutable [u32],
-    slen: u64,
+    states_hdr: @mutable |dp|::DirectProbeHeader,
+    frame_states: @mutable [|dp|::DirectProbeSlotU32Tag],
     i: u64,
     end: u64
-) -> CollectResult
-    requires i <= end && end <= states.length && slen <= frame_states.length
-    ensures result.len <= frame_states.length
+) -> u8
+    requires i <= end && end <= states.length
     reaches none
     terminates by end - i {
     transition i < end {
         true -> {
             let st_id: u32 = states[i];
-            let res: u8 = ta_u32_insert_unique(frame_states, slen, st_id);
-            transition res == 0u8 && slen < frame_states.length {
-                true -> ta_collect_states_slice(states, frame_states, slen + 1u64, i + 1u64, end),
-                false -> {
-                    transition res == 1u8 {
-                        true -> CollectResult { status: TA_ERR_DUP_STATE, len: slen },
-                        false -> CollectResult { status: TA_ERR_OVERFLOW, len: slen }
-                    }
-                }
+            let ins: |dp|::DirectProbeInsertTag = |dp|::direct_probe_u32_tag_insert(states_hdr, frame_states, st_id);
+            transition {
+                ins.status != |dp|::DIRECT_PROBE_OK -> TA_ERR_OVERFLOW,
+                ins.existed -> TA_ERR_DUP_STATE,
+                _ -> ta_collect_states_slice(states, states_hdr, frame_states, i + 1u64, end)
             }
         },
-        false -> CollectResult { status: TA_OK, len: slen }
+        false -> TA_OK
     }
 }
 
@@ -592,25 +455,25 @@ machine ta_coord_insert_unique(
 
 machine ta_check_unresolved_slice(
     unresolved: @[ActivationUnresolvedCall],
-    frame_states: @[u32],
-    slen: u64,
+    states_hdr: @|dp|::DirectProbeHeader,
+    frame_states: @[|dp|::DirectProbeSlotU32Tag],
     coords: @mutable [ActivationUnresolvedCall],
     clen: u64,
     i: u64,
     end: u64
 ) -> u8
-    requires i <= end && end <= unresolved.length && slen <= frame_states.length && clen <= coords.length
+    requires i <= end && end <= unresolved.length && clen <= coords.length
     reaches none
     terminates by end - i {
     transition i < end {
         true -> {
             let u: ActivationUnresolvedCall = unresolved[i];
-            transition !ta_u32_contains(frame_states, slen, u.state) {
+            transition !|dp|::direct_probe_u32_tag_contains(states_hdr, frame_states, u.state) {
                 true -> TA_ERR_UNRESOLVED_COORD,
                 false -> {
                     let res: u8 = ta_coord_insert_unique(coords, clen, u);
                     transition res == 0u8 && clen < coords.length {
-                        true -> ta_check_unresolved_slice(unresolved, frame_states, slen, coords, clen + 1u64, i + 1u64, end),
+                        true -> ta_check_unresolved_slice(unresolved, states_hdr, frame_states, coords, clen + 1u64, i + 1u64, end),
                         false -> {
                             transition res == 1u8 {
                                 true -> TA_ERR_UNRESOLVED_COORD,
@@ -632,7 +495,8 @@ machine ta_check_frames_slice(
     unresolved: @[ActivationUnresolvedCall],
     frame_keys: @[FrameKeyEntry],
     flen: u64,
-    frame_states: @mutable [u32],
+    states_hdr: @mutable |dp|::DirectProbeHeader,
+    frame_states: @mutable [|dp|::DirectProbeSlotU32Tag],
     coords: @mutable [ActivationUnresolvedCall],
     i: u64,
     end: u64
@@ -654,18 +518,19 @@ machine ta_check_frames_slice(
                     let u_end: u64 = u_start + (f.unresolved_len as u64);
                     transition s_start <= s_end && s_end <= states.length && c_start <= c_end && c_end <= calls.length && u_start <= u_end && u_end <= unresolved.length {
                         true -> {
-                            let st1: CollectResult = ta_collect_states_slice(states, frame_states, 0u64, s_start, s_end);
-                            transition st1.status != TA_OK {
-                                true -> st1.status,
+                            |dp|::direct_probe_u32_tag_clear(states_hdr, frame_states);
+                            let st1: u8 = ta_collect_states_slice(states, states_hdr, frame_states, s_start, s_end);
+                            transition st1 != TA_OK {
+                                true -> st1,
                                 false -> {
-                                    transition !ta_u32_contains(frame_states, st1.len, f.entry) {
+                                    transition !|dp|::direct_probe_u32_tag_contains(states_hdr, frame_states, f.entry) {
                                         true -> TA_ERR_MISSING_ENTRY_STATE,
                                         false -> {
                                             let st2: u8 = ta_check_calls_slice(calls, frame_keys, flen, f.may_suspend, c_start, c_end);
                                             transition st2 != TA_OK {
                                                 true -> st2,
                                                 false -> {
-                                                    let st3: u8 = ta_check_unresolved_slice(unresolved, frame_states, st1.len, coords, 0u64, u_start, u_end);
+                                                    let st3: u8 = ta_check_unresolved_slice(unresolved, states_hdr, frame_states, coords, 0u64, u_start, u_end);
                                                     transition st3 != TA_OK {
                                                         true -> st3,
                                                         false ->
@@ -676,6 +541,7 @@ machine ta_check_frames_slice(
                                                                 unresolved,
                                                                 frame_keys,
                                                                 flen,
+                                                                states_hdr,
                                                                 frame_states,
                                                                 coords,
                                                                 i + 1u64,
@@ -700,12 +566,12 @@ machine ta_check_frames_slice(
 
 machine ta_check_live_carry_slice(
     live_carry: @[ActivationLiveCarry],
-    places: @mutable [u32],
-    plen: u64,
+    places_hdr: @mutable |dp|::DirectProbeHeader,
+    places: @mutable [|dp|::DirectProbeSlotU32Tag],
     i: u64,
     end: u64
 ) -> u8
-    requires i <= end && end <= live_carry.length && plen <= places.length
+    requires i <= end && end <= live_carry.length
     reaches none
     terminates by end - i {
     transition i < end {
@@ -714,15 +580,11 @@ machine ta_check_live_carry_slice(
             transition live.place == 0u32 || live.value_type == 0u32 || live.has_zero_claim {
                 true -> TA_ERR_LIVE_CARRY,
                 false -> {
-                    let res: u8 = ta_u32_insert_unique(places, plen, live.place);
-                    transition res == 0u8 && plen < places.length {
-                        true -> ta_check_live_carry_slice(live_carry, places, plen + 1u64, i + 1u64, end),
-                        false -> {
-                            transition res == 1u8 {
-                                true -> TA_ERR_LIVE_CARRY,
-                                false -> TA_ERR_OVERFLOW
-                            }
-                        }
+                    let ins: |dp|::DirectProbeInsertTag = |dp|::direct_probe_u32_tag_insert(places_hdr, places, live.place);
+                    transition {
+                        ins.status != |dp|::DIRECT_PROBE_OK -> TA_ERR_OVERFLOW,
+                        ins.existed -> TA_ERR_LIVE_CARRY,
+                        _ -> ta_check_live_carry_slice(live_carry, places_hdr, places, i + 1u64, end)
                     }
                 }
             }
@@ -734,7 +596,8 @@ machine ta_check_live_carry_slice(
 machine ta_check_crossings_slice(
     crossings: @[ActivationCrossingSpec],
     live_carry: @[ActivationLiveCarry],
-    places: @mutable [u32],
+    places_hdr: @mutable |dp|::DirectProbeHeader,
+    places: @mutable [|dp|::DirectProbeSlotU32Tag],
     i: u64,
     end: u64
 ) -> u8
@@ -751,10 +614,11 @@ machine ta_check_crossings_slice(
                     let l_end: u64 = l_start + (cr.live_len as u64);
                     transition l_start <= l_end && l_end <= live_carry.length {
                         true -> {
-                            let st: u8 = ta_check_live_carry_slice(live_carry, places, 0u64, l_start, l_end);
+                            |dp|::direct_probe_u32_tag_clear(places_hdr, places);
+                            let st: u8 = ta_check_live_carry_slice(live_carry, places_hdr, places, l_start, l_end);
                             transition st != TA_OK {
                                 true -> st,
-                                false -> ta_check_crossings_slice(crossings, live_carry, places, i + 1u64, end)
+                                false -> ta_check_crossings_slice(crossings, live_carry, places_hdr, places, i + 1u64, end)
                             }
                         },
                         false -> TA_ERR_OVERFLOW
@@ -774,36 +638,38 @@ machine ta_validate_demands_slice(
     unresolved: @[ActivationUnresolvedCall],
     crossings: @[ActivationCrossingSpec],
     live_carry: @[ActivationLiveCarry],
-    owned_preps: @mutable [u32],
-    preps_len: u64,
+    preps_hdr: @mutable |dp|::DirectProbeHeader,
+    owned_preps: @mutable [|dp|::DirectProbeSlotU32Tag],
     frame_keys: @mutable [FrameKeyEntry],
-    frame_states: @mutable [u32],
+    states_hdr: @mutable |dp|::DirectProbeHeader,
+    frame_states: @mutable [|dp|::DirectProbeSlotU32Tag],
     coords: @mutable [ActivationUnresolvedCall],
-    places: @mutable [u32],
+    places_hdr: @mutable |dp|::DirectProbeHeader,
+    places: @mutable [|dp|::DirectProbeSlotU32Tag],
     i: u64
 ) -> u8
-    requires i <= demands.length && preps_len <= owned_preps.length
+    requires i <= demands.length
     reaches none
     terminates by demands.length - i {
     transition i < demands.length {
         true -> {
             let d: ActivationDemandSpec = demands[i];
-            let prep_res: CollectResult = match d.is_caller_origin {
+            let prep_status: u8 = match d.is_caller_origin {
                 true -> {
-                    let res: u8 = ta_u32_insert_unique(owned_preps, preps_len, d.preparation);
-                    match res == 0u8 && preps_len < owned_preps.length {
-                        true -> CollectResult { status: TA_OK, len: preps_len + 1u64 },
+                    let ins: |dp|::DirectProbeInsertTag = |dp|::direct_probe_u32_tag_insert(preps_hdr, owned_preps, d.preparation);
+                    match ins.status != |dp|::DIRECT_PROBE_OK {
+                        true -> TA_ERR_OVERFLOW,
                         false ->
-                            match res == 1u8 {
-                                true -> CollectResult { status: TA_ERR_DUP_PREPARATION, len: preps_len },
-                                false -> CollectResult { status: TA_ERR_OVERFLOW, len: preps_len }
+                            match ins.existed {
+                                true -> TA_ERR_DUP_PREPARATION,
+                                false -> TA_OK
                             }
                     }
                 },
-                false -> CollectResult { status: TA_OK, len: preps_len }
+                false -> TA_OK
             };
-            transition prep_res.status != TA_OK || prep_res.len > owned_preps.length {
-                true -> prep_res.status,
+            transition prep_status != TA_OK {
+                true -> prep_status,
                 false -> {
                     transition d.report_fingerprint == 0u64 || d.entry_report_fingerprint == 0u64 || d.contract_report_fingerprint == 0u64 || d.specialization_report_fingerprint == 0u64
                             || !d.commitment_nonzero {
@@ -834,6 +700,7 @@ machine ta_validate_demands_slice(
                                                                 unresolved,
                                                                 frame_keys,
                                                                 st_roster.len,
+                                                                states_hdr,
                                                                 frame_states,
                                                                 coords,
                                                                 f_start,
@@ -842,7 +709,14 @@ machine ta_validate_demands_slice(
                                                             transition st_frames != TA_OK {
                                                                 true -> st_frames,
                                                                 false -> {
-                                                                    let st_cr: u8 = ta_check_crossings_slice(crossings, live_carry, places, cr_start, cr_end);
+                                                                    let st_cr: u8 = ta_check_crossings_slice(
+                                                                        crossings,
+                                                                        live_carry,
+                                                                        places_hdr,
+                                                                        places,
+                                                                        cr_start,
+                                                                        cr_end
+                                                                    );
                                                                     transition st_cr != TA_OK {
                                                                         true -> st_cr,
                                                                         false ->
@@ -854,11 +728,13 @@ machine ta_validate_demands_slice(
                                                                                 unresolved,
                                                                                 crossings,
                                                                                 live_carry,
+                                                                                preps_hdr,
                                                                                 owned_preps,
-                                                                                prep_res.len,
                                                                                 frame_keys,
+                                                                                states_hdr,
                                                                                 frame_states,
                                                                                 coords,
+                                                                                places_hdr,
                                                                                 places,
                                                                                 i + 1u64
                                                                             )
@@ -892,31 +768,41 @@ public machine ta_validate_module_slice(
     unresolved: @[ActivationUnresolvedCall],
     crossings: @[ActivationCrossingSpec],
     live_carry: @[ActivationLiveCarry],
-    owned_preps: @mutable [u32],
+    owned_preps: @mutable [|dp|::DirectProbeSlotU32Tag],
     frame_keys: @mutable [FrameKeyEntry],
-    frame_states: @mutable [u32],
+    frame_states: @mutable [|dp|::DirectProbeSlotU32Tag],
     coords: @mutable [ActivationUnresolvedCall],
-    places: @mutable [u32]
+    places: @mutable [|dp|::DirectProbeSlotU32Tag]
 ) -> u8
     reaches none {
     transition demands.length == 0u64 {
         true -> TA_OK,
-        false ->
-            ta_validate_demands_slice(
-                demands,
-                frames,
-                states,
-                calls,
-                unresolved,
-                crossings,
-                live_carry,
-                owned_preps,
-                0u64,
-                frame_keys,
-                frame_states,
-                coords,
-                places,
-                0u64
-            )
+        false -> {
+            mutable preps_hdr: |dp|::DirectProbeHeader = |dp|::direct_probe_u32_tag_init(owned_preps, owned_preps.length);
+            mutable states_hdr: |dp|::DirectProbeHeader = |dp|::direct_probe_u32_tag_init(frame_states, frame_states.length);
+            mutable places_hdr: |dp|::DirectProbeHeader = |dp|::direct_probe_u32_tag_init(places, places.length);
+            transition preps_hdr.slot_count == 0u64 || states_hdr.slot_count == 0u64 || places_hdr.slot_count == 0u64 {
+                true -> TA_ERR_OVERFLOW,
+                false ->
+                    ta_validate_demands_slice(
+                        demands,
+                        frames,
+                        states,
+                        calls,
+                        unresolved,
+                        crossings,
+                        live_carry,
+                        @mutable preps_hdr,
+                        owned_preps,
+                        frame_keys,
+                        @mutable states_hdr,
+                        frame_states,
+                        coords,
+                        @mutable places_hdr,
+                        places,
+                        0u64
+                    )
+            }
+        }
     }
 }
