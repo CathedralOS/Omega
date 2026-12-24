@@ -201,12 +201,34 @@ machine fn_dup_machine_before_loop(
     }
 }
 
+machine find_source_cleanup_machine_lower_bound(
+    machines: @[SourceCleanupMachineSpec],
+    machine_id: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi && hi <= machines.length
+    ensures result <= machines.length
+    terminates by hi - lo {
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition machines[mid].machine_id < machine_id {
+                true -> find_source_cleanup_machine_lower_bound(machines, machine_id, mid + 1u64, hi),
+                false -> find_source_cleanup_machine_lower_bound(machines, machine_id, lo, mid)
+            }
+        },
+        false -> lo
+    }
+}
+
 machine find_source_cleanup_machine_loop(
     machines: @[SourceCleanupMachineSpec],
     machine_id: u64,
     i: u64
 ) -> u64
     requires i <= machines.length
+    ensures result <= machines.length
     terminates by machines.length - i {
     transition i < machines.length {
         true -> {
@@ -216,6 +238,23 @@ machine find_source_cleanup_machine_loop(
             }
         },
         false -> machines.length
+    }
+}
+
+machine find_source_cleanup_machine(
+    machines: @[SourceCleanupMachineSpec],
+    machine_id: u64
+) -> u64
+    ensures result <= machines.length {
+    transition machine_id > 0u64 && (machine_id - 1u64) < machines.length && machines[machine_id - 1u64].machine_id == machine_id {
+        true -> machine_id - 1u64,
+        false -> {
+            let pos: u64 = find_source_cleanup_machine_lower_bound(machines, machine_id, 0u64, machines.length);
+            transition pos < machines.length && machines[pos].machine_id == machine_id {
+                true -> pos,
+                false -> find_source_cleanup_machine_loop(machines, machine_id, 0u64)
+            }
+        }
     }
 }
 
@@ -235,7 +274,7 @@ machine validate_cleanup_source_loop(
                 true -> VOI_ERR_DUP_MACHINE,
                 false -> {
                     let f: PlanCleanupFunctionSpec = plan_fns[fi];
-                    let sidx: u64 = find_source_cleanup_machine_loop(source_machines, f.machine_id, 0u64);
+                    let sidx: u64 = find_source_cleanup_machine(source_machines, f.machine_id);
                     transition sidx >= source_machines.length {
                         true -> VOI_ERR_ABSENT_MACHINE,
                         false -> {
