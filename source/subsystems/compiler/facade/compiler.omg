@@ -891,17 +891,13 @@ public machine review_package_providers(
                                                         true -> failed_reviewed_providers_summary(auth_diag),
                                                         false -> {
                                                             mutable direct_imported_count: u64 = 0u64;
-                                                            let retain_ok: bool8 = match imported_count <= imported_scratch.length {
-                                                                true ->
-                                                                    retain_direct_suppliers_csr(
-                                                                        @imported_scratch[..imported_count],
-                                                                        direct_suppliers,
-                                                                        0u64,
-                                                                        direct_imported_out,
-                                                                        @mutable direct_imported_count
-                                                                    ),
-                                                                false -> false
-                                                            };
+                                                            let retain_ok: bool8 = retain_direct_suppliers_csr(
+                                                                @imported_scratch[..imported_count],
+                                                                direct_suppliers,
+                                                                0u64,
+                                                                direct_imported_out,
+                                                                @mutable direct_imported_count
+                                                            );
                                                             match retain_ok && direct_imported_count <= direct_imported_out.length && collected_assumption_count <= component_assumptions_out.length {
                                                                 false ->
                                                                     failed_reviewed_providers_summary(orchestration_error(COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED)),
@@ -1026,19 +1022,8 @@ public machine review_package_providers(
                                 true -> mid_index,
                                 false ->
                                     match order == |consent|::ORDERING_LESS {
-                                        true -> {
-                                            let next_low: u64 = mid_index + 1u64;
-                                            transition next_low <= high_index && high_index - next_low < high_index - low_index {
-                                                true -> bsearch_loop(entries, key, next_low, high_index),
-                                                false -> entries.length
-                                            }
-                                        },
-                                        false -> {
-                                            transition mid_index - low_index < high_index - low_index {
-                                                true -> bsearch_loop(entries, key, low_index, mid_index),
-                                                false -> entries.length
-                                            }
-                                        }
+                                        true -> bsearch_loop(entries, key, mid_index + 1u64, high_index),
+                                        false -> bsearch_loop(entries, key, low_index, mid_index)
                                     }
                             }
                         }

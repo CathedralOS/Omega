@@ -44,21 +44,22 @@ public machine test_typed_build_candidates_require_selected_machine_signatures()
             let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, |types|::TYPE_UNIT);
             typed.sym_types[slot] = signature;
             // Inserting a symbol without an authored identifier cannot make it an entry.
-            require_true(|admission|::select(@resolved, @typed, @selection, 4294967305u64, 8, 13).result.status == |es|::ADMIT_ERR_NO_MATCH);
+            require_true(|admission|::select(@resolved, @typed, @selection, 65545u64, 8, 13).result.status == |es|::ADMIT_ERR_NO_MATCH);
             resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan {
-                source_id: 4294967305u64,
+                source_id: 65545u32,
                 span: |rel|::SyntaxSpan { start: 8, end: 13 }
             };
             typed.sym_types[slot] = |types|::TYPE_BOOL;
-            require_true(|admission|::select(@resolved, @typed, @selection, 4294967305u64, 8, 13).result.status == |es|::ADMIT_ERR_NO_MATCH);
+            require_true(|admission|::select(@resolved, @typed, @selection, 65545u64, 8, 13).result.status == |es|::ADMIT_ERR_NO_MATCH);
             typed.sym_types[slot] = signature;
-            let selected: |es|::BuildMachineSelectResult = |admission|::select(@resolved, @typed, @selection, 4294967305u64, 8, 13).result;
+            let selected: |es|::BuildMachineSelectResult = |admission|::select(@resolved, @typed, @selection, 65545u64, 8, 13).result;
             require_true(selected.status == |es|::ADMIT_OK && selected.symbol_id == sym as u64);
 
             // The high bits cannot be dropped when consulting the bounded selection map.
             selection.kind = |sources|::SEL_EXPLICIT;
             selection.flag_len = 10;
             selection.flags[9] = true;
+            require_true(|admission|::select(@resolved, @typed, @selection, 65545u64, 8, 13).result.status == |es|::ADMIT_ERR_NO_MATCH);
             require_true(|admission|::select(@resolved, @typed, @selection, 4294967305u64, 8, 13).result.status == |es|::ADMIT_ERR_NO_MATCH);
             resolved.machine_name_spans[slot].source_id = 9;
             require_true(|admission|::select(@resolved, @typed, @selection, 9, 8, 13).result.status == |es|::ADMIT_OK);
@@ -94,11 +95,11 @@ public machine test_select_unique_build_entry()
             typed.sym_types[helper_slot] = sig;
             typed.sym_types[build_slot] = sig;
             resolved.machine_name_spans[helper_slot] = |rel|::SyntaxSourceSpan {
-                source_id: 3u64,
+                source_id: 3u32,
                 span: |rel|::SyntaxSpan { start: 8, end: 14 }
             };
             resolved.machine_name_spans[build_slot] = |rel|::SyntaxSourceSpan {
-                source_id: 3u64,
+                source_id: 3u32,
                 span: |rel|::SyntaxSpan { start: 41, end: 46 }
             };
 
