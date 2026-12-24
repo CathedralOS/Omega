@@ -5,8 +5,6 @@
 // bounded_denotation/{bounded_denotation.rs, propositions/equality.rs}` 1:1.
 
 public const FLAT_U64_INLINE_CAP: u64 = 16u64;
-public const FLAT_U64_TABLE_CAP: u64 = 128u64;
-public const FLAT_U64_BUCKET_CAP: u64 = 256u64;
 
 public data FlatU64SetHeader [copy] {
     len: u64;
@@ -18,13 +16,6 @@ public data FlatU64InsertSliceResult [copy] {
     inserted: bool8;
     len: u64;
     spilled: bool8;
-}
-
-public data FlatU64Set {
-    table_keys: [u64; 128];
-    table_len: u64;
-    spilled: bool8;
-    buckets: [u64; 256];
 }
 
 public data IntegerTheoryTier [copy] {
@@ -56,11 +47,6 @@ public data ProofDagNode [copy] {
     has_child_b: bool8;
 }
 
-public data DagScanResult [copy] {
-    tier: IntegerTheoryTier;
-    visited_count: u64;
-}
-
 public data DagScanSliceResult [copy] {
     ok: bool8;
     tier: IntegerTheoryTier;
@@ -73,12 +59,6 @@ public data IdentityEdge [copy] {
     to: u32;
 }
 
-public data PathSearchResult [copy] {
-    found: bool8;
-    hops: u64;
-    cached_failure: bool8;
-}
-
 public data PathSearchSliceResult [copy] {
     ok: bool8;
     found: bool8;
@@ -89,11 +69,6 @@ public data PathSearchSliceResult [copy] {
 public machine flat_u64_set_header_empty(
 ) -> FlatU64SetHeader {
     FlatU64SetHeader { len: 0u64, spilled: false }
-}
-
-public machine flat_u64_set_new(
-) -> FlatU64Set {
-    zero_value::<FlatU64Set>()
 }
 
 public machine flat_u64_pack_pair(
@@ -205,13 +180,6 @@ public machine flat_u64_set_contains_slices(
                     }
             }
     }
-}
-
-public machine flat_u64_set_contains(
-    set: @FlatU64Set,
-    key: u64
-) -> bool8 {
-    flat_u64_set_contains_slices(@set.table_keys[..], @set.buckets[..], FlatU64SetHeader { len: set.table_len, spilled: set.spilled }, key)
 }
 
 machine bucket_insert_entry_slice(
@@ -344,26 +312,6 @@ public machine flat_u64_set_insert_slices(
                         }
                     }
             }
-    }
-}
-
-public machine flat_u64_set_insert(
-    set: @mutable FlatU64Set,
-    key: u64
-) -> bool8 {
-    let res: FlatU64InsertSliceResult = flat_u64_set_insert_slices(
-        @mutable set.table_keys[..],
-        @mutable set.buckets[..],
-        FlatU64SetHeader { len: set.table_len, spilled: set.spilled },
-        key
-    );
-    match res.ok && res.inserted {
-        true -> {
-            set.table_len = res.len;
-            set.spilled = res.spilled;
-            true
-        },
-        false -> false
     }
 }
 
@@ -687,27 +635,6 @@ public machine scan_proof_dag_tier_with_scratch(
     }
 }
 
-// Mirrors `bounded_denotation.rs::required_integer_theory_tier` DAG traversal 1:1.
-public machine scan_proof_dag_tier(
-    nodes: @[ProofDagNode],
-    root: u64,
-    visited: @mutable FlatU64Set
-) -> DagScanResult {
-    mutable stack: [u64; 64];
-    mutable hdr: FlatU64SetHeader = FlatU64SetHeader { len: visited.table_len, spilled: visited.spilled };
-    let res: DagScanSliceResult = scan_proof_dag_tier_with_scratch(
-        nodes,
-        root,
-        @mutable visited.table_keys[..],
-        @mutable visited.buckets[..],
-        @mutable hdr,
-        @mutable stack[..]
-    );
-    visited.table_len = hdr.len;
-    visited.spilled = hdr.spilled;
-    DagScanResult { tier: res.tier, visited_count: res.visited_count }
-}
-
 data BfsExpandResult [copy] {
     ok: bool8;
     tail: u64;
@@ -913,40 +840,6 @@ public machine identity_graph_find_path_with_scratch(
                         }
                     }
             }
-    }
-}
-
-public machine identity_graph_find_path(
-    edges: @[IdentityEdge],
-    carrier: u32,
-    start: u32,
-    end: u32,
-    failed_pairs: @mutable FlatU64Set
-) -> PathSearchResult {
-    mutable queue_node: [u32; 64];
-    mutable queue_hops: [u64; 64];
-    mutable seen_keys: [u64; 128];
-    mutable seen_buckets: [u64; 256];
-    mutable failed_hdr: FlatU64SetHeader = FlatU64SetHeader { len: failed_pairs.table_len, spilled: failed_pairs.spilled };
-    let res: PathSearchSliceResult = identity_graph_find_path_with_scratch(
-        edges,
-        carrier,
-        start,
-        end,
-        @mutable queue_node[..],
-        @mutable queue_hops[..],
-        @mutable seen_keys[..],
-        @mutable seen_buckets[..],
-        @mutable failed_pairs.table_keys[..],
-        @mutable failed_pairs.buckets[..],
-        @mutable failed_hdr
-    );
-    failed_pairs.table_len = failed_hdr.len;
-    failed_pairs.spilled = failed_hdr.spilled;
-    PathSearchResult {
-        found: res.found,
-        hops: res.hops,
-        cached_failure: res.cached_failure
     }
 }
 

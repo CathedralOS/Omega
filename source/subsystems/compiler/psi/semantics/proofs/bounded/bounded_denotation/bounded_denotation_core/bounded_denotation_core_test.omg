@@ -177,7 +177,9 @@ public machine test_transport_bitset_dfs_and_split_atom()
 }
 
 machine insert_packed_range(
-    set: @mutable |fsts|::FlatU64Set,
+    keys: @mutable [u64],
+    buckets: @mutable [u64],
+    hdr: @mutable |fsts|::FlatU64SetHeader,
     idx: u32,
     limit: u32
 )
@@ -188,11 +190,17 @@ machine insert_packed_range(
         true -> {},
         false -> {
             let k: u64 = |fsts|::flat_u64_pack_pair(idx, idx *% 7u32);
-            require_true(!|fsts|::flat_u64_set_contains(set, k));
-            require_true(|fsts|::flat_u64_set_insert(set, k));
-            require_true(!|fsts|::flat_u64_set_insert(set, k));
-            require_true(|fsts|::flat_u64_set_contains(set, k));
-            insert_packed_range(set, idx + 1u32, limit)
+            let snap: |fsts|::FlatU64SetHeader = |fsts|::FlatU64SetHeader { len: hdr.len, spilled: hdr.spilled };
+            require_true(!|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], snap, k));
+            let r1: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(keys, buckets, snap, k);
+            require_true(r1.ok && r1.inserted);
+            hdr.len = r1.len;
+            hdr.spilled = r1.spilled;
+            let snap2: |fsts|::FlatU64SetHeader = |fsts|::FlatU64SetHeader { len: hdr.len, spilled: hdr.spilled };
+            let r2: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(keys, buckets, snap2, k);
+            require_true(r2.ok && !r2.inserted);
+            require_true(|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], snap2, k));
+            insert_packed_range(keys, buckets, hdr, idx + 1u32, limit)
         }
     }
 }
@@ -200,26 +208,34 @@ machine insert_packed_range(
 public machine test_flat_u64_set_inline_and_spill()
     satisfies BoundedDenotationCoreTests::run
     crashes? Trap {
-    mutable set: |fsts|::FlatU64Set = |fsts|::flat_u64_set_new();
-    require_true(set.table_len == 0u64 && !set.spilled);
+    mutable keys: [u64; 64] = zero_value::<[u64; 64]>();
+    mutable buckets: [u64; 128] = zero_value::<[u64; 128]>();
+    mutable hdr: |fsts|::FlatU64SetHeader = |fsts|::flat_u64_set_header_empty();
+    require_true(hdr.len == 0u64 && !hdr.spilled);
     // Positive + negative twin for boundary keys 0 and u64::MAX while inline.
-    require_true(!|fsts|::flat_u64_set_contains(@set, 0u64));
-    require_true(|fsts|::flat_u64_set_insert(@mutable set, 0u64));
-    require_true(!|fsts|::flat_u64_set_insert(@mutable set, 0u64));
-    require_true(set.table_len == 1u64 && !set.spilled);
-    require_true(|fsts|::flat_u64_set_contains(@set, 0u64));
-    require_true(|fsts|::flat_u64_set_insert(@mutable set, 18446744073709551615u64));
-    require_true(!|fsts|::flat_u64_set_insert(@mutable set, 18446744073709551615u64));
-    require_true(!set.spilled);
+    require_true(!|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], hdr, 0u64));
+    let i0: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(@mutable keys[..], @mutable buckets[..], hdr, 0u64);
+    require_true(i0.ok && i0.inserted);
+    hdr = |fsts|::FlatU64SetHeader { len: i0.len, spilled: i0.spilled };
+    let i0_dup: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(@mutable keys[..], @mutable buckets[..], hdr, 0u64);
+    require_true(i0_dup.ok && !i0_dup.inserted);
+    require_true(hdr.len == 1u64 && !hdr.spilled);
+    require_true(|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], hdr, 0u64));
+    let imax: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(@mutable keys[..], @mutable buckets[..], hdr, 18446744073709551615u64);
+    require_true(imax.ok && imax.inserted);
+    hdr = |fsts|::FlatU64SetHeader { len: imax.len, spilled: imax.spilled };
+    let imax_dup: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(@mutable keys[..], @mutable buckets[..], hdr, 18446744073709551615u64);
+    require_true(imax_dup.ok && !imax_dup.inserted);
+    require_true(!hdr.spilled);
 
     // Spill past 16 entries into open-addressed buckets and verify every entry.
-    insert_packed_range(@mutable set, 1u32, 48u32);
-    require_true(set.spilled);
-    require_true(|fsts|::flat_u64_set_contains(@set, 0u64));
-    require_true(|fsts|::flat_u64_set_contains(@set, 18446744073709551615u64));
-    require_true(|fsts|::flat_u64_set_contains(@set, |fsts|::flat_u64_pack_pair(47u32, 329u32)));
+    insert_packed_range(@mutable keys[..], @mutable buckets[..], @mutable hdr, 1u32, 48u32);
+    require_true(hdr.spilled);
+    require_true(|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], hdr, 0u64));
+    require_true(|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], hdr, 18446744073709551615u64));
+    require_true(|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], hdr, |fsts|::flat_u64_pack_pair(47u32, 329u32)));
     // Negative twin: absent key must return false after spill.
-    require_true(!|fsts|::flat_u64_set_contains(@set, 999999u64));
+    require_true(!|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], hdr, 999999u64));
 }
 
 public machine test_proof_dag_tier_and_identity_graph_failed_pairs()
@@ -265,9 +281,19 @@ public machine test_proof_dag_tier_and_identity_graph_failed_pairs()
             has_child_b: true
         }
     ];
-    mutable visited: |fsts|::FlatU64Set = |fsts|::flat_u64_set_new();
-    let res: |fsts|::DagScanResult = |fsts|::scan_proof_dag_tier(@dag[..], 3u64, @mutable visited);
-    require_true(|fsts|::tier_eq(res.tier, |fsts|::IntegerTheoryTier::DivBitwise));
+    mutable vis_keys: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable vis_buckets: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable vis_hdr: |fsts|::FlatU64SetHeader = |fsts|::flat_u64_set_header_empty();
+    mutable dag_stack: [u64; 16] = zero_value::<[u64; 16]>();
+    let res: |fsts|::DagScanSliceResult = |fsts|::scan_proof_dag_tier_with_scratch(
+        @dag[..],
+        3u64,
+        @mutable vis_keys[..],
+        @mutable vis_buckets[..],
+        @mutable vis_hdr,
+        @mutable dag_stack[..]
+    );
+    require_true(res.ok && |fsts|::tier_eq(res.tier, |fsts|::IntegerTheoryTier::DivBitwise));
     require_true(res.visited_count == 4u64);
 
     // Lattice upgrade check: IeeeArith + Div -> IeeeDivSqrt; Order + Standard -> Standard.
@@ -289,16 +315,58 @@ public machine test_proof_dag_tier_and_identity_graph_failed_pairs()
         |fsts|::IdentityEdge { carrier: 1u32, from: 20u32, to: 30u32 },
         |fsts|::IdentityEdge { carrier: 2u32, from: 30u32, to: 40u32 }
     ];
-    mutable failed: |fsts|::FlatU64Set = |fsts|::flat_u64_set_new();
+    mutable q_node: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable q_hops: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable seen_k: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable seen_b: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable fail_k: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable fail_b: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable fail_hdr: |fsts|::FlatU64SetHeader = |fsts|::flat_u64_set_header_empty();
     // Positive twin: reverse edge 10 -> 20 -> 30 succeeds in 2 hops.
-    let p_ok: |fsts|::PathSearchResult = |fsts|::identity_graph_find_path(@edges[..], 1u32, 10u32, 30u32, @mutable failed);
-    require_true(p_ok.found && p_ok.hops == 2u64 && !p_ok.cached_failure);
+    let p_ok: |fsts|::PathSearchSliceResult = |fsts|::identity_graph_find_path_with_scratch(
+        @edges[..],
+        1u32,
+        10u32,
+        30u32,
+        @mutable q_node[..],
+        @mutable q_hops[..],
+        @mutable seen_k[..],
+        @mutable seen_b[..],
+        @mutable fail_k[..],
+        @mutable fail_b[..],
+        @mutable fail_hdr
+    );
+    require_true(p_ok.ok && p_ok.found && p_ok.hops == 2u64 && !p_ok.cached_failure);
 
     // Negative twin: 10 -> 40 on carrier 1 fails and caches (10, 40) in failed_pairs.
-    let p_miss1: |fsts|::PathSearchResult = |fsts|::identity_graph_find_path(@edges[..], 1u32, 10u32, 40u32, @mutable failed);
-    require_true(!p_miss1.found && !p_miss1.cached_failure);
-    let p_miss2: |fsts|::PathSearchResult = |fsts|::identity_graph_find_path(@edges[..], 1u32, 10u32, 40u32, @mutable failed);
-    require_true(!p_miss2.found && p_miss2.cached_failure);
+    let p_miss1: |fsts|::PathSearchSliceResult = |fsts|::identity_graph_find_path_with_scratch(
+        @edges[..],
+        1u32,
+        10u32,
+        40u32,
+        @mutable q_node[..],
+        @mutable q_hops[..],
+        @mutable seen_k[..],
+        @mutable seen_b[..],
+        @mutable fail_k[..],
+        @mutable fail_b[..],
+        @mutable fail_hdr
+    );
+    require_true(p_miss1.ok && !p_miss1.found && !p_miss1.cached_failure);
+    let p_miss2: |fsts|::PathSearchSliceResult = |fsts|::identity_graph_find_path_with_scratch(
+        @edges[..],
+        1u32,
+        10u32,
+        40u32,
+        @mutable q_node[..],
+        @mutable q_hops[..],
+        @mutable seen_k[..],
+        @mutable seen_b[..],
+        @mutable fail_k[..],
+        @mutable fail_b[..],
+        @mutable fail_hdr
+    );
+    require_true(p_miss2.ok && !p_miss2.found && p_miss2.cached_failure);
 }
 
 public machine test_vocabulary_core_laws_and_affine_witness()
@@ -428,7 +496,19 @@ public machine test_data_subjects_exhaustion_identity_and_theorem_bounds()
 public machine test_logical_table_hashcons_and_dag_denote()
     satisfies BoundedDenotationCoreTests::run
     crashes? Trap {
-    mutable tbl: |lbd|::LogicalTable = |lbd|::logical_table_new();
+    mutable atom_ids: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable atom_keys: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable key_pool: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable logical_entries: [|lbd|::LogicalEntry; 16] = zero_value::<[|lbd|::LogicalEntry; 16]>();
+    mutable logical_buckets: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable term_present: [bool8; 16] = zero_value::<[bool8; 16]>();
+    mutable term_handles: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable counts: |lbd|::LogicalTableCounts = |lbd|::logical_table_counts_new();
+    mutable work_is_close: [bool8; 16] = zero_value::<[bool8; 16]>();
+    mutable work_arg0: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable work_arg1: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable val_keys: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable val_terms: [u32; 16] = zero_value::<[u32; 16]>();
 
     // Hash distinguishes Conjunction vs Disjunction vs Implication on identical child keys.
     let pair_keys: [u32; 2] = [1u32, 2u32];
@@ -439,7 +519,16 @@ public machine test_logical_table_hashcons_and_dag_denote()
 
     // Reject unary conjunction (< 2 children).
     let single_key: [u32; 1] = [0u32];
-    require_true(|lbd|::logical_table_intern_logical(@mutable tbl, |lbd|::LogicalKind::Conjunction, @single_key[..]).status == |lbd|::LOGICAL_ERR_ARITY);
+    require_true(|lbd|::logical_table_intern_logical_into(
+        @mutable key_pool[..],
+        @mutable logical_entries[..],
+        @mutable logical_buckets[..],
+        @mutable term_present[..],
+        @mutable term_handles[..],
+        @mutable counts,
+        |lbd|::LogicalKind::Conjunction,
+        @single_key[..]
+    ).status == |lbd|::LOGICAL_ERR_ARITY);
 
     // Shared diamond DAG:
     // 0: Atom(10)
@@ -481,14 +570,33 @@ public machine test_logical_table_hashcons_and_dag_denote()
     ];
     let edges: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
 
-    let res: |lbd|::LogicalDenoteResult = |lbd|::denote_logical_dag(@mutable tbl, @nodes[..], @edges[..], 4u32, 100u32, 64u64);
+    let res: |lbd|::LogicalDenoteResult = |lbd|::denote_logical_dag_into(
+        @mutable atom_ids[..],
+        @mutable atom_keys[..],
+        @mutable key_pool[..],
+        @mutable logical_entries[..],
+        @mutable logical_buckets[..],
+        @mutable term_present[..],
+        @mutable term_handles[..],
+        @mutable counts,
+        @nodes[..],
+        @edges[..],
+        4u32,
+        100u32,
+        64u64,
+        @mutable work_is_close[..],
+        @mutable work_arg0[..],
+        @mutable work_arg1[..],
+        @mutable val_keys[..],
+        @mutable val_terms[..]
+    );
     require_true(res.status == |lbd|::LOGICAL_OK);
     // Synthesized: Atom(10)=100, Atom(20)=101, Conj(0,1)=102, Impl(2,2)=103 -> 4 synthesized, 3 cache hits (Atom10, Atom20, Conj)!
     require_true(res.synthesized_count == 4u64 && res.cache_hits == 3u64 && res.root_term == 103u32);
 
     // Publish idempotence: re-publishing same term succeeds, conflicting term fails.
-    require_true(|lbd|::logical_table_publish_term(@mutable tbl, res.root_key, 103u32));
-    require_true(!|lbd|::logical_table_publish_term(@mutable tbl, res.root_key, 999u32));
+    require_true(|lbd|::logical_table_publish_term_into(@mutable term_present[..], @mutable term_handles[..], res.root_key, 103u32));
+    require_true(!|lbd|::logical_table_publish_term_into(@mutable term_present[..], @mutable term_handles[..], res.root_key, 999u32));
 }
 
 public machine test_boolean_eval_first_atom_and_complement_match()
@@ -676,15 +784,37 @@ public machine test_boolean_eval_first_atom_and_complement_match()
             body_handle: 0u32
         }
     ];
+    mutable cont_k: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable cont_a: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable cont_b: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable search_stk: [u32; 32] = zero_value::<[u32; 32]>();
 
-    let e_eq: |lbd|::BooleanEvalResult = |lbd|::boolean_eval(@nodes[..], @decls[..], 0u32, 9u32, 32u64);
+    let e_eq: |lbd|::BooleanEvalResult = |lbd|::boolean_eval_into(
+        @nodes[..],
+        @decls[..],
+        0u32,
+        9u32,
+        32u64,
+        @mutable cont_k[..],
+        @mutable cont_a[..],
+        @mutable cont_b[..]
+    );
     require_true(
         match e_eq.kind {
             |lbd|::BooleanEvalKind::LiteralTrue -> true,
             _ -> false
         }
     );
-    let e_not: |lbd|::BooleanEvalResult = |lbd|::boolean_eval(@nodes[..], @decls[..], 0u32, 10u32, 32u64);
+    let e_not: |lbd|::BooleanEvalResult = |lbd|::boolean_eval_into(
+        @nodes[..],
+        @decls[..],
+        0u32,
+        10u32,
+        32u64,
+        @mutable cont_k[..],
+        @mutable cont_a[..],
+        @mutable cont_b[..]
+    );
     require_true(
         match e_not.kind {
             |lbd|::BooleanEvalKind::LiteralFalse -> true,
@@ -695,7 +825,16 @@ public machine test_boolean_eval_first_atom_and_complement_match()
     // Neutral atom check: `int_lt_bool 0 1` (handle 12) has type Two; partial `int_lt_bool 0` (handle 11) has type Pi(Two, Two).
     require_true(|lbd|::neutral_atom_is_two(@nodes[..], @decls[..], 0u32, 12u32));
     require_true(!|lbd|::neutral_atom_is_two(@nodes[..], @decls[..], 0u32, 11u32));
-    let e_cmp: |lbd|::BooleanEvalResult = |lbd|::boolean_eval(@nodes[..], @decls[..], 0u32, 12u32, 32u64);
+    let e_cmp: |lbd|::BooleanEvalResult = |lbd|::boolean_eval_into(
+        @nodes[..],
+        @decls[..],
+        0u32,
+        12u32,
+        32u64,
+        @mutable cont_k[..],
+        @mutable cont_a[..],
+        @mutable cont_b[..]
+    );
     require_true(
         match e_cmp.kind {
             |lbd|::BooleanEvalKind::Blocked -> e_cmp.blocked_handle == 12u32,
@@ -703,8 +842,18 @@ public machine test_boolean_eval_first_atom_and_complement_match()
         }
     );
 
-    // first_boolean_atom finds `a` (handle 4) inside `Id Two a 1` (handle 13).
-    let fa: |lbd|::FirstAtomResult = |lbd|::first_boolean_atom(@nodes[..], @decls[..], 0u32, 13u32, 64u64);
+    // first_boolean_atom_into finds `a` (handle 4) inside `Id Two a 1` (handle 13).
+    let fa: |lbd|::FirstAtomResult = |lbd|::first_boolean_atom_into(
+        @nodes[..],
+        @decls[..],
+        0u32,
+        13u32,
+        64u64,
+        @mutable search_stk[..],
+        @mutable cont_k[..],
+        @mutable cont_a[..],
+        @mutable cont_b[..]
+    );
     require_true(fa.found && fa.atom_handle == 4u32);
 
     // Complement match: `(Id Two a 1 -> Id Two 0 1)` -> `Id Two a 0` matches with `negated_true = true`.

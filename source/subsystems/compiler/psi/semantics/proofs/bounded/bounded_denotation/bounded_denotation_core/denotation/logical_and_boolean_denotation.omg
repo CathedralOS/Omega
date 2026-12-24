@@ -4,12 +4,6 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
 // bounded_denotation/propositions/{logical.rs, booleans.rs}` 1:1.
 
-public const LOGICAL_KEY_CAP: u64 = 64u64;
-public const LOGICAL_POOL_CAP: u64 = 256u64;
-public const LOGICAL_ENTRY_CAP: u64 = 64u64;
-public const LOGICAL_BUCKET_CAP: u64 = 128u64;
-public const LOGICAL_BUCKET_MASK: u64 = 127u64;
-
 public const LOGICAL_HASH_SEED_CONJ: u64 = 11400714819323198485u64;
 public const LOGICAL_HASH_SEED_DISJ: u64 = 13787848793156543929u64;
 public const LOGICAL_HASH_SEED_IMPL: u64 = 10723151780598845931u64;
@@ -52,20 +46,6 @@ public data LogicalTableCounts [copy] {
     atom_len: u64;
     key_pool_len: u64;
     logical_len: u64;
-    next_key: u32;
-}
-
-public data LogicalTable {
-    atom_ids: [u32; 64];
-    atom_keys: [u32; 64];
-    atom_len: u64;
-    key_pool: [u32; 256];
-    key_pool_len: u64;
-    logical_entries: [LogicalEntry; 64];
-    logical_len: u64;
-    logical_buckets: [u32; 128];
-    term_present: [bool8; 64];
-    term_handles: [u32; 64];
     next_key: u32;
 }
 
@@ -209,11 +189,6 @@ public machine logical_table_counts_new(
     zero_value::<LogicalTableCounts>()
 }
 
-public machine logical_table_new(
-) -> LogicalTable {
-    zero_value::<LogicalTable>()
-}
-
 machine min_u64(
     a: u64,
     b: u64
@@ -274,29 +249,6 @@ public machine logical_table_intern_atom_into(
             _ -> LogicalInternResult { status: LOGICAL_OK, key: 0u32, existed: false }
         }
     }
-}
-
-public machine logical_table_intern_atom(
-    table: @mutable LogicalTable,
-    atom_id: u32
-) -> LogicalInternResult {
-    mutable counts: LogicalTableCounts = LogicalTableCounts {
-        atom_len: table.atom_len,
-        key_pool_len: table.key_pool_len,
-        logical_len: table.logical_len,
-        next_key: table.next_key
-    };
-    let res: LogicalInternResult = logical_table_intern_atom_into(
-        @mutable table.atom_ids[..],
-        @mutable table.atom_keys[..],
-        @mutable table.term_present[..],
-        @mutable table.term_handles[..],
-        @mutable counts,
-        atom_id
-    );
-    table.atom_len = counts.atom_len;
-    table.next_key = counts.next_key;
-    res
 }
 
 machine pool_slice_equals(
@@ -488,34 +440,6 @@ public machine logical_table_intern_logical_into(
     }
 }
 
-// Mirrors `LogicalTable::intern_logical` with exact open-addressed linear probing.
-public machine logical_table_intern_logical(
-    table: @mutable LogicalTable,
-    kind: LogicalKind,
-    children: @[u32]
-) -> LogicalInternResult {
-    mutable counts: LogicalTableCounts = LogicalTableCounts {
-        atom_len: table.atom_len,
-        key_pool_len: table.key_pool_len,
-        logical_len: table.logical_len,
-        next_key: table.next_key
-    };
-    let res: LogicalInternResult = logical_table_intern_logical_into(
-        @mutable table.key_pool[..],
-        @mutable table.logical_entries[..],
-        @mutable table.logical_buckets[..],
-        @mutable table.term_present[..],
-        @mutable table.term_handles[..],
-        @mutable counts,
-        kind,
-        children
-    );
-    table.key_pool_len = counts.key_pool_len;
-    table.logical_len = counts.logical_len;
-    table.next_key = counts.next_key;
-    res
-}
-
 public machine logical_table_get_term_slice(
     term_present: @[bool8],
     term_handles: @[u32],
@@ -526,13 +450,6 @@ public machine logical_table_get_term_slice(
         true -> LogicalTermLookup { found: true, term: term_handles[idx] },
         false -> LogicalTermLookup { found: false, term: 0u32 }
     }
-}
-
-public machine logical_table_get_term(
-    table: @LogicalTable,
-    syntax_key: u32
-) -> LogicalTermLookup {
-    logical_table_get_term_slice(@table.term_present[..], @table.term_handles[..], syntax_key)
 }
 
 public machine logical_table_publish_term_into(
@@ -554,14 +471,6 @@ public machine logical_table_publish_term_into(
             },
         false -> false
     }
-}
-
-public machine logical_table_publish_term(
-    table: @mutable LogicalTable,
-    syntax_key: u32,
-    term_handle: u32
-) -> bool8 {
-    logical_table_publish_term_into(@mutable table.term_present[..], @mutable table.term_handles[..], syntax_key, term_handle)
 }
 
 machine make_denote_result(
@@ -965,54 +874,6 @@ public machine denote_logical_dag_into(
     }
 }
 
-// Iterative explicit-stack postorder proposition denotation over a flat DAG,
-// mirroring `logical.rs::denote` with hash-consed `LogicalTable` deduplication.
-public machine denote_logical_dag(
-    table: @mutable LogicalTable,
-    nodes: @[LogicalPropNode],
-    edges: @[u32],
-    root_node: u32,
-    next_term_id: u32,
-    budget: u64
-) -> LogicalDenoteResult {
-    mutable counts: LogicalTableCounts = LogicalTableCounts {
-        atom_len: table.atom_len,
-        key_pool_len: table.key_pool_len,
-        logical_len: table.logical_len,
-        next_key: table.next_key
-    };
-    mutable work_is_close: [bool8; 64] = zero_value::<[bool8; 64]>();
-    mutable work_arg0: [u32; 64] = zero_value::<[u32; 64]>();
-    mutable work_arg1: [u32; 64] = zero_value::<[u32; 64]>();
-    mutable val_keys: [u32; 64] = zero_value::<[u32; 64]>();
-    mutable val_terms: [u32; 64] = zero_value::<[u32; 64]>();
-    let res: LogicalDenoteResult = denote_logical_dag_into(
-        @mutable table.atom_ids[..],
-        @mutable table.atom_keys[..],
-        @mutable table.key_pool[..],
-        @mutable table.logical_entries[..],
-        @mutable table.logical_buckets[..],
-        @mutable table.term_present[..],
-        @mutable table.term_handles[..],
-        @mutable counts,
-        nodes,
-        edges,
-        root_node,
-        next_term_id,
-        budget,
-        @mutable work_is_close[..],
-        @mutable work_arg0[..],
-        @mutable work_arg1[..],
-        @mutable val_keys[..],
-        @mutable val_terms[..]
-    );
-    table.atom_len = counts.atom_len;
-    table.key_pool_len = counts.key_pool_len;
-    table.logical_len = counts.logical_len;
-    table.next_key = counts.next_key;
-    res
-}
-
 // =========================================================================
 // Boolean `Two` Evaluator, Neutral Atom Check & Complement Matching (`booleans.rs`)
 // =========================================================================
@@ -1331,19 +1192,6 @@ public machine boolean_eval_into(
     }
 }
 
-public machine boolean_eval(
-    nodes: @[BoolTermNode],
-    decls: @[BoolDeclSpec],
-    two_handle: u32,
-    term: u32,
-    budget: u64
-) -> BooleanEvalResult {
-    mutable cont_kind: [u8; 32] = zero_value::<[u8; 32]>();
-    mutable cont_a: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable cont_b: [u32; 32] = zero_value::<[u32; 32]>();
-    boolean_eval_into(nodes, decls, two_handle, term, budget, @mutable cont_kind[..], @mutable cont_a[..], @mutable cont_b[..])
-}
-
 // Mirrors `Denotation::first_boolean_atom`: checks `boolean_eval_into` -> `Blocked(a)` with
 // `neutral_atom_is_two(a)`, else searches subterms in Rust's exact priority order over
 // caller-owned unbounded search and continuation scratch slices.
@@ -1475,20 +1323,6 @@ public machine first_boolean_atom_into(
             _ -> FirstAtomResult { found: false, atom_handle: 0u32, remaining_budget: rem }
         }
     }
-}
-
-public machine first_boolean_atom(
-    nodes: @[BoolTermNode],
-    decls: @[BoolDeclSpec],
-    two_handle: u32,
-    term: u32,
-    budget: u64
-) -> FirstAtomResult {
-    mutable stack: [u32; 64] = zero_value::<[u32; 64]>();
-    mutable cont_kind: [u8; 32] = zero_value::<[u8; 32]>();
-    mutable cont_a: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable cont_b: [u32; 32] = zero_value::<[u32; 32]>();
-    first_boolean_atom_into(nodes, decls, two_handle, term, budget, @mutable stack[..], @mutable cont_kind[..], @mutable cont_a[..], @mutable cont_b[..])
 }
 
 // Mirrors `Denotation::boolean_negation_to_complement` pattern recognition:
