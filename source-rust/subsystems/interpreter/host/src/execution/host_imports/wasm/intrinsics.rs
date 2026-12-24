@@ -126,10 +126,10 @@ impl TerminalImportAdapter for WasmIntrinsicImport<'_> {
     fn serves_contained_execution(&self) -> bool {
         let state = self.state.borrow();
         let alloc_ok = state.allocations.lock().is_ok_and(|v| v.charged());
-        let clock_ok = state
+        let clock_ok = !state
             .clock
             .as_ref()
-            .is_none_or(|c| c.lock().is_ok_and(|env| env.serves_contained_execution()));
+            .is_some_and(|c| !c.lock().is_ok_and(|env| env.serves_contained_execution()));
         alloc_ok && clock_ok
     }
 }

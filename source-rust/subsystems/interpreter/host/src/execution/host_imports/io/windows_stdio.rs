@@ -274,7 +274,7 @@ impl<'input> WindowsStdIoImport<'input> {
                 let buf_valid = matches!(
                     buf_shape,
                     Some(StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }))
-                    if access.is_none_or(|access| access == expected_buf_access)
+                    if !access.is_some_and(|access| access != expected_buf_access)
                 ) && buf_formal.access == expected_buf_access
                     && buf_formal.multiplicity == StructuralMultiplicity::Unrestricted
                     && buf_formal.qualifications.is_empty()

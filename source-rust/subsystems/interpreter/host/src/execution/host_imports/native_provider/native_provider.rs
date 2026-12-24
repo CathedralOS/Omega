@@ -582,7 +582,7 @@ fn admit_parameters(
             BoundaryParameterKind::Structural => {
                 let parameter = &declaration.structural_parameters[kind_index];
                 if matches!(program.structural_type(parameter.structural_type).map(|row| &row.shape),
-                    Some(terminal_psi::StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView { access })) if access.is_none_or(|access| access == parameter.access))
+                    Some(terminal_psi::StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView { access })) if !access.is_some_and(|access| access != parameter.access))
                 {
                     if !matches!(
                         parameter.access,

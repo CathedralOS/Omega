@@ -104,9 +104,9 @@ pub(in crate::execution::host_imports) fn admit_c_word_record<const FIELD_COUNT:
     if application.signature.parameters.len() != scalar_parameters.len()
         || application.plan.plan() != &binding.boundary_entry_plan
         || application.commitment == [0; 32]
-        || binding
+        || !binding
             .foreign_import_locator()
-            .is_none_or(|locator| application.target != locator.target().native_target())
+            .is_some_and(|locator| application.target == locator.target().native_target())
         || !application.opaque_applications.is_empty()
     {
         return Err(invalid(
@@ -266,7 +266,7 @@ fn has_c_scalar_storage(
         AuthoredFieldStorage::Scalar {
             byte_offset,
             stored_scalar,
-        } => *byte_offset == offset && stored_scalar.is_none_or(|stored| stored == scalar),
+        } => *byte_offset == offset && !stored_scalar.is_some_and(|stored| stored != scalar),
         AuthoredFieldStorage::Direct { byte_offset } => *byte_offset == offset,
         AuthoredFieldStorage::Repeated { .. } | AuthoredFieldStorage::Fragmented(_) => false,
     }

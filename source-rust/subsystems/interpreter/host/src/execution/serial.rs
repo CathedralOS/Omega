@@ -168,7 +168,7 @@ impl Projection {
                     return;
                 };
                 let id = machine.id.get();
-                if expected.last().is_none_or(|b| b.id != id) {
+                if !expected.last().is_some_and(|b| b.id == id) {
                     expected.push(Body {
                         id,
                         calls: machine
@@ -295,7 +295,7 @@ impl Projection {
             .map(|(slot, body)| (body.id, slot))
             .collect();
         ids.sort_unstable();
-        if ids.first().is_none_or(|(id, _)| *id == 0)
+        if !ids.first().is_some_and(|(id, _)| *id != 0)
             || ids.windows(2).any(|pair| pair[0].0 == pair[1].0)
         {
             return Err(invalid);
@@ -533,7 +533,7 @@ fn capture_row(
         return;
     };
     let id = machine.id.get();
-    if bodies.last().is_none_or(|body| body.id != id) {
+    if !bodies.last().is_some_and(|body| body.id == id) {
         bodies.push(Body {
             id,
             calls: machine

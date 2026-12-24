@@ -83,9 +83,9 @@ impl NativeProviderProcess {
             return Err(invalid("provider reference has no admitted referent geometry").into());
         };
         if output.is_empty()
-            || offset
+            || !offset
                 .checked_add(output.len())
-                .is_none_or(|end| end > byte_size)
+                .is_some_and(|end| end <= byte_size)
         {
             return Err(invalid("provider reference read exceeds its admitted referent").into());
         }

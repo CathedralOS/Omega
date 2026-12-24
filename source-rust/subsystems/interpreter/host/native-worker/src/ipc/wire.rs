@@ -79,12 +79,12 @@ impl Packet {
     pub fn bytes(&mut self, value: &[u8]) -> io::Result<()> {
         let count =
             u64::try_from(value.len()).map_err(|_| invalid("worker byte extent overflows"))?;
-        if self
+        if !self
             .0
             .len()
             .checked_add(value.len())
             .and_then(|n| n.checked_add(8))
-            .is_none_or(|n| n > MAXIMUM_PACKET_BYTES)
+            .is_some_and(|n| n <= MAXIMUM_PACKET_BYTES)
         {
             return Err(invalid("worker message exceeds sponsor's byte budget"));
         }
