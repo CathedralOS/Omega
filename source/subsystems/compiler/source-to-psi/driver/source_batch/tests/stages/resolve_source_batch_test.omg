@@ -243,6 +243,7 @@ public machine test_mathematical_symbols_use_their_own_binders()
     typed_case("let keep<T [linear]>(x: T): T = x;", 0);
     typed_case("let swap<A, B>(a: A, b: B): B = a;", |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH);
     typed_case("let wrong(x: u64): bool8 = x;", |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH);
+    typed_case("let wrong(x: bool8): bool16 = x;", |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH);
     typed_case("let wrong(): u64 = true;", |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH);
     typed_case("let wrong(x: u64): u64 = x + 1;", |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
     typed_case("let wrong(x: f64): f64 = x;", |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
@@ -979,6 +980,7 @@ public machine test_ordinary_machines_cannot_supply_natural_rankings()
         let sym: u64 = |side|::lookup_lexical(symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE) as u64;
         check(sym > 0 && sym <= symbols.natural_ranking_view.length);
         check(symbols.natural_ranking_view[sym - 1] == |catalog|::RANKING_VIEW_NULL);
+        |side|::mark_cold(symbols, |side|::COLD_NATURAL_RANKING_VIEW, sym - 1);
         symbols.natural_ranking_view[sym - 1] = |catalog|::RANKING_VIEW_NAT_DESCENDING;
     }
 }
@@ -1057,18 +1059,18 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
     // Paths packed in `bytes`:
-    //   [0..10]   "helper.omg" (10)
-    //   [10..42]  "core/numeric/numeric_policy.omg" (31 -> [10..41])
-    //   [41..65]  "core/numeric/integer.omg" (24 -> [41..65])
-    //   [65..87]  "system/console/mod.omg" (22 -> [65..87])
-    //   [87..104] "other/console.omg" (17 -> [87..104])
-    //   [104..116] "a/helper.omg" (12 -> [104..116])
-    //   [116..128] "b/helper.omg" (12 -> [116..128])
+    //   "helper.omg"
+    //   "core/numeric/numeric_policy.omg"
+    //   "core/numeric/integer.omg"
+    //   "system/console/console/mod.omg"
+    //   "other/console/console.omg"
+    //   "a/helper.omg"
+    //   "b/helper.omg"
     let p_helper: @[u8] = "helper.omg";
     let p_policy: @[u8] = "core/numeric/numeric_policy.omg";
     let p_integer: @[u8] = "core/numeric/integer.omg";
-    let p_console: @[u8] = "system/console/mod.omg";
-    let p_other_console: @[u8] = "other/console.omg";
+    let p_console: @[u8] = "system/console/console/mod.omg";
+    let p_other_console: @[u8] = "other/console/console.omg";
     let p_a_helper: @[u8] = "a/helper.omg";
     let p_b_helper: @[u8] = "b/helper.omg";
 
@@ -1078,7 +1080,7 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
     let integer_src: @[u8] = "public machine is_fixed_width_integer<T>() -> bool8 { true }";
     let console_src: @[u8] = "public machine tag() -> u64 { 2u64 }";
 
-    let bytes: @[u8] = "helper.omgcore/numeric/numeric_policy.omgcore/numeric/integer.omgsystem/console/mod.omgother/console.omga/helper.omgb/helper.omguse helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }public machine step(v: u64) -> u64 { v +| 1u64 }use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();public machine is_fixed_width_integer<T>() -> bool8 { true }public machine tag() -> u64 { 2u64 }";
+    let bytes: @[u8] = "helper.omgcore/numeric/numeric_policy.omgcore/numeric/integer.omgsystem/console/console/mod.omgother/console/console.omga/helper.omgb/helper.omguse helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }public machine step(v: u64) -> u64 { v +| 1u64 }use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();public machine is_fixed_width_integer<T>() -> bool8 { true }public machine tag() -> u64 { 2u64 }";
 
     let o_policy: u64 = p_helper.length;
     let o_integer: u64 = o_policy + p_policy.length;
@@ -1131,7 +1133,7 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
     check(|batch|::parse_selected(@files[..], bytes, @all, 11u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
 
     // Positive: binds explicit `as h`, `{omega}/language/core/numeric/numeric_policy.omg`,
-    // `{system}/console/console.omg` (via `system/console/mod.omg`), and transitive `numeric/integer.omg`.
+    // `{system}/console/console.omg` (via `system/console/console/mod.omg`), and transitive `numeric/integer.omg`.
     mutable imports: [|sources|::SourceImportBinding; 6];
     match |resolve_batch|::bind_all_parsed_imports(entry_src, 0, @pages[0].parsed.roots, bytes, @pages[1..], @mutable imports[..]) {
         |resolve_batch|::ImportBindResult::Complete { count } -> {
@@ -1175,7 +1177,7 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
     };
     pages[2].file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
 
-    // Negative twin 2: `{system}/console/console.omg` refuses `other/console.omg` (wrong root).
+    // Negative twin 2: `{system}/console/console.omg` refuses `other/console/console.omg` (wrong root).
     pages[4].file.path = |custody|::TextSpan { start: o_other_console, len: p_other_console.length };
     match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages[0].parsed.roots, bytes, @pages[1..], @mutable imports[..]) {
         |resolve_batch|::ImportBindResult::Unmatched { import_ordinal } -> {
