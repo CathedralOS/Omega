@@ -122,7 +122,7 @@ pub fn declare_image_residence_symbol(
         .layout
         .symbols
         .iter()
-        .any(|(_, symbol)| symbol.name == RETAINED_ENTRY_STORAGE_SYMBOL_NAME)
+        .any(|(_, symbol)| symbol.name.as_ref() == RETAINED_ENTRY_STORAGE_SYMBOL_NAME)
     {
         return Err(BodyObjectError::Mismatch(
             "image residence symbol collision",

@@ -141,7 +141,7 @@ pub(crate) fn provision(
                      size: u64|
      -> Result<_, Diagnostic> {
         Ok(object.layout.symbols.insert(SymbolPlan {
-            name,
+            name: name.into(),
             section: SymbolSection::Section(SectionKind::Bss),
             offset: usize::try_from(offset).map_err(|_| invalid())?,
             size: usize::try_from(size).map_err(|_| invalid())?,

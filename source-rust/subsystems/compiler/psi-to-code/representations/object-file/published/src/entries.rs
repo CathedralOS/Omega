@@ -56,7 +56,7 @@ pub struct ForeignAdapterObjectParts {
     pub imports: EncodedImportProgram,
     pub object: ObjectPlan,
     pub relocations: RelocationPlan,
-    pub export: String,
+    pub export: std::sync::Arc<str>,
     pub export_commitment: [u8; 32],
 }
 

@@ -327,7 +327,11 @@ fn verify_physical_origins(
             "CPU origins differ from retained physical instructions",
         ));
     }
-    if installation_admission::selected::fault_origins::capture(program) != physical.faults {
+    if installation_admission::selected::fault_origins::capture(program)
+        .as_ref()
+        .map_err(String::as_str)
+        != physical.faults.as_ref().map_err(std::sync::Arc::as_ref)
+    {
         return Err(mismatch(
             "fault origins differ from retained physical instructions",
         ));

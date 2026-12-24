@@ -25,12 +25,12 @@ pub(super) fn place(
         .layout
         .symbols
         .iter()
-        .any(|(_, symbol)| symbol.name == POOL_SYMBOL_NAME)
+        .any(|(_, symbol)| symbol.name.as_ref() == POOL_SYMBOL_NAME)
     {
         return Err(Error::Mismatch("byte-literal pool symbol name collision"));
     }
     let symbol = object.layout.symbols.insert(SymbolPlan {
-        name: POOL_SYMBOL_NAME.to_owned(),
+        name: POOL_SYMBOL_NAME.into(),
         section: SymbolSection::Section(SectionKind::Text),
         offset: text_offset,
         size: pool_bytes.len(),

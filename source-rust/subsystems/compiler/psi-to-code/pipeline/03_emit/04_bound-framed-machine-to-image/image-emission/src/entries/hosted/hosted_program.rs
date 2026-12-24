@@ -77,7 +77,7 @@ pub(crate) fn install_import(
         return existing;
     }
     let symbol = object.layout.symbols.insert(native_object::SymbolPlan {
-        name: native_object::normalized_foreign_import_symbol_name(locator),
+        name: native_object::normalized_foreign_import_symbol_name(locator).into(),
         section: native_object::SymbolSection::None,
         offset: 0,
         size: 0,

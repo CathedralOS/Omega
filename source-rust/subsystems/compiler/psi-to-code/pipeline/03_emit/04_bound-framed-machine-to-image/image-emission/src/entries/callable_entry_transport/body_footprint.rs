@@ -317,7 +317,9 @@ pub(super) fn collect_from(
                 let selector = query
                     .selector
                     .as_ref()
-                    .map_err(|detail| Error::PhysicalSourceObservation(detail.as_str().into()))?
+                    .map_err(|detail| {
+                        Error::PhysicalSourceObservation(std::sync::Arc::clone(detail))
+                    })?
                     .and_then(|value| u32::try_from(value).ok());
                 let architectural =
                     target_x86_64::x86_64_model_specific_register_state(expected, selector)

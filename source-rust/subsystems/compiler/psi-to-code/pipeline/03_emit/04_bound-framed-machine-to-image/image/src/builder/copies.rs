@@ -22,7 +22,7 @@ pub(super) fn copy_object_symbols_and_executable_regions(
         .symbol_table
         .symbols
         .insert_many(object.layout.symbols.iter().map(|(_, symbol)| {
-            let name: std::sync::Arc<str> = std::sync::Arc::from(symbol.name.as_str());
+            let name = std::sync::Arc::clone(&symbol.name);
             if symbol.section == SymbolSection::Section(SectionKind::Text) {
                 let origin = match symbol.kind {
                     SymbolKind::Function => Some(FinalExecutableRegionOrigin::CompilerFunction),
