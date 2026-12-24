@@ -104,6 +104,10 @@ public data AnalyzeWorkspace {
 data AnalyzeDynamicBuffers [linear] {
     shared_bytes: |db|::DynamicBuffer<u8>;
     text_pool: |db|::DynamicBuffer<u8>;
+    identities: |db|::DynamicBuffer<|prefix|::IdentitySlot>;
+    padding_fields: |db|::DynamicBuffer<|model|::Field>;
+    padding_orders: |db|::DynamicBuffer<u32>;
+    sparse_fields: |db|::DynamicBuffer<|model|::TextSlice>;
 }
 
 data AnalyzeDynamicBuffersOutcome {
@@ -115,7 +119,18 @@ machine release_analyze_buffers(
     buffers: AnalyzeDynamicBuffers
 )
     reaches |vmem|::OsPageMemory {
-    let { shared_bytes, text_pool } = move buffers;
+    let {
+        shared_bytes,
+        text_pool,
+        identities,
+        padding_fields,
+        padding_orders,
+        sparse_fields
+    } = move buffers;
+    |db|::release::<|model|::TextSlice>(move sparse_fields);
+    |db|::release::<u32>(move padding_orders);
+    |db|::release::<|model|::Field>(move padding_fields);
+    |db|::release::<|prefix|::IdentitySlot>(move identities);
     |db|::release::<u8>(move text_pool);
     |db|::release::<u8>(move shared_bytes);
 }
@@ -131,10 +146,59 @@ machine allocate_analyze_buffers(
                     |db|::release::<u8>(move shared_bytes);
                     AnalyzeDynamicBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as text_pool } ->
-                    AnalyzeDynamicBuffersOutcome::Ok {
-                        buffers: AnalyzeDynamicBuffers { shared_bytes: move shared_bytes, text_pool: move text_pool }
+                |db|::CreateOutcome::Ok { buffer as text_pool } -> {
+                    transition allocate_zeroed_buffer::<|prefix|::IdentitySlot>(16384u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<u8>(move text_pool);
+                            |db|::release::<u8>(move shared_bytes);
+                            AnalyzeDynamicBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as identities } -> {
+                            transition allocate_zeroed_buffer::<|model|::Field>(MAX_FIELDS) {
+                                |db|::CreateOutcome::Failed -> {
+                                    |db|::release::<|prefix|::IdentitySlot>(move identities);
+                                    |db|::release::<u8>(move text_pool);
+                                    |db|::release::<u8>(move shared_bytes);
+                                    AnalyzeDynamicBuffersOutcome::Failed
+                                },
+                                |db|::CreateOutcome::Ok { buffer as padding_fields } -> {
+                                    transition allocate_zeroed_buffer::<u32>(MAX_FIELDS) {
+                                        |db|::CreateOutcome::Failed -> {
+                                            |db|::release::<|model|::Field>(move padding_fields);
+                                            |db|::release::<|prefix|::IdentitySlot>(move identities);
+                                            |db|::release::<u8>(move text_pool);
+                                            |db|::release::<u8>(move shared_bytes);
+                                            AnalyzeDynamicBuffersOutcome::Failed
+                                        },
+                                        |db|::CreateOutcome::Ok { buffer as padding_orders } -> {
+                                            transition allocate_zeroed_buffer::<|model|::TextSlice>(2048u64) {
+                                                |db|::CreateOutcome::Failed -> {
+                                                    |db|::release::<u32>(move padding_orders);
+                                                    |db|::release::<|model|::Field>(move padding_fields);
+                                                    |db|::release::<|prefix|::IdentitySlot>(move identities);
+                                                    |db|::release::<u8>(move text_pool);
+                                                    |db|::release::<u8>(move shared_bytes);
+                                                    AnalyzeDynamicBuffersOutcome::Failed
+                                                },
+                                                |db|::CreateOutcome::Ok { buffer as sparse_fields } ->
+                                                    AnalyzeDynamicBuffersOutcome::Ok {
+                                                        buffers: AnalyzeDynamicBuffers {
+                                                            shared_bytes: move shared_bytes,
+                                                            text_pool: move text_pool,
+                                                            identities: move identities,
+                                                            padding_fields: move padding_fields,
+                                                            padding_orders: move padding_orders,
+                                                            sparse_fields: move sparse_fields
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
+                }
             }
         }
     }
@@ -271,7 +335,6 @@ machine allocate_wire_buffers(
 }
 
 public data AnalyzeScratch {
-    identities: [|prefix|::IdentitySlot; 16384];
     metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
     // Geometry & padding inputs
@@ -318,9 +381,6 @@ public data AnalyzeScratch {
     acc_seen: [|ind_rule|::SeenPair; 2048];
     // Report & wire buffers
     findings: [|model|::Finding; 512];
-    padding_fields: [|model|::Field; MAX_FIELDS];
-    padding_orders: [u32; MAX_FIELDS];
-    sparse_fields: [|model|::TextSlice; 2048];
     path_buf: [u8; 4096];
     wire_path_buf: [u8; 4096];
 }
@@ -557,17 +617,18 @@ machine extract_declaration_fields(
     id_count: u64,
     type_count: u64,
     scratch: @mutable AnalyzeScratch,
+    identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8],
     extraction: @mutable ExtractState
 )
-    requires type_count <= MAX_TYPES, id_count <= 16384u64
+    requires type_count <= MAX_TYPES, id_count <= 16384u64, id_count <= identities.length
     terminates? {
     let lists: |structural|::DeclarationFields = |structural|::declaration_fields(semantic, row);
     // Only record fields need names and geometry for access and padding
     // reports. A sum contributes constraint edges from both field lists.
     transition {
         |stype|::is_record_storage_tag(row.header.shape.shape_tag) ->
-            extract_record_fields_scratch(semantic, id_count, type_count, lists.fields_start, 0, lists.field_count, scratch, text_pool, extraction),
+            extract_record_fields_scratch(semantic, id_count, type_count, lists.fields_start, 0, lists.field_count, scratch, identities, text_pool, extraction),
         !extraction.padding -> {},
         _ -> {
             _ = extract_constraint_fields(semantic, lists.fields_start, lists.field_count, scratch, extraction);
@@ -582,10 +643,11 @@ machine build_decl_specs_loop(
     semantic: @[u8],
     id_count: u64,
     scratch: @mutable AnalyzeScratch,
+    identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8],
     extraction: @mutable ExtractState
 )
-    requires type_count <= MAX_TYPES, id_count <= 16384u64, idx <= type_count
+    requires type_count <= MAX_TYPES, id_count <= 16384u64, idx <= type_count, id_count <= identities.length
     terminates? {
     transition extraction.failed || idx >= type_count {
         true -> {},
@@ -594,10 +656,10 @@ machine build_decl_specs_loop(
             let tag: u8 = row.header.shape.shape_tag;
             let shape_kind: u8 = shape_kind_from_tag(tag);
             // Record display name
-            let id_slot_ok: bool8 = (row.header.identity as u64) < id_count && (row.header.identity as u64) < scratch.identities.length;
+            let id_slot_ok: bool8 = (row.header.identity as u64) < id_count && (row.header.identity as u64) < identities.length;
             let record_name: |model|::TextSlice = match id_slot_ok {
                 true -> {
-                    let identity: |prefix|::IdentitySlot = scratch.identities[row.header.identity as u64];
+                    let identity: |prefix|::IdentitySlot = identities[row.header.identity as u64];
                     match identity.start < identity.end && identity.end <= semantic.length {
                         true -> {
                             let display_name: |model|::AppendTextOutcome = |render|::append_display_type(
@@ -623,9 +685,9 @@ machine build_decl_specs_loop(
             };
             let fields_start: u64 = extraction.field_count;
             let constraints_start: u64 = extraction.constraint_count;
-            extract_declaration_fields(row, semantic, id_count, type_count, scratch, text_pool, extraction);
+            extract_declaration_fields(row, semantic, id_count, type_count, scratch, identities, text_pool, extraction);
             let has_decl_id: bool8 = row.header.declaration_identity != 0u32;
-            let toolchain_contract: bool8 = identity_is_toolchain_contract(semantic, @scratch.identities[..id_count], row.header.declaration_identity);
+            let toolchain_contract: bool8 = identity_is_toolchain_contract(semantic, @identities[..id_count], row.header.declaration_identity);
             scratch.declarations[idx] = |layout|::RecordDeclSpec {
                 type_id: row.header.type_id,
                 name: record_name,
@@ -651,7 +713,7 @@ machine build_decl_specs_loop(
                 fields_start: constraints_start,
                 fields_count: extraction.constraint_count -| constraints_start
             };
-            build_decl_specs_loop(idx + 1u64, type_count, semantic, id_count, scratch, text_pool, extraction)
+            build_decl_specs_loop(idx + 1u64, type_count, semantic, id_count, scratch, identities, text_pool, extraction)
         }
     }
 }
@@ -664,10 +726,11 @@ machine extract_record_fields_scratch(
     ordinal: u64,
     total_fields: u64,
     scratch: @mutable AnalyzeScratch,
+    identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8],
     extraction: @mutable ExtractState
 )
-    requires type_count <= MAX_TYPES, id_count <= 16384u64, ordinal <= total_fields
+    requires type_count <= MAX_TYPES, id_count <= 16384u64, ordinal <= total_fields, id_count <= identities.length
     terminates? {
     transition extraction.failed || ordinal >= total_fields {
         true -> {},
@@ -695,7 +758,7 @@ machine extract_record_fields_scratch(
                             };
                             let field_name_text: |model|::AppendTextOutcome = append_identity_raw(
                                 semantic,
-                                @scratch.identities[..id_count],
+                                @identities[..id_count],
                                 field.header.identity,
                                 text_pool,
                                 extraction.text_used
@@ -728,7 +791,18 @@ machine extract_record_fields_scratch(
                             extraction.failed = true;
                         }
                     };
-                    extract_record_fields_scratch(semantic, id_count, type_count, field.end, ordinal + 1u64, total_fields, scratch, text_pool, extraction)
+                    extract_record_fields_scratch(
+                        semantic,
+                        id_count,
+                        type_count,
+                        field.end,
+                        ordinal + 1u64,
+                        total_fields,
+                        scratch,
+                        identities,
+                        text_pool,
+                        extraction
+                    )
                 }
             }
         }
@@ -745,10 +819,11 @@ machine populate_machine_names_loop(
     semantic: @[u8],
     id_count: u64,
     scratch: @mutable AnalyzeScratch,
+    identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8],
     text_used: u32
 ) -> u32
-    requires mcount <= 512u64, id_count <= 16384u64, idx <= mcount
+    requires mcount <= 512u64, id_count <= 16384u64, idx <= mcount, id_count <= identities.length
     terminates? {
     transition idx >= mcount {
         true -> text_used,
@@ -757,7 +832,7 @@ machine populate_machine_names_loop(
             let cid: u32 = m.contract.declaration_callable;
             let name_res: |model|::AppendTextOutcome = match m.contract.has_declaration && (cid as u64) < id_count {
                 true -> {
-                    let sl: |prefix|::IdentitySlot = scratch.identities[cid as u64];
+                    let sl: |prefix|::IdentitySlot = identities[cid as u64];
                     match sl.start < sl.end && sl.end <= semantic.length {
                         true -> |render|::append_callable_display_path(text_pool, text_used, @semantic[sl.start..sl.end]),
                         false -> append_u64_text(text_pool, text_used, "machine #", m.body.machine_id)
@@ -766,7 +841,7 @@ machine populate_machine_names_loop(
                 false -> append_u64_text(text_pool, text_used, "machine #", m.body.machine_id)
             };
             scratch.machine_names[idx] = name_res.slice;
-            populate_machine_names_loop(idx + 1u64, mcount, semantic, id_count, scratch, text_pool, name_res.next_used)
+            populate_machine_names_loop(idx + 1u64, mcount, semantic, id_count, scratch, identities, text_pool, name_res.next_used)
         }
     }
 }
@@ -1376,9 +1451,10 @@ machine resolve_call_declared_path(
     identity_count: u64,
     text_used: u32,
     scratch: @mutable AnalyzeScratch,
+    identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8]
 ) -> |model|::AppendTextOutcome
-    requires machine_count <= 512u64, boundary_count <= 512u64, identity_count <= 16384u64 {
+    requires machine_count <= 512u64, boundary_count <= 512u64, identity_count <= 16384u64, identity_count <= identities.length {
     let target: u32 = match is_boundary {
         true -> |acatalog|::boundary_declaration_target(@scratch.tables.boundary_machines[..boundary_count], callee_id),
         false -> {
@@ -1393,7 +1469,7 @@ machine resolve_call_declared_path(
     transition target == 0 || (target as u64) >= identity_count {
         true -> missing,
         false -> {
-            let name: |prefix|::IdentitySlot = scratch.identities[target as u64];
+            let name: |prefix|::IdentitySlot = identities[target as u64];
             transition name.start < name.end && name.end <= semantic.length {
                 true -> |render|::append_display_type(text_pool, text_used, @semantic[name.start..name.end]),
                 false -> missing
@@ -1482,10 +1558,11 @@ machine collect_allocation_operation(
     scan: AllocationScan,
     output: |alloc_rule|::AllocationCollectOutcome,
     scratch: @mutable AnalyzeScratch,
+    identities: @[|prefix|::IdentitySlot],
     shared_bytes: @[u8],
     text_pool: @mutable [u8]
 ) -> |alloc_rule|::AllocationCollectOutcome
-    requires scan.machine_count <= 512, scan.boundary_count <= 512, scan.identity_count <= 16384
+    requires scan.machine_count <= 512, scan.boundary_count <= 512, scan.identity_count <= 16384, scan.identity_count <= identities.length
     requires scan.claim_count <= 512, !scan.cycle.checked_rankings {
     mutable site: |alloc_rule|::AllocationSiteOp;
     match operation.tag == OP_ESTABLISH_ACTIVATION_CLAIM {
@@ -1514,6 +1591,7 @@ machine collect_allocation_operation(
                         scan.identity_count,
                         output.text_pool_used,
                         scratch,
+                        identities,
                         text_pool
                     ),
                 false -> |model|::AppendTextOutcome { .. }
@@ -1570,10 +1648,11 @@ machine collect_block_allocations(
     scan: AllocationScan,
     output: |alloc_rule|::AllocationCollectOutcome,
     scratch: @mutable AnalyzeScratch,
+    identities: @[|prefix|::IdentitySlot],
     shared_bytes: @[u8],
     text_pool: @mutable [u8]
 ) -> |alloc_rule|::AllocationCollectOutcome
-    requires scan.machine_count <= 512, scan.boundary_count <= 512, scan.identity_count <= 16384
+    requires scan.machine_count <= 512, scan.boundary_count <= 512, scan.identity_count <= 16384, scan.identity_count <= identities.length
     requires scan.claim_count <= 512, !scan.cycle.checked_rankings
     terminates by remaining {
     transition remaining == 0 || (output.finding_count as u64) >= scratch.findings.length {
@@ -1584,10 +1663,11 @@ machine collect_block_allocations(
                 true -> output,
                 false -> {
                     let next: |alloc_rule|::AllocationCollectOutcome = match operation.tag == OP_ESTABLISH_ACTIVATION_CLAIM || is_direct_call(operation.tag) {
-                        true -> collect_allocation_operation(semantic, operation, block_id, block_index, scan, output, scratch, shared_bytes, text_pool),
+                        true ->
+                            collect_allocation_operation(semantic, operation, block_id, block_index, scan, output, scratch, identities, shared_bytes, text_pool),
                         false -> output
                     };
-                    collect_block_allocations(reader, semantic, remaining - 1, block_id, block_index, scan, next, scratch, shared_bytes, text_pool)
+                    collect_block_allocations(reader, semantic, remaining - 1, block_id, block_index, scan, next, scratch, identities, shared_bytes, text_pool)
                 }
             }
         }
@@ -1602,11 +1682,12 @@ machine collect_cycle_allocations(
     scan: AllocationScan,
     output: |alloc_rule|::AllocationCollectOutcome,
     scratch: @mutable AnalyzeScratch,
+    identities: @[|prefix|::IdentitySlot],
     shared_bytes: @[u8],
     text_pool: @mutable [u8]
 ) -> |alloc_rule|::AllocationCollectOutcome
     requires end <= MAX_BLOCKS, member <= end, block_count <= MAX_BLOCKS
-    requires scan.machine_count <= 512, scan.boundary_count <= 512, scan.identity_count <= 16384
+    requires scan.machine_count <= 512, scan.boundary_count <= 512, scan.identity_count <= 16384, scan.identity_count <= identities.length
     requires scan.claim_count <= 512, !scan.cycle.checked_rankings
     terminates by end - member {
     transition member == end || (output.finding_count as u64) >= scratch.findings.length {
@@ -1625,13 +1706,14 @@ machine collect_cycle_allocations(
                         scan,
                         output,
                         scratch,
+                        identities,
                         shared_bytes,
                         text_pool
                     )
                 },
                 false -> output
             };
-            collect_cycle_allocations(member + 1, end, block_count, semantic, scan, next, scratch, shared_bytes, text_pool)
+            collect_cycle_allocations(member + 1, end, block_count, semantic, scan, next, scratch, identities, shared_bytes, text_pool)
         }
     }
 }
@@ -3280,11 +3362,13 @@ machine analyze_cycle_regions(
     semantic: @[u8],
     state: CyclePassState,
     scratch: @mutable AnalyzeScratch,
+    identities: @[|prefix|::IdentitySlot],
     shared_bytes: @[u8],
-    text_pool: @mutable [u8]
+    text_pool: @mutable [u8],
+    sparse_fields: @mutable [|model|::TextSlice]
 ) -> CyclePassState
     requires bcount <= MAX_BLOCKS, group <= count, count <= MAX_BLOCKS
-    requires mcount <= 512u64, midx < mcount, boundary_count <= 512u64, id_count <= 16384u64
+    requires mcount <= 512u64, midx < mcount, boundary_count <= 512u64, id_count <= 16384u64, id_count <= identities.length
     requires claim_count <= 512u64, place_count <= 1024u64
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
     reaches |time_host|::TimeHost
@@ -3372,7 +3456,7 @@ machine analyze_cycle_regions(
                                         @mutable scratch.acc_seen[..],
                                         @mutable scratch.findings[..],
                                         state.finding_count,
-                                        @mutable scratch.sparse_fields[..],
+                                        sparse_fields,
                                         state.sparse_fields_used
                                     )
                             }
@@ -3416,6 +3500,7 @@ machine analyze_cycle_regions(
                                     text_pool_used: state.text_used
                                 },
                                 scratch,
+                                identities,
                                 shared_bytes,
                                 text_pool
                             );
@@ -3446,8 +3531,10 @@ machine analyze_cycle_regions(
                         semantic,
                         next_state,
                         scratch,
+                        identities,
                         shared_bytes,
-                        text_pool
+                        text_pool,
+                        sparse_fields
                     )
                 }
             }
@@ -3467,10 +3554,12 @@ machine analyze_single_machine_cycles(
     semantic: @[u8],
     ps: CyclePassState,
     scratch: @mutable AnalyzeScratch,
+    identities: @[|prefix|::IdentitySlot],
     shared_bytes: @mutable [u8],
-    text_pool: @mutable [u8]
+    text_pool: @mutable [u8],
+    sparse_fields: @mutable [|model|::TextSlice]
 ) -> CyclePassState
-    requires mcount <= 512u64, midx < mcount, boundary_count <= 512u64, id_count <= 16384u64, claim_count <= 512u64
+    requires mcount <= 512u64, midx < mcount, boundary_count <= 512u64, id_count <= 16384u64, id_count <= identities.length, claim_count <= 512u64
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
     reaches |time_host|::TimeHost
     terminates? {
@@ -3523,8 +3612,10 @@ machine analyze_single_machine_cycles(
                         semantic,
                         ps,
                         scratch,
+                        identities,
                         @shared_bytes[..],
-                        text_pool
+                        text_pool,
+                        sparse_fields
                     )
                 },
                 _ -> cycle_failure(entry.body.machine_id, result)
@@ -3545,10 +3636,12 @@ machine analyze_all_machine_cycles_loop(
     semantic: @[u8],
     ps: CyclePassState,
     scratch: @mutable AnalyzeScratch,
+    identities: @[|prefix|::IdentitySlot],
     shared_bytes: @mutable [u8],
-    text_pool: @mutable [u8]
+    text_pool: @mutable [u8],
+    sparse_fields: @mutable [|model|::TextSlice]
 ) -> CyclePassState
-    requires mcount <= 512u64, idx <= mcount, boundary_count <= 512u64, id_count <= 16384u64, claim_count <= 512u64
+    requires mcount <= 512u64, idx <= mcount, boundary_count <= 512u64, id_count <= 16384u64, id_count <= identities.length, claim_count <= 512u64
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
     reaches |time_host|::TimeHost
     terminates? {
@@ -3569,8 +3662,10 @@ machine analyze_all_machine_cycles_loop(
                 semantic,
                 ps,
                 scratch,
+                identities,
                 shared_bytes,
-                text_pool
+                text_pool,
+                sparse_fields
             );
             |timings|::record_machine(trace, graph_start, before_rules);
             analyze_all_machine_cycles_loop(
@@ -3585,8 +3680,10 @@ machine analyze_all_machine_cycles_loop(
                 semantic,
                 next_ps,
                 scratch,
+                identities,
                 shared_bytes,
-                text_pool
+                text_pool,
+                sparse_fields
             )
         }
     }
@@ -3676,8 +3773,7 @@ machine inspect_and_analyze_with_buffers(
     source_lines: u64,
     artifact_bytes: @[u8],
     scratch: @mutable AnalyzeScratch,
-    shared_bytes: @mutable [u8],
-    text_pool: @mutable [u8]
+    buffers: @mutable AnalyzeDynamicBuffers
 ) -> i32
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
@@ -3698,25 +3794,14 @@ machine inspect_and_analyze_with_buffers(
     let inspected: |mi|::ModuleInspection = |mi|::read(
         artifact_bytes,
         limits,
-        @mutable scratch.identities[..],
-        shared_bytes,
+        |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable buffers.identities),
+        |db|::as_mut_slice::<u8>(@mutable buffers.shared_bytes),
         @mutable scratch.metadata,
         @mutable scratch.tables
     );
     match inspected {
         |mi|::ModuleInspection::Module { summary } ->
-            blocks? run_analysis_on_module(
-                trace,
-                req,
-                target_profile,
-                has_source_lines,
-                source_lines,
-                summary,
-                artifact_bytes,
-                scratch,
-                shared_bytes,
-                text_pool
-            ),
+            blocks? run_analysis_on_module(trace, req, target_profile, has_source_lines, source_lines, summary, artifact_bytes, scratch, buffers),
         other -> {
             |inspection_error|::report(other);
             |inspection_error|::refusal_exit_status(
@@ -3754,8 +3839,7 @@ machine inspect_and_analyze(
                 source_lines,
                 artifact_bytes,
                 scratch,
-                |db|::as_mut_slice::<u8>(@mutable buffers.shared_bytes),
-                |db|::as_mut_slice::<u8>(@mutable buffers.text_pool)
+                @mutable buffers
             );
             release_analyze_buffers(move buffers);
             code
@@ -3793,9 +3877,12 @@ machine analyze_layout(
     identity_count: u64,
     text_used: u32,
     scratch: @mutable AnalyzeScratch,
-    text_pool: @mutable [u8]
+    identities: @[|prefix|::IdentitySlot],
+    text_pool: @mutable [u8],
+    padding_fields: @mutable [|model|::Field],
+    padding_orders: @mutable [u32]
 ) -> LayoutPass
-    requires type_count <= MAX_TYPES, identity_count <= 16384
+    requires type_count <= MAX_TYPES, identity_count <= 16384, identity_count <= identities.length
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost
     terminates? {
     transition {
@@ -3804,11 +3891,23 @@ machine analyze_layout(
         _ -> {
             mutable extraction: ExtractState = ExtractState { padding: config.padding, text_used: text_used, .. };
             |layout_reader|::resolve_type_shapes(semantic, @scratch.tables.structural_types[..type_count], @mutable scratch.type_shapes[..type_count]);
-            build_decl_specs_loop(0, type_count, semantic, identity_count, scratch, text_pool, @mutable extraction);
+            build_decl_specs_loop(0, type_count, semantic, identity_count, scratch, identities, text_pool, @mutable extraction);
             transition extraction.failed || extraction.field_count > MAX_FIELDS || extraction.constraint_count > MAX_FIELDS {
                 true -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
                 false -> {
-                    measure_layout(trace, config, target_family, semantic, counts, type_count, identity_count, extraction, scratch)
+                    measure_layout(
+                        trace,
+                        config,
+                        target_family,
+                        semantic,
+                        counts,
+                        type_count,
+                        identity_count,
+                        extraction,
+                        scratch,
+                        padding_fields,
+                        padding_orders
+                    )
                 }
             }
         }
@@ -3824,7 +3923,9 @@ machine measure_layout(
     type_count: u64,
     identity_count: u64,
     extraction: ExtractState,
-    scratch: @mutable AnalyzeScratch
+    scratch: @mutable AnalyzeScratch,
+    padding_fields: @mutable [|model|::Field],
+    padding_orders: @mutable [u32]
 ) -> LayoutPass
     requires type_count <= MAX_TYPES, identity_count <= 16384
     requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS
@@ -3854,7 +3955,20 @@ machine measure_layout(
                 text_used: extraction.text_used,
                 ..
             },
-        _ -> analyze_padding(trace, config, semantic, counts, identity_count, extraction, records, built.placement_count, scratch)
+        _ ->
+            analyze_padding(
+                trace,
+                config,
+                semantic,
+                counts,
+                identity_count,
+                extraction,
+                records,
+                built.placement_count,
+                scratch,
+                padding_fields,
+                padding_orders
+            )
     }
 }
 
@@ -3868,6 +3982,8 @@ machine analyze_padding_with_buffers(
     records: SparseLayoutContext,
     placement_count: u64,
     scratch: @mutable AnalyzeScratch,
+    padding_fields: @mutable [|model|::Field],
+    padding_orders: @mutable [u32],
     pending_buf: @mutable [u64],
     constrained_buf: @mutable [bool8],
     order_work_buf: @mutable [u32],
@@ -3912,9 +4028,9 @@ machine analyze_padding_with_buffers(
                         dp_work_buf,
                         @mutable scratch.findings[..],
                         0,
-                        @mutable scratch.padding_fields[..],
+                        padding_fields,
                         0,
-                        @mutable scratch.padding_orders[..],
+                        padding_orders,
                         0,
                         constrained.peak_scratch_bytes
                     );
@@ -3940,7 +4056,9 @@ machine analyze_padding(
     extraction: ExtractState,
     records: SparseLayoutContext,
     placement_count: u64,
-    scratch: @mutable AnalyzeScratch
+    scratch: @mutable AnalyzeScratch,
+    padding_fields: @mutable [|model|::Field],
+    padding_orders: @mutable [u32]
 ) -> LayoutPass
     requires records.type_count <= MAX_TYPES, records.record_count <= MAX_TYPES, identity_count <= 16384
     requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS, placement_count <= MAX_FIELDS
@@ -3960,6 +4078,8 @@ machine analyze_padding(
                 records,
                 placement_count,
                 scratch,
+                padding_fields,
+                padding_orders,
                 |db|::as_mut_slice::<u64>(@mutable buffers.pending),
                 |db|::as_mut_slice::<bool8>(@mutable buffers.constrained),
                 |db|::as_mut_slice::<u32>(@mutable buffers.order_work),
@@ -3980,8 +4100,7 @@ machine run_analysis_on_module(
     summary: |mi|::ModuleSummary,
     artifact_bytes: @[u8],
     scratch: @mutable AnalyzeScratch,
-    shared_bytes: @mutable [u8],
-    text_pool: @mutable [u8]
+    buffers: @mutable AnalyzeDynamicBuffers
 ) -> i32
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
@@ -3992,8 +4111,9 @@ machine run_analysis_on_module(
     let type_count: u64 = summary.counts.structural_type_count;
     let machine_count: u64 = summary.counts.machine_count;
     let id_count: u64 = summary.identity_count;
+    let identities_slice: @[|prefix|::IdentitySlot] = |db|::as_slice::<|prefix|::IdentitySlot>(@buffers.identities);
     transition sem_start > artifact_bytes.length || sem_len > artifact_bytes.length - sem_start || type_count > MAX_TYPES || machine_count > 512u64
-            || id_count > 16384u64 {
+            || id_count > 16384u64 || id_count > identities_slice.length {
         true -> {
             |err|::ErrorConsole::write_line("cannot analyze program: artifact exceeds hosted analysis capacity");
             1i32
@@ -4011,7 +4131,7 @@ machine run_analysis_on_module(
             };
             let target_family: u8 = profile_to_layout_family(target_profile);
             let target_name: @[u8] = |targets|::profile_target_name(target_profile);
-            let target_text: |model|::AppendTextOutcome = |model|::append_text_bytes(text_pool, 0, target_name);
+            let target_text: |model|::AppendTextOutcome = |model|::append_text_bytes(|db|::as_mut_slice::<u8>(@mutable buffers.text_pool), 0, target_name);
             let layouts: LayoutPass = analyze_layout(
                 trace,
                 config,
@@ -4022,7 +4142,10 @@ machine run_analysis_on_module(
                 id_count,
                 target_text.next_used,
                 scratch,
-                text_pool
+                identities_slice,
+                |db|::as_mut_slice::<u8>(@mutable buffers.text_pool),
+                |db|::as_mut_slice::<|model|::Field>(@mutable buffers.padding_fields),
+                |db|::as_mut_slice::<u32>(@mutable buffers.padding_orders)
             );
             transition {
                 layouts.status == |layout|::LAYOUT_ERR_UNSUPPORTED_TARGET -> {
@@ -4045,7 +4168,8 @@ machine run_analysis_on_module(
                         @artifact_bytes[sem_start..sem_start + sem_len],
                         id_count,
                         scratch,
-                        text_pool,
+                        identities_slice,
+                        |db|::as_mut_slice::<u8>(@mutable buffers.text_pool),
                         layouts.text_used
                     );
                     let raw_boundary_count: u64 = summary.counts.boundary_machine_count;
@@ -4059,7 +4183,7 @@ machine run_analysis_on_module(
                         machine_count,
                         @artifact_bytes[sem_start..sem_start + sem_len],
                         scratch,
-                        shared_bytes
+                        |db|::as_mut_slice::<u8>(@mutable buffers.shared_bytes)
                     );
                     let cycle_results: CyclePassState = match {
                         claims.failed_machine != 0 -> CyclePassState {
@@ -4086,8 +4210,10 @@ machine run_analysis_on_module(
                                     ..
                                 },
                                 scratch,
-                                shared_bytes,
-                                text_pool
+                                identities_slice,
+                                |db|::as_mut_slice::<u8>(@mutable buffers.shared_bytes),
+                                |db|::as_mut_slice::<u8>(@mutable buffers.text_pool),
+                                |db|::as_mut_slice::<|model|::TextSlice>(@mutable buffers.sparse_fields)
                             ),
                         _ -> CyclePassState {
                                 cycles: 0u64,
@@ -4105,19 +4231,19 @@ machine run_analysis_on_module(
                     let unique_count: u64 = match unsorted_count <= scratch.findings.length {
                         true -> {
                             |sa|::sort_findings_display_order(
-                                @text_pool[..],
-                                @scratch.padding_fields[..],
-                                @scratch.padding_orders[..],
-                                @scratch.sparse_fields[..],
+                                |db|::as_slice::<u8>(@buffers.text_pool),
+                                |db|::as_slice::<|model|::Field>(@buffers.padding_fields),
+                                |db|::as_slice::<u32>(@buffers.padding_orders),
+                                |db|::as_slice::<|model|::TextSlice>(@buffers.sparse_fields),
                                 @mutable scratch.findings[..],
                                 0u64,
                                 unsorted_count
                             );
                             |sa|::dedup_sorted_findings(
-                                @text_pool[..],
-                                @scratch.padding_fields[..],
-                                @scratch.padding_orders[..],
-                                @scratch.sparse_fields[..],
+                                |db|::as_slice::<u8>(@buffers.text_pool),
+                                |db|::as_slice::<|model|::Field>(@buffers.padding_fields),
+                                |db|::as_slice::<u32>(@buffers.padding_orders),
+                                |db|::as_slice::<|model|::TextSlice>(@buffers.sparse_fields),
                                 @scratch.declarations[..type_count],
                                 @empty_paths[..0],
                                 @scratch.entry_bodies[..machine_count],
@@ -4157,18 +4283,19 @@ machine run_analysis_on_module(
                             };
                             // 6. Render report in memory before optional --wire verification & write
                             |timings|::begin(trace, |timings|::Stage::Render);
+                            let shared_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable buffers.shared_bytes);
                             let r_out: |render|::RenderOutcome = |render|::render_report(
-                                shared_bytes,
+                                shared_mut,
                                 header,
-                                @text_pool[..],
+                                |db|::as_slice::<u8>(@buffers.text_pool),
                                 @scratch.findings[..],
-                                @scratch.padding_fields[..],
-                                @scratch.padding_orders[..],
-                                @scratch.sparse_fields[..],
+                                |db|::as_slice::<|model|::Field>(@buffers.padding_fields),
+                                |db|::as_slice::<u32>(@buffers.padding_orders),
+                                |db|::as_slice::<|model|::TextSlice>(@buffers.sparse_fields),
                                 req.view_kind,
                                 req.finding_number
                             );
-                            transition !r_out.ok || r_out.bytes_written > shared_bytes.length {
+                            transition !r_out.ok || r_out.bytes_written > shared_mut.length {
                                 true -> {
                                     |err|::ErrorConsole::write_line("cannot analyze program: rendered report exceeds buffer capacity");
                                     1i32
@@ -4177,14 +4304,20 @@ machine run_analysis_on_module(
                                     // 7. Optional --wire <new-file> (round-trip verified before printing stdout)
                                     let wire_ok: bool8 = match req.has_wire {
                                         false -> true,
-                                        true -> blocks? emit_wire_report(trace, req.wire_arg_index, header, scratch, text_pool)
+                                        true -> blocks? emit_wire_report(trace, req.wire_arg_index, header, scratch, buffers)
                                     };
                                     transition !wire_ok {
                                         true ->
                                             |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Output)),
                                         false -> {
-                                            write_stdout_chunked(@shared_bytes[0..r_out.bytes_written], 0u64);
-                                            |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::CompilerOutcomeKind::Complete)
+                                            let rendered_bytes: @[u8] = |db|::as_slice::<u8>(@buffers.shared_bytes);
+                                            transition r_out.bytes_written <= rendered_bytes.length {
+                                                true -> {
+                                                    write_stdout_chunked(@rendered_bytes[0..r_out.bytes_written], 0u64);
+                                                    |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::CompilerOutcomeKind::Complete)
+                                                },
+                                                false -> 1i32
+                                            }
                                         }
                                     }
                                 }
@@ -4211,7 +4344,7 @@ machine emit_wire_report(
     wire_arg_index: u64,
     header: |model|::ReportHeader,
     scratch: @mutable AnalyzeScratch,
-    text_pool: @mutable [u8]
+    buffers: @mutable AnalyzeDynamicBuffers
 ) -> bool8
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
@@ -4223,7 +4356,7 @@ machine emit_wire_report(
         },
         |db|::CreateOutcome::Ok { buffer } -> {
             mutable active: |db|::DynamicBuffer<u8> = move buffer;
-            let ok: bool8 = blocks? emit_wire_report_into(trace, wire_arg_index, header, scratch, text_pool, |db|::as_mut_slice::<u8>(@mutable active));
+            let ok: bool8 = blocks? emit_wire_report_into(trace, wire_arg_index, header, scratch, buffers, |db|::as_mut_slice::<u8>(@mutable active));
             |db|::release::<u8>(move active);
             ok
         }
@@ -4235,7 +4368,7 @@ machine emit_wire_report_with_scratch(
     wire_arg_index: u64,
     header: |model|::ReportHeader,
     scratch: @mutable AnalyzeScratch,
-    text_pool: @mutable [u8],
+    buffers: @mutable AnalyzeDynamicBuffers,
     wire_buf: @mutable [u8],
     wire_strings: @mutable [|model|::TextSlice],
     wire_identities: @mutable [|sa_wire|::WireIdentityEntry]
@@ -4254,11 +4387,11 @@ machine emit_wire_report_with_scratch(
             |timings|::begin(trace, |timings|::Stage::WireEncode);
             let enc: |wire_enc|::EncodeOutcome = |wire_enc|::encode_report(
                 header,
-                @text_pool[..],
+                |db|::as_slice::<u8>(@buffers.text_pool),
                 @scratch.findings[..],
-                @scratch.padding_fields[..],
-                @scratch.padding_orders[..],
-                @scratch.sparse_fields[..],
+                |db|::as_slice::<|model|::Field>(@buffers.padding_fields),
+                |db|::as_slice::<u32>(@buffers.padding_orders),
+                |db|::as_slice::<|model|::TextSlice>(@buffers.sparse_fields),
                 wire_strings,
                 wire_identities,
                 wire_buf
@@ -4274,11 +4407,11 @@ machine emit_wire_report_with_scratch(
                         enc.bytes_written,
                         wire_strings,
                         wire_identities,
-                        text_pool,
+                        |db|::as_mut_slice::<u8>(@mutable buffers.text_pool),
                         @mutable scratch.findings[..],
-                        @mutable scratch.padding_fields[..],
-                        @mutable scratch.padding_orders[..],
-                        @mutable scratch.sparse_fields[..]
+                        |db|::as_mut_slice::<|model|::Field>(@mutable buffers.padding_fields),
+                        |db|::as_mut_slice::<u32>(@mutable buffers.padding_orders),
+                        |db|::as_mut_slice::<|model|::TextSlice>(@mutable buffers.sparse_fields)
                     );
                     transition verified.status != |sa_wire|::WIRE_OK || verified.report.finding_count != header.finding_count {
                         true -> {
@@ -4306,7 +4439,7 @@ machine emit_wire_report_into(
     wire_arg_index: u64,
     header: |model|::ReportHeader,
     scratch: @mutable AnalyzeScratch,
-    text_pool: @mutable [u8],
+    buffers: @mutable AnalyzeDynamicBuffers,
     wire_buf: @mutable [u8]
 ) -> bool8
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
@@ -4318,18 +4451,18 @@ machine emit_wire_report_into(
             false
         },
         WireScratchBuffersOutcome::Ok { buffers as owned } -> {
-            mutable buffers: WireScratchBuffers = move owned;
+            mutable wire_scratch: WireScratchBuffers = move owned;
             let ok: bool8 = blocks? emit_wire_report_with_scratch(
                 trace,
                 wire_arg_index,
                 header,
                 scratch,
-                text_pool,
+                buffers,
                 wire_buf,
-                |db|::as_mut_slice::<|model|::TextSlice>(@mutable buffers.strings),
-                |db|::as_mut_slice::<|sa_wire|::WireIdentityEntry>(@mutable buffers.identities)
+                |db|::as_mut_slice::<|model|::TextSlice>(@mutable wire_scratch.strings),
+                |db|::as_mut_slice::<|sa_wire|::WireIdentityEntry>(@mutable wire_scratch.identities)
             );
-            release_wire_buffers(move buffers);
+            release_wire_buffers(move wire_scratch);
             ok
         }
     }
