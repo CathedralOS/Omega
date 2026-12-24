@@ -8,10 +8,7 @@ summary insertion, bounded worklist fixpoint convergence, and explicit ranking
 measures without termination escapes.
 */
 
-public const MAX_MACHINES: u64 = 16;
 public const SUMMARY_INLINE_LIMIT: u64 = 16;
-public const MAX_SUMMARIES: u64 = 32;
-public const SUMMARY_SLOT_COUNT: u64 = 64;
 const SUMMARY_EMPTY_SLOT: u64 = 18446744073709551615u64;
 public const MAX_VALUES: u64 = 32;
 public const MAX_FORMALS: u64 = 8;
@@ -20,7 +17,6 @@ public const MAX_INCOMING: u64 = 4;
 public const MAX_STORAGE_ARGS: u64 = 4;
 public const MAX_PATH_LEN: u64 = 4;
 public const MAX_STORAGE_INPUTS: u64 = 8;
-public const MAX_EDGES: u64 = 64;
 
 public const DEF_OPAQUE: u8 = 0;
 public const DEF_PARAMETER: u8 = 1;
@@ -106,18 +102,6 @@ public data SummaryEntry [copy] {
 public data SummaryTableHeader [copy] {
     summary_count: u64;
     using_open_slots: bool8;
-}
-
-public data ReturnSources [copy] {
-    summary_count: u64;
-    using_open_slots: bool8;
-    summaries: [SummaryEntry; 32];
-    slots: [u64; 64];
-}
-
-public data BodyCatalog [copy] {
-    body_count: u64;
-    bodies: [AddressReturnBody; 16];
 }
 
 public data AddressCallEdge [copy] {
@@ -728,18 +712,6 @@ public machine find_summary_slot_slice(
     }
 }
 
-public machine find_summary_slot(
-    sources: @ReturnSources,
-    machine_id: u64
-) -> u64
-    ensures result <= MAX_SUMMARIES {
-    let header: SummaryTableHeader = SummaryTableHeader {
-        summary_count: sources.summary_count,
-        using_open_slots: sources.using_open_slots
-    };
-    find_summary_slot_slice(@header, @sources.summaries[..], @sources.slots[..], machine_id)
-}
-
 // Substitutes a callee's `ReturnInputs` summary onto `call` (`ReturnInputs::substitute`).
 public machine substitute_summary(
     has_summary: bool8,
@@ -1303,23 +1275,6 @@ public machine upsert_summary_slice(
             }
         }
     }
-}
-
-// Upserts `(machine_id, summary)` into `sources` using an inline-16-to-open-addressed
-// slot index (matching `ReturnSources::upsert_summary`). Returns true iff changed.
-public machine upsert_summary(
-    sources: @mutable ReturnSources,
-    machine_id: u64,
-    summary: ReturnInputs
-) -> bool8 {
-    mutable header: SummaryTableHeader = SummaryTableHeader {
-        summary_count: sources.summary_count,
-        using_open_slots: sources.using_open_slots
-    };
-    let changed: bool8 = upsert_summary_slice(@mutable header, @mutable sources.summaries[..], @mutable sources.slots[..], machine_id, summary);
-    sources.summary_count = header.summary_count;
-    sources.using_open_slots = header.using_open_slots;
-    changed
 }
 
 // Solves the interprocedural returned-address fixpoint for `call.callee_id` over
@@ -2000,53 +1955,6 @@ public machine resolve_returned_actuals_slice(
                         },
                         false -> {}
                     }
-                }
-            }
-        }
-    }
-}
-
-// Solves the interprocedural returned-address fixpoint for `call.callee_id` over `catalog`
-// and returns the substituted caller actuals (`ReturnSources::actuals`).
-public machine resolve_returned_actuals(
-    sources: @mutable ReturnSources,
-    catalog: @BodyCatalog,
-    call: @AddressCall
-) -> ReturnedActuals {
-    mutable empty_sum: ReturnInputs;
-    transition sources.summary_count > MAX_SUMMARIES || catalog.body_count > MAX_MACHINES {
-        true -> substitute_summary(false, @empty_sum, call),
-        false -> {
-            mutable header: SummaryTableHeader = SummaryTableHeader {
-                summary_count: sources.summary_count,
-                using_open_slots: sources.using_open_slots
-            };
-            let existing: u64 = find_summary_slot_slice(@header, @sources.summaries[..], @sources.slots[..], call.callee_id);
-            transition existing < MAX_SUMMARIES {
-                true -> substitute_summary(true, @sources.summaries[existing].inputs, call),
-                false -> {
-                    mutable active: [bool8; 16];
-                    mutable active_slots: [u64; 16];
-                    mutable edges: [AddressCallEdge; 64];
-                    mutable discover: [u64; 32];
-                    mutable in_work: [bool8; 16];
-                    mutable queue: [u64; 256];
-                    let actuals: ReturnedActuals = resolve_returned_actuals_slice(
-                        @mutable header,
-                        @mutable sources.summaries[..],
-                        @mutable sources.slots[..],
-                        @catalog.bodies[0u64..catalog.body_count],
-                        call,
-                        @mutable active[..],
-                        @mutable active_slots[..],
-                        @mutable edges[..],
-                        @mutable discover[..],
-                        @mutable in_work[..],
-                        @mutable queue[..]
-                    );
-                    sources.summary_count = header.summary_count;
-                    sources.using_open_slots = header.using_open_slots;
-                    actuals
                 }
             }
         }

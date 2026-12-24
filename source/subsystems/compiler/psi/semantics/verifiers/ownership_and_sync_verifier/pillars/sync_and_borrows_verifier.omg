@@ -258,8 +258,16 @@ public machine verify_native_borrows_escape_and_shared_mutation_slices(
     config: @SyncBorrowsAndSharedMutScalarConfig,
     native_homes: @[|native_borrows|::HomeRow],
     native_segments: @[|native_borrows|::SegmentRow],
-    returned_sources: @mutable |returned_addresses|::ReturnSources,
-    returned_catalog: @|returned_addresses|::BodyCatalog,
+    returned_summary_header: @mutable |returned_addresses|::SummaryTableHeader,
+    returned_summaries: @mutable [|returned_addresses|::SummaryEntry],
+    returned_slots: @mutable [u64],
+    returned_bodies: @[|returned_addresses|::AddressReturnBody],
+    returned_active_scratch: @mutable [bool8],
+    returned_active_slots_scratch: @mutable [u64],
+    returned_edges_scratch: @mutable [|returned_addresses|::AddressCallEdge],
+    returned_discover_scratch: @mutable [u64],
+    returned_in_work_scratch: @mutable [bool8],
+    returned_queue_scratch: @mutable [u64],
     shared_types: @[|shared_mutation|::SharedMutTypeRow],
     shared_fields: @[|shared_mutation|::SharedMutFieldRow],
     shared_mut_frames_scratch: @mutable [|shared_mutation|::MutFrame],
@@ -290,10 +298,18 @@ public machine verify_native_borrows_escape_and_shared_mutation_slices(
                         reason: |refusals|::SemanticVerifyRefusal::ReturnedAddressEscapesLocal { storage_kind: |returned_addresses|::STORAGE_LOCAL }
                     },
                 false -> {
-                    let resolved_actuals: |returned_addresses|::ReturnedActuals = |returned_addresses|::resolve_returned_actuals(
-                        returned_sources,
-                        returned_catalog,
-                        @config.address_call
+                    let resolved_actuals: |returned_addresses|::ReturnedActuals = |returned_addresses|::resolve_returned_actuals_slice(
+                        returned_summary_header,
+                        returned_summaries,
+                        returned_slots,
+                        returned_bodies,
+                        @config.address_call,
+                        returned_active_scratch,
+                        returned_active_slots_scratch,
+                        returned_edges_scratch,
+                        returned_discover_scratch,
+                        returned_in_work_scratch,
+                        returned_queue_scratch
                     );
                     let escaped_kind: u8 = match resolved_actuals.storage_count <= 8u64 {
                         true -> find_escaping_returned_storage(@resolved_actuals, 0u64),
