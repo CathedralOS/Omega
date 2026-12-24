@@ -279,18 +279,70 @@ public machine compact_kinds(
     }
 }
 
+// Contiguous delimiter range: LEFT_BRACE (54), LEFT_BRACKET (55), LEFT_PAREN (56),
+// RIGHT_BRACE (57), RIGHT_BRACKET (58), RIGHT_PAREN (59).
+machine scan_top_level_direct(
+    stream: @|cm|::CompactTokenStream,
+    index: u64,
+    limit: u64,
+    delimiter: u8,
+    stop_unmatched: bool8,
+    paren_depth: u64,
+    bracket_depth: u64,
+    brace_depth: u64
+) -> u64
+    requires index <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
+    ensures result >= index && result <= limit
+    terminates by limit - index {
+    transition index < limit {
+        false -> limit,
+        true -> {
+            let code: u8 = stream.kinds[index];
+            let delim_offset: u8 = code -% |delimiters|::LEFT_BRACE;
+            transition {
+                delim_offset >= 6u8 && code != delimiter ->
+                    scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth),
+                code == delimiter && (paren_depth | bracket_depth | brace_depth) == 0u64 -> index,
+                delim_offset >= 6u8 -> scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth),
+                delim_offset == 0u8 ->
+                    scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth +| 1u64),
+                delim_offset == 1u8 ->
+                    scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth +| 1u64, brace_depth),
+                delim_offset == 2u8 ->
+                    scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth +| 1u64, bracket_depth, brace_depth),
+                delim_offset == 3u8 ->
+                    match stop_unmatched && brace_depth == 0u64 {
+                        true -> limit,
+                        false -> scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth, brace_depth -| 1u64)
+                    },
+                delim_offset == 4u8 ->
+                    match stop_unmatched && bracket_depth == 0u64 {
+                        true -> limit,
+                        false -> scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth, bracket_depth -| 1u64, brace_depth)
+                    },
+                _ ->
+                    match stop_unmatched && paren_depth == 0u64 {
+                        true -> limit,
+                        false -> scan_top_level_direct(stream, index + 1u64, limit, delimiter, stop_unmatched, paren_depth -| 1u64, bracket_depth, brace_depth)
+                    }
+            }
+        }
+    }
+}
+
 // Return the raw token offset from the cursor, including intervening trivia.
 public machine find_top_level_punctuation(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor,
     delimiter_code: u8
 ) -> OptionalTokenOffset {
-    let kinds: @[u8] = compact_kinds(stream, cursor);
-    match kinds.length > 0 && |cm|::compact_is_punctuation(delimiter_code) {
+    let start: u64 = cursor.pos as u64;
+    let limit: u64 = token_limit(stream, cursor.end as u64);
+    match start < limit && |cm|::compact_is_punctuation(delimiter_code) {
         true -> {
-            let offset: u64 = |delimiters|::scan_top_level(kinds, delimiter_code, |delimiters|::ScanScope::Input);
-            match offset < kinds.length {
-                true -> OptionalTokenOffset { found: true, offset: offset },
+            let found: u64 = scan_top_level_direct(stream, start, limit, delimiter_code, false, 0u64, 0u64, 0u64);
+            match found < limit {
+                true -> OptionalTokenOffset { found: true, offset: found - start },
                 false -> OptionalTokenOffset { found: false, offset: 0u64 }
             }
         },
@@ -344,12 +396,10 @@ public machine leading_paren_group_has_top_level_comma(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor
 ) -> bool8 {
-    let kinds: @[u8] = compact_kinds(stream, cursor);
-    match kinds.length > 0 && kinds[0] == PUNCT_LEFT_PAREN {
-        true -> {
-            let body: @[u8] = @kinds[1..];
-            |delimiters|::scan_top_level(body, PUNCT_COMMA, |delimiters|::ScanScope::LeadingGroup) < body.length
-        },
+    let start: u64 = cursor.pos as u64;
+    let limit: u64 = token_limit(stream, cursor.end as u64);
+    match start < limit && stream.kinds[start] == PUNCT_LEFT_PAREN {
+        true -> scan_top_level_direct(stream, start + 1u64, limit, PUNCT_COMMA, true, 0u64, 0u64, 0u64) < limit,
         false -> false
     }
 }
