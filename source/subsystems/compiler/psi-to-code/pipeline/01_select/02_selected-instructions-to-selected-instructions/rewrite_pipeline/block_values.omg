@@ -201,11 +201,11 @@ public machine record_alu_rr_direct(
     cursor: u64
 ) -> u64
     requires cursor < INSTRUCTIONS {
-    let left: u64 = match src_left > src_right && op != |ir|::SEL_OP_SUB_RR {
+    let left: u64 = match src_left > src_right && opcode_is_commutative_rr(op) {
         true -> src_right,
         false -> src_left
     };
-    let right: u64 = match src_left > src_right && op != |ir|::SEL_OP_SUB_RR {
+    let right: u64 = match src_left > src_right && opcode_is_commutative_rr(op) {
         true -> src_left,
         false -> src_right
     };

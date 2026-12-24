@@ -376,9 +376,9 @@ public machine test_refuses_unadmitted_and_unencodable_direct_memory_offset(
     let overwrite_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(overwrite_status == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.strength_reductions == 0u64);
-    // `v1 = ADD_RR(v0, 8)` folds to `ADD_RI(v0, 8)` and clears constant tracking on `v1`, leaving `MUL_RR` at index 2.
-    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_ADD_RI && bufs.selected_program.instructions[1u64].immediate_value == 8u64);
-    require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_MUL_RR);
+    // `v1 = ADD_RR(v0, 8)` folds to `ADD_RI(v0, 8)`, clears constant tracking on `v1`, and dead-def overwrite drops the superseded `v1 = 8`.
+    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ADD_RI && bufs.selected_program.instructions[0u64].immediate_value == 8u64);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_MUL_RR);
 
     // Unknown branch_condition_kind on conditional branch must fail closed instead of inventing COND_NE.
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
@@ -9176,4 +9176,433 @@ public machine test_inlines_bounded_leaf_direct_call_and_keeps_negative_twins(
     require_ok(s_neg == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     let neg_start: u64 = bufs.selected_program.blocks[0u64].instructions_start;
     require_ok(neg_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && bufs.selected_program.instructions[neg_start].opcode == |selected_ir|::SEL_OP_CALL_DIRECT);
+}
+
+public machine test_dead_store_and_redundant_store_and_dead_overwrite(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    // 1. Dead overwriting store: `store [v1 + 8], v2; store [v1 + 8], v3` drops the first store and dead producer `v2`.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 3u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 3u64,
+        ..
+    };
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        destination_vreg: 4u16,
+        source_left_vreg: 2u16,
+        immediate_value: 7u64,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_STORE_MEM,
+        source_left_vreg: 1u16,
+        source_right_vreg: 4u16,
+        memory_offset: 8u32,
+        memory_width_bytes: 8u8,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_STORE_MEM,
+        source_left_vreg: 1u16,
+        source_right_vreg: 3u16,
+        memory_offset: 8u32,
+        memory_width_bytes: 8u8,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3u64,
+        ..
+    };
+    let s1: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup());
+    require_ok(s1 == |selected_ir|::REWRITE_OK && bufs.selected_program.instruction_count == 1u64);
+    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_STORE_MEM);
+    require_ok(bufs.selected_program.instructions[0u64].source_right_vreg == 3u16);
+
+    // 2. Redundant identical store: `store [v1 + 8], v2; store [v1 + 8], v2` drops the second store.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 2u64,
+        ..
+    };
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_STORE_MEM,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
+        memory_offset: 8u32,
+        memory_width_bytes: 8u8,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = bufs.selected_program.instructions[0u64];
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let s2: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup());
+    require_ok(s2 == |selected_ir|::REWRITE_OK && bufs.selected_program.instruction_count == 1u64);
+
+    // 3. Negative twin: intervening aliasing `LOAD_MEM` from a different base preserves both stores.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 3u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 3u64,
+        ..
+    };
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_STORE_MEM,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
+        memory_offset: 8u32,
+        memory_width_bytes: 8u8,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        destination_vreg: 4u16,
+        source_left_vreg: 3u16,
+        memory_offset: 0u32,
+        memory_width_bytes: 8u8,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_STORE_MEM,
+        source_left_vreg: 1u16,
+        source_right_vreg: 3u16,
+        memory_offset: 8u32,
+        memory_width_bytes: 8u8,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 4u64,
+        ..
+    };
+    let s3: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup());
+    require_ok(s3 == |selected_ir|::REWRITE_OK && bufs.selected_program.instruction_count == 3u64);
+
+    // 4. Intra-block dead-def overwrite: `v3 = v1 + 5; v3 = v2 + 9; ret v3` drops first def.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 2u64,
+        ..
+    };
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        destination_vreg: 3u16,
+        source_left_vreg: 1u16,
+        immediate_value: 5u64,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        destination_vreg: 3u16,
+        source_left_vreg: 2u16,
+        immediate_value: 9u64,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3u64,
+        ..
+    };
+    let s4: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup());
+    require_ok(s4 == |selected_ir|::REWRITE_OK && bufs.selected_program.instruction_count == 1u64);
+    require_ok(bufs.selected_program.instructions[0u64].immediate_value == 9u64);
+
+    // 5. Negative twin: `--no-opt` (empty OptimizationSelections) leaves both defs untouched.
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 2u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        destination_vreg: 3u16,
+        source_left_vreg: 1u16,
+        immediate_value: 5u64,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        destination_vreg: 3u16,
+        source_left_vreg: 2u16,
+        immediate_value: 9u64,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    let s5: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, |selections|::OptimizationSelections { mask: 0u128 });
+    require_ok(s5 == |selected_ir|::REWRITE_OK && bufs.selected_program.instruction_count == 2u64);
+}
+
+public machine test_unsigned_div_rem_one_and_zero_rr_identities(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 5u64;
+    bufs.selected_program.functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 5u64,
+        ..
+    };
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_vreg: 2u16,
+        immediate_value: 1u64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_vreg: 3u16,
+        immediate_value: 0u64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_DIV_RR,
+        destination_vreg: 4u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
+        auxiliary_kind: 0u8,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHL_RR,
+        destination_vreg: 5u16,
+        source_left_vreg: 4u16,
+        source_right_vreg: 3u16,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.instructions[4u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_REM_RR,
+        destination_vreg: 6u16,
+        source_left_vreg: 5u16,
+        source_right_vreg: 2u16,
+        auxiliary_kind: 0u8,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 6u64,
+        ..
+    };
+    let s: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup());
+    require_ok(s == |selected_ir|::REWRITE_OK && bufs.selected_program.instruction_count == 1u64);
+    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64);
+    require_ok(bufs.selected_program.instructions[0u64].immediate_value == 0u64);
+}
+
+public machine test_non_commutative_shift_rr_cse_preserves_order(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    // `SHL_RR(v2, v1)` followed by `SHL_RR(v1, v2)` must NOT be treated as identical!
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 3u64,
+        ..
+    };
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHL_RR,
+        destination_vreg: 3u16,
+        source_left_vreg: 2u16,
+        source_right_vreg: 1u16,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHL_RR,
+        destination_vreg: 4u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        destination_vreg: 5u16,
+        source_left_vreg: 3u16,
+        source_right_vreg: 4u16,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 5u64,
+        ..
+    };
+    let s: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup());
+    require_ok(s == |selected_ir|::REWRITE_OK && bufs.selected_program.instruction_count == 3u64);
+    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHL_RR);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_SHL_RR);
+}
+
+public machine test_leaf_inline_respects_rollback_flag(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.function_count = 2u64;
+    bufs.selected_program.block_count = 2u64;
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 10u64,
+        entry_block_id: 1u64,
+        parameter_count: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.selected_program.functions[1u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 20u64,
+        entry_block_id: 1u64,
+        parameter_count: 1u64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.selected_program.arguments.count = 1u64;
+    bufs.selected_program.arguments.vregs[0u64] = 1u64;
+    bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.selected_program.blocks[1u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 1u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        destination_vreg: 2u16,
+        call_target_id: 20u64,
+        arguments: |selected_ir|::CallArgumentSpan { start: 0u16, count: 1u16 },
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        destination_vreg: 2u16,
+        source_left_vreg: 1u16,
+        immediate_value: 1u64,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    bufs.selected_program.terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let s: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup());
+    require_ok(s == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    let c_start: u64 = bufs.selected_program.blocks[0u64].instructions_start;
+    require_ok(c_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && bufs.selected_program.instructions[c_start].opcode == |selected_ir|::SEL_OP_CALL_DIRECT);
 }

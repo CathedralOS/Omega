@@ -260,13 +260,13 @@ machine try_fold_constant_or_self_cancel_flag_free(
                 value: signed_rem_u64(lhs_val, rhs_val),
                 copy_src: 0u64
             },
-        rhs_known && rhs_val == 1u64 && op == |selected_ir|::SEL_OP_DIV_RR && inst.auxiliary_kind == 1u8 ->
+        rhs_known && rhs_val == 1u64 && op == |selected_ir|::SEL_OP_DIV_RR && (inst.auxiliary_kind == 0u8 || inst.auxiliary_kind == 1u8) ->
             ConstantFoldOutcome {
                 kind: 2u8,
                 value: 0u64,
                 copy_src: (inst.source_left_vreg as u64)
             },
-        rhs_known && rhs_val == 1u64 && op == |selected_ir|::SEL_OP_REM_RR && inst.auxiliary_kind == 1u8 ->
+        rhs_known && rhs_val == 1u64 && op == |selected_ir|::SEL_OP_REM_RR && (inst.auxiliary_kind == 0u8 || inst.auxiliary_kind == 1u8) ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
         lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHIFTED_ALU_RR -> {
             let folded: |shifted_alu|::ShiftedValue = |shifted_alu|::evaluate(inst.auxiliary_kind, lhs_val, rhs_val, inst.shift_amount);
@@ -477,6 +477,30 @@ machine try_fold_constant_or_self_cancel_flag_free(
             },
         op == |selected_ir|::SEL_OP_OR_RR && ((rhs_known && rhs_val == |ctrack|::ALL_ONES_U64) || (lhs_known && lhs_val == |ctrack|::ALL_ONES_U64)) ->
             ConstantFoldOutcome { kind: 1u8, value: |ctrack|::ALL_ONES_U64, copy_src: 0u64 },
+        (op == |selected_ir|::SEL_OP_OR_RR || op == |selected_ir|::SEL_OP_XOR_RR || (op == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING)) && rhs_known && rhs_val == 0u64 ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_left_vreg as u64)
+            },
+        (op == |selected_ir|::SEL_OP_OR_RR || op == |selected_ir|::SEL_OP_XOR_RR || (op == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING)) && lhs_known && lhs_val == 0u64 ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_right_vreg as u64)
+            },
+        op == |selected_ir|::SEL_OP_SUB_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && rhs_known && rhs_val == 0u64 ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_left_vreg as u64)
+            },
+        (op == |selected_ir|::SEL_OP_SHL_RR || op == |selected_ir|::SEL_OP_SHR_U_RR || op == |selected_ir|::SEL_OP_SHR_S_RR) && rhs_known && rhs_val == 0u64 ->
+            ConstantFoldOutcome {
+                kind: 2u8,
+                value: 0u64,
+                copy_src: (inst.source_left_vreg as u64)
+            },
         // 4. Self-cancellation and bitwise-complement identities (`x - x == 0`, `x ^ x == 0`, `x & ~x == 0`, `x | ~x == !0`, `x ^ ~x == !0`).
         (inst.source_left_vreg as u64) == (inst.source_right_vreg as u64) && (op == |selected_ir|::SEL_OP_SUB_RR || op == |selected_ir|::SEL_OP_XOR_RR) ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
