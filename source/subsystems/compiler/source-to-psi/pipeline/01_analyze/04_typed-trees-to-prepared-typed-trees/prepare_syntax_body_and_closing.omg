@@ -342,9 +342,13 @@ public machine close_applications(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
-    transition prepared.open_count == 0 {
+    match prepared.open_count == 0 {
         true -> {},
         false -> drain(resolved, typed, prepared, 0)
+    };
+    match |pside|::is_ok(prepared) {
+        true -> close_specialized_types(resolved, typed, @prepared.specs),
+        false -> {}
     }
 
     machine drain(
@@ -1270,6 +1274,362 @@ public machine expand_call_expr(
                 true -> |ps_wc|::push_fast_body_expr(tables, resolved, value.receiver, prepared),
                 false -> {}
             };
+        }
+    }
+}
+
+// Materialize concrete generic types and data field applications introduced by
+// closed specializations (e.g., transitive calls `allocate<T> -> allocate_zeroed<T>`
+// whose intermediate generic types like `ZeroedAllocation<Pair>` or `PageBuffer<Pair>`
+// were never written in the root caller page).
+const TYPE_BITSET_WORDS: u64 = 1024u64;
+
+machine close_specialized_types(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    specs: @|pside|::SpecializationTable
+) {
+    let spec_limit: u64 = match (specs.count as u64) <= |pside|::MAX_SPECS {
+        true -> specs.count as u64,
+        false -> |pside|::MAX_SPECS
+    };
+    close_specs(resolved, typed, specs, 0u64, spec_limit);
+    mutable open_bits: [u64; TYPE_BITSET_WORDS];
+    close_data_fields(resolved, typed, 0u64, @mutable open_bits);
+
+    machine has_bit(
+        bits: @[u64; TYPE_BITSET_WORDS],
+        slot: u64
+    ) -> bool8
+        requires slot < |tside|::MAX_TYPES {
+        (bits[slot / 64u64] & (1u64 << (slot % 64u64))) != 0u64
+    }
+
+    machine set_bit(
+        bits: @mutable [u64; TYPE_BITSET_WORDS],
+        slot: u64
+    )
+        requires slot < |tside|::MAX_TYPES {
+        bits[slot / 64u64] = bits[slot / 64u64] | (1u64 << (slot % 64u64));
+    }
+
+    machine array_len_owned(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        pool: @|tside|::TypePool,
+        slot: u64,
+        owner: u32
+    ) -> bool8
+        requires slot < |tside|::MAX_TYPES {
+        match |tside|::array_length(pool, (slot + 1u64) as u32) {
+            |tside|::FixedArrayLength::ConstParameter { symbol } ->
+                symbol > 0u32 && (symbol as u64) <= resolved.symbol_parent.length && resolved.symbol_parent[(symbol - 1u32) as u64] == owner,
+            _ -> false
+        }
+    }
+
+    machine args_depend(
+        pool: @|tside|::TypePool,
+        bits: @[u64; TYPE_BITSET_WORDS],
+        parent_slot: u64,
+        base: u64,
+        remaining: u64
+    ) -> bool8
+        requires parent_slot < |tside|::MAX_TYPES
+        terminates by remaining {
+        transition {
+            remaining == 0u64 -> false,
+            base >= pool.args.length || base >= (pool.args_count as u64) -> false,
+            _ -> {
+                let arg: u32 = pool.args[base];
+                let hit: bool8 = arg > 0u32 && (arg as u64) <= parent_slot && has_bit(bits, (arg as u64) - 1u64);
+                transition hit {
+                    true -> true,
+                    false -> args_depend(pool, bits, parent_slot, base + 1u64, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine mark_owner_deps(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        pool: @|tside|::TypePool,
+        owner: u32,
+        slot: u64,
+        limit: u64,
+        bits: @mutable [u64; TYPE_BITSET_WORDS],
+        any_composite: bool8
+    ) -> bool8
+        requires slot <= limit && limit <= |tside|::MAX_TYPES
+        terminates by limit - slot {
+        transition slot >= limit {
+            true -> any_composite,
+            false -> {
+                let kind: u8 = pool.kind[slot];
+                let a: u32 = pool.data_a[slot];
+                let hit: bool8 = match {
+                    kind == |tside|::TY_KIND_GENERIC_PARAM ->
+                        a > 0u32 && (a as u64) <= resolved.symbol_parent.length && resolved.symbol_parent[(a - 1u32) as u64] == owner,
+                    kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ATOMIC ->
+                        a > 0u32 && (a as u64) <= slot && has_bit(bits, (a as u64) - 1u64),
+                    kind == |tside|::TY_KIND_ARRAY ->
+                        (a > 0u32 && (a as u64) <= slot && has_bit(bits, (a as u64) - 1u64)) || array_len_owned(resolved, pool, slot, owner),
+                    kind == |tside|::TY_KIND_GENERIC_INSTANCE -> args_depend(pool, bits, slot, pool.data_b[slot] as u64, pool.data_c[slot] as u64),
+                    _ -> false
+                };
+                match hit {
+                    true -> set_bit(bits, slot),
+                    false -> {}
+                };
+                let next_any: bool8 = any_composite || (hit && kind != |tside|::TY_KIND_GENERIC_PARAM);
+                mark_owner_deps(resolved, pool, owner, slot + 1u64, limit, bits, next_any)
+            }
+        }
+    }
+
+    machine is_data_or_alias_owner(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32
+    ) -> bool8 {
+        let id: u64 = owner as u64;
+        id > 0u64 && id <= (resolved.symbol_count as u64) && id <= resolved.symbol_kind.length && (resolved.symbol_kind[id - 1u64] == |rside|::KIND_DATA
+            || resolved.symbol_kind[id - 1u64] == |rside|::KIND_TYPE_ALIAS)
+    }
+
+    machine instantiate_marked(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        receiver: u32,
+        slot: u64,
+        limit: u64,
+        bits: @[u64; TYPE_BITSET_WORDS]
+    )
+        requires slot <= limit && limit <= |tside|::MAX_TYPES
+        terminates by limit - slot {
+        transition slot >= limit {
+            true -> {},
+            false -> {
+                match has_bit(bits, slot) {
+                    true -> {
+                        let kind: u8 = typed.pool.kind[slot];
+                        let want: bool8 = kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY
+                            || kind == |tside|::TY_KIND_ATOMIC || (kind == |tside|::TY_KIND_GENERIC_INSTANCE && is_data_or_alias_owner(
+                            resolved,
+                            typed.pool.data_a[slot]
+                        ));
+                        match want {
+                            true -> {
+                                _ = |substitution|::instantiate(resolved, receiver, (slot + 1u64) as u32, typed);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                instantiate_marked(resolved, typed, receiver, slot + 1u64, limit, bits)
+            }
+        }
+    }
+
+    machine close_specs(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        specs: @|pside|::SpecializationTable,
+        cursor: u64,
+        limit: u64
+    )
+        requires cursor <= limit && limit <= |pside|::MAX_SPECS
+        terminates by limit - cursor {
+        transition cursor >= limit {
+            true -> {},
+            false -> {
+                match specs.arg_count[cursor] > 0u32 {
+                    true -> {
+                        let spec_template: u32 = specs.template_sym[cursor];
+                        let generic_owner: u32 = |static_args|::enclosing_generic_owner(resolved, spec_template);
+                        let owner: u32 = match generic_owner != |rside|::SYMBOL_NONE {
+                            true -> generic_owner,
+                            false -> spec_template
+                        };
+                        let base_limit: u64 = match (typed.pool.count as u64) <= |tside|::MAX_TYPES {
+                            true -> typed.pool.count as u64,
+                            false -> |tside|::MAX_TYPES
+                        };
+                        mutable bits: [u64; TYPE_BITSET_WORDS];
+                        let has_deps: bool8 = owner != |rside|::SYMBOL_NONE && mark_owner_deps(
+                            resolved,
+                            @typed.pool,
+                            owner,
+                            0u64,
+                            base_limit,
+                            @mutable bits,
+                            false
+                        );
+                        match has_deps {
+                            true -> {
+                                let receiver: u32 = caller_type(resolved, specs, cursor, 0u32, 0u32, typed);
+                                match receiver != |tside|::TYPE_NONE {
+                                    true -> instantiate_marked(resolved, typed, receiver, 0u64, base_limit, @bits),
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                close_specs(resolved, typed, specs, cursor + 1u64, limit)
+            }
+        }
+    }
+
+    machine retain_field(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        receiver: u32,
+        field: u32
+    ) {
+        let fid: u64 = field as u64;
+        transition fid == 0u64 || fid > typed.sym_types.length || |tside|::applied_field_type(typed, receiver, field) != |tside|::TYPE_NONE {
+            true -> {},
+            false -> {
+                let declared: u32 = typed.sym_types[fid - 1u64];
+                match declared != |tside|::TYPE_NONE {
+                    true -> {
+                        let applied: u32 = |substitution|::instantiate(resolved, receiver, declared, typed);
+                        match applied != |tside|::TYPE_NONE {
+                            true -> {
+                                _ = |tside|::append_field_application(typed, receiver, field, applied);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+            }
+        }
+    }
+
+    machine retain_variant_fields_chain(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        receiver: u32,
+        cursor: u32,
+        fuel: u64
+    )
+        terminates by fuel {
+        let id: u64 = cursor as u64;
+        transition fuel == 0u64 || id == 0u64 || id > resolved.symbol_kind.length {
+            true -> {},
+            false -> {
+                match resolved.symbol_kind[id - 1u64] == |rside|::KIND_FIELD {
+                    true -> retain_field(resolved, typed, receiver, cursor),
+                    false -> {}
+                };
+                retain_variant_fields_chain(resolved, typed, receiver, |rside|::next_sibling_symbol(resolved, cursor), fuel - 1u64)
+            }
+        }
+    }
+
+    machine retain_owner_fields_chain(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        receiver: u32,
+        cursor: u32,
+        fuel: u64
+    )
+        terminates by fuel {
+        let id: u64 = cursor as u64;
+        transition fuel == 0u64 || id == 0u64 || id > resolved.symbol_kind.length {
+            true -> {},
+            false -> {
+                let kind: u8 = resolved.symbol_kind[id - 1u64];
+                match {
+                    kind == |rside|::KIND_FIELD -> retain_field(resolved, typed, receiver, cursor),
+                    kind == |rside|::KIND_VARIANT ->
+                        retain_variant_fields_chain(resolved, typed, receiver, |rside|::first_child_symbol(resolved, cursor), |rside|::MAX_SYMBOLS),
+                    _ -> {}
+                };
+                retain_owner_fields_chain(resolved, typed, receiver, |rside|::next_sibling_symbol(resolved, cursor), fuel - 1u64)
+            }
+        }
+    }
+
+    machine retain_owner_fields_scan(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        receiver: u32,
+        owner: u32,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
+        terminates by limit - slot {
+        transition slot >= limit {
+            true -> {},
+            false -> {
+                let parent: u32 = resolved.symbol_parent[slot];
+                let kind: u8 = resolved.symbol_kind[slot];
+                let direct_field: bool8 = kind == |rside|::KIND_FIELD && parent == owner;
+                let variant_field: bool8 = kind == |rside|::KIND_FIELD && parent > 0u32 && (parent as u64) <= limit && resolved.symbol_kind[(parent - 1u32) as u64] == |rside|::KIND_VARIANT
+                    && resolved.symbol_parent[(parent - 1u32) as u64] == owner;
+                match direct_field || variant_field {
+                    true -> retain_field(resolved, typed, receiver, (slot + 1u64) as u32),
+                    false -> {}
+                };
+                retain_owner_fields_scan(resolved, typed, receiver, owner, slot + 1u64, limit)
+            }
+        }
+    }
+
+    machine close_data_fields(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        slot: u64,
+        open_bits: @mutable [u64; TYPE_BITSET_WORDS]
+    )
+        requires slot <= |tside|::MAX_TYPES
+        terminates by |tside|::MAX_TYPES - slot {
+        let limit: u64 = match (typed.pool.count as u64) <= |tside|::MAX_TYPES {
+            true -> typed.pool.count as u64,
+            false -> |tside|::MAX_TYPES
+        };
+        transition slot >= limit {
+            true -> {},
+            false -> {
+                let kind: u8 = typed.pool.kind[slot];
+                let a: u32 = typed.pool.data_a[slot];
+                let is_open: bool8 = match {
+                    kind == |tside|::TY_KIND_GENERIC_PARAM -> true,
+                    kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ATOMIC ->
+                        a > 0u32 && (a as u64) <= slot && has_bit(open_bits, (a as u64) - 1u64),
+                    kind == |tside|::TY_KIND_ARRAY ->
+                        (a > 0u32 && (a as u64) <= slot && has_bit(open_bits, (a as u64) - 1u64)) || (|tside|::array_length(@typed.pool, (slot + 1u64) as u32) in |tside|::FixedArrayLength::ConstParameter),
+                    kind == |tside|::TY_KIND_GENERIC_INSTANCE ->
+                        args_depend(@typed.pool, open_bits, slot, typed.pool.data_b[slot] as u64, typed.pool.data_c[slot] as u64),
+                    _ -> false
+                };
+                match is_open {
+                    true -> set_bit(open_bits, slot),
+                    false -> {
+                        let receiver: u32 = (slot + 1u64) as u32;
+                        match kind == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::valid_data_application(typed, receiver) {
+                            true -> {
+                                let owner: u32 = a;
+                                let sym_limit: u64 = match (resolved.symbol_count as u64) <= |rside|::MAX_SYMBOLS {
+                                    true -> resolved.symbol_count as u64,
+                                    false -> |rside|::MAX_SYMBOLS
+                                };
+                                match |rside|::child_list_ready(resolved) {
+                                    true -> retain_owner_fields_chain(resolved, typed, receiver, |rside|::first_child_symbol(resolved, owner), sym_limit),
+                                    false -> retain_owner_fields_scan(resolved, typed, receiver, owner, 0u64, sym_limit)
+                                };
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+                close_data_fields(resolved, typed, slot + 1u64, open_bits)
+            }
         }
     }
 }
