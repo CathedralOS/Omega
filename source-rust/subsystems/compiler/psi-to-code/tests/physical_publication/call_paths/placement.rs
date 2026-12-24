@@ -43,7 +43,7 @@ impl Expected {
         target: ScalarTarget,
         program: &PostAllocationMachineProgram,
         selected: &SelectedFunction,
-        bindings: &[PostAllocationMachineInstruction],
+        bindings: &[EditableInstruction],
     ) -> Result<Vec<SelectedInstructionId>, &'static str> {
         let model = program.physical().model();
         let abi = target

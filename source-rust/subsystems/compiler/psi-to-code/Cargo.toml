@@ -87,7 +87,7 @@ physical-program = { path = "representations/post-allocation-machine/body-facts"
 arena = { path = "../../../foundation/arena" }
 selected-instructions = { path = "representations/selected-instructions" }
 bound-installations = { path = "verification/installation-admission/bound-installations" }
-post-allocation-machine = { path = "representations/post-allocation-machine" }
+post-allocation-machine = { path = "representations/post-allocation-machine", features = ["test-support"] }
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dev-dependencies]
 bounded-process = { path = "../../../foundation/bounded-process" }
