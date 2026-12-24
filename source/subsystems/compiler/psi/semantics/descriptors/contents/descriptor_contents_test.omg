@@ -164,13 +164,15 @@ public machine incoming_memberships_select_test()
     // Large fixed array (10000 > 4096) with uniform AllElements qualification succeeds via fast path!
     let uniform_rows: [|im|::ProjectedQualRow; 1] = [|im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 77u64 }];
     mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let ures: |im|::IncomingSelectResult = |im|::select_element_memberships(
+    mutable seen_words: [u64; 64];
+    let ures: |im|::IncomingSelectResult = |im|::select_element_memberships_with_scratch(
         |im|::INC_SHAPE_FIXED_ARRAY,
         5u64,
         5u64,
         10000u64,
         @uniform_rows[..],
-        @mutable out[..]
+        @mutable out[..],
+        @mutable seen_words[..]
     );
     assert_true(ures.valid && ures.used_uniform_fast_path && ures.qual_count == 1u64 && out[0u64] == 77u64);
 
@@ -180,17 +182,26 @@ public machine incoming_memberships_select_test()
         |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 0u64, domain_id: 20u64 },
         |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 1u64, domain_id: 10u64 }
     ];
-    let mres: |im|::IncomingSelectResult = |im|::select_element_memberships(|im|::INC_SHAPE_FIXED_ARRAY, 5u64, 5u64, 2u64, @mixed_rows[..], @mutable out[..]);
+    let mres: |im|::IncomingSelectResult = |im|::select_element_memberships_with_scratch(
+        |im|::INC_SHAPE_FIXED_ARRAY,
+        5u64,
+        5u64,
+        2u64,
+        @mixed_rows[..],
+        @mutable out[..],
+        @mutable seen_words[..]
+    );
     assert_true(mres.valid && !mres.used_uniform_fast_path && mres.qual_count == 1u64 && out[0u64] == 10u64);
 
-    // Non-uniform array exceeding 4096 elements is rejected
-    let too_big: |im|::IncomingSelectResult = |im|::select_element_memberships(
+    // Non-uniform array exceeding caller scratch capacity (64 words = 4096 bits) is rejected.
+    let too_big: |im|::IncomingSelectResult = |im|::select_element_memberships_with_scratch(
         |im|::INC_SHAPE_FIXED_ARRAY,
         5u64,
         5u64,
         5000u64,
         @mixed_rows[..],
-        @mutable out[..]
+        @mutable out[..],
+        @mutable seen_words[..]
     );
     assert_true(!too_big.valid);
 }
@@ -199,10 +210,19 @@ public machine sparse_fixed_array_and_sorted_intersection_test()
     satisfies PsiSemanticsDescriptorContentsTests::run
     crashes? Trap {
     mutable out: [u64; 8];
+    mutable seen_words: [u64; 64];
 
     // Empty FixedArray is rejected.
     let all_only: [|im|::ProjectedQualRow; 1] = [|im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 1u64 }];
-    let empty_res: |im|::IncomingSelectResult = |im|::select_element_memberships(|im|::INC_SHAPE_FIXED_ARRAY, 2u64, 2u64, 0u64, @all_only[..], @mutable out[..]);
+    let empty_res: |im|::IncomingSelectResult = |im|::select_element_memberships_with_scratch(
+        |im|::INC_SHAPE_FIXED_ARRAY,
+        2u64,
+        2u64,
+        0u64,
+        @all_only[..],
+        @mutable out[..],
+        @mutable seen_words[..]
+    );
     assert_true(!empty_res.valid);
 
     // Sparse 4096-element FixedArray with AllElements + FixedIndex(7) + FixedIndex(4095)
@@ -217,13 +237,14 @@ public machine sparse_fixed_array_and_sorted_intersection_test()
         },
         |im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 10u64 }
     ];
-    let sparse_res: |im|::IncomingSelectResult = |im|::select_element_memberships(
+    let sparse_res: |im|::IncomingSelectResult = |im|::select_element_memberships_with_scratch(
         |im|::INC_SHAPE_FIXED_ARRAY,
         2u64,
         2u64,
         4096u64,
         @sparse_rows[..],
-        @mutable out[..]
+        @mutable out[..],
+        @mutable seen_words[..]
     );
     assert_true(sparse_res.valid && !sparse_res.used_uniform_fast_path && sparse_res.qual_count == 1u64 && out[0u64] == 10u64);
 
@@ -237,7 +258,15 @@ public machine sparse_fixed_array_and_sorted_intersection_test()
         |im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 3u64 },
         |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 99u64, domain_id: 2u64 }
     ];
-    let full_res: |im|::IncomingSelectResult = |im|::select_element_memberships(|im|::INC_SHAPE_FIXED_ARRAY, 2u64, 2u64, 3u64, @full_rows[..], @mutable out[..]);
+    let full_res: |im|::IncomingSelectResult = |im|::select_element_memberships_with_scratch(
+        |im|::INC_SHAPE_FIXED_ARRAY,
+        2u64,
+        2u64,
+        3u64,
+        @full_rows[..],
+        @mutable out[..],
+        @mutable seen_words[..]
+    );
     assert_true(full_res.valid && !full_res.used_uniform_fast_path && full_res.qual_count == 2u64);
     assert_true(out[0u64] == 1u64 && out[1u64] == 3u64);
 
@@ -292,9 +321,26 @@ public machine test_wired_all_descriptor_contents_entrypoints()
 
     let proj: [|im|::ProjectedQualRow; 1] = [|im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 42u64 }];
     mutable out: [u64; 4];
-    let sel_ok: |im|::IncomingSelectResult = |ep|::select_element_memberships(|im|::INC_SHAPE_FIXED_ARRAY, 3u64, 3u64, 8u64, @proj[..], @mutable out[..]);
+    mutable seen_words: [u64; 1];
+    let sel_ok: |im|::IncomingSelectResult = |ep|::select_element_memberships_with_scratch(
+        |im|::INC_SHAPE_FIXED_ARRAY,
+        3u64,
+        3u64,
+        8u64,
+        @proj[..],
+        @mutable out[..],
+        @mutable seen_words[..]
+    );
     assert_true(sel_ok.valid && sel_ok.qual_count == 1u64 && out[0u64] == 42u64);
-    let sel_bad: |im|::IncomingSelectResult = |ep|::select_element_memberships(|im|::INC_SHAPE_OTHER, 3u64, 3u64, 8u64, @proj[..], @mutable out[..]);
+    let sel_bad: |im|::IncomingSelectResult = |ep|::select_element_memberships_with_scratch(
+        |im|::INC_SHAPE_OTHER,
+        3u64,
+        3u64,
+        8u64,
+        @proj[..],
+        @mutable out[..],
+        @mutable seen_words[..]
+    );
     assert_true(!sel_bad.valid);
 }
 

@@ -440,19 +440,12 @@ public machine test_aggregate_proof_matching()
         |od|::ProofFieldTerm { field_identity: 11u64, term_index: 1u64 },
         |od|::ProofFieldTerm { field_identity: 12u64, term_index: 2u64 }
     ];
-    let zero_work: |od|::AggregateWorkItem = |od|::AggregateWorkItem { type_index: 0u64, term_index: 0u64 };
-    mutable stack: [|od|::AggregateWorkItem; 8] = [
-        zero_work,
-        zero_work,
-        zero_work,
-        zero_work,
-        zero_work,
-        zero_work,
-        zero_work,
-        zero_work
-    ];
+    mutable stack: [|od|::AggregateWorkItem; 8];
+    mutable finish_flags: [u8; 8];
+    mutable active_pairs: [|od|::AggregateWorkItem; 8];
+    mutable done_pairs: [|od|::AggregateWorkItem; 8];
 
-    require_true(|od|::aggregate_proof_matches(
+    require_true(|od|::aggregate_proof_matches_with_scratch(
         @types[..],
         @fields[..],
         @caller_formals[..],
@@ -462,10 +455,13 @@ public machine test_aggregate_proof_matching()
         @record_field_terms[..],
         0u64,
         @mutable stack[..],
+        @mutable finish_flags[..],
+        @mutable active_pairs[..],
+        @mutable done_pairs[..],
         32u64
     ));
     // Mismatched array length is rejected.
-    require_true(!|od|::aggregate_proof_matches(
+    require_true(!|od|::aggregate_proof_matches_with_scratch(
         @types[..],
         @fields[..],
         @caller_formals[..],
@@ -475,6 +471,9 @@ public machine test_aggregate_proof_matching()
         @record_field_terms[..],
         5u64,
         @mutable stack[..],
+        @mutable finish_flags[..],
+        @mutable active_pairs[..],
+        @mutable done_pairs[..],
         32u64
     ));
 
@@ -551,7 +550,7 @@ public machine test_aggregate_proof_matching()
             scalar_valid: false
         }
     ];
-    require_true(!|od|::aggregate_proof_matches(
+    require_true(!|od|::aggregate_proof_matches_with_scratch(
         @types[..],
         @fields[..],
         @caller_formals[..],
@@ -561,9 +560,12 @@ public machine test_aggregate_proof_matching()
         @record_field_terms[..],
         0u64,
         @mutable stack[..],
+        @mutable finish_flags[..],
+        @mutable active_pairs[..],
+        @mutable done_pairs[..],
         32u64
     ));
-    require_true(!|od|::aggregate_proof_matches(
+    require_true(!|od|::aggregate_proof_matches_with_scratch(
         @types[..],
         @fields[..],
         @caller_formals[..],
@@ -573,6 +575,9 @@ public machine test_aggregate_proof_matching()
         @record_field_terms[..],
         1u64,
         @mutable stack[..],
+        @mutable finish_flags[..],
+        @mutable active_pairs[..],
+        @mutable done_pairs[..],
         32u64
     ));
 }
@@ -712,20 +717,6 @@ public machine test_aggregate_proof_matches_unbounded_scratch_past_64_cap()
         scalar_valid: true
     };
 
-    // Legacy 64-slot wrapper rejects 80-deep chain.
-    require_true(!|od|::aggregate_proof_matches(
-        @scratch.types[..],
-        @scratch.fields[..],
-        @empty_formals[..],
-        1001u64,
-        @scratch.terms[..],
-        @empty_array_elems[..],
-        @scratch.field_terms[..],
-        0u64,
-        @mutable scratch.stack[..64u64],
-        512u64
-    ));
-
     // Unbounded scratch succeeds even when finish_flags starts dirty.
     fill_dirty_finish_flags(@mutable scratch.finish_flags[..], 0u64, 1u8);
     require_true(|od|::aggregate_proof_matches_with_scratch(
@@ -828,35 +819,10 @@ public machine test_forwarded_boundary_calls_delegate_operational_axes()
     let empty_params: [u64; 0] = [];
     let empty_callables: [|od|::AxisFlags; 0] = [];
 
-    let caller_binders: [|od|::BinderRow; 1] = [
-        |od|::BinderRow {
-            position: 2u64,
-            is_machine: true,
-            upper: all_flags,
-            selected: no_flags
-        }
-    ];
-    let boundaries: [|od|::BoundaryCallRow; 1] = [
-        |od|::BoundaryCallRow {
-            has_envelope: true,
-            is_generated_accessor: false,
-            flags: trap_only
-        }
-    ];
-    let forwarded_boundaries: [|od|::ForwardedBoundaryCallRow; 1] = [
-        |od|::ForwardedBoundaryCallRow {
-            boundary_index: 0u64,
-            binding_start: 0u64,
-            binding_len: 1u64,
-            dep_base: 0u64
-        }
-    ];
-    let boundary_bindings: [|od|::ForwardedBindingRow; 1] = [
-        |od|::ForwardedBindingRow {
-            callee_binder: 0u64,
-            caller_binder: 2u64
-        }
-    ];
+    let caller_binders: [|od|::BinderRow; 1] = [|od|::BinderRow { position: 2u64, is_machine: true, upper: all_flags, selected: no_flags }];
+    let boundaries: [|od|::BoundaryCallRow; 1] = [|od|::BoundaryCallRow { has_envelope: true, is_generated_accessor: false, flags: trap_only }];
+    let forwarded_boundaries: [|od|::ForwardedBoundaryCallRow; 1] = [|od|::ForwardedBoundaryCallRow { boundary_index: 0u64, binding_start: 0u64, binding_len: 1u64, dep_base: 0u64 }];
+    let boundary_bindings: [|od|::ForwardedBindingRow; 1] = [|od|::ForwardedBindingRow { callee_binder: 0u64, caller_binder: 2u64 }];
     // Delegated boundary deps: axis 1 (blocking) -> [0], axis 2 (trap) -> concrete, axis 3 (abort) -> [0].
     let boundary_deps: [|od|::ContractDepSlice; 5] = [
         |od|::ContractDepSlice { concrete: false, start: 0u64, len: 0u64 },
@@ -954,4 +920,3 @@ public machine test_forwarded_boundary_calls_delegate_operational_axes()
     );
     require_true(st_susp == |od|::STATUS_OK && !out_conc[0u64] && out_len[0u64] == 0u64);
 }
-

@@ -4,8 +4,6 @@
 // - `derive_static_reach` (two-phase worklist fixpoint over a flat CSR predecessor graph
 //   with precomputed declared bounds and phase-2 conservative authored ceiling propagation)
 
-public const MAX_MACHINES: u64 = 32u64;
-public const MAX_STACK: u64 = 64u64;
 public const MAX_UNBOUNDED_MACHINES: u64 = 1000000u64;
 const RANK_PER_MACHINE: u64 = 453u64;
 
@@ -363,19 +361,6 @@ public machine substitute_reach_into(
     }
 }
 
-/// 1:1 port of `static_reach::substitute`.
-public machine substitute_reach(
-    published: @[ReachTerm],
-    root_term: ReachTerm,
-    args: @[ReachArg],
-    args_start: u64,
-    args_len: u64
-) -> ReachTerm {
-    mutable stack: [ReachSubFrame; 64];
-    mutable used_args: [bool8; 64];
-    substitute_reach_into(published, root_term, args, args_start, args_len, @mutable stack[..], @mutable used_args[..])
-}
-
 /// 1:1 port of `static_reach::substitute_operational` over caller-owned unbounded stack and visited slices.
 /// Fails closed to `OpTerm { concrete: true, params: 0 }` on undersized scratch, out-of-bounds spans, or overflow.
 public machine substitute_operational_into(
@@ -500,19 +485,6 @@ public machine substitute_operational_into(
                 }
         }
     }
-}
-
-/// 1:1 port of `static_reach::substitute_operational`.
-public machine substitute_operational(
-    published: @[OpTerm],
-    root_term: OpTerm,
-    args: @[ReachArg],
-    args_start: u64,
-    args_len: u64
-) -> OpTerm {
-    mutable stack: [OpSubFrame; 64];
-    mutable used_args: [bool8; 64];
-    substitute_operational_into(published, root_term, args, args_start, args_len, @mutable stack[..], @mutable used_args[..])
 }
 
 machine join_op(
@@ -997,100 +969,6 @@ public machine derive_static_reach_into(
                 }
             },
             false -> {}
-        }
-    }
-}
-
-/// 1:1 port of the two-phase propagation engine in `static_reach::derive`.
-public machine derive_static_reach(
-    machines: @[MachineStaticDesc],
-    contribs: @[ContribDesc],
-    args: @[ReachArg],
-    out_reach: @mutable [ReachTerm],
-    out_suspend: @mutable [OpTerm],
-    out_block: @mutable [OpTerm],
-    out_trap: @mutable [OpTerm],
-    out_abort: @mutable [OpTerm],
-    out_diverge: @mutable [OpTerm]
-)
-    requires machines.length <= MAX_MACHINES
-        && out_reach.length >= machines.length
-        && out_suspend.length >= machines.length
-        && out_block.length >= machines.length
-        && out_trap.length >= machines.length
-        && out_abort.length >= machines.length
-        && out_diverge.length >= machines.length {
-    mutable reach_stack: [ReachSubFrame; 64];
-    mutable op_stack: [OpSubFrame; 64];
-    mutable used_args: [bool8; 64];
-    let ok: bool8 = derive_static_reach_into(
-        machines,
-        contribs,
-        args,
-        out_reach,
-        out_suspend,
-        out_block,
-        out_trap,
-        out_abort,
-        out_diverge,
-        @mutable reach_stack[..],
-        @mutable op_stack[..],
-        @mutable used_args[..]
-    );
-    match ok {
-        true -> {},
-        false -> widen_all(machines, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, 0u64)
-    }
-
-    machine widen_all(
-        machines: @[MachineStaticDesc],
-        out_reach: @mutable [ReachTerm],
-        out_suspend: @mutable [OpTerm],
-        out_block: @mutable [OpTerm],
-        out_trap: @mutable [OpTerm],
-        out_abort: @mutable [OpTerm],
-        out_diverge: @mutable [OpTerm],
-        idx: u64
-    )
-        requires machines.length <= out_reach.length
-            && machines.length <= out_suspend.length
-            && machines.length <= out_block.length
-            && machines.length <= out_trap.length
-            && machines.length <= out_abort.length
-            && machines.length <= out_diverge.length
-            && idx <= machines.length
-        terminates by machines.length - idx {
-        transition idx < machines.length {
-            false -> {},
-            true -> {
-                let m: MachineStaticDesc = machines[idx];
-                match m.reach_fixed {
-                    true -> {
-                        out_reach[idx] = m.init_reach;
-                    },
-                    false -> {
-                        out_reach[idx] = ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK };
-                    }
-                };
-                match m.op_fixed {
-                    true -> {
-                        out_suspend[idx] = m.init_suspend;
-                        out_block[idx] = m.init_block;
-                        out_trap[idx] = m.init_trap;
-                        out_abort[idx] = m.init_abort;
-                        out_diverge[idx] = m.init_diverge;
-                    },
-                    false -> {
-                        let top_op: OpTerm = OpTerm { concrete: true, params: 0u64 };
-                        out_suspend[idx] = top_op;
-                        out_block[idx] = top_op;
-                        out_trap[idx] = top_op;
-                        out_abort[idx] = top_op;
-                        out_diverge[idx] = top_op;
-                    }
-                };
-                widen_all(machines, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, idx + 1u64)
-            }
         }
     }
 }

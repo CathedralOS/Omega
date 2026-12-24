@@ -642,8 +642,7 @@ machine forwarded_boundary_params_loop(
                 true -> {
                     let caller: LookupU64 = find_binder(caller_binders, mapped.value, 0u64);
                     transition {
-                        !caller.found || caller.value >= caller_binders.length || !caller_binders[caller.value].is_machine ->
-                            STATUS_ERR_MISSING_CALLER_BINDER,
+                        !caller.found || caller.value >= caller_binders.length || !caller_binders[caller.value].is_machine -> STATUS_ERR_MISSING_CALLER_BINDER,
                         axis_flag(caller_binders[caller.value].upper, axis) -> {
                             record_binder(dependency, output, mapped.value);
                             STATUS_OK
@@ -658,18 +657,7 @@ machine forwarded_boundary_params_loop(
             };
             transition step_status == STATUS_OK {
                 false -> step_status,
-                true ->
-                    forwarded_boundary_params_loop(
-                        boundary_dep_params,
-                        bindings,
-                        caller_binders,
-                        axis,
-                        fallback_flag,
-                        pos + 1u64,
-                        end,
-                        dependency,
-                        output
-                    )
+                true -> forwarded_boundary_params_loop(boundary_dep_params, bindings, caller_binders, axis, fallback_flag, pos + 1u64, end, dependency, output)
             }
         }
     }
@@ -707,8 +695,7 @@ machine boundary_calls_axis_loop(
                         true -> {
                             let row: ForwardedBoundaryCallRow = forwarded_boundaries[forwarded.value];
                             transition {
-                                row.dep_base > boundary_deps.length || axis >= boundary_deps.length - row.dep_base ->
-                                    STATUS_ERR_MISSING_FORWARDED_APP,
+                                row.dep_base > boundary_deps.length || axis >= boundary_deps.length - row.dep_base -> STATUS_ERR_MISSING_FORWARDED_APP,
                                 row.binding_start > boundary_bindings.length -> STATUS_ERR_MISSING_FORWARDED_APP,
                                 _ -> {
                                     let dep: ContractDepSlice = boundary_deps[row.dep_base + axis];
@@ -1512,36 +1499,4 @@ public machine aggregate_proof_matches_with_scratch(
             )
         }
     }
-}
-
-public machine aggregate_proof_matches(
-    types: @[AggregateTypeRow],
-    fields: @[AggregateFieldRow],
-    caller_formals: @[ProofFormalRow],
-    formal_type_identity: u64,
-    terms: @[ProofTermNode],
-    array_elem_terms: @[u64],
-    record_field_terms: @[ProofFieldTerm],
-    root_term: u64,
-    stack: @mutable [AggregateWorkItem],
-    fuel: u64
-) -> bool8 {
-    mutable finish_flags: [u8; 64];
-    mutable active_pairs: [AggregateWorkItem; 64];
-    mutable done_pairs: [AggregateWorkItem; 64];
-    aggregate_proof_matches_with_scratch(
-        types,
-        fields,
-        caller_formals,
-        formal_type_identity,
-        terms,
-        array_elem_terms,
-        record_field_terms,
-        root_term,
-        stack,
-        @mutable finish_flags[..],
-        @mutable active_pairs[..],
-        @mutable done_pairs[..],
-        fuel
-    )
 }

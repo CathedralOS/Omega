@@ -430,22 +430,6 @@ public machine same_presented_theory_with_scratch(
     }
 }
 
-// Mirrors `same_presented_theory(domains, source, destination)` with zero-stack leaf fast-path.
-public machine same_presented_theory(
-    domains: @[DomainDeclRow],
-    domains_len: u64,
-    reqs: @[u32],
-    src_idx: u64,
-    dst_idx: u64
-) -> bool8
-    requires domains_len <= domains.length
-    requires src_idx < domains_len
-    requires dst_idx < domains_len {
-    mutable pending: [TheoryFrame; 64];
-    mutable marks: [u8; 64];
-    same_presented_theory_with_scratch(domains, domains_len, reqs, src_idx, dst_idx, @mutable pending[..], @mutable marks[..])
-}
-
 public data PresentDomainResult [copy] {
     status: u8;
     domain_id: u32;
@@ -546,30 +530,6 @@ public machine present_domain_for_carrier_with_scratch(
             }
         }
     }
-}
-
-// Mirrors `present(domain, carrier)` in `present_structural_membership_contract`.
-public machine present_domain_for_carrier(
-    domains: @[DomainDeclRow],
-    domains_len: u64,
-    reqs: @[u32],
-    domain_id: u32,
-    dest_carrier: u32,
-    presentation_unchanged: bool8
-) -> PresentDomainResult
-    requires domains_len <= domains.length {
-    mutable pending: [TheoryFrame; 64];
-    mutable marks: [u8; 64];
-    present_domain_for_carrier_with_scratch(
-        domains,
-        domains_len,
-        reqs,
-        domain_id,
-        dest_carrier,
-        presentation_unchanged,
-        @mutable pending[..],
-        @mutable marks[..]
-    )
 }
 
 public data SemanticCarrierEntry [copy] {
