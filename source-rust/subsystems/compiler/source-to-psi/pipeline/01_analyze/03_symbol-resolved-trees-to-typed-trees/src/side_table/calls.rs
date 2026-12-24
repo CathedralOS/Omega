@@ -1279,8 +1279,9 @@ impl<'input> SideTableTyper<'input> {
             }
             let shadowed_by_user = argument.path.len() == 1
                 && self
-                    .lookup_data_symbol_by_name_in(text, span.source_id)
-                    .is_some();
+                    .resolved
+                    .static_argument_symbol(self.dense_index, argument)
+                    .is_some_and(|symbol| self.data_names.contains_key(symbol.raw()));
             if !shadowed_by_user
                 && argument.path.len() == 1
                 && matches!(text, "u" | "i")

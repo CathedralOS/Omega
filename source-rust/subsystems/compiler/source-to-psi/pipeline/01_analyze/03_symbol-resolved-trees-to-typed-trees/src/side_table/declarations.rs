@@ -964,37 +964,7 @@ impl<'input> SideTableTyper<'input> {
         match row.kind {
             TypeKind::GenericParam | TypeKind::Data => {
                 let is_existential_witness =
-                    self.generic_params.is_witness_or_synthetic(row.data_first)
-                        || self.ast.roots.items.iter().any(|&item| {
-                            let Item::Data(data) = self.ast.items.item(item) else {
-                                return false;
-                            };
-                            let owner_raw = self
-                                .resolved
-                                .item_symbol(self.dense_index, item)
-                                .map_or(0, SymbolId::raw);
-                            self.ast
-                                .items
-                                .type_parameters(data.type_parameters)
-                                .iter()
-                                .enumerate()
-                                .any(|(idx, param)| {
-                                    matches!(
-                                        param.kind,
-                                        syntax_trees::item::TypeParameterKind::SomeType
-                                            | syntax_trees::item::TypeParameterKind::Implementation
-                                    ) && (self
-                                        .resolved
-                                        .parameter_symbol(param.name.source_span())
-                                        .is_some_and(|sym| sym.raw() == row.data_first)
-                                        || (owner_raw != 0
-                                            && ((owner_raw
-                                                .wrapping_mul(1024)
-                                                .wrapping_add(idx as u32 + 1)
-                                                | 0x4000_0000)
-                                                == row.data_first)))
-                                })
-                        });
+                    self.generic_params.is_witness_or_synthetic(row.data_first);
                 is_existential_witness
                     && !self.active_generic_params.iter().any(|active| {
                         active
