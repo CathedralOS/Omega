@@ -563,6 +563,18 @@ machine proves_call(
         }
     }
 
+    machine is_add_op(
+        op: |scalar|::ScalarOperation
+    ) -> bool8 {
+        op.kind == |structural|::OP_EXACT_INTEGER_ADD || (op.kind == |structural|::OP_TRAPPING_INTEGER && op.constant == |structural|::TRAPPING_ADD as u64)
+    }
+
+    machine is_sub_op(
+        op: |scalar|::ScalarOperation
+    ) -> bool8 {
+        op.kind == |structural|::OP_EXACT_INTEGER_SUBTRACT || (op.kind == |structural|::OP_TRAPPING_INTEGER && op.constant == |structural|::TRAPPING_SUBTRACT as u64)
+    }
+
     machine const_bits_of(
         prior: @[|scalar|::ScalarOperation],
         id: u64
@@ -598,9 +610,8 @@ machine proves_call(
                                 match fact.right {
                                     |conditions|::Term::Constant { bits as pep } -> {
                                         let direct: bool8 = pa == addend && pf == factor && ps == scale && pw == width && pep <= endpoint;
-                                        let step_ok: bool8 = match ai < prior.length && fi < prior.length && prior[ai].kind == |structural|::OP_EXACT_INTEGER_SUBTRACT
-                                                && prior[fi].kind == |structural|::OP_EXACT_INTEGER_ADD && prior[ai].left == pa && prior[fi].left == pf
-                                                && ps == scale && pw == width && pep <= endpoint {
+                                        let step_ok: bool8 = match ai < prior.length && fi < prior.length && is_sub_op(prior[ai]) && is_add_op(prior[fi])
+                                                && prior[ai].left == pa && prior[fi].left == pf && ps == scale && pw == width && pep <= endpoint {
                                             true -> {
                                                 let k: i128 = const_bits_of(prior, prior[ai].right);
                                                 let q: i128 = const_bits_of(prior, prior[fi].right);
@@ -688,7 +699,7 @@ machine proves_call(
                         match goal.left {
                             |conditions|::Term::Value { id as target } -> {
                                 let ti: u64 = |crash_guards|::producer(prior, prior.length, target);
-                                let add_const: i128 = match ti < prior.length && prior[ti].kind == |structural|::OP_EXACT_INTEGER_ADD {
+                                let add_const: i128 = match ti < prior.length && is_add_op(prior[ti]) {
                                     true -> const_bits_of(prior, prior[ti].right),
                                     false -> -1i128
                                 };

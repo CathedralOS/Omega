@@ -2834,7 +2834,7 @@ public machine copy_member(
 ) -> Member {
     transition {
         source == 0 || source > locals.count || source > locals.slots.length || !locals.slots[source - 1].live -> Member { .. },
-        locals.open_reference != 0 || open_view_aliases(locals, source, true) || is_write_only(locals, source) || (!readable_record(locals, source) && (locals.closed || !owns_root(locals, source))) ->
+        locals.open_reference != 0 || open_view_aliases(locals, source, true) || is_write_only(locals, source) || (!readable_record(locals, source) && !live_sum(locals, source) && (locals.closed || !owns_root(locals, source))) ->
             Member { .. },
         _ -> {
             let home: Place = locals.slots[source - 1];
@@ -3524,7 +3524,7 @@ public machine pass_record(
                 !home.live || home.referent != 0 -> false,
                 home.byte_literal -> access == |tags|::ACCESS_SHARED_BORROW && (!locals.closed || |sets|::contains (locals.copies, place)),
                 home.element.tag != 0 && loan -> pass_array(locals, place, access),
-                home.element.tag == 0 && (home.count == 0 || (home.extent != 0 && home.rank == 0)) -> false,
+                home.element.tag == 0 && (home.count == 0 || (home.extent != 0 && home.rank == 0 && home.record_element == 0)) -> false,
                 home.case_count != 0 && !live_sum(locals, place) -> false,
                 // Shared borrows cannot mutate the discriminant or payload; let them flow through the
                 // ordinary borrowed-parameter / copyable / root-ownership checks below without forgetting the case.

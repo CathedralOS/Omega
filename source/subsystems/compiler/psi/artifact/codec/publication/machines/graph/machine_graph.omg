@@ -314,8 +314,11 @@ machine block_requirements(
     machine runtime_indexed_path_tag(
         tag: u8
     ) -> bool8 {
-        tag == |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |sop_enc|::OP_STRUCTURAL_LEAF_COPY
-            || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING
+        tag == |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED
+            || tag == |sop_enc|::OP_STRUCTURAL_LEAF_COPY || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED
+            || tag == |sop_enc|::OP_STRUCTURAL_CASE_MEMBERSHIP || tag == |sop_enc|::OP_MOVE_STRUCTURAL_FIELD || tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE
+            || tag == 58u8 || tag == 59u8 || tag == 60u8 || tag == 86u8 || tag == 93u8 || tag == 100u8 || tag == 106u8 || tag == 131u8 || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT
+            || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING
     }
 
     machine indexed(
