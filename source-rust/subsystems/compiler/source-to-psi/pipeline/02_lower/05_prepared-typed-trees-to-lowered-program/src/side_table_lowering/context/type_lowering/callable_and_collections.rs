@@ -955,7 +955,7 @@ impl<'a> SideTableContext<'a> {
                         declaration_identity: crate::body::RecordIdentity::Structural,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         cleanup: None,
-                        identity: "str".to_owned(),
+                        identity: std::sync::Arc::from("str"),
                         shape: StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                             access: Some(StructuralAccess::SharedBorrow),
                         }),
@@ -1039,7 +1039,7 @@ impl<'a> SideTableContext<'a> {
                 declaration_identity: crate::body::RecordIdentity::Structural,
                 multiplicity,
                 cleanup: None,
-                identity,
+                identity: std::sync::Arc::from(identity),
                 shape,
                 requires: Vec::new(),
                 authored_layout: None,

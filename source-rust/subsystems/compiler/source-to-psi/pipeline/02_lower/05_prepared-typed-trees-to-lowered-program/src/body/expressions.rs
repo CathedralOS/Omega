@@ -270,7 +270,7 @@ pub enum ExpressionKind {
     StorageLocation {
         query: terminal_psi::StorageLocationQuery,
         place: Box<Expression>,
-        home: Option<String>,
+        home: Option<std::sync::Arc<str>>,
         first_element: Option<StructuralTypeId>,
         first_element_contract: Option<Box<CollectionContract>>,
     },
@@ -463,7 +463,7 @@ pub enum ExpressionKind {
     Borrow {
         access: language_core::ReferenceAccess,
         place: Box<Expression>,
-        home: Option<String>,
+        home: Option<std::sync::Arc<str>>,
         /// `@items[start..end] as @T`: the literal element window of the
         /// fixed-array `place` that a same-backing recast presents
         /// (recasts.md, "Slices and fixed-array references"). The loan

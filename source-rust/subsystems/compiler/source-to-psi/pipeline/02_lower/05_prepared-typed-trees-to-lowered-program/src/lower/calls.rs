@@ -649,7 +649,7 @@ impl Lowering<'_> {
         {
             return Err(unsupported());
         }
-        let type_identity = declaration.identity.clone();
+        let type_identity = declaration.identity.as_ref().to_owned();
         match (&expression.kind, &declaration.shape) {
             (
                 ExpressionKind::Array { elements },
@@ -693,7 +693,7 @@ impl Lowering<'_> {
                     for (position, operand) in fields {
                         let field = declared.get(*position).ok_or_else(unsupported)?;
                         supplied.push(ProofTermField {
-                            field_identity: field.identity.clone(),
+                            field_identity: field.identity.as_ref().to_owned(),
                             term: self.aggregate_proof(operand, field.value_type)?,
                         });
                     }
@@ -706,7 +706,7 @@ impl Lowering<'_> {
                         }
                         let field = declared.get(*position).ok_or_else(unsupported)?;
                         supplied.push(ProofTermField {
-                            field_identity: field.identity.clone(),
+                            field_identity: field.identity.as_ref().to_owned(),
                             term: self.aggregate_proof(operand, field.value_type)?,
                         });
                     }

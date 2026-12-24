@@ -451,6 +451,7 @@ pub(in crate::side_table_lowering) fn qualify_cleanup_owners(
         let Some(record) = context.records.get_mut(record_id) else {
             continue;
         };
+        let identity: std::sync::Arc<str> = std::sync::Arc::from(identity);
         if let Some(cleanup) = &mut record.cleanup {
             cleanup.declaration_identity = identity.clone();
         }
@@ -458,8 +459,7 @@ pub(in crate::side_table_lowering) fn qualify_cleanup_owners(
             record.declaration_identity,
             crate::body::RecordIdentity::Named(_)
         ) {
-            record.declaration_identity =
-                crate::body::RecordIdentity::Nominal(identity.clone().into_boxed_str());
+            record.declaration_identity = crate::body::RecordIdentity::Nominal(identity.clone());
             record.identity = identity;
         }
     }

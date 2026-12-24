@@ -67,7 +67,7 @@ pub enum Statement {
     AssemblyAdjacent {
         slots: Vec<(usize, language_core::inline_assembly::AsmRegisterView)>,
         requires: Vec<Proposition>,
-        label: String,
+        label: std::sync::Arc<str>,
         source: SourceOrigin,
     },
     /// Checked assembly CFG (`asm machine`). Block
@@ -97,7 +97,7 @@ pub enum Statement {
     Observe {
         slot: usize,
         value: Expression,
-        home: Option<String>,
+        home: Option<std::sync::Arc<str>>,
     },
     /// Capture an existing reference binding without reading or copying its
     /// referent. Both slots retain the same storage and access authority.
@@ -140,7 +140,7 @@ pub enum Statement {
     /// compares it. A record slot has `None`: its `RecordType` holds its own.
     Declare {
         slot: usize,
-        home: Option<String>,
+        home: Option<std::sync::Arc<str>>,
         source: SourceOrigin,
     },
     /// End the nominal wrapper at a complete consuming pattern. The following
@@ -160,7 +160,7 @@ pub enum Statement {
     Store {
         /// The primitive storage identity when this use requires an owned scalar
         /// slot to occupy one place from its binding through a control-flow join.
-        slot_home: Option<String>,
+        slot_home: Option<std::sync::Arc<str>>,
         destination: Expression,
         value: Expression,
         source: SourceOrigin,
@@ -197,7 +197,7 @@ pub enum Statement {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AssemblyGraphBlock {
-    pub label: String,
+    pub label: std::sync::Arc<str>,
     pub requires: Vec<Proposition>,
     /// The register slot this block's `terminates by` clause ranks its loop by.
     pub ranking: Option<usize>,

@@ -267,10 +267,6 @@
 1 source-rust/subsystems/compiler/source-to-psi/driver/stores/interface_summary_store.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/lexer.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/errors/parse_error.rs
-6 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/body/body.rs
-2 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/body/expressions.rs
-1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/body/signatures.rs
-5 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/body/statements.rs
 6 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/proofs/laws/judgment.rs
 6 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/verdict/diagnostics.rs
 3 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/build/bindings.rs

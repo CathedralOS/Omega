@@ -1883,7 +1883,7 @@ impl<'a> SideTableContext<'a> {
                 declaration_identity: crate::body::RecordIdentity::Structural,
                 multiplicity: terminal_psi::StructuralMultiplicity::Affine,
                 cleanup: None,
-                identity: name.to_owned(),
+                identity: std::sync::Arc::from(name),
                 shape: crate::body::StorageShape::AtomicCell(
                     cell,
                     crate::body::Qualification::NONE,

@@ -48,7 +48,7 @@ impl BodyLowerer<'_, '_> {
         let Some(original) = self.context.records.get(record_id).cloned() else {
             return Ok(None);
         };
-        let mut new_identity = original.identity.clone();
+        let mut new_identity = original.identity.as_ref().to_owned();
         let mut changed = false;
         for (&formal, &actual) in binders.iter().zip(opened) {
             let (Some(formal_rec), Some(actual_rec)) = (
@@ -61,7 +61,8 @@ impl BodyLowerer<'_, '_> {
                 &new_identity,
                 &formal_rec.identity,
             ) {
-                new_identity = new_identity.replace(&formal_rec.identity, &actual_rec.identity);
+                new_identity = new_identity
+                    .replace(formal_rec.identity.as_ref(), actual_rec.identity.as_ref());
                 changed = true;
             }
         }
@@ -69,11 +70,11 @@ impl BodyLowerer<'_, '_> {
             return Ok(None);
         }
         for (existing_id, existing) in self.context.records.iter() {
-            if existing.identity == new_identity {
+            if existing.identity.as_ref() == new_identity.as_str() {
                 return Ok(Some(existing_id));
             }
         }
-        let replacements: Vec<(String, String)> = binders
+        let replacements: Vec<(std::sync::Arc<str>, std::sync::Arc<str>)> = binders
             .iter()
             .zip(opened)
             .filter_map(|(&formal, &actual)| {
@@ -83,7 +84,7 @@ impl BodyLowerer<'_, '_> {
             })
             .collect();
         let mut cloned = original;
-        cloned.identity = new_identity;
+        cloned.identity = std::sync::Arc::from(new_identity);
         let substitute_qualification =
             |context: &mut SideTableContext<'_>, value_type: &mut ValueType| {
                 let qual = value_type.qualification();
@@ -103,9 +104,9 @@ impl BodyLowerer<'_, '_> {
                         let mut id_changed = false;
                         for id_str in &mut new_ids {
                             for (formal_id, actual_id) in &replacements {
-                                if id_str.contains(formal_id.as_str()) {
+                                if id_str.contains(formal_id.as_ref()) {
                                     *id_str = std::sync::Arc::from(
-                                        id_str.replace(formal_id.as_str(), actual_id.as_str()),
+                                        id_str.replace(formal_id.as_ref(), actual_id.as_ref()),
                                     );
                                     id_changed = true;
                                 }
@@ -649,9 +650,10 @@ impl BodyLowerer<'_, '_> {
                     | crate::body::RecordIdentity::Structural => &fresh.identity,
                 };
                 let opened = format!("{raw_inner}@{}:{}", self.machine_id.get(), slot);
-                fresh.identity = compound(TypeForm::Named, [atom(Label::Name, &opened)]);
+                fresh.identity =
+                    std::sync::Arc::from(compound(TypeForm::Named, [atom(Label::Name, &opened)]));
                 fresh.declaration_identity =
-                    crate::body::RecordIdentity::Named(opened.into_boxed_str());
+                    crate::body::RecordIdentity::Named(std::sync::Arc::from(opened));
                 witnesses.push(self.context.records.push(fresh));
                 self.context.record_metadata.push(
                     self.context

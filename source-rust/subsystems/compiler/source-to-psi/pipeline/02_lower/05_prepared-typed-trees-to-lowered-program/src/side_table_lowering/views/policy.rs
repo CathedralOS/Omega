@@ -168,7 +168,7 @@ pub(super) fn placement(
     }
     let mut placed_ranges = Vec::new();
     for ((field, entry), &offset) in fields.iter().zip(&report.entries).zip(offsets) {
-        if field.identity != entry.field {
+        if field.identity.as_ref() != entry.field.as_str() {
             return None;
         }
         let (width, alignment) = layout(context, field)?;
@@ -296,7 +296,7 @@ pub(super) fn placement(
         let key = access
             .entries()
             .iter()
-            .find(|entry| entry.field() == member_name)?
+            .find(|entry| entry.field() == member_name.as_ref())?
             .key();
         access.set(key, field_access).ok()?;
     }

@@ -1037,7 +1037,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 self.context
                                     .records
                                     .get(w)
-                                    .is_some_and(|wrow| !wrow.identity.is_empty() && row.identity.contains(&wrow.identity))
+                                    .is_some_and(|wrow| {
+                                        !wrow.identity.is_empty()
+                                            && row.identity.contains(wrow.identity.as_ref())
+                                    })
                             })
                         })
                     };
@@ -1916,7 +1919,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     .is_some_and(|exp_rec| {
                                         exp_rec
                                             .identity
-                                            .strip_prefix(expr_rec.identity.as_str())
+                                            .strip_prefix(expr_rec.identity.as_ref())
                                             .is_some_and(|rest| {
                                                 rest.starts_with('[') && rest.ends_with(']')
                                             })

@@ -892,7 +892,7 @@ pub(super) fn lower_data_field_domain_constraints(
                 let field_name = field.name.as_str(context.syntax);
                 let Some(record_field) = record_fields
                     .iter()
-                    .find(|candidate| candidate.identity == field_name)
+                    .find(|candidate| candidate.identity.as_ref() == field_name)
                 else {
                     continue;
                 };
@@ -937,7 +937,7 @@ pub(super) fn lower_data_field_domain_constraints(
                     let Some(record_field) = case_type
                         .fields
                         .iter()
-                        .find(|candidate| candidate.identity == payload_name)
+                        .find(|candidate| candidate.identity.as_ref() == payload_name)
                     else {
                         continue;
                     };
@@ -1060,7 +1060,7 @@ fn lower_nested_field_value_indices(
     let sibling_term = |sibling_name: &str, expected_scalar: ScalarType| -> Option<ScalarTerm> {
         let (sibling_id, sibling_value_type) = sibling_fields
             .iter()
-            .find(|candidate| candidate.identity == sibling_name)
+            .find(|candidate| candidate.identity.as_ref() == sibling_name)
             .map(|candidate| (candidate.id, candidate.value_type))
             .or_else(|| {
                 sibling_erased
@@ -1068,7 +1068,7 @@ fn lower_nested_field_value_indices(
                     .find(|candidate| {
                         candidate.case == sibling_case.map(|(ordinal, _)| ordinal)
                             && candidate.value_parameter.is_none()
-                            && candidate.identity == sibling_name
+                            && candidate.identity.as_ref() == sibling_name
                     })
                     .map(|candidate| (candidate.id, candidate.value_type))
             })?;

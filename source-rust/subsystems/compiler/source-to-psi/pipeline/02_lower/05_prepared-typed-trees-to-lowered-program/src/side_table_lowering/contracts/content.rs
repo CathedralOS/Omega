@@ -661,7 +661,7 @@ fn term(
         else {
             return Ok(None);
         };
-        segments.push(ContentPlaceSegment::Field(name));
+        segments.push(ContentPlaceSegment::Field(name.as_ref().to_owned()));
     }
     let subject = ContentStructuralPlace {
         version,

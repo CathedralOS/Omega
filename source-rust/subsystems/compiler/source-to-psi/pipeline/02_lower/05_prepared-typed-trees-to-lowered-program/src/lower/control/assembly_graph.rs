@@ -629,7 +629,7 @@ impl Lowering<'_> {
             self.sources.predicate_establishments.push((
                 block_id,
                 terminal_check_tables::program::EstablishedCondition::AssemblyBlockEntry(
-                    block.label.clone(),
+                    block.label.as_ref().to_owned(),
                 ),
             ));
         }
@@ -735,7 +735,7 @@ impl Lowering<'_> {
                     self.sources.predicate_establishments.push((
                         ensures_block,
                         terminal_check_tables::program::EstablishedCondition::AssemblyBlockEntry(
-                            block.label.clone(),
+                            block.label.as_ref().to_owned(),
                         ),
                     ));
                     let ensures_args = self.assembly_edge_arguments(

@@ -333,6 +333,7 @@ impl FrameTypeMap {
             self.rebind_expression(bound);
         }
         if let Some(range) = &mut ranking.range {
+            let range = std::sync::Arc::make_mut(range);
             self.rebind_expression(&mut range.lower);
             self.rebind_expression(&mut range.upper);
         }

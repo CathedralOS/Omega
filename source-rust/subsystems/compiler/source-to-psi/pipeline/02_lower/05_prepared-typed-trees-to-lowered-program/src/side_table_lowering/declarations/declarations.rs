@@ -2149,11 +2149,11 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
                     declaration_identity: crate::body::RecordIdentity::Structural,
                     multiplicity,
                     cleanup: None,
-                    identity: format!(
+                    identity: std::sync::Arc::from(format!(
                         "template_param::{}::{}",
                         decl.name.as_str(context.syntax),
                         param.name.as_str(context.syntax)
-                    ),
+                    )),
                     shape: crate::body::StorageShape::Record(Vec::new()),
                     requires: Vec::new(),
                     authored_layout: None,

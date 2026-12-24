@@ -1544,7 +1544,7 @@ fn lower_single_machine(
                     lowerer.coerce_literal_expression(range_node.end, &mut upper, measure_ty);
                 }
             }
-            Some(Box::new(RankRange {
+            Some(std::sync::Arc::new(RankRange {
                 lower,
                 upper,
                 upper_inclusive: range_node.end_inclusive,

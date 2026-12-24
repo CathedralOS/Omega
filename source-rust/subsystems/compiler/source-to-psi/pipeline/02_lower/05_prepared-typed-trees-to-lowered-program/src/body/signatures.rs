@@ -110,7 +110,7 @@ pub struct Ranking {
     pub measures: Vec<Expression>,
     /// `IncreasingTo` compares each fixed bound at both ends of a recursive call.
     pub fixed_bounds: Vec<Expression>,
-    pub range: Option<Box<RankRange>>,
+    pub range: Option<std::sync::Arc<RankRange>>,
 }
 
 impl Ranking {
@@ -296,7 +296,7 @@ pub struct Borrowed {
     pub regions: Regions,
     /// Rendered type name for scalar referents (Terminal Psi interns primitive place
     /// types like `Statement::Declare`); `None` for records, which use `RecordType`.
-    pub home: Option<String>,
+    pub home: Option<std::sync::Arc<str>>,
 }
 
 /// Termination declaration from the machine header (`wiki/spec/language/termination.md`):

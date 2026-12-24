@@ -28,7 +28,7 @@ impl<'a> SideTableContext<'a> {
         if let Some((existing_id, _)) = self
             .records
             .iter()
-            .find(|(_, row)| row.identity == qualified_identity)
+            .find(|(_, row)| row.identity.as_ref() == qualified_identity.as_str())
         {
             return Ok(existing_id);
         }
@@ -202,7 +202,7 @@ impl<'a> SideTableContext<'a> {
         }
         requires.extend(extra_requires);
         let id = self.records.push(RecordType {
-            identity: qualified_identity,
+            identity: std::sync::Arc::from(qualified_identity),
             shape,
             requires,
             ..base
@@ -633,7 +633,7 @@ impl<'a> SideTableContext<'a> {
                     for (field_idx, field) in case.fields.iter_mut().enumerate() {
                         if let Some(&(_, type_ref)) = payload_refs
                             .iter()
-                            .find(|&&(name, _)| name == field.identity.as_str())
+                            .find(|&&(name, _)| name == field.identity.as_ref())
                         {
                             if let Some(tp_idx) = param_index_for_type_ref(type_ref)
                                 && let Some(Some(qual_ty)) = lowered_args.get(tp_idx)
@@ -702,7 +702,7 @@ impl<'a> SideTableContext<'a> {
                 for (field_idx, mut field) in fields.into_iter().enumerate() {
                     if let Some(&(_, type_ref)) = field_refs
                         .iter()
-                        .find(|&&(name, _)| name == field.identity.as_str())
+                        .find(|&&(name, _)| name == field.identity.as_ref())
                     {
                         if let Some(tp_idx) = param_index_for_type_ref(type_ref)
                             && let Some(Some(qual_ty)) = lowered_args.get(tp_idx)
@@ -840,7 +840,7 @@ impl<'a> SideTableContext<'a> {
         if let Some((existing_id, _)) = self
             .records
             .iter()
-            .find(|(_, row)| row.identity == qualified_identity)
+            .find(|(_, row)| row.identity.as_ref() == qualified_identity.as_str())
         {
             return Ok(existing_id);
         }
@@ -1124,7 +1124,7 @@ impl<'a> SideTableContext<'a> {
         }
         requires.extend(extra_requires);
         let id = self.records.push(RecordType {
-            identity: qualified_identity,
+            identity: std::sync::Arc::from(qualified_identity),
             shape,
             requires,
             erased,
@@ -1188,7 +1188,7 @@ impl<'a> SideTableContext<'a> {
                     declaration_identity: crate::body::RecordIdentity::Structural,
                     multiplicity: StructuralMultiplicity::Affine,
                     cleanup: None,
-                    identity,
+                    identity: std::sync::Arc::from(identity),
                     shape,
                     requires: Vec::new(),
                     authored_layout: None,

@@ -115,11 +115,11 @@ pub(crate) fn publish_machine_declarations(
 
 pub(in crate::side_table_lowering) fn scalar_identity(
     ty: crate::body::ValueType,
-) -> Option<String> {
+) -> Option<std::sync::Arc<str>> {
     let crate::body::ValueType::Scalar(scalar, _) = ty else {
         return None;
     };
-    terminal_semantics::calls::owned_activation::scalar_identity(scalar)
+    terminal_semantics::calls::owned_activation::scalar_identity(scalar).map(std::sync::Arc::from)
 }
 
 /// A runtime signature interleaves scalar values with places. A borrowed

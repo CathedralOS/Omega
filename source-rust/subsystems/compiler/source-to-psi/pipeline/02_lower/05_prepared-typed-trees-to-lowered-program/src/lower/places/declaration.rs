@@ -836,7 +836,7 @@ pub(crate) fn declare<'a, 'b>(
                 qualification,
             } => Some((
                 ValueType::Scalar(scalar_type, qualification),
-                std::sync::Arc::from(row.identity.as_str()),
+                std::sync::Arc::clone(&row.identity),
                 id,
             )),
             _ => None,
@@ -885,7 +885,7 @@ pub(crate) fn declare<'a, 'b>(
             .scalar()
             .ok_or_else(|| foreign_identity(entry, "a primitive home without a scalar type"))?;
         let has_qualified_record = types.iter().any(|(_, row)| {
-            row.identity == home
+            row.identity.as_ref() == home
                 && matches!(
                     row.shape,
                     crate::StorageShape::PrimitiveScalar {
@@ -896,7 +896,7 @@ pub(crate) fn declare<'a, 'b>(
         });
         let home_value_type = if !has_qualified_record
             && (types.iter().any(|(_, row)| {
-                row.identity == home
+                row.identity.as_ref() == home
                     && matches!(
                         row.shape,
                         crate::StorageShape::PrimitiveScalar {
@@ -1118,7 +1118,7 @@ fn statement_homes<'b>(
                     ExpressionKind::Slot(slot) => Some(slot),
                     _ => None,
                 };
-                homes(value_type, Some(home.as_str()), slot);
+                homes(value_type, Some(home.as_ref()), slot);
             }
             expression_homes(value, slots, homes);
         }

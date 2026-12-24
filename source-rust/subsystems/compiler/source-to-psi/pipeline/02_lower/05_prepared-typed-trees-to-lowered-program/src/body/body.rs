@@ -340,7 +340,7 @@ pub struct RecordType {
     /// The source declaration's multiplicity, independent of contained claims.
     pub multiplicity: terminal_psi::StructuralMultiplicity,
     pub cleanup: Option<RecordCleanup>,
-    pub identity: String,
+    pub identity: std::sync::Arc<str>,
     /// Source owner before applying type arguments or qualifying the storage shape.
     pub declaration_identity: RecordIdentity,
     pub shape: StorageShape,
@@ -376,10 +376,10 @@ pub struct RecordType {
 pub struct ErasedField {
     /// Unique in the module, minted with the relevant fields' identities.
     pub id: StructuralFieldId,
-    pub identity: String,
+    pub identity: std::sync::Arc<str>,
     /// The text of the field's exact normalized type identity, which is all
     /// Terminal Psi keeps of its type (`StructuralFieldType::Erased`).
-    pub type_identity: String,
+    pub type_identity: std::sync::Arc<str>,
     /// The plain scalar type of the term a literal supplies for it, or the
     /// erased Boolean that stands for evidence (`evidence`).
     pub value_type: ValueType,
@@ -405,7 +405,7 @@ pub struct ErasedField {
 /// with the other callees before this record is lowered to Terminal Psi.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordCleanup {
-    pub declaration_identity: String,
+    pub declaration_identity: std::sync::Arc<str>,
     pub machine: Option<MachineId>,
     pub authorized_consumers: Vec<MachineId>,
 }
@@ -539,7 +539,7 @@ pub use terminal_check_tables::program::self_place;
 pub struct CaseType {
     /// Unique in the module.
     pub id: StructuralCaseId,
-    pub identity: String,
+    pub identity: std::sync::Arc<str>,
     pub fields: Vec<RecordField>,
 }
 
@@ -547,7 +547,7 @@ pub struct CaseType {
 pub struct RecordField {
     /// Unique in the module, so a projection is one `(parent, field)` pair.
     pub id: StructuralFieldId,
-    pub identity: String,
+    pub identity: std::sync::Arc<str>,
     pub value_type: ValueType,
     /// The primitive byte predicates of a byte view field in a domain, which
     /// the lowered form carries on the field's type; empty for every other
@@ -625,9 +625,9 @@ mod qualification_tests {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordIdentity {
     Structural,
-    Nominal(Box<str>),
-    Generic(Box<str>),
-    Named(Box<str>),
+    Nominal(std::sync::Arc<str>),
+    Generic(std::sync::Arc<str>),
+    Named(std::sync::Arc<str>),
 }
 
 impl RecordIdentity {

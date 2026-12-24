@@ -1119,14 +1119,14 @@ impl Qualifications {
                         let owner_identity = self
                             .identities
                             .text(carrier_type.declaration_identity)
-                            .unwrap_or(record.identity.as_str())
+                            .unwrap_or(record.identity.as_ref())
                             .to_owned();
                         let mut nodes = vec![SchemaNode::Invalid];
                         let root = SchemaNodeHandle::from_index(1);
                         nodes.push(SchemaNode::Declaration(DeclarationDescription {
                             owner_identity,
                             identity_is_hermetic: true,
-                            name: record.identity.clone(),
+                            name: record.identity.as_ref().to_owned(),
                             shape: schema_shape,
                             supply: String::new(),
                             multiplicity: match record.multiplicity {
@@ -1137,7 +1137,7 @@ impl Qualifications {
                             .to_owned(),
                             type_parameters: Vec::new(),
                             lifetime_parameters: Vec::new(),
-                            application_identity: Some(record.identity.clone()),
+                            application_identity: Some(record.identity.as_ref().to_owned()),
                             parameter_references: Vec::new(),
                             members: Vec::new(),
                             retired_identities: Vec::new(),
@@ -1165,10 +1165,10 @@ impl Qualifications {
                                         .get(field_index)
                                         .filter(|id| !id.is_empty())
                                         .cloned()
-                                        .unwrap_or_else(|| field.identity.clone());
+                                        .unwrap_or_else(|| field.identity.as_ref().to_owned());
                                     let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
                                     nodes.push(SchemaNode::Field(FieldDescription {
-                                        name: field.identity.clone(),
+                                        name: field.identity.as_ref().to_owned(),
                                         member_identity,
                                         declaration_position: position,
                                         stable_number: None,
@@ -1181,7 +1181,7 @@ impl Qualifications {
                                     member_handles.push(handle);
                                     let field_id = self.identities.intern(&field.identity);
                                     field_coords.push((
-                                        field.identity.clone(),
+                                        field.identity.as_ref().to_owned(),
                                         handle,
                                         Some(vec![terminal_psi::StructuralPathSegment::Field(
                                             field_id,
@@ -1194,8 +1194,8 @@ impl Qualifications {
                                     }
                                     let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
                                     nodes.push(SchemaNode::Field(FieldDescription {
-                                        name: erased.identity.clone(),
-                                        member_identity: erased.identity.clone(),
+                                        name: erased.identity.as_ref().to_owned(),
+                                        member_identity: erased.identity.as_ref().to_owned(),
                                         declaration_position: position,
                                         stable_number: None,
                                         qualified_type: String::new(),
@@ -1205,7 +1205,11 @@ impl Qualifications {
                                     }));
                                     position += 1;
                                     member_handles.push(handle);
-                                    field_coords.push((erased.identity.clone(), handle, None));
+                                    field_coords.push((
+                                        erased.identity.as_ref().to_owned(),
+                                        handle,
+                                        None,
+                                    ));
                                 }
                             }
                             terminal_psi::StructuralTypeShape::Sum { cases } => {
@@ -1308,7 +1312,7 @@ impl Qualifications {
                             nodes,
                             root,
                             SchemaQueryAuthority::OwningScope {
-                                requester_identity: record.identity.clone(),
+                                requester_identity: record.identity.as_ref().to_owned(),
                             },
                             b"side-table-v1".to_vec(),
                         )
@@ -2054,7 +2058,7 @@ impl Qualifications {
         }
         for (carrier_id, scalar_type, instance_opt, scalar_id) in pending {
             let carrier_identity = if let Some(record) = records.get(carrier_id) {
-                record.identity.as_str()
+                record.identity.as_ref()
             } else if let Some((_, home, _)) =
                 primitive_homes.iter().find(|&&(_, _, id)| id == carrier_id)
             {

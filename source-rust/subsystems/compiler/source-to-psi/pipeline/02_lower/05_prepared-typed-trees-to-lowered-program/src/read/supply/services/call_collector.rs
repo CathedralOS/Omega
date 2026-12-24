@@ -224,9 +224,13 @@ impl<'a> CallCollector<'a> {
                         return false;
                     }
                     if let Some(case) = case {
-                        selection.path.push(Step::Case(case.identity.clone()));
+                        selection
+                            .path
+                            .push(Step::Case(case.identity.as_ref().to_owned()));
                     }
-                    selection.path.push(Step::Field(field.identity.clone()));
+                    selection
+                        .path
+                        .push(Step::Field(field.identity.as_ref().to_owned()));
                 }
                 true
             }

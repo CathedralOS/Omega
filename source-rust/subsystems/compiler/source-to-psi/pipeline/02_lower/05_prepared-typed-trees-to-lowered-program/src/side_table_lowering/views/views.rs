@@ -69,7 +69,7 @@ fn record(
 ) -> StructuralTypeId {
     let field_names = fields
         .iter()
-        .map(|field| std::sync::Arc::from(field.identity.as_str()))
+        .map(|field| std::sync::Arc::clone(&field.identity))
         .collect();
     context.record_metadata.push(LoweredRecordMetadata {
         owner: None,
@@ -79,7 +79,7 @@ fn record(
     });
     context.records.push(RecordType {
         declaration_identity: crate::body::RecordIdentity::Structural,
-        identity,
+        identity: std::sync::Arc::from(identity),
         shape: StorageShape::Record(fields),
         multiplicity: StructuralMultiplicity::Affine,
         cleanup: None,
@@ -238,7 +238,7 @@ pub(super) fn placed(
         }
         let field = schema_fields
             .iter()
-            .find(|field| field.identity == entry.field())
+            .find(|field| field.identity.as_ref() == entry.field())
             .ok_or_else(fail)?;
         let array_element = match field.value_type {
             ValueType::Record(owner, ..) => match context.records.get(owner).map(|r| &r.shape) {
@@ -277,7 +277,10 @@ pub(super) fn placed(
                 });
                 let arr = context.records.push(RecordType {
                     declaration_identity: crate::body::RecordIdentity::Structural,
-                    identity: format!("{view_identity}::accessor::{}", field.identity),
+                    identity: std::sync::Arc::from(format!(
+                        "{view_identity}::accessor::{}",
+                        field.identity
+                    )),
                     shape: StorageShape::FixedArray {
                         element: leaf,
                         qualification: crate::body::Qualification::NONE,
@@ -339,7 +342,7 @@ pub(super) fn placed(
             .and_then(|offsets| offsets.get(layout_slot))
             .copied()
             .ok_or_else(fail)?;
-        let field_identity: std::sync::Arc<str> = std::sync::Arc::from(field.identity.as_str());
+        let field_identity = std::sync::Arc::clone(&field.identity);
         fields.push(ReadAccessViewField {
             access_slot: slot as u32,
             schema_field_identity: std::sync::Arc::clone(&field_identity),
@@ -362,7 +365,7 @@ pub(super) fn placed(
             "{}::plan",
             access.as_str(syntax)
         )),
-        schema_identity: std::sync::Arc::from(schema_identity),
+        schema_identity,
         view_identity: std::sync::Arc::from(view_identity),
         placement,
         image_fields,
@@ -763,7 +766,9 @@ impl BodyLowerer<'_, '_> {
                     _ => super::scalar_identity(leaf_type).is_some_and(|scalar| {
                         application_identity::type_identity::compiler_type_identity(
                             name.as_str(self.context.syntax),
-                        ) == scalar
+                        )
+                        .as_str()
+                            == scalar.as_ref()
                     }),
                 }
             });
@@ -1160,7 +1165,7 @@ fn publish_access_lifecycles(
                 *granted
             } else if let Some(region_field) = extent_fields
                 .iter()
-                .find(|field| field.identity == "region")
+                .find(|field| field.identity.as_ref() == "region")
                 && let Some(region_identity) =
                     module.structural_type(extent_carrier).and_then(|decl| {
                         let StructuralTypeShape::Record { fields, .. } = &decl.shape else {
@@ -1191,12 +1196,12 @@ fn publish_access_lifecycles(
             let (vacant, resident) = (None, None);
             let base = extent_fields
                 .iter()
-                .find(|field| field.identity == "base")
+                .find(|field| field.identity.as_ref() == "base")
                 .ok_or_else(|| malformed("access lifecycle extent has no base field"))?
                 .id;
             let length = extent_fields
                 .iter()
-                .find(|field| field.identity == "length")
+                .find(|field| field.identity.as_ref() == "length")
                 .ok_or_else(|| malformed("access lifecycle extent has no length field"))?
                 .id;
             if let Some(view) = matched_view {
@@ -1258,7 +1263,7 @@ fn publish_access_lifecycles(
                 let schema_identity_text = context
                     .records
                     .get(schema)
-                    .map(|rec| rec.identity.as_str())
+                    .map(|rec| rec.identity.as_ref())
                     .unwrap_or("");
                 let schema_identity = identities.intern(schema_identity_text);
                 let image_fields: Vec<_> = layout_row

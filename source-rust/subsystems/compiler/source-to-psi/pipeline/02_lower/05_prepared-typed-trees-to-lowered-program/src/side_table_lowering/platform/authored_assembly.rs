@@ -425,7 +425,7 @@ pub(super) fn lower_authored_assembly(
         }
 
         lowered_blocks.push(AssemblyGraphBlock {
-            label: raw_labels[block_index].clone(),
+            label: std::sync::Arc::from(raw_labels[block_index].as_str()),
             requires,
             ranking,
             statements: block_stmts,
