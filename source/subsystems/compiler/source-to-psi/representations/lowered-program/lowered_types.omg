@@ -168,19 +168,19 @@ public data DomainPredicate [copy] {
     byte_mask: u8;
 }
 
-public const MAX_SPARSE_CALLABLE_CONTRACTS: u64 = 32768u64;
-public const SPARSE_CALLABLE_CONTRACT_BUCKETS: u64 = 65536u64;
-public const MAX_SPARSE_TYPE_U32: u64 = 8192u64;
-public const SPARSE_TYPE_U32_BUCKETS: u64 = 16384u64;
-public const MAX_SPARSE_TYPE_U8: u64 = 8192u64;
-public const SPARSE_TYPE_U8_BUCKETS: u64 = 16384u64;
+public const MAX_SPARSE_CALLABLE_CONTRACTS: u64 = 131072u64;
+public const SPARSE_CALLABLE_CONTRACT_BUCKETS: u64 = 262144u64;
+public const MAX_SPARSE_TYPE_U32: u64 = 32768u64;
+public const SPARSE_TYPE_U32_BUCKETS: u64 = 65536u64;
+public const MAX_SPARSE_TYPE_U8: u64 = 32768u64;
+public const SPARSE_TYPE_U8_BUCKETS: u64 = 65536u64;
 
 public data SparseCallableContractTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; SPARSE_CALLABLE_CONTRACT_BUCKETS];
+    buckets: [u32; SPARSE_CALLABLE_CONTRACT_BUCKETS];
     keys: [u32; MAX_SPARSE_CALLABLE_CONTRACTS];
-    entry_buckets: [u16; MAX_SPARSE_CALLABLE_CONTRACTS];
+    entry_buckets: [u32; MAX_SPARSE_CALLABLE_CONTRACTS];
     values: [CallableContract; MAX_SPARSE_CALLABLE_CONTRACTS];
 }
 
@@ -1088,7 +1088,7 @@ public machine clear_lowered_types_sparse_tables(
                     true -> table.count,
                     false -> MAX_SPARSE_CALLABLE_CONTRACTS
                 };
-                |publication|::pub_clear_sparse_index(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
+                |publication|::pub_clear_sparse_index_u32(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
                 table.count = 0u64;
                 table.overflowed = false;
             }
@@ -1175,7 +1175,7 @@ public machine callable_contract_at(
     facts: @LoweredTypes,
     slot: u64
 ) -> CallableContract {
-    let raw: u64 = |publication|::pub_sparse_find(
+    let raw: u64 = |publication|::pub_sparse_find_u32(
         @facts.callable_contracts.buckets[..],
         @facts.callable_contracts.keys[..],
         facts.callable_contracts.count,
@@ -1195,7 +1195,7 @@ public machine set_callable_contract(
     let is_zero: bool8 = !value.may_diverge && value.signature == 0u32 && !value.service_reach_is_explicit && !value.plain_closed;
     match is_zero {
         true -> {
-            let raw: u64 = |publication|::pub_sparse_find(
+            let raw: u64 = |publication|::pub_sparse_find_u32(
                 @facts.callable_contracts.buckets[..],
                 @facts.callable_contracts.keys[..],
                 facts.callable_contracts.count,
@@ -1210,7 +1210,7 @@ public machine set_callable_contract(
             true
         },
         false -> {
-            let res: |publication|::SparseIndexInsert = |publication|::pub_sparse_insert(
+            let res: |publication|::SparseIndexInsert = |publication|::pub_sparse_insert_u32(
                 @mutable facts.callable_contracts.buckets[..],
                 @mutable facts.callable_contracts.keys[..],
                 @mutable facts.callable_contracts.entry_buckets[..],
