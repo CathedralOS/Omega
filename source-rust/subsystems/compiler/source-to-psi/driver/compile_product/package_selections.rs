@@ -27,6 +27,83 @@ fn invalid(reason: impl Into<String>) -> Vec<Diagnostic> {
     ]
 }
 
+#[inline]
+fn source_span_key(span: SourceSpan) -> (u32, u64) {
+    (
+        span.source_id.0 as u32,
+        ((span.span.start as u64) << 32) | (span.span.end as u64),
+    )
+}
+
+struct SelectionRootIndex {
+    by_span: arena::FlatFnvMap<(u32, u64), syntax_trees::item::ItemHandle>,
+    by_symbol: arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>,
+}
+
+impl SelectionRootIndex {
+    fn from_spans(syntax: &SyntaxTrees) -> Self {
+        let mut by_span = arena::FlatFnvMap::new();
+        for &handle in syntax.root_item_handles() {
+            let span = match syntax.root_item(handle) {
+                Item::Data(data) => Some(data.name.source_span()),
+                Item::TypeAlias(alias) => Some(alias.name.source_span()),
+                Item::Domain(domain) => Some(domain.name.source_span()),
+                Item::Trait(tr) => Some(tr.name.source_span()),
+                Item::Conformance(conf) => Some(
+                    conf.alias
+                        .as_ref()
+                        .map_or_else(|| conf.trait_name.source_span(), |a| a.source_span()),
+                ),
+                Item::Capability(_)
+                | Item::Const(_)
+                | Item::Machine(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Use(_) => None,
+            };
+            if let Some(span) = span {
+                let key = source_span_key(span);
+                if !by_span.contains_key(key) {
+                    by_span.insert(key, handle);
+                }
+            }
+        }
+        Self {
+            by_span,
+            by_symbol: arena::FlatFnvMap::new(),
+        }
+    }
+
+    fn new(
+        syntax: &SyntaxTrees,
+        dense: &DenseSyntaxIndex,
+        resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    ) -> Self {
+        let mut index = Self::from_spans(syntax);
+        for &handle in syntax.root_item_handles() {
+            if let Some(symbol) = resolved.item_symbol(dense, handle)
+                && !index.by_symbol.contains_key(symbol.raw())
+            {
+                index.by_symbol.insert(symbol.raw(), handle);
+            }
+        }
+        index
+    }
+
+    #[inline]
+    fn item_by_span(&self, span: SourceSpan) -> Option<syntax_trees::item::ItemHandle> {
+        self.by_span.get(source_span_key(span)).copied()
+    }
+
+    #[inline]
+    fn item_by_symbol(
+        &self,
+        symbol: symbol_resolved_trees::side_table::SymbolId,
+    ) -> Option<syntax_trees::item::ItemHandle> {
+        self.by_symbol.get(symbol.raw()).copied()
+    }
+}
+
 impl PackageHandoffDeclarations {
     pub fn capture(
         source: &StageSource<'_>,
@@ -512,9 +589,11 @@ fn resolve_product_type_declaration(
     Ok((span, identity))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn capture_operand_type(
     syntax: &SyntaxTrees,
     resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    root_index: &SelectionRootIndex,
     files: &SourceMap,
     scope: DependencyScope,
     author_source: SourceId,
@@ -567,6 +646,7 @@ fn capture_operand_type(
             if let Some(expanded) = expand_type_alias_identity(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 decl_span,
@@ -616,6 +696,7 @@ fn capture_operand_type(
                 formatted_type_args.push(capture_operand_type(
                     syntax,
                     resolved,
+                    root_index,
                     files,
                     scope,
                     author_source,
@@ -625,10 +706,9 @@ fn capture_operand_type(
                     depth + 1,
                 )?);
             }
-            if let Some(params) = syntax
-                .root_item_handles()
-                .iter()
-                .find_map(|&handle| match syntax.root_item(handle) {
+            if let Some(params) = root_index
+                .item_by_span(decl_span)
+                .and_then(|handle| match syntax.root_item(handle) {
                     Item::TypeAlias(alias) if alias.name.source_span() == decl_span => {
                         Some(syntax.items.type_parameters(alias.type_parameters))
                     }
@@ -660,7 +740,7 @@ fn capture_operand_type(
                             .try_get(arg_name_handle)
                             .and_then(|e| e.declaration)
                         && let Some(arg_data) =
-                            syntax.root_item_handles().iter().find_map(|&handle| {
+                            root_index.item_by_span(arg_decl_span).and_then(|handle| {
                                 let Item::Data(data) = syntax.root_item(handle) else {
                                     return None;
                                 };
@@ -690,6 +770,7 @@ fn capture_operand_type(
             if let Some(expanded) = expand_type_alias_identity(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 decl_span,
@@ -706,6 +787,7 @@ fn capture_operand_type(
             let element_identity = capture_operand_type(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -725,6 +807,7 @@ fn capture_operand_type(
             let element_identity = capture_operand_type(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -743,6 +826,7 @@ fn capture_operand_type(
             let referee_identity = capture_operand_type(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -776,6 +860,7 @@ fn capture_operand_type(
             let base_identity = capture_operand_type(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -884,6 +969,7 @@ fn capture_operand_type(
                             formatted_args.push(capture_operand_type(
                                 syntax,
                                 resolved,
+                                root_index,
                                 files,
                                 scope,
                                 author_source,
@@ -960,6 +1046,7 @@ pub(crate) fn format_conformance_satisfied_application(
     provider_symbol: symbol_resolved_trees::side_table::SymbolId,
     provider_graph: Option<&ProductStaticOperandGraph>,
 ) -> Option<(symbol_resolved_trees::side_table::SymbolId, String)> {
+    let root_index = SelectionRootIndex::new(syntax, dense, resolved);
     let conf_source = conformance.trait_name.source_span().source_id;
     let conf_scope = files
         .get(conf_source)
@@ -967,10 +1054,7 @@ pub(crate) fn format_conformance_satisfied_application(
         .unwrap_or(scope);
     let (trait_symbol, trait_span, trait_name) = if let Some(trait_symbol) =
         resolved.conformance_trait(provider_symbol)
-        && let Some((span, name)) = syntax.root_item_handles().iter().find_map(|&handle| {
-            if resolved.item_symbol(dense, handle) != Some(trait_symbol) {
-                return None;
-            }
+        && let Some((span, name)) = root_index.item_by_symbol(trait_symbol).and_then(|handle| {
             let Item::Trait(definition) = syntax.root_item(handle) else {
                 return None;
             };
@@ -1033,7 +1117,14 @@ pub(crate) fn format_conformance_satisfied_application(
         for (&arg_handle, param) in arg_handles.iter().zip(conf_params.iter()) {
             let arg_op = graph.operands.try_get(arg_handle)?;
             let formatted = if arg_op.structural_type.is_valid() {
-                format_anchored_operand_type(syntax, files, graph, arg_op.structural_type, 0)?
+                format_anchored_operand_type(
+                    syntax,
+                    &root_index,
+                    files,
+                    graph,
+                    arg_op.structural_type,
+                    0,
+                )?
             } else if let Some(integer) = &arg_op.integer {
                 format!("const(integer:{integer:?})")
             } else {
@@ -1055,6 +1146,7 @@ pub(crate) fn format_conformance_satisfied_application(
             syntax,
             dense,
             resolved,
+            &root_index,
             files,
             conf_scope,
             conf_source,
@@ -1070,9 +1162,11 @@ pub(crate) fn format_conformance_satisfied_application(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn expand_type_alias_identity(
     syntax: &SyntaxTrees,
     resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    root_index: &SelectionRootIndex,
     files: &SourceMap,
     scope: DependencyScope,
     decl_span: SourceSpan,
@@ -1082,7 +1176,7 @@ fn expand_type_alias_identity(
     if depth > 32 {
         return None;
     }
-    let alias = syntax.root_item_handles().iter().find_map(|&item| {
+    let alias = root_index.item_by_span(decl_span).and_then(|item| {
         if let Item::TypeAlias(alias) = syntax.root_item(item)
             && alias.name.source_span() == decl_span
         {
@@ -1103,6 +1197,7 @@ fn expand_type_alias_identity(
     format_alias_expansion_identity(
         syntax,
         resolved,
+        root_index,
         files,
         scope,
         decl_span.source_id,
@@ -1116,6 +1211,7 @@ fn expand_type_alias_identity(
 fn format_alias_expansion_identity(
     syntax: &SyntaxTrees,
     resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    root_index: &SelectionRootIndex,
     files: &SourceMap,
     scope: DependencyScope,
     author_source: SourceId,
@@ -1151,6 +1247,7 @@ fn format_alias_expansion_identity(
             if let Some(expanded) = expand_type_alias_identity(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 decl_span,
@@ -1183,6 +1280,7 @@ fn format_alias_expansion_identity(
                 formatted_args.push(format_alias_expansion_identity(
                     syntax,
                     resolved,
+                    root_index,
                     files,
                     scope,
                     author_source,
@@ -1194,6 +1292,7 @@ fn format_alias_expansion_identity(
             if let Some(expanded) = expand_type_alias_identity(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 decl_span,
@@ -1217,6 +1316,7 @@ fn format_alias_expansion_identity(
             let referee_id = format_alias_expansion_identity(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -1242,6 +1342,7 @@ fn format_alias_expansion_identity(
             format_alias_expansion_identity(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -1257,6 +1358,7 @@ fn format_alias_expansion_identity(
             let elem = format_alias_expansion_identity(
                 syntax,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -1280,6 +1382,7 @@ fn format_alias_expansion_identity(
 
 fn format_anchored_operand_type(
     syntax: &SyntaxTrees,
+    root_index: &SelectionRootIndex,
     files: &SourceMap,
     graph: &ProductStaticOperandGraph,
     type_handle: arena::Handle<ProductOperandType>,
@@ -1289,29 +1392,25 @@ fn format_anchored_operand_type(
         return None;
     }
     let decl_name_for_span = |decl_span: SourceSpan| -> Option<&str> {
-        syntax
-            .root_item_handles()
-            .iter()
-            .find_map(|&item| match syntax.root_item(item) {
-                Item::Data(data) if data.name.source_span() == decl_span => {
-                    Some(data.name.as_str(syntax))
-                }
-                Item::TypeAlias(alias) if alias.name.source_span() == decl_span => {
-                    Some(alias.name.as_str(syntax))
-                }
-                Item::Trait(tr) if tr.name.source_span() == decl_span => {
-                    Some(tr.name.as_str(syntax))
-                }
-                Item::Domain(dom) if dom.name.source_span() == decl_span => {
-                    Some(dom.name.as_str(syntax))
-                }
-                Item::Conformance(conf) => conf
-                    .alias
-                    .as_ref()
-                    .filter(|alias| alias.source_span() == decl_span)
-                    .map(|alias| alias.as_str(syntax)),
-                _ => None,
-            })
+        let item = root_index.item_by_span(decl_span)?;
+        match syntax.root_item(item) {
+            Item::Data(data) if data.name.source_span() == decl_span => {
+                Some(data.name.as_str(syntax))
+            }
+            Item::TypeAlias(alias) if alias.name.source_span() == decl_span => {
+                Some(alias.name.as_str(syntax))
+            }
+            Item::Trait(tr) if tr.name.source_span() == decl_span => Some(tr.name.as_str(syntax)),
+            Item::Domain(dom) if dom.name.source_span() == decl_span => {
+                Some(dom.name.as_str(syntax))
+            }
+            Item::Conformance(conf) => conf
+                .alias
+                .as_ref()
+                .filter(|alias| alias.source_span() == decl_span)
+                .map(|alias| alias.as_str(syntax)),
+            _ => None,
+        }
     };
     match graph.types.try_get(type_handle)? {
         ProductOperandType::CanonicalConst(value) => {
@@ -1345,6 +1444,7 @@ fn format_anchored_operand_type(
             for &arg in graph.type_arguments.span(*arguments)? {
                 parts.push(format_anchored_operand_type(
                     syntax,
+                    root_index,
                     files,
                     graph,
                     arg,
@@ -1354,7 +1454,14 @@ fn format_anchored_operand_type(
             Some(format!("{base_id}<{}>", parts.join(", ")))
         }
         ProductOperandType::Array { element, length } => {
-            let elem = format_anchored_operand_type(syntax, files, graph, *element, depth + 1)?;
+            let elem = format_anchored_operand_type(
+                syntax,
+                root_index,
+                files,
+                graph,
+                *element,
+                depth + 1,
+            )?;
             let ProductArrayLength::Literal(count) = length else {
                 return None;
             };
@@ -1362,15 +1469,21 @@ fn format_anchored_operand_type(
         }
         ProductOperandType::Slice(element) => Some(format!(
             "[{}]",
-            format_anchored_operand_type(syntax, files, graph, *element, depth + 1)?
+            format_anchored_operand_type(syntax, root_index, files, graph, *element, depth + 1)?
         )),
         ProductOperandType::Reference {
             referee,
             access,
             lifetime,
         } => {
-            let referee_id =
-                format_anchored_operand_type(syntax, files, graph, *referee, depth + 1)?;
+            let referee_id = format_anchored_operand_type(
+                syntax,
+                root_index,
+                files,
+                graph,
+                *referee,
+                depth + 1,
+            )?;
             let lifetime_prefix = match lifetime {
                 Some(handle) => format!("{} ", graph.names.try_get(*handle)?.text),
                 None => String::new(),
@@ -1383,7 +1496,8 @@ fn format_anchored_operand_type(
             Some(format!("{access_prefix}{lifetime_prefix}{referee_id}"))
         }
         ProductOperandType::Constrained { base, constraints } => {
-            let base_id = format_anchored_operand_type(syntax, files, graph, *base, depth + 1)?;
+            let base_id =
+                format_anchored_operand_type(syntax, root_index, files, graph, *base, depth + 1)?;
             let constraint_entries = graph.constraints.span(*constraints)?;
             if constraint_entries.is_empty() {
                 return None;
@@ -1417,6 +1531,7 @@ fn format_anchored_operand_type(
                         for &arg in graph.type_arguments.span(*arguments)? {
                             parts.push(format_anchored_operand_type(
                                 syntax,
+                                root_index,
                                 files,
                                 graph,
                                 arg,
@@ -1446,6 +1561,7 @@ fn format_syntax_type_ref_identity(
     syntax: &SyntaxTrees,
     dense: &DenseSyntaxIndex,
     resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    root_index: &SelectionRootIndex,
     files: &SourceMap,
     scope: DependencyScope,
     author_source: SourceId,
@@ -1458,23 +1574,17 @@ fn format_syntax_type_ref_identity(
         return None;
     }
     let resolve_symbol_id = |symbol: symbol_resolved_trees::side_table::SymbolId| {
-        syntax.root_item_handles().iter().find_map(|&item| {
-            if resolved.item_symbol(dense, item) != Some(symbol) {
-                return None;
-            }
-            match syntax.root_item(item) {
-                Item::Data(data) => Some((data.name.source_span(), data.name.as_str(syntax))),
-                Item::TypeAlias(alias) => {
-                    Some((alias.name.source_span(), alias.name.as_str(syntax)))
-                }
-                Item::Trait(tr) => Some((tr.name.source_span(), tr.name.as_str(syntax))),
-                Item::Conformance(conf) => conf
-                    .alias
-                    .as_ref()
-                    .map(|alias| (alias.source_span(), alias.as_str(syntax))),
-                _ => None,
-            }
-        })
+        let item = root_index.item_by_symbol(symbol)?;
+        match syntax.root_item(item) {
+            Item::Data(data) => Some((data.name.source_span(), data.name.as_str(syntax))),
+            Item::TypeAlias(alias) => Some((alias.name.source_span(), alias.name.as_str(syntax))),
+            Item::Trait(tr) => Some((tr.name.source_span(), tr.name.as_str(syntax))),
+            Item::Conformance(conf) => conf
+                .alias
+                .as_ref()
+                .map(|alias| (alias.source_span(), alias.as_str(syntax))),
+            _ => None,
+        }
     };
     match syntax.type_references.type_reference(handle) {
         TypeReferenceNode::Unit => Some("()".to_owned()),
@@ -1557,6 +1667,7 @@ fn format_syntax_type_ref_identity(
                     syntax,
                     dense,
                     resolved,
+                    root_index,
                     files,
                     scope,
                     author_source,
@@ -1576,6 +1687,7 @@ fn format_syntax_type_ref_identity(
                 syntax,
                 dense,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -1599,6 +1711,7 @@ fn format_syntax_type_ref_identity(
                 syntax,
                 dense,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -1615,6 +1728,7 @@ fn format_syntax_type_ref_identity(
                 syntax,
                 dense,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -1650,6 +1764,7 @@ fn format_syntax_type_ref_identity(
                 syntax,
                 dense,
                 resolved,
+                root_index,
                 files,
                 scope,
                 author_source,
@@ -1706,6 +1821,7 @@ fn format_syntax_type_ref_identity(
                             syntax,
                             dense,
                             resolved,
+                            root_index,
                             files,
                             scope,
                             author_source,
@@ -1876,6 +1992,7 @@ fn capture_applied_provider_operand(
     }
     captured_graph.operands.get_mut(root_handle).declaration = Some(declaration_span);
     let mut formatted_parts = lifetime_names;
+    let mut root_index: Option<SelectionRootIndex> = None;
     for (&arg_handle, parameter) in argument_handles.iter().zip(type_parameters.iter()) {
         let arg_operand = captured_graph
             .operands
@@ -1942,9 +2059,12 @@ fn capture_applied_provider_operand(
             }
             TypeParameterKind::Type => {
                 if arg_operand.structural_type.is_valid() {
+                    let root_index =
+                        root_index.get_or_insert_with(|| SelectionRootIndex::from_spans(syntax));
                     let formatted = capture_operand_type(
                         syntax,
                         resolved,
+                        root_index,
                         files,
                         scope,
                         author_source,
@@ -2252,38 +2372,19 @@ pub(crate) fn validate_native_access_provider_arguments(
         return Ok(());
     }
 
+    let root_index = SelectionRootIndex::new(syntax, dense, resolved);
     let find_item_by_span = |decl_span: SourceSpan| -> Option<(
         syntax_trees::item::ItemHandle,
         symbol_resolved_trees::side_table::SymbolId,
     )> {
-        syntax.root_item_handles().iter().find_map(|&handle| {
-            let span = match syntax.root_item(handle) {
-                Item::Data(data) => data.name.source_span(),
-                Item::TypeAlias(alias) => alias.name.source_span(),
-                Item::Domain(domain) => domain.name.source_span(),
-                Item::Trait(tr) => tr.name.source_span(),
-                Item::Conformance(conf) => conf
-                    .alias
-                    .as_ref()
-                    .map_or_else(|| conf.trait_name.source_span(), |a| a.source_span()),
-                _ => return None,
-            };
-            if span == decl_span {
-                Some((handle, resolved.item_symbol(dense, handle)?))
-            } else {
-                None
-            }
-        })
+        let handle = root_index.item_by_span(decl_span)?;
+        Some((handle, resolved.item_symbol(dense, handle)?))
     };
 
-    let find_item_by_symbol =
-        |symbol: symbol_resolved_trees::side_table::SymbolId| -> Option<syntax_trees::item::ItemHandle> {
-            syntax
-                .root_item_handles()
-                .iter()
-                .copied()
-                .find(|&handle| resolved.item_symbol(dense, handle) == Some(symbol))
-        };
+    let find_item_by_symbol = |symbol: symbol_resolved_trees::side_table::SymbolId|
+     -> Option<syntax_trees::item::ItemHandle> {
+        root_index.item_by_symbol(symbol)
+    };
 
     let resolve_named_decl_in_source = |author_source: SourceId,
                                         authored_path: &str,

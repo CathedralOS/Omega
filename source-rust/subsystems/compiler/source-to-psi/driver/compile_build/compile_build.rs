@@ -489,27 +489,40 @@ impl SideTableBuildInterval {
                     &providers.defaults,
                     Some(interpreter_target),
                 )?;
-            for selection in &choices.selections {
-                let Some(trait_def) = program.ast.root_item_handles().iter().find_map(|&handle| {
-                    if program.resolved.item_symbol(&program.dense_index, handle)
-                        != Some(selection.subject.symbol)
+            let mut trait_and_conformance_by_symbol: arena::FlatFnvMap<
+                u32,
+                syntax_trees::item::ItemHandle,
+            > = arena::FlatFnvMap::new();
+            if !choices.selections.is_empty() {
+                for &handle in program.ast.root_item_handles() {
+                    if matches!(
+                        program.ast.root_item(handle),
+                        Item::Trait(_) | Item::Conformance(_)
+                    ) && let Some(symbol) =
+                        program.resolved.item_symbol(&program.dense_index, handle)
+                        && !trait_and_conformance_by_symbol.contains_key(symbol.raw())
                     {
-                        return None;
+                        trait_and_conformance_by_symbol.insert(symbol.raw(), handle);
                     }
-                    let Item::Trait(trait_def) = program.ast.root_item(handle) else {
-                        return None;
-                    };
-                    trait_def.is_boundary.then_some(trait_def)
-                }) else {
+                }
+            }
+            for selection in &choices.selections {
+                let Some(trait_def) = trait_and_conformance_by_symbol
+                    .get(selection.subject.symbol.raw())
+                    .copied()
+                    .and_then(|handle| {
+                        let Item::Trait(trait_def) = program.ast.root_item(handle) else {
+                            return None;
+                        };
+                        trait_def.is_boundary.then_some(trait_def)
+                    })
+                else {
                     continue;
                 };
-                let Some(conformance) =
-                    program.ast.root_item_handles().iter().find_map(|&handle| {
-                        if program.resolved.item_symbol(&program.dense_index, handle)
-                            != Some(selection.provider.symbol)
-                        {
-                            return None;
-                        }
+                let Some(conformance) = trait_and_conformance_by_symbol
+                    .get(selection.provider.symbol.raw())
+                    .copied()
+                    .and_then(|handle| {
                         let Item::Conformance(conformance) = program.ast.root_item(handle) else {
                             return None;
                         };
@@ -1079,6 +1092,10 @@ fn resolve_build_provider_readiness_backings(
     use terminal_check_tables::program::LoweredBuildSelection;
 
     let mut resolved_backings = Vec::new();
+    let mut readiness_index: Option<(
+        Vec<syntax_trees::item::ItemHandle>,
+        arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>,
+    )> = None;
     for call in &elaboration.build_selection_calls {
         let LoweredBuildSelection::Declaration {
             operation: BuildOperation::ProviderReadiness,
@@ -1160,9 +1177,40 @@ fn resolve_build_provider_readiness_backings(
         } else {
             (Some(operand_span.source_id), operand_path.clone())
         };
-        let mut matches = program
-            .ast
-            .root_item_handles()
+        let (public_aliased_conformances, trait_by_symbol) =
+            readiness_index.get_or_insert_with(|| {
+                let mut conformances = Vec::new();
+                let mut traits = arena::FlatFnvMap::new();
+                for &handle in program.ast.root_item_handles() {
+                    match program.ast.root_item(handle) {
+                        Item::Conformance(conformance)
+                            if conformance.is_public && conformance.alias.is_some() =>
+                        {
+                            conformances.push(handle);
+                        }
+                        Item::Trait(_) => {
+                            if let Some(symbol) =
+                                program.resolved.item_symbol(&program.dense_index, handle)
+                                && !traits.contains_key(symbol.raw())
+                            {
+                                traits.insert(symbol.raw(), handle);
+                            }
+                        }
+                        Item::Capability(_)
+                        | Item::Conformance(_)
+                        | Item::Const(_)
+                        | Item::Data(_)
+                        | Item::Domain(_)
+                        | Item::Machine(_)
+                        | Item::Measure(_)
+                        | Item::Package(_)
+                        | Item::TypeAlias(_)
+                        | Item::Use(_) => {}
+                    }
+                }
+                (conformances, traits)
+            });
+        let mut matches = public_aliased_conformances
             .iter()
             .copied()
             .filter_map(|handle| {
@@ -1177,30 +1225,21 @@ fn resolve_build_provider_readiness_backings(
                 if target_source.is_some_and(|expected| span.source_id != expected) {
                     return None;
                 }
-                if !conformance.is_public {
-                    return None;
-                }
                 let file = files.get(span.source_id)?;
                 let package = file.package_identity?;
                 let (trait_name, trait_source) = program
                     .resolved
                     .item_symbol(&program.dense_index, handle)
                     .and_then(|symbol| program.resolved.conformance_trait(symbol))
-                    .and_then(|trait_symbol| {
-                        program.ast.root_item_handles().iter().find_map(|&item| {
-                            if program.resolved.item_symbol(&program.dense_index, item)
-                                != Some(trait_symbol)
-                            {
-                                return None;
-                            }
-                            let Item::Trait(trait_def) = program.ast.root_item(item) else {
-                                return None;
-                            };
-                            Some((
-                                trait_def.name.as_str(&program.ast).to_owned(),
-                                Some(trait_def.name.source_span().source_id),
-                            ))
-                        })
+                    .and_then(|trait_symbol| trait_by_symbol.get(trait_symbol.raw()).copied())
+                    .and_then(|item| {
+                        let Item::Trait(trait_def) = program.ast.root_item(item) else {
+                            return None;
+                        };
+                        Some((
+                            trait_def.name.as_str(&program.ast).to_owned(),
+                            Some(trait_def.name.source_span().source_id),
+                        ))
                     })
                     .unwrap_or_else(|| {
                         (conformance.trait_name.as_str(&program.ast).to_owned(), None)
