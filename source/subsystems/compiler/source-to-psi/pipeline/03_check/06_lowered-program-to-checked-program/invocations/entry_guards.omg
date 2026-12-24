@@ -2,6 +2,7 @@ use engine/layout_queries.omg;
 use engine/check_workspace.omg as flow;
 use dataflow/fact_dag.omg;
 use proofs/bounds/collection_bounds.omg;
+use proofs/bounds/difference_bounds.omg as difference;
 use proofs/bounds/result_field_limit.omg;
 use results/result_fields.omg;
 // Entry conditions are matched against checked SSA, including the version
@@ -610,11 +611,72 @@ machine scan_projected_field_order(
     }
 }
 
+machine diff_bound_field_order_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    carrier: u32,
+    rec_base: u32,
+    field_one_based: u32,
+    cursor_val: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let init: u32 = |bounds|::unique_immutable_init(program, cursor_val);
+    let iid: u64 = init as u64;
+    transition field_one_based == 0u32 || iid == 0u64 || iid > program.insts.length || iid > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[iid - 1u64] {
+        true -> false,
+        false -> {
+            let row: |ir|::LoweredInst = program.insts[iid - 1u64];
+            transition row.op != |ir|::OP_ADD || (row.imm_u64 != 0u64 && row.imm_u64 != 3u64) || row.type_id != carrier {
+                true -> false,
+                false -> {
+                    let bound: |difference|::DifferenceBound = |difference|::branch_difference_bound(
+                        program,
+                        facts,
+                        verdict,
+                        history,
+                        carrier,
+                        caller_machine_idx,
+                        branches,
+                        positive,
+                        negative,
+                        row.arg_a,
+                        row.arg_b,
+                        false,
+                        0u32,
+                        false
+                    );
+                    let up_init: u32 = match bound.proved && bound.upper_val != 0u32 {
+                        true -> |bounds|::unique_immutable_init(program, bound.upper_val),
+                        false -> 0u32
+                    };
+                    let up_row: |ir|::LoweredInst = instruction(program, up_init);
+                    up_init != 0u32 && up_row.op == |ir|::OP_FIELD_READ && up_row.imm_u64 == 0u64 && up_row.arg_b == field_one_based - 1u32 && up_row.type_id == carrier
+                        && |projections|::same_path_with_types(
+                        program,
+                        facts,
+                        history,
+                        unwrap_borrow(program, up_row.arg_a),
+                        rec_base,
+                        field_one_based as u64,
+                        16u64
+                    )
+                }
+            }
+        }
+    }
+}
+
 machine projected_field_order_holds(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @|projections|::History,
     verdict: @|checks|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
     call: |ir|::LoweredInst,
     carrier: u32,
     lower: |ir|::GuardSubject,
@@ -634,6 +696,20 @@ machine projected_field_order_holds(
             let rec_base: u32 = unwrap_borrow(program, record_val);
             let cursor_op: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, cursor_val);
             scan_projected_field_order(program, facts, history, verdict, carrier, rec_base, upper.field, cursor_op, branches, positive, negative, 0u64)
+                || diff_bound_field_order_holds(
+                program,
+                facts,
+                history,
+                verdict,
+                caller_machine_idx,
+                carrier,
+                rec_base,
+                upper.field,
+                cursor_val,
+                branches,
+                positive,
+                negative
+            )
         }
     }
 }
@@ -1062,6 +1138,7 @@ public machine admits(
                     facts,
                     history,
                     verdict,
+                    caller_machine_idx,
                     call,
                     guard.carrier,
                     lower,
