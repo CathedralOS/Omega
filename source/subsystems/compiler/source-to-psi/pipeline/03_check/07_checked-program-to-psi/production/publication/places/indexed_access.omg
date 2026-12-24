@@ -1,9 +1,9 @@
 use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
 use publish_canonical_psiart.omg as publisher;
-use production/publication/block_state.omg;
-use production/publication/value_bindings.omg;
-use production/publication/place_uses.omg;
-use production/publication/place_updates.omg;
+use production/publication/structure/block_state.omg;
+use production/publication/values/value_bindings.omg;
+use production/publication/places/place_uses.omg;
+use production/publication/places/place_updates.omg;
 use {psi_artifact_codec}/measured_index_evidence.omg as measured_index;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use production/storage_types.omg as storage;

@@ -1,9 +1,9 @@
 use publish_canonical_psiart.omg as publisher;
-use production/publication/block_state.omg;
-use production/publication/value_bindings.omg;
-use production/publication/scalar_operations.omg;
-use production/publication/crash_routes.omg;
-use production/publication/instructions.omg;
+use production/publication/structure/block_state.omg;
+use production/publication/values/value_bindings.omg;
+use production/publication/values/scalar_operations.omg;
+use production/publication/structure/crash_routes.omg;
+use production/publication/structure/instructions.omg;
 use production/values/structural_joins.omg as joins;
 use production/machines/boolean_edges.omg;
 use cleanup.omg;

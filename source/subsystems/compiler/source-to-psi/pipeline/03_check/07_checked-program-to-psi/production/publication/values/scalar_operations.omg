@@ -1,6 +1,6 @@
 use publish_canonical_psiart.omg as publisher;
-use production/publication/block_state.omg;
-use production/publication/value_bindings.omg;
+use production/publication/structure/block_state.omg;
+use production/publication/values/value_bindings.omg;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use production/storage_types.omg as storage;

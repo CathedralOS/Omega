@@ -7,9 +7,9 @@
 // and verifies closed-module custody and scalar inspection round-trips.
 
 use test_invocation.omg;
-use production/publication/publication_checks.omg;
-use production/publication/native_bindings.omg;
-use production/publication/machines.omg;
+use production/publication/structure/publication_checks.omg;
+use production/publication/values/native_bindings.omg;
+use production/publication/structure/machines.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use production/machines/machine_order.omg;
 use production/machines/boolean_edges.omg;

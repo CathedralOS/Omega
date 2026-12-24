@@ -1,7 +1,7 @@
 use publish_canonical_psiart.omg as publisher;
-use production/publication/block_state.omg;
-use production/publication/indexed_access.omg;
-use production/publication/view_writes.omg;
+use production/publication/structure/block_state.omg;
+use production/publication/places/indexed_access.omg;
+use production/publication/places/view_writes.omg;
 use production/stored_views.omg as views;
 use production/values/collection_views.omg;
 use {psi_artifact_codec}/subslice_evidence.omg as suffix;

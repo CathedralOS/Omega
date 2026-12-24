@@ -8,15 +8,15 @@ The [publication integration tests](../../../../../../../tests/compiler/publicat
 
 ## Publication path
 
-Start at [the public entry points and workspace](publish_canonical_psiart.omg). The publisher checks [custody and boundary discharge](production/publication/publication_checks.omg) and collects [native bindings](production/publication/native_bindings.omg) in boundary order. It seals the completed input and verifies the closed module.
+Start at [the public entry points and workspace](publish_canonical_psiart.omg). The publisher checks [custody and boundary discharge](production/publication/structure/publication_checks.omg) and collects [native bindings](production/publication/values/native_bindings.omg) in boundary order. It seals the completed input and verifies the closed module.
 
-The [native binding collector](production/publication/native_bindings.omg) records each concrete boundary signature alongside the published name bytes. Library, symbol and version offsets address the used prefix of that publication. The native driver receives no source symbols or typed parameter tables.
+The [native binding collector](production/publication/values/native_bindings.omg) records each concrete boundary signature alongside the published name bytes. Library, symbol and version offsets address the used prefix of that publication. The native driver receives no source symbols or typed parameter tables.
 
-Follow [machine numbering and signatures](production/publication/machines.omg) into [block translation](production/publication/blocks.omg) and [instruction dispatch](production/publication/instructions.omg). Each block threads [operation and value IDs](production/publication/block_state.omg) through the emitters. [Value bindings](production/publication/value_bindings.omg) reset the remap tables and resolve operands. [Crash routes](production/publication/crash_routes.omg) determine which exits a machine can publish.
+Follow [machine numbering and signatures](production/publication/structure/machines.omg) into [block translation](production/publication/structure/blocks.omg) and [instruction dispatch](production/publication/structure/instructions.omg). Each block threads [operation and value IDs](production/publication/structure/block_state.omg) through the emitters. [Value bindings](production/publication/values/value_bindings.omg) reset the remap tables and resolve operands. [Crash routes](production/publication/structure/crash_routes.omg) determine which exits a machine can publish.
 
-- [Scalar operations](production/publication/scalar_operations.omg) attach checked arithmetic and conversion evidence.
-- [Place translation](production/publication/places.omg) uses [storage uses](production/publication/place_uses.omg), [scalar homes](production/publication/scalar_homes.omg) and [replacements](production/publication/place_updates.omg) to preserve storage identity.
-- [Array construction](production/publication/arrays.omg), [indexed access](production/publication/indexed_access.omg), [view reads](production/publication/view_reads.omg) and [view writes](production/publication/view_writes.omg) carry bounds and descriptor evidence.
+- [Scalar operations](production/publication/values/scalar_operations.omg) attach checked arithmetic and conversion evidence.
+- [Place translation](production/publication/places/places.omg) uses [storage uses](production/publication/places/place_uses.omg), [scalar homes](production/publication/values/scalar_homes.omg) and [replacements](production/publication/places/place_updates.omg) to preserve storage identity.
+- [Array construction](production/publication/values/arrays.omg), [indexed access](production/publication/places/indexed_access.omg), [view reads](production/publication/places/view_reads.omg) and [view writes](production/publication/places/view_writes.omg) carry bounds and descriptor evidence.
 
 ## Program size
 
@@ -39,7 +39,7 @@ handle names the queried type and never becomes a runtime operand.
 
 [Stage 06](../06_lowered-program-to-checked-program/README.md#index-bounds) records `index_minimum_length` at the zero-based slot of each proved index instruction. The selector's range belongs to its own definition. A zero minimum supplies no evidence for an index.
 
-A suffix may start exactly at the source length. [Window publication](production/publication/view_reads.omg) uses the checked non-strict bounds only when the collection, start and exclusive end match the verdict at this instruction. A strict index guard belongs to an element read.
+A suffix may start exactly at the source length. [Window publication](production/publication/places/view_reads.omg) uses the checked non-strict bounds only when the collection, start and exclusive end match the verdict at this instruction. A strict index guard belongs to an element read.
 
 Fixed arrays have a declared extent. For a view the minimum supplies a premise about the live length. A runtime proof must still compare the selector with the value measured from the same view in the published block. A lower bound cannot replace that value in the goal.
 

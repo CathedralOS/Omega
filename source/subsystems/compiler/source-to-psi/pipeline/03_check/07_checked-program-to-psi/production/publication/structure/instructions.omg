@@ -1,11 +1,11 @@
 use publish_canonical_psiart.omg as publisher;
-use production/publication/block_state.omg;
-use production/publication/value_bindings.omg;
-use production/publication/scalar_operations.omg;
-use production/publication/place_uses.omg;
-use production/publication/scalar_homes.omg;
-use production/publication/places.omg;
-use production/publication/crash_routes.omg;
+use production/publication/structure/block_state.omg;
+use production/publication/values/value_bindings.omg;
+use production/publication/values/scalar_operations.omg;
+use production/publication/places/place_uses.omg;
+use production/publication/values/scalar_homes.omg;
+use production/publication/places/places.omg;
+use production/publication/structure/crash_routes.omg;
 use production/machines/machine_order.omg;
 use production/values/scalar_views.omg;
 use production/values/structural_joins.omg as joins;
