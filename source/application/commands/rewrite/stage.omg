@@ -101,6 +101,34 @@ machine write_and_sync(
     }
 }
 
+public machine write_and_sync_file(
+    path: @[u8],
+    permissions: |filesystem|::Permissions,
+    contents: @[u8]
+) -> bool8
+    reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition |bytes|::no_nul(path) {
+        false -> false,
+        true ->
+            match blocks? create(path) {
+                |filesystem|::OpenResult::Error { kind as _ } -> false,
+                |filesystem|::OpenResult::Ok { file } -> {
+                    let complete: bool8 = blocks? write_and_sync(file, permissions, contents);
+                    let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(file);
+                    match complete && closed.status == |custody|::HOST_OK {
+                        true -> true,
+                        false -> {
+                            blocks? discard(path);
+                            false
+                        }
+                    }
+                }
+            }
+    }
+}
+
 public machine discard(
     path: @[u8]
 )
