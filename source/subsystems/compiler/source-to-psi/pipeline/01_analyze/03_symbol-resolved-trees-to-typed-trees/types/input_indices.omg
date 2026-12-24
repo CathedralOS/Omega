@@ -95,11 +95,7 @@ machine capture_index(
     let row: u64 = receiver.arena_index as u64;
     transition {
         receiver.generation == 0 || row == 0 || row > expressions.count || row > expressions.nodes.length -> 0,
-        projection.record_projection ->
-            match row <= 4294967295u64 - |exprs|::SUBJECT_CAPTURE_CAPACITY {
-                true -> (|exprs|::SUBJECT_CAPTURE_CAPACITY + row) as u32,
-                false -> 0
-            },
+        projection.record_projection -> (|exprs|::SUBJECT_CAPTURE_CAPACITY + row) as u32,
         _ ->
             match expressions.nodes[row - 1] {
                 |exprs|::ExpressionNode::SavedSubject { value } -> {

@@ -20,15 +20,6 @@ machine clamp_u64_to_u32(
     }
 }
 
-machine clamp_u32_to_u8(
-    value: u32
-) -> u8 {
-    match value <= 255u32 {
-        true -> value as u8,
-        false -> 255u8
-    }
-}
-
 machine map_symbol_kind_to_call_probe_kind(
     symbol_kind: u8
 ) -> u32 {

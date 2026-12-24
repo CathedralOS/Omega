@@ -1468,10 +1468,7 @@ machine try_lower_leaf_type_ref(
     match tables.type_references.nodes[slot] {
         |types|::TypeReferenceNode::Unit -> |tside|::TYPE_UNIT,
         |types|::TypeReferenceNode::Named { .. } -> {
-            let sym: u32 = match slot < resolved.type_syms.length {
-                true -> resolved.type_syms[slot],
-                false -> |rside|::SYMBOL_NONE
-            };
+            let sym: u32 = resolved.type_syms[slot];
             transition sym == |rside|::SYMBOL_NONE {
                 true -> |tside|::TYPE_NONE,
                 false -> {
@@ -1485,10 +1482,7 @@ machine try_lower_leaf_type_ref(
             }
         },
         |types|::TypeReferenceNode::Callable { .. } -> {
-            let sym: u32 = match slot < resolved.type_syms.length {
-                true -> resolved.type_syms[slot],
-                false -> |rside|::SYMBOL_NONE
-            };
+            let sym: u32 = resolved.type_syms[slot];
             get_sym_type(typed, sym)
         },
         |types|::TypeReferenceNode::Reference { referee, access,.. } -> {
