@@ -37,14 +37,22 @@ where
 
         let result = operation.structural_result().map(|(_, result)| result);
         let mut step = DescriptorFlowStep::default();
-        crate::unit_validation::function_structure::visit_operation_place_inputs(
+        if !matches!(
             operation,
-            |place| {
-                step.inputs
-                    .push((Some(DescriptorLocation::whole(place)), None))
-            },
-        );
-
+            O::ReleaseReference { .. }
+                | O::ByteSequenceLength { .. }
+                | O::ElementViewLength { .. }
+                | abstract_operations::element_view_or_byte_subslice_pattern!(..)
+                | O::InvokeNoNormal { .. }
+        ) {
+            crate::unit_validation::function_structure::visit_operation_place_inputs(
+                operation,
+                |place| {
+                    step.inputs
+                        .push((Some(DescriptorLocation::whole(place)), None))
+                },
+            );
+        }
         self.record_scalar_observations(position, node, operation, &mut step)?;
         if let Some(result) = result {
             self.record_structural_result(position, result, &mut step)?;
@@ -584,7 +592,10 @@ where
             step.authority_derivations = step.derivations.clone();
         }
         self.adapt_cleanup_rosters(position, node, operation, &mut step)?;
-        if self.graph.normal_exits.contains(&position) {
+        if matches!(
+            operation,
+            O::Return { .. } | O::ReturnUnit { .. } | O::ReturnStructural { .. }
+        ) {
             self.record_normal_exit_handbacks(&mut step)?;
         }
         self.adapt_successors(block, index, position, node, operation, &mut step)?;
@@ -1631,14 +1642,15 @@ where
                 }
             }
         }
+        let establish_case_shape = if matches!(operation, O::EstablishCase { .. }) {
+            Some(&self.type_index.find(result.structural_type)?.shape)
+        } else {
+            None
+        };
         for (field_ordinal, field) in fields.iter().enumerate() {
             let destination = match operation {
                 O::EstablishCase { result_case, .. } => {
-                    let shape = &self
-                        .types
-                        .iter()
-                        .find(|row| row.id == result.structural_type)?
-                        .shape;
+                    let shape = establish_case_shape?;
                     let path = terminal_psi::structural_case_initializer_path(
                         shape,
                         *result_case,

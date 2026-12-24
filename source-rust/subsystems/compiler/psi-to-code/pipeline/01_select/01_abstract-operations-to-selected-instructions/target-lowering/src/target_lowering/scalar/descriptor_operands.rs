@@ -300,16 +300,21 @@ pub(crate) fn storage_backs_view_parameter(
         | StructuralTypeShape::TypeParameter => return false,
     };
     let element = view_element.or_else(|| {
-        structural_types.values().find_map(|declaration| {
-            (declaration.scalar_restriction.is_none()
-                && matches!(declaration.shape,
+        structural_types
+            .leaf_types()
+            .iter()
+            .copied()
+            .find_map(|declaration| {
+                (declaration.scalar_restriction.is_none()
+                    && matches!(declaration.shape,
                 StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
                 if Ok(integer) == IntegerType::new(IntegerSign::Unsigned, 8)))
-            .then_some(declaration.id)
-            .filter(|element| {
-                collection_backing(structural_types.declarations(), collection, *element).is_some()
+                .then_some(declaration.id)
+                .filter(|element| {
+                    collection_backing(structural_types.declarations(), collection, *element)
+                        .is_some()
+                })
             })
-        })
     });
     let Some(element) = element else {
         return false;

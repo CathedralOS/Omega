@@ -136,12 +136,34 @@ impl CopySpec {
 /// arms after folding a statically-decided branch comparison to `Jump`),
 /// dropping their calls, memory accesses, boundary settlements, and block
 /// parameter virtual registers before compacting and renumbering.
+#[derive(Default)]
+pub(crate) struct JumpContractionScratch {
+    id_to_pos: Vec<usize>,
+    reachable: Vec<bool>,
+    worklist: Vec<usize>,
+    live_blocks: Vec<bool>,
+    live_insts: Vec<bool>,
+    pred_counts: Vec<u32>,
+    removed: Vec<bool>,
+    fallthrough_next: Vec<u32>,
+    fallthrough_claimed: Vec<bool>,
+    has_mem_access: Vec<bool>,
+    block_access_owner: Vec<Option<BlockId>>,
+    has_boundary_settlement: Vec<bool>,
+    block_param_offsets: Vec<u32>,
+    block_param_vregs: Vec<VirtualRegisterId>,
+    block_param_cursor_scratch: Vec<u32>,
+    bound_param_scratch: Vec<VirtualRegisterId>,
+}
+
 fn prune_unreachable_blocks(
     function: &mut SelectedFunction,
     register_flags: Option<&mut Vec<bool>>,
-) -> (bool, Vec<usize>) {
+    scratch: &mut JumpContractionScratch,
+) -> (bool, usize) {
     if function.blocks.len() <= 1 {
-        return (false, Vec::new());
+        scratch.id_to_pos.clear();
+        return (false, 0);
     }
     let max_block_id = function
         .blocks
@@ -149,18 +171,23 @@ fn prune_unreachable_blocks(
         .map(|block| block.id.0 as usize)
         .max()
         .unwrap_or(0);
-    let mut id_to_pos = vec![usize::MAX; max_block_id + 1];
+    scratch.id_to_pos.clear();
+    scratch.id_to_pos.resize(max_block_id + 1, usize::MAX);
+    let id_to_pos = &mut scratch.id_to_pos;
     for (pos, block) in function.blocks.iter().enumerate() {
         id_to_pos[block.id.0 as usize] = pos;
     }
     let Some(&entry_pos) = id_to_pos.get(function.entry_block.0 as usize) else {
-        return (false, id_to_pos);
+        return (false, max_block_id);
     };
     if entry_pos == usize::MAX {
-        return (false, id_to_pos);
+        return (false, max_block_id);
     }
-    let mut reachable = vec![false; function.blocks.len()];
-    let mut worklist = Vec::with_capacity(function.blocks.len());
+    scratch.reachable.clear();
+    scratch.reachable.resize(function.blocks.len(), false);
+    let reachable = &mut scratch.reachable;
+    scratch.worklist.clear();
+    let worklist = &mut scratch.worklist;
     reachable[entry_pos] = true;
     worklist.push(entry_pos);
     let mut reachable_count = 1usize;
@@ -178,16 +205,22 @@ fn prune_unreachable_blocks(
         }
     }
     if reachable_count == function.blocks.len() {
-        return (false, id_to_pos);
+        return (false, max_block_id);
     }
-    let mut live_blocks = vec![false; max_block_id + 1];
+    scratch.live_blocks.clear();
+    scratch.live_blocks.resize(max_block_id + 1, false);
+    let live_blocks = &mut scratch.live_blocks;
     let max_inst_id = function
         .instructions_and_terminators()
         .map(|inst| inst.id.0 as usize)
         .max()
         .unwrap_or(0);
-    let mut live_insts = vec![false; max_inst_id + 1];
-    let mut removed = vec![false; function.blocks.len()];
+    scratch.live_insts.clear();
+    scratch.live_insts.resize(max_inst_id + 1, false);
+    let live_insts = &mut scratch.live_insts;
+    scratch.removed.clear();
+    scratch.removed.resize(function.blocks.len(), false);
+    let removed = &mut scratch.removed;
     for (pos, block) in function.blocks.iter().enumerate() {
         if reachable[pos] {
             live_blocks[block.id.0 as usize] = true;
@@ -198,7 +231,7 @@ fn prune_unreachable_blocks(
             removed[pos] = true;
         }
     }
-    remove_blocks(&mut function.blocks, &removed);
+    remove_blocks(&mut function.blocks, removed);
     function.calls.retain(|call| {
         live_insts
             .get(call.instruction.0 as usize)
@@ -243,7 +276,7 @@ fn prune_unreachable_blocks(
         selected_instructions::compaction::prune_dead_metadata(function);
     }
     selected_instructions::compaction::renumber_function(function);
-    (true, Vec::new())
+    (true, 0)
 }
 
 #[cfg(test)]
@@ -252,16 +285,29 @@ pub(crate) fn contract(
     constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
-    contract_inner(function, constraints, catalog, None)
+    let mut scratch = JumpContractionScratch::default();
+    contract_inner(function, constraints, catalog, None, &mut scratch)
 }
 
+#[allow(dead_code)]
 pub(crate) fn contract_with_tracking(
     function: &mut SelectedFunction,
     constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
     tracking: &mut crate::instruction_selection::selection::scalar_graph::fact_transport::SelectionFactTracking,
 ) -> Result<(), SelectedInstructionError> {
-    contract_inner(function, constraints, catalog, Some(tracking))
+    let mut scratch = JumpContractionScratch::default();
+    contract_inner(function, constraints, catalog, Some(tracking), &mut scratch)
+}
+
+pub(crate) fn contract_with_tracking_and_scratch(
+    function: &mut SelectedFunction,
+    constraints: &SelectedConstraintKeys,
+    catalog: &PreparedRegisterConstraintCatalog,
+    tracking: &mut crate::instruction_selection::selection::scalar_graph::fact_transport::SelectionFactTracking,
+    scratch: &mut JumpContractionScratch,
+) -> Result<(), SelectedInstructionError> {
+    contract_inner(function, constraints, catalog, Some(tracking), scratch)
 }
 
 fn contract_inner(
@@ -271,15 +317,17 @@ fn contract_inner(
     mut tracking: Option<
         &mut crate::instruction_selection::selection::scalar_graph::fact_transport::SelectionFactTracking,
     >,
+    scratch: &mut JumpContractionScratch,
 ) -> Result<(), SelectedInstructionError> {
     if function.blocks.len() <= 1 {
         return Ok(());
     }
-    let (pruned_unreachable, mut id_to_pos) = prune_unreachable_blocks(
+    let (pruned_unreachable, pruned_max_block_id) = prune_unreachable_blocks(
         function,
         tracking
             .as_deref_mut()
             .map(|state| &mut state.canonical_registers),
+        scratch,
     );
     let copy_spec = CopySpec::from_constraints(constraints, catalog)?;
     if function.blocks.len() <= 1 {
@@ -295,8 +343,8 @@ fn contract_inner(
         .unwrap_or(0)
         .saturating_add(1);
 
-    let max_block_id = if !pruned_unreachable && !id_to_pos.is_empty() {
-        id_to_pos.len() - 1
+    let max_block_id = if !pruned_unreachable && !scratch.id_to_pos.is_empty() {
+        pruned_max_block_id
     } else {
         function
             .blocks
@@ -309,71 +357,94 @@ fn contract_inner(
     if function.blocks.len() >= NONE_FALLTHROUGH as usize {
         return Ok(());
     }
-    if id_to_pos.len() != max_block_id + 1 {
-        id_to_pos.resize(max_block_id + 1, usize::MAX);
+    if scratch.id_to_pos.len() != max_block_id + 1 {
+        scratch.id_to_pos.resize(max_block_id + 1, usize::MAX);
     }
-    let mut pred_counts = vec![0u32; function.blocks.len()];
-    let mut removed = vec![false; function.blocks.len()];
-    let mut fallthrough_next: Vec<u32> = vec![NONE_FALLTHROUGH; function.blocks.len()];
-    let mut fallthrough_claimed = vec![false; function.blocks.len()];
+    let id_to_pos = &mut scratch.id_to_pos;
+    scratch.pred_counts.clear();
+    scratch.pred_counts.resize(function.blocks.len(), 0);
+    let pred_counts = &mut scratch.pred_counts;
+    scratch.removed.clear();
+    scratch.removed.resize(function.blocks.len(), false);
+    let removed = &mut scratch.removed;
+    scratch.fallthrough_next.clear();
+    scratch
+        .fallthrough_next
+        .resize(function.blocks.len(), NONE_FALLTHROUGH);
+    let fallthrough_next = &mut scratch.fallthrough_next;
+    scratch.fallthrough_claimed.clear();
+    scratch
+        .fallthrough_claimed
+        .resize(function.blocks.len(), false);
+    let fallthrough_claimed = &mut scratch.fallthrough_claimed;
     let mut tables_clean = true;
 
     let max_inst_id = next_inst_id as usize;
-    let (has_mem_access, block_access_owner) = if function.memory_accesses.is_empty() {
-        (Vec::new(), Vec::new())
-    } else {
-        let mut has_mem = vec![false; max_inst_id];
-        let mut has_block_owner = false;
-        for access in &function.memory_accesses {
-            let idx = access.instruction.0 as usize;
-            if idx < has_mem.len() {
-                has_mem[idx] = true;
-                if matches!(access.origin, SelectedMemoryAccessOrigin::Block(_)) {
-                    has_block_owner = true;
-                }
-            }
-        }
-        let owners = if has_block_owner {
-            let mut owners: Vec<Option<BlockId>> = vec![None; max_inst_id];
+    let (has_mem_access, block_access_owner): (&mut Vec<bool>, &mut Vec<Option<BlockId>>) =
+        if function.memory_accesses.is_empty() {
+            scratch.has_mem_access.clear();
+            scratch.block_access_owner.clear();
+            (&mut scratch.has_mem_access, &mut scratch.block_access_owner)
+        } else {
+            scratch.has_mem_access.clear();
+            scratch.has_mem_access.resize(max_inst_id, false);
+            let mut has_block_owner = false;
             for access in &function.memory_accesses {
                 let idx = access.instruction.0 as usize;
-                if idx < owners.len()
-                    && let SelectedMemoryAccessOrigin::Block(owner) = access.origin
-                {
-                    owners[idx] = Some(owner);
+                if idx < scratch.has_mem_access.len() {
+                    scratch.has_mem_access[idx] = true;
+                    if matches!(access.origin, SelectedMemoryAccessOrigin::Block(_)) {
+                        has_block_owner = true;
+                    }
                 }
             }
-            owners
-        } else {
-            Vec::new()
+            if has_block_owner {
+                scratch.block_access_owner.clear();
+                scratch.block_access_owner.resize(max_inst_id, None);
+                for access in &function.memory_accesses {
+                    let idx = access.instruction.0 as usize;
+                    if idx < scratch.block_access_owner.len()
+                        && let SelectedMemoryAccessOrigin::Block(owner) = access.origin
+                    {
+                        scratch.block_access_owner[idx] = Some(owner);
+                    }
+                }
+            } else {
+                scratch.block_access_owner.clear();
+            }
+            (&mut scratch.has_mem_access, &mut scratch.block_access_owner)
         };
-        (has_mem, owners)
-    };
 
-    let mut has_boundary_settlement = if function.boundary_settlements.is_empty() {
-        Vec::new()
+    if function.boundary_settlements.is_empty() {
+        scratch.has_boundary_settlement.clear();
     } else {
-        let mut flags = vec![false; max_block_id + 1];
+        scratch.has_boundary_settlement.clear();
+        scratch
+            .has_boundary_settlement
+            .resize(max_block_id + 1, false);
         for settlement in &function.boundary_settlements {
             let idx = settlement.block.0 as usize;
-            if idx < flags.len() {
-                flags[idx] = true;
+            if idx < scratch.has_boundary_settlement.len() {
+                scratch.has_boundary_settlement[idx] = true;
             }
         }
-        flags
-    };
-    let mut block_param_offsets = vec![0u32; max_block_id + 2];
-    let mut block_param_vregs: Vec<VirtualRegisterId> = Vec::new();
-    let mut block_param_cursor_scratch: Vec<u32> = Vec::new();
+    }
+    let has_boundary_settlement = &mut scratch.has_boundary_settlement;
+    scratch.block_param_offsets.clear();
+    scratch.block_param_offsets.resize(max_block_id + 2, 0);
+    let block_param_offsets = &mut scratch.block_param_offsets;
+    scratch.block_param_vregs.clear();
+    let block_param_vregs = &mut scratch.block_param_vregs;
+    scratch.block_param_cursor_scratch.clear();
+    let block_param_cursor_scratch = &mut scratch.block_param_cursor_scratch;
     let mut block_params_dirty = true;
-    let mut bound_param_scratch: Vec<VirtualRegisterId> = Vec::new();
+    scratch.bound_param_scratch.clear();
+    let bound_param_scratch = &mut scratch.bound_param_scratch;
 
     loop {
         let mut round_changed = false;
 
-        if function.blocks.len() > 1
-            && thread_boolean_joins(function, &has_mem_access, &mut removed)
-        {
+        if function.blocks.len() > 1 && thread_boolean_joins(function, has_mem_access, removed) {
             any_changed = true;
             any_pruned_vregs = true;
             round_changed = true;
@@ -384,9 +455,9 @@ fn contract_inner(
             if block_params_dirty {
                 rebuild_block_param_table(
                     &function.virtual_registers,
-                    &mut block_param_offsets,
-                    &mut block_param_vregs,
-                    &mut block_param_cursor_scratch,
+                    block_param_offsets,
+                    block_param_vregs,
+                    block_param_cursor_scratch,
                 );
                 block_params_dirty = false;
             }
@@ -518,7 +589,7 @@ fn contract_inner(
                             else {
                                 continue;
                             };
-                            if !jump_instruction_is_plain(e_jump, &has_mem_access)
+                            if !jump_instruction_is_plain(e_jump, has_mem_access)
                                 || has_live_value_bindings(e_succ)
                                 || has_live_structural_bindings(e_succ)
                                 || e_succ.structural_case.is_some()
@@ -572,7 +643,7 @@ fn contract_inner(
                         instruction: a_jump,
                         successor: a_succ,
                     } = &a.terminator
-                        && jump_instruction_is_plain(a_jump, &has_mem_access)
+                        && jump_instruction_is_plain(a_jump, has_mem_access)
                         && !has_live_structural_bindings(a_succ)
                         && a_succ.structural_case.is_none()
                     {
@@ -597,11 +668,11 @@ fn contract_inner(
                                         a_succ,
                                         None,
                                         &copy_spec,
-                                        &has_boundary_settlement,
-                                        &block_access_owner,
-                                        &block_param_offsets,
-                                        &block_param_vregs,
-                                        &mut bound_param_scratch,
+                                        has_boundary_settlement,
+                                        block_access_owner,
+                                        block_param_offsets,
+                                        block_param_vregs,
+                                        bound_param_scratch,
                                     ) {
                                         action = Some(Action::FoldDirect {
                                             a_pos,
@@ -616,7 +687,7 @@ fn contract_inner(
                                         instruction: e_jump,
                                         successor: e_succ,
                                     } = &next.terminator
-                                    && jump_instruction_is_plain(e_jump, &has_mem_access)
+                                    && jump_instruction_is_plain(e_jump, has_mem_access)
                                     && !has_live_structural_bindings(e_succ)
                                     && e_succ.structural_case.is_none()
                                 {
@@ -662,11 +733,11 @@ fn contract_inner(
                                                 e_succ,
                                                 Some((next, a_jump, a_succ)),
                                                 &copy_spec,
-                                                &has_boundary_settlement,
-                                                &block_access_owner,
-                                                &block_param_offsets,
-                                                &block_param_vregs,
-                                                &mut bound_param_scratch,
+                                                has_boundary_settlement,
+                                                block_access_owner,
+                                                block_param_offsets,
+                                                block_param_vregs,
+                                                bound_param_scratch,
                                             )
                                         {
                                             action = Some(Action::FoldThroughEdge {
@@ -906,7 +977,7 @@ fn contract_inner(
                                 b_id,
                                 a_id,
                                 a_prefix_len,
-                                &mut has_boundary_settlement,
+                                has_boundary_settlement,
                             );
                             removed[b_pos] = true;
                             id_to_pos[b_id.0 as usize] = usize::MAX;
@@ -1052,14 +1123,14 @@ fn contract_inner(
                                 e_id,
                                 a_id,
                                 a_orig_len,
-                                &mut has_boundary_settlement,
+                                has_boundary_settlement,
                             );
                             shift_settlements(
                                 function,
                                 b_id,
                                 a_id,
                                 a_prefix_len,
-                                &mut has_boundary_settlement,
+                                has_boundary_settlement,
                             );
                             removed[e_pos] = true;
                             id_to_pos[e_id.0 as usize] = usize::MAX;
@@ -1080,19 +1151,14 @@ fn contract_inner(
             }
         }
 
-        if fuse_materialized_boolean_branches(function, &removed) {
+        if fuse_materialized_boolean_branches(function, removed) {
             any_changed = true;
             any_pruned_vregs = true;
             round_changed = true;
         }
 
         if function.blocks.len() > 1
-            && tail_duplicate_empty_returns(
-                function,
-                &has_mem_access,
-                &mut removed,
-                &mut next_inst_id,
-            )
+            && tail_duplicate_empty_returns(function, has_mem_access, removed, &mut next_inst_id)
         {
             any_changed = true;
             any_pruned_vregs = true;
@@ -1105,7 +1171,7 @@ fn contract_inner(
     }
 
     if removed.iter().any(|&r| r) {
-        remove_blocks(&mut function.blocks, &removed);
+        remove_blocks(&mut function.blocks, removed);
     }
     // `thread_boolean_joins` can retarget an `EdgeTransfer` block onto a
     // `Semantic` successor (for example when the threaded target carries live
@@ -2002,10 +2068,12 @@ fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> bool {
     true
 }
 
-mod forward_fixed_views;
+pub(crate) mod forward_fixed_views;
 #[cfg(test)]
 pub(crate) use forward_fixed_views::forward_fixed_views;
+#[allow(unused_imports)]
 pub(crate) use forward_fixed_views::forward_fixed_views_with_register_flags;
+pub(crate) use forward_fixed_views::{ForwardFixedViewsScratch, forward_fixed_views_with_scratch};
 
 mod boolean_branch_fusion;
 use boolean_branch_fusion::{

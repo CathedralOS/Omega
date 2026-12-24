@@ -113,21 +113,51 @@ pub fn select_instructions(
         bound.x86_aes_ni = features.contains(target::X86TargetFeature::AesNi);
         bound.x86_sha_ni = features.contains(target::X86TargetFeature::ShaNi);
     }
-    let selected = instruction_selection::select_bound_instructions(&bound, &register_environment)
+    let can_defer_contracts = std::sync::Arc::strong_count(&program.plan) == 1;
+    let (mut selected_plan, receipt, deferred) =
+        instruction_selection::select_bound_instructions_deferring(
+            &bound,
+            &register_environment,
+            can_defer_contracts,
+        )
         .map_err(OptimizedSelectionPipelineError::Selection)?;
     let custody = selected::selection_custody_core(&program, &register_environment, &bound);
-    let receipt = selected.receipt();
-    let selected_program = selected_instructions::SelectedProgram {
-        plan: selected.shared_plan(),
-        optimization_unit: receipt.optimization_unit(),
-        work_schedule: receipt.work_schedule(),
-    };
     let legalized_operations::PreparedInstructionSelection {
-        plan,
+        mut plan,
         selections,
         budget_per_pass,
         ..
     } = program;
+    if deferred.provenance || deferred.structural {
+        let prepared = std::sync::Arc::get_mut(&mut plan)
+            .expect("deferred contracts require exclusive ownership of PreparedExecutionPlan");
+        let mut moved = prepared.take_function_contracts(deferred.structural);
+        if !moved.is_sorted_by_key(|(machine, _, _)| *machine) {
+            moved.sort_unstable_by_key(|(machine, _, _)| *machine);
+        }
+        let mut cursor = 0usize;
+        for function in selected_plan.functions.iter_mut() {
+            while cursor < moved.len() && moved[cursor].0 < function.machine {
+                cursor += 1;
+            }
+            if cursor < moved.len() && moved[cursor].0 == function.machine {
+                let contracts = std::sync::Arc::get_mut(&mut function.contracts)
+                    .expect("freshly selected function contracts must be unique");
+                if deferred.provenance {
+                    contracts.provenance = std::mem::take(&mut moved[cursor].1);
+                }
+                if deferred.structural {
+                    contracts.structural = moved[cursor].2.take();
+                }
+                cursor += 1;
+            }
+        }
+    }
+    let selected_program = selected_instructions::SelectedProgram {
+        plan: std::sync::Arc::new(selected_plan),
+        optimization_unit: receipt.optimization_unit(),
+        work_schedule: receipt.work_schedule(),
+    };
     let body = SelectedInstructionBody::new(
         selected_instruction_body::issuer::INSTRUCTION_SELECTION,
         selected_instruction_body::SelectedInstructionParts {

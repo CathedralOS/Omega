@@ -666,6 +666,40 @@ pub(crate) fn resolve_structural_projection_path(
     Ok((selected, shape, offset))
 }
 
+fn inline_field_presentation_indexed(
+    declarations: &StructuralLayouts<'_>,
+    field: &StructuralFieldDeclaration,
+    expected: Option<StructuralTypeId>,
+    contract: Option<StructuralFieldType>,
+) -> Option<StructuralTypeId> {
+    if field.relevance.is_erased() {
+        return None;
+    }
+    let declared_id = field.inline_carrier?;
+    let declared = declarations.get(declared_id).copied()?;
+    let declared =
+        terminal_semantics::inline_carrier_declaration(std::iter::once(declared), field)?;
+    let Some(expected_id) = expected else {
+        return Some(declared.id);
+    };
+    let expected_decl = declarations.get(expected_id).copied()?;
+    let compatible = match contract {
+        Some(contract) => contract.declares_leaf(expected_decl),
+        None if field.field_type.byte_sequence_carrier().is_some() => {
+            terminal_semantics::borrowed_referent_presentation(
+                crate::target_lowering::structural_type_lookup::StructuralLayoutsDeclarations::new(
+                    declarations,
+                ),
+                declared.id,
+                expected_decl.id,
+            )
+            .is_some()
+        }
+        None => false,
+    };
+    compatible.then_some(expected_decl.id)
+}
+
 fn storage_projection_path(
     structural_type: StructuralTypeId,
     path: &[StructuralPathSegment],
@@ -705,15 +739,10 @@ impl ProjectedStorage<'_> {
         if let StructuralFieldType::Structural(identity) = leaf.field_type {
             return Ok(identity);
         }
-        terminal_semantics::inline_field_presentation(
-            declarations.values().copied(),
-            leaf,
-            expected,
-            leaf_type(&leaf.field_type),
-        )
-        .ok_or(LoweringError::UnknownStructuralType(
-            expected.unwrap_or(root),
-        ))
+        inline_field_presentation_indexed(declarations, leaf, expected, leaf_type(&leaf.field_type))
+            .ok_or(LoweringError::UnknownStructuralType(
+                expected.unwrap_or(root),
+            ))
     }
 
     pub(crate) fn shape<'types>(

@@ -225,6 +225,12 @@ pub(crate) fn block_containing_operation(
 mod wide_features;
 pub(crate) use wide_features::{WideFeatures, wide_x86_feature};
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ContractDeferral {
+    pub(crate) provenance: bool,
+    pub(crate) structural: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_with_environment(
     function: usize,
@@ -238,6 +244,7 @@ pub(crate) fn build_with_environment(
     wide_features: Option<WideFeatures<'_>>,
     normalize_entry_integers: bool,
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
+    defer_contracts: ContractDeferral,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let source = crate::instruction_selection::native_geometry::NativeInput::new(source, geometry);
     let mut current_operation = None;
@@ -253,6 +260,7 @@ pub(crate) fn build_with_environment(
         wide_features,
         normalize_entry_integers,
         cleanup_scratch,
+        defer_contracts,
     )
     .map_err(|error| error.attributed(source.machine, current_operation))
 }
@@ -270,6 +278,7 @@ pub(crate) fn select_function(
     wide_features: Option<WideFeatures<'_>>,
     normalize_entry_integers: bool,
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
+    defer_contracts: ContractDeferral,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let _verified_places =
         crate::instruction_selection::selection::place_declaration::verify_function_places(source);
@@ -325,10 +334,11 @@ pub(crate) fn select_function(
         &byte_slice_aliases,
     );
     let proved_ranges = &input.plan().proved_value_ranges;
-    let scoped_ranges = arithmetic::scoped_ranges::ScopedValueRanges::analyze(
+    let scoped_ranges = arithmetic::scoped_ranges::ScopedValueRanges::analyze_with_scratch(
         source,
         proved_ranges.machine(source.machine),
         Some(proved_ranges),
+        &mut cleanup_scratch.scoped_ranges,
     );
     let required_values = value_transport::required_values(
         source,
@@ -344,6 +354,11 @@ pub(crate) fn select_function(
         crate::instruction_selection::selection::call_abi::function_tables::FunctionCallTables::new(
             source,
         );
+    let total_inst_and_term: usize = source
+        .blocks
+        .iter()
+        .map(|block| block.instructions.len() + 1)
+        .sum();
     let mut builder = Builder {
         environment,
         call_key_index,
@@ -392,24 +407,10 @@ pub(crate) fn select_function(
         class,
         constraints,
         catalog,
-        registers: Vec::with_capacity(
-            source
-                .blocks
-                .iter()
-                .map(|block| block.instructions.len() + 1)
-                .sum::<usize>()
-                .saturating_mul(2),
-        ),
+        registers: Vec::with_capacity(total_inst_and_term.saturating_mul(2)),
         activation_owner: None,
         pending_result_origins: Vec::new(),
-        instructions: Vec::with_capacity(
-            source
-                .blocks
-                .iter()
-                .map(|block| block.instructions.len() + 1)
-                .sum::<usize>()
-                .saturating_mul(4),
-        ),
+        instructions: Vec::with_capacity(total_inst_and_term.saturating_mul(4)),
         implementation_blocks: Vec::new(),
         open_block: None,
         next_block: source.blocks.len().try_into().map_err(|_| invalid())?,
@@ -1354,8 +1355,16 @@ pub(crate) fn select_function(
         contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
             machine: source.machine,
             attachment: source.attachment,
-            provenance: source.provenance.clone(),
-            structural: source.structural.clone(),
+            provenance: if defer_contracts.provenance {
+                target_vocabulary::TerminalPsiProvenance::default()
+            } else {
+                source.provenance.clone()
+            },
+            structural: if defer_contracts.structural {
+                None
+            } else {
+                source.structural.clone()
+            },
             structural_block_parameters: {
                 let has_promoted_params = builder.transport.vector_ssa.has_block_parameters();
                 let mut rows: Vec<_> = source
@@ -1453,11 +1462,12 @@ pub(crate) fn select_function(
         Vec::new()
     };
     if input.target_scalar_cleanup {
-        crate::instruction_selection::selection::jump_contraction::contract_with_tracking(
+        crate::instruction_selection::selection::jump_contraction::contract_with_tracking_and_scratch(
             &mut selected,
             constraints,
             catalog,
             &mut fact_tracking,
+            &mut cleanup_scratch.jump_contraction,
         )?;
     }
     if input.target_tail_call_optimization {
@@ -1471,16 +1481,22 @@ pub(crate) fn select_function(
         )?;
     }
     if input.target_scalar_cleanup {
-        crate::instruction_selection::selection::view_descriptor_loads::cleanup_for_target_with_scratch(
+        crate::instruction_selection::selection::view_descriptor_loads::cleanup_for_target_with_scratch_and_structural(
             &mut selected,
             environment.target(),
             &mut fact_tracking.canonical_registers,
             cleanup_scratch,
+            if defer_contracts.structural {
+                source.structural.as_ref()
+            } else {
+                None
+            },
         );
-        crate::instruction_selection::selection::jump_contraction::forward_fixed_views_with_register_flags(
+        crate::instruction_selection::selection::jump_contraction::forward_fixed_views_with_scratch(
             &mut selected,
             environment.physical(),
             &mut fact_tracking.canonical_registers,
+            &mut cleanup_scratch.forward_fixed_views,
         );
     }
     if input.target_instruction_fusion {

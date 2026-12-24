@@ -483,13 +483,13 @@ pub(crate) fn establish_structural_local<'a>(
         return Err(LoweringError::unsupported_control_flow(function.machine));
     };
     let result_home = established_home(live, *psi_operation, result, types, function.machine)?;
-    if terminal_semantics::descriptor_results::is_descriptor(
-        types.values().copied(),
-        result.structural_type,
-    ) && live
-        .views
-        .insert(result.place, (*psi_operation, result.structural_type))
-        .is_some()
+    if types
+        .get(result.structural_type)
+        .is_some_and(|declaration| declaration.shape.is_view_descriptor())
+        && live
+            .views
+            .insert(result.place, (*psi_operation, result.structural_type))
+            .is_some()
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }

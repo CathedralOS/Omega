@@ -423,9 +423,43 @@ impl<'a> StructuralLayoutResolver<'a> {
             )?
             .ok_or(TerminalLayoutError::UnclosedArrayExtent(structural_type))
         });
+        let sum_layouts = declarations.map(|structural_type, declaration| {
+            let (common_fields, cases) = declaration.shape.sum_members()?;
+            Some(
+                conventional_sum_layout_from_parts(
+                    structural_type,
+                    declaration,
+                    &declarations,
+                    common_fields,
+                    cases,
+                    &mut |field| match field {
+                        StructuralFieldType::Structural(nested) => match shapes.get(*nested) {
+                            Some(Ok(shape)) => Ok(Some(*shape)),
+                            Some(Err(err)) => Err(*err),
+                            None => Err(TerminalLayoutError::UnknownStructuralType(*nested)),
+                        },
+                        StructuralFieldType::Scalar(_)
+                        | StructuralFieldType::Atomic(_)
+                        | StructuralFieldType::AtomicBoundedInteger(_)
+                        | StructuralFieldType::BoundedInteger(_)
+                        | StructuralFieldType::RefinedScalar(_)
+                        | StructuralFieldType::IeeeFloat(_)
+                        | StructuralFieldType::ByteSequence(_)
+                        | StructuralFieldType::PredicateByteSequence { .. }
+                        | StructuralFieldType::Erased { .. } => {
+                            scalar_field_shape(field, structural_type).map(Some)
+                        }
+                    },
+                )
+                .and_then(|layout| {
+                    layout.ok_or(TerminalLayoutError::UnclosedArrayExtent(structural_type))
+                }),
+            )
+        });
         StructuralLayouts {
             declarations,
             shapes,
+            sum_layouts,
             inputs,
         }
     }
@@ -442,6 +476,10 @@ pub struct NativeFieldPlacement {
 pub struct StructuralLayouts<'a> {
     declarations: Declarations<'a>,
     shapes: IdTable<StructuralTypeId, Result<ValueShape, TerminalLayoutError>>,
+    sum_layouts: IdTable<
+        StructuralTypeId,
+        Option<Result<crate::ConventionalSumLayout, TerminalLayoutError>>,
+    >,
     inputs: StorageLayoutInputs<'a>,
 }
 
@@ -642,22 +680,15 @@ impl<'a> StructuralLayouts<'a> {
         &self,
         structural_type: StructuralTypeId,
     ) -> Result<crate::ConventionalSumLayout, TerminalLayoutError> {
-        let declaration = self
-            .declarations
+        let entry = self
+            .sum_layouts
             .get(structural_type)
             .ok_or(TerminalLayoutError::UnknownStructuralType(structural_type))?;
-        let (common_fields, cases) = declaration.shape.sum_members().ok_or(
-            TerminalLayoutError::UnsupportedStructuralSum(structural_type),
-        )?;
-        conventional_sum_layout_from_parts(
-            structural_type,
-            declaration,
-            &self.declarations,
-            common_fields,
-            cases,
-            &mut |field| self.field_shape(field, structural_type).map(Some),
-        )?
-        .ok_or(TerminalLayoutError::UnclosedArrayExtent(structural_type))
+        entry
+            .clone()
+            .ok_or(TerminalLayoutError::UnsupportedStructuralSum(
+                structural_type,
+            ))?
     }
 
     pub fn scalar_storage_type(&self, structural_type: StructuralTypeId) -> Option<ScalarType> {

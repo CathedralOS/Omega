@@ -251,6 +251,33 @@ impl PreparedExecutionPlan {
         self.plan
     }
 
+    /// Move `provenance` and optional `structural` contracts out of lowered
+    /// functions once selection has finished reading them and is about to drop
+    /// this plan. Leaving defaults avoids cloning both structures for every
+    /// function during instruction selection.
+    pub fn take_function_contracts(
+        &mut self,
+        take_structural: bool,
+    ) -> Vec<(
+        MachineId,
+        target_vocabulary::TerminalPsiProvenance,
+        Option<LegalizedStructuralContract>,
+    )> {
+        self.plan
+            .scalar_functions
+            .iter_mut()
+            .map(|function| {
+                let provenance = std::mem::take(&mut function.provenance);
+                let structural = if take_structural {
+                    function.structural.take()
+                } else {
+                    None
+                };
+                (function.machine, provenance, structural)
+            })
+            .collect()
+    }
+
     pub fn target_operation_count(&self) -> u64 {
         self.plan
             .scalar_functions

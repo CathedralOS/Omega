@@ -25,10 +25,20 @@ pub(crate) use crate::instruction_selection::selection::constraints::require_key
 
 mod caller_ranges;
 
+#[cfg(feature = "test-support")]
+#[allow(dead_code)]
 pub(super) fn build_plan(
     legalized: &BoundExecutionPlan<'_>,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
 ) -> Result<SelectedInstructionPlan, SelectedInstructionError> {
+    build_plan_with_deferral(legalized, environment, false).map(|(plan, _)| plan)
+}
+
+pub(super) fn build_plan_with_deferral(
+    legalized: &BoundExecutionPlan<'_>,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    allow_defer_contracts: bool,
+) -> Result<(SelectedInstructionPlan, scalar_graph::ContractDeferral), SelectedInstructionError> {
     let target = legalized.plan();
     if target.target != environment.target() {
         return Err(SelectedInstructionError::custody());
@@ -95,6 +105,10 @@ pub(super) fn build_plan(
     let defer_loops = dispatch
         && legalized.allow_auto_vectorize
         && legalized.allow_opportunistic_vector_registers;
+    let defer_contracts = scalar_graph::ContractDeferral {
+        provenance: allow_defer_contracts,
+        structural: allow_defer_contracts && !defer_loops,
+    };
     selection.allow_auto_vectorize &= !defer_loops;
     let mut bundles = {
         let backings = super::foreign_scalar_backings::ForeignScalarBackings::with_index(
@@ -124,6 +138,7 @@ pub(super) fn build_plan(
                     None,
                     normalize_entry_integers,
                     &mut cleanup_scratch,
+                    defer_contracts,
                 )
             })
             .collect::<Result<Vec<_>, _>>()?
@@ -194,6 +209,7 @@ pub(super) fn build_plan(
                 Some(proof),
                 base_contracts.requires_entry_integer_normalization(source.machine),
                 &mut reselect_scratch,
+                defer_contracts,
             )?;
         }
     }
@@ -222,14 +238,17 @@ pub(super) fn build_plan(
     }
     let contracts =
         std::sync::Arc::new(base_contracts.with_selected_value_ranges(selected_value_ranges));
-    Ok(SelectedInstructionPlan {
-        contracts,
-        psi: target.psi,
-        work_schedule: target.work_schedule,
-        target: target.target,
-        entry: target.entry,
-        functions: functions.into(),
-    })
+    Ok((
+        SelectedInstructionPlan {
+            contracts,
+            psi: target.psi,
+            work_schedule: target.work_schedule,
+            target: target.target,
+            entry: target.entry,
+            functions: functions.into(),
+        },
+        defer_contracts,
+    ))
 }
 
 /// Selection also excludes installation handlers and address-taken machines

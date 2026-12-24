@@ -196,12 +196,7 @@ pub(crate) fn transport(
                 selected_instructions::OutgoingArgumentSlotRole::Argument
             },
         };
-        if builder
-            .transport
-            .slots
-            .iter()
-            .any(|existing| existing.id == slot)
-        {
+        if builder.transport.contains_outgoing_slot(slot) {
             return Err(SelectedInstructionError::custody());
         }
         let alignment = stack_max_alignment.unwrap_or(target.shape.alignment);
@@ -216,8 +211,7 @@ pub(crate) fn transport(
         };
         builder
             .transport
-            .slots
-            .push(selected_instructions::SelectedOutgoingArgumentSlot {
+            .push_outgoing_slot(selected_instructions::SelectedOutgoingArgumentSlot {
                 id: slot,
                 byte_size,
                 alignment,

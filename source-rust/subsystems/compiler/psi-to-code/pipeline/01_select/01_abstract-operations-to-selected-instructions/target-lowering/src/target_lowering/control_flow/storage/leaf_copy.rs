@@ -299,10 +299,10 @@ fn byte_carrier_leaf_copy(
     };
     let byte_type =
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid"));
-    if !types.values().any(|candidate| {
-        candidate.id == *element
-            && candidate.shape == StructuralTypeShape::PrimitiveScalar(byte_type)
-    }) {
+    if !types
+        .get(*element)
+        .is_some_and(|candidate| candidate.shape == StructuralTypeShape::PrimitiveScalar(byte_type))
+    {
         return false;
     };
     let Some(layout) =

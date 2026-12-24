@@ -248,12 +248,14 @@ pub(crate) fn marshal_call_argument(
                 invocation_site,
                 argument_index: argument_index.try_into().map_err(|_| invalid())?,
             };
-            builder.transport.slots.push(SelectedOutgoingArgumentSlot {
-                id: out_slot,
-                byte_size: *byte_size,
-                alignment: *alignment,
-                abi_stack_byte_offset: *stack_byte_offset,
-            });
+            builder
+                .transport
+                .push_outgoing_slot(SelectedOutgoingArgumentSlot {
+                    id: out_slot,
+                    byte_size: *byte_size,
+                    alignment: *alignment,
+                    abi_stack_byte_offset: *stack_byte_offset,
+                });
             let dst_ptr = scratch_u64_reg(builder, 1)?;
             builder.emit_frame_address(
                 FrameStorageSlotId::Outgoing(out_slot),
@@ -277,12 +279,14 @@ pub(crate) fn marshal_call_argument(
                     invocation_site,
                     argument_index: argument_index.try_into().map_err(|_| invalid())?,
                 };
-                builder.transport.slots.push(SelectedOutgoingArgumentSlot {
-                    id: copy_slot,
-                    byte_size: *byte_size,
-                    alignment: *alignment,
-                    abi_stack_byte_offset: *copy_offset,
-                });
+                builder
+                    .transport
+                    .push_outgoing_slot(SelectedOutgoingArgumentSlot {
+                        id: copy_slot,
+                        byte_size: *byte_size,
+                        alignment: *alignment,
+                        abi_stack_byte_offset: *copy_offset,
+                    });
                 let dst_ptr = scratch_u64_reg(builder, 1)?;
                 builder.emit_frame_address(
                     FrameStorageSlotId::Outgoing(copy_slot),
@@ -306,12 +310,14 @@ pub(crate) fn marshal_call_argument(
                         invocation_site,
                         argument_index: argument_index.try_into().map_err(|_| invalid())?,
                     };
-                    builder.transport.slots.push(SelectedOutgoingArgumentSlot {
-                        id: out_slot,
-                        byte_size: 8,
-                        alignment: *ptr_align,
-                        abi_stack_byte_offset: *stack_byte_offset,
-                    });
+                    builder
+                        .transport
+                        .push_outgoing_slot(SelectedOutgoingArgumentSlot {
+                            id: out_slot,
+                            byte_size: 8,
+                            alignment: *ptr_align,
+                            abi_stack_byte_offset: *stack_byte_offset,
+                        });
                     let ptr_slot_addr = scratch_u64_reg(builder, 2)?;
                     builder.emit_frame_address(
                         FrameStorageSlotId::Outgoing(out_slot),
@@ -374,12 +380,14 @@ pub(crate) fn marshal_call_argument(
                     invocation_site,
                     argument_index: argument_index.try_into().map_err(|_| invalid())?,
                 };
-                builder.transport.slots.push(SelectedOutgoingArgumentSlot {
-                    id: out_slot,
-                    byte_size: end_stack - base_stack,
-                    alignment: max_align,
-                    abi_stack_byte_offset: base_stack,
-                });
+                builder
+                    .transport
+                    .push_outgoing_slot(SelectedOutgoingArgumentSlot {
+                        id: out_slot,
+                        byte_size: end_stack - base_stack,
+                        alignment: max_align,
+                        abi_stack_byte_offset: base_stack,
+                    });
                 let dst_ptr = scratch_u64_reg(builder, 100)?;
                 builder.emit_frame_address(
                     FrameStorageSlotId::Outgoing(out_slot),

@@ -336,20 +336,51 @@ fn lower_call_inner<'a>(
         Vec::new()
     };
     let (signature, structural_home) = match contract {
-        CallContract::PublishedScalar => (
-            std::rc::Rc::new(
-                published_scalar_contract(
-                    &call,
-                    callee_function
-                        .ok_or(LoweringError::unsupported_control_flow(function.machine))?,
-                    target,
-                    types,
-                    scalar_abis,
-                )?
-                .into(),
-            ),
-            None,
-        ),
+        CallContract::PublishedScalar => {
+            let callee =
+                callee_function.ok_or(LoweringError::unsupported_control_flow(function.machine))?;
+            let prepared = if let Some(existing) = types.published_scalar_signature(callee.machine)
+            {
+                let AbstractStructuralCallResult::Scalar(result) = call.result else {
+                    return Err(LoweringError::UnitScalarCallTargetShapeUnsupported(
+                        callee.machine,
+                    ));
+                };
+                let Some(callee_result) = callee.result.scalar() else {
+                    return Err(LoweringError::UnitScalarCallTargetShapeUnsupported(
+                        callee.machine,
+                    ));
+                };
+                if result.scalar_type != callee_result.scalar_type {
+                    return Err(LoweringError::UnitScalarCallResultTypeMismatch {
+                        callee: callee.machine,
+                        result: result.value,
+                    });
+                }
+                if call.scalar_arguments.len() != callee.parameters.len()
+                    || call.scalar_arguments.len() != existing.call_plan.parameters.len()
+                {
+                    return Err(LoweringError::CallArgumentCountMismatch {
+                        callee: callee.machine,
+                        expected: callee.parameters.len(),
+                        actual: call.scalar_arguments.len(),
+                    });
+                }
+                existing
+            } else {
+                let prepared: std::rc::Rc<super::call_signature::PreparedCallSignature> =
+                    std::rc::Rc::new(
+                        published_scalar_contract(&call, callee, target, types, scalar_abis)?
+                            .into(),
+                    );
+                types.record_published_scalar_signature(
+                    callee.machine,
+                    std::rc::Rc::clone(&prepared),
+                );
+                prepared
+            };
+            (prepared, None)
+        }
         CallContract::Ordinary => ordinary_contract(
             &call,
             declaration,

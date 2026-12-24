@@ -133,6 +133,7 @@ struct CallableQueryState {
 
 struct Solver<'a, 'program> {
     program: CallableValueView<'program>,
+    analysis: &'a mut DescriptorAnalysis<'program>,
     // Discovery order is the solver's evaluation order. The open-addressed
     // ordinal index gives O(1) lookup and insertion without cloning queries or
     // shifting a sorted roster.
@@ -388,8 +389,10 @@ impl Solver<'_, '_> {
         let sources = match &self.queries[index].sources {
             Some(sources) => std::rc::Rc::clone(sources),
             None => {
-                let sources: std::rc::Rc<[Source]> =
-                    self.program.sources(&self.queries[index].query)?.into();
+                let sources: std::rc::Rc<[Source]> = self
+                    .program
+                    .sources_with_analysis(&self.queries[index].query, self.analysis)?
+                    .into();
                 self.queries[index].sources = Some(std::rc::Rc::clone(&sources));
                 sources
             }
@@ -444,8 +447,11 @@ pub fn resolve_callable_value<'p>(
     program: impl Into<CallableValueView<'p>>,
     query: CallableValueQuery,
 ) -> CallableValueResult<CallableValuePossibilities> {
+    let program = program.into();
+    let mut analysis = program.new_reference_analysis();
     let mut solver = Solver {
-        program: program.into(),
+        program,
+        analysis: &mut analysis,
         queries: Vec::new(),
         query_ordinals: QueryOrdinalIndex::default(),
         dep_nodes: Vec::new(),
@@ -478,13 +484,15 @@ pub fn resolve_callable_value<'p>(
 }
 
 // The outer reachability fixed point supplies only actual reached inputs.
-pub(super) fn resolve_reached_value(
-    program: CallableValueView<'_>,
+pub(super) fn resolve_reached_value<'program>(
+    program: CallableValueView<'program>,
+    analysis: &mut DescriptorAnalysis<'program>,
     query: CallableValueQuery,
     inputs: &FormalInputTable,
 ) -> CallableValueResult<(CallableValuePossibilities, Vec<CallableFormalInput>)> {
     let mut solver = Solver {
         program,
+        analysis,
         queries: Vec::new(),
         query_ordinals: QueryOrdinalIndex::default(),
         dep_nodes: Vec::new(),
