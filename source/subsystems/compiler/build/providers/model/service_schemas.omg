@@ -7,9 +7,6 @@ use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {wire}/hashes/digest_encoder.omg as dde;
 use validation/acceptance.omg as acc;
 
-public const MAX_METHODS: u64 = 32u64;
-public const MAX_CALLING_APPS: u64 = 32u64;
-
 public const AGREE_EXACT_APPLICATION: u8 = 0u8;
 public const AGREE_PLAN_PROMISE: u8 = 1u8;
 
@@ -40,13 +37,6 @@ public data ServiceCallingApplication [copy] {
     abi_requirement: u32;
     abi_key_hash: u64;
     plan: ServiceCallingPlan;
-}
-
-public data ServiceSchemaCallingTable [copy] {
-    method_requirements: [u32; 32];
-    method_count: u64;
-    calling_applications: [ServiceCallingApplication; 32];
-    calling_count: u64;
 }
 
 public machine calling_plan_agrees(
@@ -161,19 +151,6 @@ public machine schema_validate_calling_applications_slice(
     }
 }
 
-public machine schema_validate_calling_applications(
-    table: @ServiceSchemaCallingTable
-) -> u8 {
-    match table.method_count <= MAX_METHODS && table.calling_count <= MAX_CALLING_APPS {
-        false -> SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ,
-        _ ->
-            schema_validate_calling_applications_slice(
-                @table.method_requirements[0u64..table.method_count],
-                @table.calling_applications[0u64..table.calling_count]
-            )
-    }
-}
-
 public machine schema_calling_matches_slice(
     left_apps: @[ServiceCallingApplication],
     left_req: u32,
@@ -257,26 +234,6 @@ public machine schema_calling_matches_slice(
             },
             false -> true
         }
-    }
-}
-
-public machine schema_calling_matches(
-    left: @ServiceSchemaCallingTable,
-    left_req: u32,
-    right: @ServiceSchemaCallingTable,
-    right_req: u32,
-    agreement: u8
-) -> bool8 {
-    match left.calling_count <= MAX_CALLING_APPS && right.calling_count <= MAX_CALLING_APPS {
-        false -> false,
-        _ ->
-            schema_calling_matches_slice(
-                @left.calling_applications[0u64..left.calling_count],
-                left_req,
-                @right.calling_applications[0u64..right.calling_count],
-                right_req,
-                agreement
-            )
     }
 }
 
