@@ -80,7 +80,7 @@ syntax; a `.ps1` is not itself macOS support. Do not globally change Git config.
    in useful outcome throughput without unacceptable E2E latency or pressure.
 5. On a workstation its owner is using, check the
    [host build budget](../../../../wiki/development/build_slot.md#on-a-workstation-someone-is-using)
-   before the first build: `mbx xtask doctor` reports the host CPU ceiling the
+   before the first build: `./target/release/xtask doctor` reports the host CPU ceiling the
    pinned mbx applies to every build. Agent width may stay wide there; build
    load may not. A limit the owner states replaces any default.
    Stop the experiment once the adequate envelope is established.

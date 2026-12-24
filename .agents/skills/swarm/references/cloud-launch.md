@@ -63,7 +63,7 @@ different cloud executor.
    permission denial must be reported with its exact action and error; do not
    route around it.
 4. **Toolchain and limits (compiler work only).** Run `bash tools/agent_setup.sh` so `mbx` is installed/updated, then
-   run `mbx xtask doctor` and `mbx doctor` (`mbx` is mandatory; direct `cargo` fallback is forbidden).
+   run `./target/release/xtask doctor` and `mbx doctor` (`mbx` is mandatory; direct `cargo` fallback is forbidden).
    Use the pinned Rust toolchain and nextest under
    [testing](../../../../wiki/development/testing.md). Inspect CPU quota, available memory
    and disk as well as visible processors; size build jobs to the effective

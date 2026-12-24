@@ -16,13 +16,13 @@
 
 ```bash
 # Run all samples (uses content-hashed cache in build/sample-gate-cache/):
-mbx xtask sample-gate
+./target/release/xtask sample-gate
 
 # Run only runnable programs or only spec twins:
-mbx xtask sample-gate --programs-only
-mbx xtask sample-gate --facts
+./target/release/xtask sample-gate --programs-only
+./target/release/xtask sample-gate --facts
 
 # Run one sample or subtree (pass --no-cache to force fresh execution):
-mbx xtask sample-gate --filter samples/programs/basics/cli_mvp
-mbx xtask sample-gate --filter samples/spec/language/termination_ceiling
+./target/release/xtask sample-gate --filter samples/programs/basics/cli_mvp
+./target/release/xtask sample-gate --filter samples/spec/language/termination_ceiling
 ```

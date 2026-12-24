@@ -24,24 +24,24 @@ This skill lists **only** the steps. The shared rules, including the
    build in the primary checkout. Claim an idle `.agents/worktree/worker-N` slot
    so its fixed path keeps the `target/` build cache from earlier tasks:
    ```bash
-   cargo xtask worktree acquire <lane>-<topic>
+   ./target/release/xtask worktree acquire <lane>-<topic>
    ```
    Do not create local named branches. Record the base commit (`git rev-parse HEAD`).
    `acquire` also starts this task's model-audit interval (what
-   `cargo xtask provenance` counts). Before the next task on the same clean
-   slot, run `mbx xtask worktree begin`; not for checkpoints or rebases. It
+   `./target/release/xtask provenance` counts). Before the next task on the same clean
+   slot, run `./target/release/xtask worktree begin`; not for checkpoints or rebases. It
    changes no source, cache or pool lease and refuses a dirty or unassigned slot.
 2. **Check live work before selecting or coding:**
-   - Run `cargo xtask claims status` and `gh pr list --state open`.
+   - Run `./target/release/xtask claims status` and `gh pr list --state open`.
    - Choose the capability and the shared cause of its failures by the priority order in
      [AGENTS.md](../../../AGENTS.md#the-sample-loop) (`TASKS.md` capability and
      migration items, and failing representative programs in `samples/` via
-     `cargo xtask sample-gate`).
+     `./target/release/xtask sample-gate`).
    - Do **not** create new `samples/cli/facts/<fact>/` folders or add anything
-     under `tests/omega/` (`cargo xtask check-rules` rejects both).
+     under `tests/omega/` (`./target/release/xtask check-rules` rejects both).
 3. **Register or update the claim:**
    ```bash
-   cargo xtask claims claim --board TASKS.md --item <ID> --owner "<label>" --path <paths>
+   ./target/release/xtask claims claim --board TASKS.md --item <ID> --owner "<label>" --path <paths>
    ```
    Keep the claim note short: parent task, what it still needs, the program
    showing the failure (the witness), the failure seen, and the next action.
@@ -55,7 +55,7 @@ This skill lists **only** the steps. The shared rules, including the
    and name the original ticket in its note, following
    [the claim scope rule](../../../AGENTS.md#hard-rules).
    A claim lasts two hours from when it was taken or last renewed. Run
-   `cargo xtask claims renew` from the worktree after each push (it renews
+   `./target/release/xtask claims renew` from the worktree after each push (it renews
    every claim that worktree took; `claims note` also renews). `renew` also
    restores a claim that lapsed and reports any live claim now overlapping its
    paths. Keep ownership through checkpoint merges;
@@ -67,7 +67,7 @@ This skill lists **only** the steps. The shared rules, including the
 1. **Choose the smallest check that exercises the failure.** Start with the
    owning layer's fixture. Include its consumer when the change spans a boundary.
 2. **Reproduce the failure.** Run that check. For a program-level requirement,
-   use the named program or `mbx xtask sample-gate --filter <sample_path>`.
+   use the named program or `./target/release/xtask sample-gate --filter <sample_path>`.
    Reuse a suitable compiler when the check needs one. Build `omega` if the
    check needs an executable from changed compiler inputs.
 3. **Read the spec, then shrink the failing program:** Read the `wiki/spec/`
@@ -122,7 +122,7 @@ Never make a kept test program pass by changing its fact, bound or operation
    `tests/fixtures/` (never delete its `build/pass/` group).
 3. **Update `TASKS.md`:** Delete the completed bullet or clause
    from `TASKS.md` outright (never rewrite into `"preserving / keeping / now
-   passes"` history prose), and run `cargo xtask check-rules --base origin/main`.
+   passes"` history prose), and run `./target/release/xtask check-rules --base origin/main`.
 
 ## Step 5: Publish and Land
 
@@ -134,10 +134,10 @@ tests and Clippy yourself; heavy runs go to a LAN VM
 1. **Push HEAD to a remote `work/` branch and open the PR as ready for review:**
    ```bash
    # In a compiler lane, PR_BODY also carries the `Gate:` and `Proof:` lines from AGENTS.md.
-   cargo xtask provenance  # append this model-audit line to the commit and PR_BODY
+   ./target/release/xtask provenance  # append this model-audit line to the commit and PR_BODY
    mbx clippy -p <crate> --all-targets -- -D warnings  # each Rust crate you touched
    git push origin HEAD:refs/heads/work/<lane>-<topic>
-   cargo xtask check-rules --base origin/main --title "<title>" --body-file PR_BODY
+   ./target/release/xtask check-rules --base origin/main --title "<title>" --body-file PR_BODY
    gh pr create --base main --head work/<lane>-<topic> --title "<title>" --body-file PR_BODY
    ```
 2. **Land it:** Review your own diff for soundness, regression coverage and cost, then squash-merge it

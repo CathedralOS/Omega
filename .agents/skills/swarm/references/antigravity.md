@@ -6,7 +6,7 @@ This guide covers coordinating concurrent in-session subagents in an Antigravity
 
 1. **One isolated `worker-N` pool slot per worker:** Never edit in `/home/antigravity/CathedralOS/Omega`. Acquire a pool slot per worker before calling `invoke_subagent`:
    ```bash
-   cargo xtask worktree acquire <lane>-<topic>
+   ./target/release/xtask worktree acquire <lane>-<topic>
    ```
    Local named branches (`git checkout -b` / `git switch -c`) are banned.
 2. **Invoke subagents with `Model: "inherit"` and `Workspace: "inherit"`:**

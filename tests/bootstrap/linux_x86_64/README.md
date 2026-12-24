@@ -39,7 +39,7 @@ symlinks in member paths. To check the directory inventory as well, pack the
 same input with `xtask` and compare it to the driver's copy:
 
 ```sh
-mbx xtask source-closure bootstrap/delta/compiler/implementation/implementation.gamma.sources \
+./target/release/xtask source-closure bootstrap/delta/compiler/implementation/implementation.gamma.sources \
     /tmp/audited-delta.gamma --prefix bootstrap/delta/compiler/delta_compiler.gamma
 cmp /tmp/audited-delta.gamma /tmp/omega-delta/program.gamma
 ```

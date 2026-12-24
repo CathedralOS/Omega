@@ -17,7 +17,7 @@ use {xtask_samples}/foundation/page_arena.omg;
 use {xtask_samples}/foundation/process_runner.omg;
 use {xtask_samples}/foundation/repository.omg;
 
-// CLI driver and host benchmark data validator for `mbx xtask bench`
+// CLI driver and host benchmark data validator for `./target/release/xtask bench`
 // matching `tools/xtask/src/bench.rs`.
 // Implements all 12 subcommands (`stats`, `suite`, `apps`, `pillars`, `roll`,
 // `runtime`, `diff`, `runtime-diff`, `gate`, `collect`, `all`, `validate`)

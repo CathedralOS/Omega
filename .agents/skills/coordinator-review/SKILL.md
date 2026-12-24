@@ -90,7 +90,7 @@ the file and line:
 
 ### Point 4: Test Programs, Negative Twins & No New `.omg` Bloat (`samples/` & kept-fixture diff)
 - **`samples/cli/facts/` is frozen:** No new `.omg` file may be added under
-  it, even inside an existing folder (`cargo xtask check-rules` enforces this).
+  it, even inside an existing folder (`./target/release/xtask check-rules` enforces this).
   Repairs target existing failing programs in `samples/` or add a test on the
   changed code with, at most, one positive/negative pair beside it under
   `tests/fixtures/`.
