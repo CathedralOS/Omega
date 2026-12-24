@@ -1,7 +1,7 @@
 // expressions/parse.rs::parse_expression_list. Start at the opening delimiter or the bare subject.
 // Calls, tuples, measures and mathematical applications share the file page.
 use {source_parser_token_input}/token_input.omg as input;
-use {source_parser_expressions}/parse.omg as expressions;
+use {source_parser_expressions}/parse/state.omg as expr_state;
 use references.omg as refs;
 use {psi_tokens}/compact.omg as tokens;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -11,7 +11,7 @@ use {syntax_trees_text}/storage/relocation.omg as spans;
 public data Result [copy] {
     case Parsed(span: |spans|::PageHandleSpan, rest: |input|::ParserCursor);
     case Expected(code: u8, site: |input|::ParserCursor);
-    case Expression(error: |expressions|::ExpressionError, site: |input|::ParserCursor);
+    case Expression(error: |expr_state|::ExpressionError, site: |input|::ParserCursor);
     case Incomplete;
 }
 
@@ -80,9 +80,9 @@ machine operands(
         false -> {
             |refs|::initialize(parser);
             parser.expressions.goal = match kind {
-                ListKind::Tuple -> |expressions|::Goal::NoStructLiteral { logical: false },
-                ListKind::Subject -> |expressions|::Goal::NoStructLiteralOrMembership,
-                _ -> |expressions|::Goal::Expression
+                ListKind::Tuple -> |expr_state|::Goal::NoStructLiteral { logical: false },
+                ListKind::Subject -> |expr_state|::Goal::NoStructLiteralOrMembership,
+                _ -> |expr_state|::Goal::Expression
             };
             collect(source, stream, cursor, generation, kind, table, parser, |values|::EXPRESSION_HANDLE_CAPACITY)
         }
@@ -102,23 +102,23 @@ machine collect(
     remaining: u64
 ) -> Result
     terminates by remaining {
-    let operand: |expressions|::Step = |expressions|::Step::Operand { cursor: cursor, depth: 0 };
+    let operand: |expr_state|::Step = |expr_state|::Step::Operand { cursor: cursor, depth: 0 };
     let checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
-    let parsed: |expressions|::ExpressionResult = match |refs|::statement_operand(source, stream, generation, table, parser, operand) {
+    let parsed: |expr_state|::ExpressionResult = match |refs|::statement_operand(source, stream, generation, table, parser, operand) {
         |refs|::Progress::Done { result } -> |refs|::expression_result(result),
-        _ -> |expressions|::ExpressionResult::Incomplete
+        _ -> |expr_state|::ExpressionResult::Incomplete
     };
     match parsed {
-        |expressions|::ExpressionResult::Parsed { .. } -> {},
+        |expr_state|::ExpressionResult::Parsed { .. } -> {},
         _ -> {
             |trees|::rewind_operand(table, checkpoint);
         }
     };
     transition parsed {
-        |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
-        |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
-        |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
-        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+        |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
+        |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+        |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+        |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
             let separator: u8 = |input|::cursor_code(stream, rest);
             let parenthesized: bool8 = (kind in ListKind::Tuple) || (kind in ListKind::TypeApplication);
             let separated: bool8 = separator == |input|::PUNCT_COMMA && (parenthesized || (kind in ListKind::Lexicographic));
@@ -131,7 +131,7 @@ machine collect(
                 false -> separator
             };
             transition {
-                !|expressions|::push_value(@mutable parser.expressions.lists, @mutable parser.expressions.pending[..], handle) -> Result::Incomplete,
+                !|expr_state|::push_value(@mutable parser.expressions.lists, @mutable parser.expressions.pending[..], handle) -> Result::Incomplete,
                 separated && (parenthesized || code != |input|::PUNCT_RIGHT_BRACE) -> {
                     transition remaining > 1 {
                         false -> Result::Incomplete,
@@ -149,7 +149,7 @@ machine collect(
                         false -> Result::Incomplete,
                         true -> {
                             parser.expressions.lists.page_used = table.expressions.handle_count;
-                            let span: |spans|::PageHandleSpan = |expressions|::finish_values(
+                            let span: |spans|::PageHandleSpan = |expr_state|::finish_values(
                                 @mutable parser.expressions.lists,
                                 @parser.expressions.pending[..],
                                 0,

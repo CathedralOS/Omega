@@ -1,7 +1,7 @@
 // Mathematical annotations on let declarations and trait relation binders
 // have the same grammar. Their owner translates failures at the original cursor.
 use {source_parser_token_input}/token_input.omg as input;
-use {source_parser_expressions}/parse.omg as expressions;
+use {source_parser_expressions}/parse/state.omg as expr_state;
 use references.omg as refs;
 use arguments/expression_lists.omg as lists;
 use {psi_tokens}/compact.omg as tokens;
@@ -18,7 +18,7 @@ const ARROW: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW;
 
 public data Error [copy] {
     case Expected(code: u8);
-    case Expression(issue: |expressions|::ExpressionError);
+    case Expression(issue: |expr_state|::ExpressionError);
     case Type(issue: |refs|::TypeError);
     case Arrow;
     case Comma;
@@ -51,11 +51,11 @@ public machine term_with_stack(
     stack: @mutable |refs|::Stack
 ) -> Read
     crashes? Trap {
-    transition |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expressions|::Goal::Expression, tables, stack) {
-        |expressions|::ExpressionResult::Incomplete -> Read::Incomplete,
-        |expressions|::ExpressionResult::Expected { code, site } -> Read::Refused { error: Error::Expected { code: code }, site: site },
-        |expressions|::ExpressionResult::Refused { error, site } -> Read::Refused { error: Error::Expression { issue: error }, site: site },
-        |expressions|::ExpressionResult::Parsed { handle, rest } -> Read::Parsed { handle: handle, rest: rest }
+    transition |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expr_state|::Goal::Expression, tables, stack) {
+        |expr_state|::ExpressionResult::Incomplete -> Read::Incomplete,
+        |expr_state|::ExpressionResult::Expected { code, site } -> Read::Refused { error: Error::Expected { code: code }, site: site },
+        |expr_state|::ExpressionResult::Refused { error, site } -> Read::Refused { error: Error::Expression { issue: error }, site: site },
+        |expr_state|::ExpressionResult::Parsed { handle, rest } -> Read::Parsed { handle: handle, rest: rest }
     }
 }
 

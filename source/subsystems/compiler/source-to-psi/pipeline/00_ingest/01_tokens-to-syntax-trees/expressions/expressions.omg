@@ -9,6 +9,8 @@
 
 use context.omg as ctx;
 use operators/field_conditions.omg as fc;
+use parse/state.omg as expr_state;
+use parse/match_expr.omg as expr_match;
 use parse.omg as prs;
 use patterns/row_publication.omg as rp;
 use {source_parser_token_input}/token_input.omg as input;
@@ -64,15 +66,15 @@ public machine ctx_grouped(
 // parse.omg
 
 public machine type_message(
-    issue: |prs|::TypeIssue
+    issue: |expr_state|::TypeIssue
 ) -> @[u8] {
-    |prs|::type_message(issue)
+    |expr_state|::type_message(issue)
 }
 
 public machine error_message(
-    issue: |prs|::ExpressionError
+    issue: |expr_state|::ExpressionError
 ) -> @[u8] {
-    |prs|::error_message(issue)
+    |expr_state|::error_message(issue)
 }
 
 public machine advance(
@@ -81,25 +83,25 @@ public machine advance(
     generation: u32,
     table: @mutable |values|::ExpressionTable,
     types: @mutable |types|::TypeReferenceTable,
-    stack: @mutable |prs|::ExpressionStack,
-    step: |prs|::Step
-) -> |prs|::Step {
+    stack: @mutable |expr_state|::ExpressionStack,
+    step: |expr_state|::Step
+) -> |expr_state|::Step {
     |prs|::advance(source, stream, generation, table, types, stack, step)
 }
 
 public machine push_value(
-    lists: @mutable |prs|::ExpressionLists,
+    lists: @mutable |expr_state|::ExpressionLists,
     pending: @mutable [|rel|::PageHandle],
     value: |rel|::PageHandle
 ) -> bool8 {
-    |prs|::push_value(lists, pending, value)
+    |expr_state|::push_value(lists, pending, value)
 }
 
 public machine starts_positional_arm(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> bool8 {
-    |prs|::starts_positional_arm(stream, cursor)
+    |expr_match|::starts_positional_arm(stream, cursor)
 }
 
 // operators/field_conditions.omg

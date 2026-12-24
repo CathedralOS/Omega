@@ -6,7 +6,7 @@ use {stage01_parameters_and_properties}/properties.omg as props;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/token_stream.omg as text;
 use {source_parser_token_input}/token_input.omg as input;
-use {source_parser_expressions}/parse.omg as expressions;
+use {source_parser_expressions}/parse/state.omg as expr_state;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {stage01_data_and_domain_declarations}/imports.omg;
@@ -134,7 +134,7 @@ public data Reason [copy] {
     case Data(issue: DataError);
     case TypeReference(issue: |refs|::TypeError);
     case Token(code: u8);
-    case Expression(issue: |expressions|::ExpressionError);
+    case Expression(issue: |expr_state|::ExpressionError);
     case DiscardNonCall;
     case InvalidCompoundTarget;
     case BareArrow;
@@ -308,32 +308,32 @@ public machine anonymous_constant(
 public machine expression_error(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    issue: |expressions|::ExpressionError
+    issue: |expr_state|::ExpressionError
 ) -> ParseError {
     transition issue {
-        |expressions|::ExpressionError::PositionalPattern { status } ->
+        |expr_state|::ExpressionError::PositionalPattern { status } ->
             here(stream, cursor, Reason::Pattern { issue: |fields|::positional_issue(stream, cursor, status) }),
-        |expressions|::ExpressionError::TupleArity { expected, actual } ->
+        |expr_state|::ExpressionError::TupleArity { expected, actual } ->
             here(stream, cursor, Reason::Dispatch { error: |blocks|::Issue::Arity { expected: expected as u64, actual: actual as u64 } }),
-        |expressions|::ExpressionError::ExcessComponent { expected } ->
+        |expr_state|::ExpressionError::ExcessComponent { expected } ->
             here(stream, cursor, Reason::Dispatch { error: |blocks|::Issue::Excess { expected: expected as u64 } }),
-        |expressions|::ExpressionError::DuplicateTupleBinding { name } ->
+        |expr_state|::ExpressionError::DuplicateTupleBinding { name } ->
             here(stream, cursor, Reason::Dispatch { error: |blocks|::Issue::Duplicate { name: name } }),
-        |expressions|::ExpressionError::NonCallableDescription { start, end } ->
+        |expr_state|::ExpressionError::NonCallableDescription { start, end } ->
             ParseError {
                 start: start as u64,
                 end: end as u64,
                 reason: Reason::Expression { issue: issue },
                 ..
             },
-        |expressions|::ExpressionError::RetiredRootBinding { start, end } ->
+        |expr_state|::ExpressionError::RetiredRootBinding { start, end } ->
             ParseError {
                 start: start as u64,
                 end: end as u64,
                 reason: Reason::Expression { issue: issue },
                 ..
             },
-        |expressions|::ExpressionError::ConstantPolicy { start, end,.. } ->
+        |expr_state|::ExpressionError::ConstantPolicy { start, end,.. } ->
             ParseError {
                 start: start as u64,
                 end: end as u64,
@@ -978,14 +978,14 @@ machine data_message(
 machine duplicate_pattern_name(
     source: @[u8],
     out: @mutable [u8],
-    issue: |expressions|::ExpressionError,
+    issue: |expr_state|::ExpressionError,
     name: |tokens|::TokenSpan
 ) -> u64
     ensures result <= out.length {
-    let prefix: u64 = |src|::append_bytes(out, 0, |expressions|::error_message(issue));
+    let prefix: u64 = |src|::append_bytes(out, 0, |expr_state|::error_message(issue));
     let label: u64 = |src|::append_bytes(out, prefix, |text|::spelling(source, name));
     match issue {
-        |expressions|::ExpressionError::DuplicateArmBinding { .. } -> |src|::append_bytes(out, label, "` is introduced more than once in this arm"),
+        |expr_state|::ExpressionError::DuplicateArmBinding { .. } -> |src|::append_bytes(out, label, "` is introduced more than once in this arm"),
         _ -> |src|::append_bytes(out, label, "` is bound more than once in this arm")
     }
 }
@@ -1319,12 +1319,12 @@ public machine error_message(
         Reason::BareArrow -> |src|::append_bytes(out, 0, "machine entry bodies must use the `transition` keyword; bare `->` transitions are not supported"),
         Reason::Expression { issue } -> {
             transition issue {
-                |expressions|::ExpressionError::DuplicateArmBinding { name } -> duplicate_pattern_name(source, out, issue, name),
-                |expressions|::ExpressionError::DuplicateProofSelector { name } -> duplicate_pattern_name(source, out, issue, name),
-                |expressions|::ExpressionError::DuplicateEvidenceTerm { name } -> duplicate_pattern_name(source, out, issue, name),
-                |expressions|::ExpressionError::CarrierEntry { kind } -> {
+                |expr_state|::ExpressionError::DuplicateArmBinding { name } -> duplicate_pattern_name(source, out, issue, name),
+                |expr_state|::ExpressionError::DuplicateProofSelector { name } -> duplicate_pattern_name(source, out, issue, name),
+                |expr_state|::ExpressionError::DuplicateEvidenceTerm { name } -> duplicate_pattern_name(source, out, issue, name),
+                |expr_state|::ExpressionError::CarrierEntry { kind } -> {
                     let sign: @[u8] = |semantics|::cast_entry_kind_sign(kind);
-                    let prefix: u64 = |src|::append_bytes(out, 0, |expressions|::error_message(issue));
+                    let prefix: u64 = |src|::append_bytes(out, 0, |expr_state|::error_message(issue));
                     let first: u64 = |src|::append_bytes(out, prefix, sign);
                     let suggestion: u64 = |src|::append_bytes(
                         out,
@@ -1334,9 +1334,9 @@ public machine error_message(
                     let last: u64 = |src|::append_bytes(out, suggestion, sign);
                     |src|::append_bytes(out, last, " ...`")
                 },
-                |expressions|::ExpressionError::MissingDomain { kind } -> {
+                |expr_state|::ExpressionError::MissingDomain { kind } -> {
                     let sign: @[u8] = |semantics|::cast_entry_kind_sign(kind);
-                    let prefix: u64 = |src|::append_bytes(out, 0, |expressions|::error_message(issue));
+                    let prefix: u64 = |src|::append_bytes(out, 0, |expr_state|::error_message(issue));
                     let first: u64 = |src|::append_bytes(out, prefix, sign);
                     let example: u64 = |src|::append_bytes(out, first, "` after a cast starts a domain entry like `");
                     let name: u64 = |src|::append_bytes(out, example, sign);
@@ -1344,7 +1344,7 @@ public machine error_message(
                     let last: u64 = |src|::append_bytes(out, suggestion, sign);
                     |src|::append_bytes(out, last, " ...`")
                 },
-                |expressions|::ExpressionError::ConstantPolicy { start, spelling_end,.. } -> {
+                |expr_state|::ExpressionError::ConstantPolicy { start, spelling_end,.. } -> {
                     let first: u64 = |src|::append_bytes(out, 0, "the policy operator `");
                     let start_u64: u64 = start as u64;
                     let end_u64: u64 = spelling_end as u64;
@@ -1352,9 +1352,9 @@ public machine error_message(
                         true -> |src|::append_bytes(out, first, @source[start_u64..end_u64]),
                         false -> first
                     };
-                    |src|::append_bytes(out, after, |expressions|::error_message(issue))
+                    |src|::append_bytes(out, after, |expr_state|::error_message(issue))
                 },
-                _ -> |src|::append_bytes(out, 0, |expressions|::error_message(issue))
+                _ -> |src|::append_bytes(out, 0, |expr_state|::error_message(issue))
             }
         },
         Reason::UntypedAnonymousConstant ->

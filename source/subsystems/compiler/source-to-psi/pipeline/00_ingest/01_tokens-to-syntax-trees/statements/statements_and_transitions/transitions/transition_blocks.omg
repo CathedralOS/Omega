@@ -10,6 +10,8 @@ use {source_parser_expressions}/patterns/match_arms.omg as arms;
 use {source_parser_token_input}/token_input.omg as input;
 use {stage01_pattern_rows}/dispatch_subjects.omg as subjects;
 use {stage01_pattern_rows}/pattern_rows.omg as rows;
+use {source_parser_expressions}/parse/state.omg as expr_state;
+use {source_parser_expressions}/parse/match_expr.omg as expr_match;
 use {source_parser_expressions}/parse.omg as expressions;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/token_stream.omg as text;
@@ -60,7 +62,7 @@ public data Result [copy] {
     case Target(dispatch: Dispatch, site: |input|::ParserCursor);
     case Parsed(rest: |input|::ParserCursor);
     case Invalid(issue: Issue, site: |input|::ParserCursor);
-    case Expression(error: |expressions|::ExpressionError, site: |input|::ParserCursor);
+    case Expression(error: |expr_state|::ExpressionError, site: |input|::ParserCursor);
     case Expected(code: u8, site: |input|::ParserCursor);
     case Incomplete;
 }
@@ -136,9 +138,9 @@ machine header_operand(
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
     parser: @mutable |refs|::Stack
-) -> |expressions|::ExpressionResult {
-    let goal: |expressions|::Goal = parser.expressions.goal;
-    parser.expressions.goal = |expressions|::Goal::PatternComponent;
+) -> |expr_state|::ExpressionResult {
+    let goal: |expr_state|::Goal = parser.expressions.goal;
+    parser.expressions.goal = |expr_state|::Goal::PatternComponent;
     let status: u8 = |expressions|::parse_expr_fast(
         source,
         stream,
@@ -149,39 +151,39 @@ machine header_operand(
         @mutable parser.expressions,
         parser.expressions.base
     );
-    transition status == |expressions|::FAST_PARSED && parser.depth == 0u64 {
+    transition status == |expr_state|::FAST_PARSED && parser.depth == 0u64 {
         true -> {
             parser.expressions.goal = goal;
             mutable rest: |input|::ParserCursor = cursor;
             rest.pos = |input|::bounded_pos(parser.expressions.fast_pos);
-            |expressions|::ExpressionResult::Parsed { handle: parser.expressions.fast_handle, rest: rest }
+            |expr_state|::ExpressionResult::Parsed { handle: parser.expressions.fast_handle, rest: rest }
         },
         false -> {
             transition status {
-                |expressions|::FAST_EXPECTED -> {
+                |expr_state|::FAST_EXPECTED -> {
                     parser.expressions.goal = goal;
                     mutable site: |input|::ParserCursor = cursor;
                     site.pos = |input|::bounded_pos(parser.expressions.fast_pos);
-                    |expressions|::ExpressionResult::Expected { code: parser.expressions.fast_expected_code, site: site }
+                    |expr_state|::ExpressionResult::Expected { code: parser.expressions.fast_expected_code, site: site }
                 },
-                |expressions|::FAST_REFUSED -> {
+                |expr_state|::FAST_REFUSED -> {
                     parser.expressions.goal = goal;
                     mutable site: |input|::ParserCursor = cursor;
                     site.pos = |input|::bounded_pos(parser.expressions.fast_pos);
-                    |expressions|::ExpressionResult::Refused { error: parser.expressions.fast_error, site: site }
+                    |expr_state|::ExpressionResult::Refused { error: parser.expressions.fast_error, site: site }
                 },
-                |expressions|::FAST_INCOMPLETE -> {
+                |expr_state|::FAST_INCOMPLETE -> {
                     parser.expressions.goal = goal;
-                    |expressions|::ExpressionResult::Incomplete
+                    |expr_state|::ExpressionResult::Incomplete
                 },
                 _ -> {
-                    let parsed: |refs|::Progress = match status == |expressions|::FAST_HANDOFF {
+                    let parsed: |refs|::Progress = match status == |expr_state|::FAST_HANDOFF {
                         true -> |refs|::statement_operand_handoff(source, stream, generation, tables, parser),
                         false -> {
                             mutable rest: |input|::ParserCursor = cursor;
                             rest.pos = |input|::bounded_pos(parser.expressions.fast_pos);
-                            let stop_step: |expressions|::Step = |expressions|::Step::Stop {
-                                result: |expressions|::ExpressionResult::Parsed { handle: parser.expressions.fast_handle, rest: rest }
+                            let stop_step: |expr_state|::Step = |expr_state|::Step::Stop {
+                                result: |expr_state|::ExpressionResult::Parsed { handle: parser.expressions.fast_handle, rest: rest }
                             };
                             |refs|::statement_operand(source, stream, generation, tables, parser, stop_step)
                         }
@@ -189,7 +191,7 @@ machine header_operand(
                     parser.expressions.goal = goal;
                     match parsed {
                         |refs|::Progress::Done { result } -> |refs|::expression_result(result),
-                        _ -> |expressions|::ExpressionResult::Incomplete
+                        _ -> |expr_state|::ExpressionResult::Incomplete
                     }
                 }
             }
@@ -328,7 +330,7 @@ public machine resume_target(
             transition |input|::cursor_code(stream, rest) {
                 |input|::PUNCT_RIGHT_BRACE -> close_dispatch(stream, rest, generation, @mutable tables.statements, frame),
                 |input|::PUNCT_COMMA -> next_arm(source, stream, |input|::cursor_advance(stream, rest), generation, tables, pending, parser, frame),
-                _ -> Result::Expression { error: |expressions|::ExpressionError::ArmComma, site: rest }
+                _ -> Result::Expression { error: |expr_state|::ExpressionError::ArmComma, site: rest }
             }
         }
     }
@@ -387,7 +389,7 @@ machine next_arm(
         code == |input|::PUNCT_RIGHT_BRACE -> close_dispatch(stream, cursor, generation, @mutable tables.statements, frame),
         tables.statements.dispatches.used.pending_arms > frame.first && code == |input|::PUNCT_COMMA ->
             Result::Expression {
-                error: |expressions|::ExpressionError::ExtraArmComma,
+                error: |expr_state|::ExpressionError::ExtraArmComma,
                 site: cursor
             },
         _ -> {
@@ -402,7 +404,7 @@ machine next_arm(
             };
             transition {
                 !arrow.found -> Result::Expression {
-                        error: |expressions|::ExpressionError::MissingArrow,
+                        error: |expr_state|::ExpressionError::MissingArrow,
                         site: cursor
                     },
                 cursor.pos > cursor.end || arrow.offset >= cursor.end - cursor.pos || cursor.end > stream.kinds.length -> Result::Incomplete,
@@ -434,7 +436,7 @@ machine next_arm(
                                     },
                                 pending.arm_row.duplicate.end > pending.arm_row.duplicate.start ->
                                     Result::Expression {
-                                        error: |expressions|::ExpressionError::DuplicateArmBinding { name: pending.arm_row.duplicate },
+                                        error: |expr_state|::ExpressionError::DuplicateArmBinding { name: pending.arm_row.duplicate },
                                         site: head
                                     },
                                 _ -> {
@@ -496,15 +498,17 @@ machine read_row(
     // A single subject owns the entire positional record. Only the
     // enclosing tuple consumes its parentheses as component delimiters.
     let list: bool8 = match (count == 0) {
-    true -> |input|::leading_paren_group_has_top_level_comma(stream, head),
-    false -> match (|input|::cursor_code(stream, head) != |input|::PUNCT_LEFT_PAREN) {
-    true -> false,
-    false -> match (count == 1) {
-    true -> !|expressions|::starts_positional_arm(stream, head),
-    false -> true
-}
-}
-};
+        true -> |input|::leading_paren_group_has_top_level_comma(stream, head),
+        false ->
+            match (|input|::cursor_code(stream, head) != |input|::PUNCT_LEFT_PAREN) {
+                true -> false,
+                false ->
+                    match (count == 1) {
+                        true -> !|expr_match|::starts_positional_arm(stream, head),
+                        false -> true
+                    }
+            }
+    };
     let first: |input|::ParserCursor = match list {
         true -> |input|::cursor_advance(stream, head),
         false -> head
@@ -532,7 +536,7 @@ machine read_row(
                         !introduce(@row.bindings[..row.bound], 0, @mutable parser.expressions.matches) -> Result::Incomplete,
                         rest.pos < rest.end && |input|::cursor_code(stream, rest) != |tokens|::KEYWORD_BASE + |keywords|::KW_IF ->
                             Result::Expression {
-                                error: |expressions|::ExpressionError::PatternTail,
+                                error: |expr_state|::ExpressionError::PatternTail,
                                 site: rest
                             },
                         _ -> parts
@@ -556,11 +560,11 @@ machine resume_guard(
     let end: u64 = page.used.pending_arms as u64;
     transition {
         rest.pos != rest.end && dispatch.subjects.count == 0 -> Result::Invalid { issue: Issue::Pattern, site: rest },
-        rest.pos != rest.end -> Result::Expression { error: |expressions|::ExpressionError::GuardTail, site: rest },
+        rest.pos != rest.end -> Result::Expression { error: |expr_state|::ExpressionError::GuardTail, site: rest },
         _ -> {
             transition header {
                 Header::Duplicate { head, name } -> Result::Expression {
-                        error: |expressions|::ExpressionError::DuplicateArmBinding { name: name },
+                        error: |expr_state|::ExpressionError::DuplicateArmBinding { name: name },
                         site: head
                     },
                 Header::Arity { head, actual } ->
@@ -627,16 +631,16 @@ machine positional_component(
     capture: |spans|::PageHandle,
     tuple: bool8,
     row: @mutable Row
-) -> |expressions|::ExpressionResult {
+) -> |expr_state|::ExpressionResult {
     mutable frame: |arms|::Frame = |arms|::Frame { binding_base: scope.bound, .. };
     mutable pattern: |values|::TableDestructurePattern = |values|::TableDestructurePattern { .. };
-    let parsed: |expressions|::ExpressionResult = |expressions|::read_positional_pattern(source, stream, table, cursor, capture.generation, @mutable pattern);
+    let parsed: |expr_state|::ExpressionResult = |expr_match|::read_positional_pattern(source, stream, table, cursor, capture.generation, @mutable pattern);
     let offset: u64 = row.count;
     transition {
-        !(parsed in |expressions|::ExpressionResult::Parsed) -> parsed,
-        offset >= row.fields.length -> |expressions|::ExpressionResult::Incomplete,
-        !|named_fields|::bind_component(source, table, scope, @mutable frame, @mutable pattern, capture) -> |expressions|::ExpressionResult::Incomplete,
-        tuple && !defer_bindings(scope, frame.binding_base, row) -> |expressions|::ExpressionResult::Incomplete,
+        !(parsed in |expr_state|::ExpressionResult::Parsed) -> parsed,
+        offset >= row.fields.length -> |expr_state|::ExpressionResult::Incomplete,
+        !|named_fields|::bind_component(source, table, scope, @mutable frame, @mutable pattern, capture) -> |expr_state|::ExpressionResult::Incomplete,
+        tuple && !defer_bindings(scope, frame.binding_base, row) -> |expr_state|::ExpressionResult::Incomplete,
         _ -> {
             row.fields[offset] = |flow|::DispatchPattern {
                 capture: capture,
@@ -658,10 +662,10 @@ machine named_or_value(
     capture: |spans|::PageHandle,
     tuple: bool8,
     row: @mutable Row
-) -> |expressions|::ExpressionResult {
-    let operand: |expressions|::ExpressionResult = header_operand(source, stream, cursor, generation, tables, parser);
+) -> |expr_state|::ExpressionResult {
+    let operand: |expr_state|::ExpressionResult = header_operand(source, stream, cursor, generation, tables, parser);
     transition operand {
-        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+        |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
             transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE && |records|::is_head(
                     @tables.expressions,
                     handle,
@@ -677,7 +681,7 @@ machine named_or_value(
                     frame.decomposition = |records|::retain_pattern(source, @mutable tables.expressions, @mutable tables.type_references, handle);
                     let first: u64 = parser.expressions.match_fields.used;
                     let start: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    let fields: |expressions|::ExpressionResult = read_fields(
+                    let fields: |expr_state|::ExpressionResult = read_fields(
                         source,
                         stream,
                         start,
@@ -690,26 +694,26 @@ machine named_or_value(
                         129
                     );
                     transition fields {
-                        |expressions|::ExpressionResult::Parsed { .. } -> {
+                        |expr_state|::ExpressionResult::Parsed { .. } -> {
                             let offset: u64 = row.count;
                             transition {
-                                offset >= row.fields.length || frame.decomposition.head.arena_index == 0 -> |expressions|::ExpressionResult::Incomplete,
+                                offset >= row.fields.length || frame.decomposition.head.arena_index == 0 -> |expr_state|::ExpressionResult::Incomplete,
                                 !|named_fields|::publish(source, @mutable tables.expressions, @mutable parser.expressions.matches, @mutable frame, @mutable parser.expressions.match_fields, first) ->
-                                    |expressions|::ExpressionResult::Incomplete,
+                                    |expr_state|::ExpressionResult::Incomplete,
                                 !|outcome_proof_selectors|::bind(source, @tables.statements.dispatches, @mutable parser.expressions.matches, @mutable frame) ->
-                                    |expressions|::ExpressionResult::Incomplete,
+                                    |expr_state|::ExpressionResult::Incomplete,
                                 tuple && frame.duplicate.end > frame.duplicate.start ->
-                                    |expressions|::ExpressionResult::Refused {
-                                        error: |expressions|::ExpressionError::DuplicateArmBinding { name: frame.duplicate },
+                                    |expr_state|::ExpressionResult::Refused {
+                                        error: |expr_state|::ExpressionError::DuplicateArmBinding { name: frame.duplicate },
                                         site: cursor
                                     },
                                 tuple && frame.decomposition.proof_selectors.count != 0 ->
-                                    |expressions|::ExpressionResult::Refused {
-                                        error: |expressions|::ExpressionError::TupleProofSelector,
+                                    |expr_state|::ExpressionResult::Refused {
+                                        error: |expr_state|::ExpressionError::TupleProofSelector,
                                         site: cursor
                                     },
                                 tuple && !defer_bindings(@mutable parser.expressions.matches, frame.binding_base, row) ->
-                                    |expressions|::ExpressionResult::Incomplete,
+                                    |expr_state|::ExpressionResult::Incomplete,
                                 _ -> {
                                     row.fields[offset] = |flow|::DispatchPattern {
                                         capture: capture,
@@ -742,32 +746,32 @@ machine read_fields(
     first: u64,
     after_field: bool8,
     remaining: u64
-) -> |expressions|::ExpressionResult
+) -> |expr_state|::ExpressionResult
     terminates by remaining {
     transition |named_fields|::parse(source, stream, cursor, @mutable parser.expressions.match_fields, frame, first, after_field) {
         |named_fields|::Result::ProofSelectors { start } ->
             |outcome_proof_selectors|::parse(source, stream, start, generation, @mutable tables.statements.dispatches, frame),
-        |named_fields|::Result::Parsed { rest } -> |expressions|::ExpressionResult::Parsed { handle: |spans|::PageHandle { .. }, rest: rest },
-        |named_fields|::Result::Incomplete -> |expressions|::ExpressionResult::Incomplete,
-        |named_fields|::Result::Expected { code, site } -> |expressions|::ExpressionResult::Expected { code: code, site: site },
+        |named_fields|::Result::Parsed { rest } -> |expr_state|::ExpressionResult::Parsed { handle: |spans|::PageHandle { .. }, rest: rest },
+        |named_fields|::Result::Incomplete -> |expr_state|::ExpressionResult::Incomplete,
+        |named_fields|::Result::Expected { code, site } -> |expr_state|::ExpressionResult::Expected { code: code, site: site },
         |named_fields|::Result::RetiredCase { site } ->
-            |expressions|::ExpressionResult::Refused {
-                error: |expressions|::ExpressionError::RetiredCaseSelector,
+            |expr_state|::ExpressionResult::Refused {
+                error: |expr_state|::ExpressionError::RetiredCaseSelector,
                 site: site
             },
         |named_fields|::Result::Test { field, start } -> {
-            let test: |expressions|::ExpressionResult = header_operand(source, stream, start, generation, tables, parser);
+            let test: |expr_state|::ExpressionResult = header_operand(source, stream, start, generation, tables, parser);
             transition test {
-                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+                |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
                     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (field.site.pos as u64)));
                     transition {
                         |keywords|::lexeme_equals(word, "case") ->
-                            |expressions|::ExpressionResult::Refused {
-                                error: |expressions|::ExpressionError::RetiredCaseSelector,
+                            |expr_state|::ExpressionResult::Refused {
+                                error: |expr_state|::ExpressionError::RetiredCaseSelector,
                                 site: field.site
                             },
                         remaining == 0 || !|named_fields|::append(@mutable parser.expressions.match_fields, field.member, |values|::MatchFieldAction::Equal { value: handle }) ->
-                            |expressions|::ExpressionResult::Incomplete,
+                            |expr_state|::ExpressionResult::Incomplete,
                         _ -> read_fields(source, stream, rest, generation, tables, parser, frame, first, true, remaining - 1)
                     }
                 },
@@ -848,23 +852,23 @@ machine components(
                 false -> |rows|::BareDecomposition::None,
                 true -> |rows|::parse_bare_decomposition(stream, source, cursor, capture, @mutable tables.expressions)
             };
-            let component: |expressions|::ExpressionResult = match bare {
-                |rows|::BareDecomposition::Full -> |expressions|::ExpressionResult::Incomplete,
+            let component: |expr_state|::ExpressionResult = match bare {
+                |rows|::BareDecomposition::Full -> |expr_state|::ExpressionResult::Incomplete,
                 |rows|::BareDecomposition::Bound { dispatch, field,.. } -> {
                     let slot: u64 = row.bound;
                     match slot < row.bindings.length {
-                        false -> |expressions|::ExpressionResult::Incomplete,
+                        false -> |expr_state|::ExpressionResult::Incomplete,
                         true -> {
                             row.fields[offset] = dispatch;
                             row.bindings[slot] = field;
                             row.bound = slot + 1;
-                            |expressions|::ExpressionResult::Parsed { handle: |spans|::PageHandle { .. }, rest: after }
+                            |expr_state|::ExpressionResult::Parsed { handle: |spans|::PageHandle { .. }, rest: after }
                         }
                     }
                 },
                 |rows|::BareDecomposition::None ->
                     match {
-                        wildcard -> |expressions|::ExpressionResult::Parsed { handle: |spans|::PageHandle { .. }, rest: after },
+                        wildcard -> |expr_state|::ExpressionResult::Parsed { handle: |spans|::PageHandle { .. }, rest: after },
                         (code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE) && (after.pos == cursor.end || next == |tokens|::KEYWORD_BASE + |keywords|::KW_IF || (list && (next == |input|::PUNCT_COMMA || next == |input|::PUNCT_RIGHT_PAREN))) -> {
                             let b_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
                             let b_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
@@ -878,11 +882,11 @@ machine components(
                                 |values|::ExpressionNode::Boolean { value: code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE }
                             );
                             match b_handle.arena_index == 0u32 {
-                                true -> |expressions|::ExpressionResult::Incomplete,
-                                false -> |expressions|::ExpressionResult::Parsed { handle: b_handle, rest: after }
+                                true -> |expr_state|::ExpressionResult::Incomplete,
+                                false -> |expr_state|::ExpressionResult::Parsed { handle: b_handle, rest: after }
                             }
                         },
-                        capture.arena_index != 0 && code == |input|::PUNCT_LEFT_PAREN && (count == 1 || |expressions|::starts_positional_arm(stream, cursor)) ->
+                        capture.arena_index != 0 && code == |input|::PUNCT_LEFT_PAREN && (count == 1 || |expr_match|::starts_positional_arm(stream, cursor)) ->
                             positional_component(
                                 source,
                                 stream,
@@ -899,7 +903,7 @@ machine components(
                     }
             };
             transition component {
-                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+                |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
                     match wildcard || handle.arena_index != 0 {
                         true -> {
                             row.fields[offset] = |rows|::value_pattern(handle);
@@ -916,9 +920,9 @@ machine components(
                         _ -> components(source, stream, |input|::cursor_advance(stream, rest), generation, tables, parser, captures, list, row, remaining - 1)
                     }
                 },
-                |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
-                |expressions|::ExpressionResult::Expected { code as expected, site } -> Result::Expected { code: expected, site: site },
-                |expressions|::ExpressionResult::Incomplete -> Result::Incomplete
+                |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                |expr_state|::ExpressionResult::Expected { code as expected, site } -> Result::Expected { code: expected, site: site },
+                |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete
             }
         }
     }

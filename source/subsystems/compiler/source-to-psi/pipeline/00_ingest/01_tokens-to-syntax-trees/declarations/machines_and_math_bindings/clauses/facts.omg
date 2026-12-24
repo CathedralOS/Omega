@@ -8,7 +8,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {source_parser_expressions}/operators/operators.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {source_parser_token_input}/token_input.omg as input;
-use {source_parser_expressions}/parse.omg as expressions;
+use {source_parser_expressions}/parse/state.omg as expr_state;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
@@ -24,7 +24,7 @@ public data Result [copy] {
     case Parsed(rest: |input|::ParserCursor);
     case Expected(site: |input|::ParserCursor, code: u8);
     case ExpectedSeparator(site: |input|::ParserCursor);
-    case Expression(site: |input|::ParserCursor, error: |expressions|::ExpressionError);
+    case Expression(site: |input|::ParserCursor, error: |expr_state|::ExpressionError);
     case NamedRequires;
     case MissingTerminator;
     case MissingSeparator(site: |input|::ParserCursor);
@@ -321,7 +321,7 @@ machine starts_following_item(
         item == |items|::ITEM_WORD_DOMAIN -> {
             let before: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
             let fact: bool8 = match subject(true, source, stream, cursor, generation, table, stack) {
-                |expressions|::ExpressionResult::Parsed { rest,.. } -> |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON,
+                |expr_state|::ExpressionResult::Parsed { rest,.. } -> |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON,
                 _ -> false
             };
             |trees|::rewind_operand(table, before);
@@ -541,7 +541,7 @@ machine subject(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
-) -> |expressions|::ExpressionResult {
+) -> |expr_state|::ExpressionResult {
     transition !may_have_top_level_logical_operator(stream, cursor) {
         true ->
             |refs|::parse_expression_handle_with_stack(
@@ -549,23 +549,23 @@ machine subject(
                 stream,
                 cursor,
                 generation,
-                |expressions|::Goal::ProofFact { logical: logical_subject },
+                |expr_state|::Goal::ProofFact { logical: logical_subject },
                 table,
                 stack
             ),
         false -> {
             let before: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
-            let trial: |expressions|::ExpressionResult = |refs|::parse_expression_handle_with_stack(
+            let trial: |expr_state|::ExpressionResult = |refs|::parse_expression_handle_with_stack(
                 source,
                 stream,
                 cursor,
                 generation,
-                |expressions|::Goal::NoStructLiteral { logical: logical_subject },
+                |expr_state|::Goal::NoStructLiteral { logical: logical_subject },
                 table,
                 stack
             );
             let logical: bool8 = match trial {
-                |expressions|::ExpressionResult::Parsed { handle,.. } -> authored_logical(@table.expressions, handle.arena_index as u64),
+                |expr_state|::ExpressionResult::Parsed { handle,.. } -> authored_logical(@table.expressions, handle.arena_index as u64),
                 _ -> false
             };
             transition logical {
@@ -577,7 +577,7 @@ machine subject(
                         stream,
                         cursor,
                         generation,
-                        |expressions|::Goal::ProofFact { logical: logical_subject },
+                        |expr_state|::Goal::ProofFact { logical: logical_subject },
                         table,
                         stack
                     )
@@ -734,10 +734,10 @@ machine domains(
             transition |refs|::parse_proof_membership_with_stack(source, stream, separator, value, alternatives, table, stack) {
                 |refs|::ProofMember::Expression { result } -> {
                     transition result {
-                        |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
-                        |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
-                        |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
-                        |expressions|::ExpressionResult::Parsed { handle, rest } -> append(page, |syntax|::ProofFact::Expression { value: handle }, rest)
+                        |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
+                        |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+                        |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                        |expr_state|::ExpressionResult::Parsed { handle, rest } -> append(page, |syntax|::ProofFact::Expression { value: handle }, rest)
                     }
                 },
                 |refs|::ProofMember::Conjunct { test, rest } -> {
@@ -844,10 +844,10 @@ machine parse_fact(
 ) -> Result {
     let capacity: u64 = page.facts.length;
     transition subject((owner in FactOwner::DefaultDomain) || (owner in FactOwner::Domain), source, stream, cursor, generation, table, stack) {
-        |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
-        |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
-        |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
-        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+        |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+        |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+        |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
+        |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64)));
             transition |keywords|::lexeme_equals(word, "in") {
                 false -> expression_fact(owner, source, stream, rest, handle, page, @mutable table.expressions),

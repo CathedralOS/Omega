@@ -11,6 +11,10 @@ use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/expressions/values/display.omg;
+use {source_parser_expressions}/parse/state.omg as expr_state;
+use {source_parser_expressions}/parse/match_expr.omg as expr_match;
+use {source_parser_expressions}/parse/primary_and_struct.omg as expr_primary;
+use {source_parser_expressions}/parse/suffixes_and_calls.omg as expr_suffixes;
 use {source_parser_expressions}/parse.omg as expressions;
 use {source_parser_expressions}/primary/static_calls.omg as generic;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
@@ -39,21 +43,21 @@ public data TypePosition [copy] {
 
 public data TypeError [copy] {
     case Expected(code: u8);
-    case Invalid(issue: |expressions|::TypeIssue);
-    case Expression(issue: |expressions|::ExpressionError);
+    case Invalid(issue: |expr_state|::TypeIssue);
+    case Expression(issue: |expr_state|::ExpressionError);
 }
 
 public machine inline_callable_error(
 ) -> TypeError {
-    TypeError::Invalid { issue: |expressions|::TypeIssue::InlineCallable }
+    TypeError::Invalid { issue: |expr_state|::TypeIssue::InlineCallable }
 }
 
 public machine error_message(
     problem: TypeError
 ) -> @[u8] {
     match problem {
-        TypeError::Invalid { issue } -> |expressions|::type_message(issue),
-        TypeError::Expression { issue } -> |expressions|::error_message(issue),
+        TypeError::Invalid { issue } -> |expr_state|::type_message(issue),
+        TypeError::Expression { issue } -> |expr_state|::error_message(issue),
         TypeError::Expected { code } -> "expected token"
     }
 }
@@ -77,10 +81,10 @@ public data Probe [copy] {
     cursor: |input|::ParserCursor;
     checkpoint: |trees|::OperandCheckpoint;
     base: u64;
-    goal: |expressions|::Goal;
+    goal: |expr_state|::Goal;
     match_fields: u64;
     bound: u64;
-    lists: |expressions|::ExpressionLists;
+    lists: |expr_state|::ExpressionLists;
 }
 
 // Only a leading bracket can be both a type and an array value.
@@ -99,7 +103,7 @@ public data SymbolHead [copy] {
 }
 
 public data StaticTarget [copy] {
-    case Call(call: |expressions|::StaticTypeCall);
+    case Call(call: |expr_state|::StaticTypeCall);
     case Symbol(head: SymbolHead, operand: |generic|::TypeOperand);
 }
 
@@ -195,7 +199,7 @@ machine set_emit(
 
 machine set_expr(
     stack: @mutable Stack,
-    next: |expressions|::Step
+    next: |expr_state|::Step
 ) -> Step {
     stack.pending_expr_step = next;
     Step::ExpressionPending
@@ -404,7 +408,7 @@ machine finish_generic(
                 !post_check.application_only && next == |input|::PUNCT_LEFT_BRACKET ->
                     Step::Stop {
                         result: TypeResult::Refused {
-                            error: TypeError::Invalid { issue: |expressions|::TypeIssue::RetiredBrackets },
+                            error: TypeError::Invalid { issue: |expr_state|::TypeIssue::RetiredBrackets },
                             site: rest
                         }
                     },
@@ -462,7 +466,7 @@ machine enter_argument(
         generic && head == APOSTROPHE ->
             Step::Stop {
                 result: TypeResult::Refused {
-                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::LateLifetime },
+                    error: TypeError::Invalid { issue: |expr_state|::TypeIssue::LateLifetime },
                     site: cursor
                 }
             },
@@ -471,7 +475,7 @@ machine enter_argument(
                 false ->
                     Step::Stop {
                         result: TypeResult::Refused {
-                            error: TypeError::Invalid { issue: |expressions|::TypeIssue::MisplacedOpening },
+                            error: TypeError::Invalid { issue: |expr_state|::TypeIssue::MisplacedOpening },
                             site: cursor
                         }
                     },
@@ -536,10 +540,10 @@ data ArgumentResult [copy] {
 machine classify_argument(
     stream: @|tokens|::CompactTokenStream,
     table: @|values|::ExpressionTable,
-    result: |expressions|::ExpressionResult
+    result: |expr_state|::ExpressionResult
 ) -> ArgumentResult {
     transition result {
-        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+        |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
             let next: u8 = |input|::cursor_code(stream, rest);
             let index: u64 = handle.arena_index as u64;
             transition {
@@ -633,10 +637,10 @@ machine grouped_argument_name(
 machine static_argument_expression(
     stack: @mutable Stack,
     cursor: |input|::ParserCursor,
-    result: |expressions|::ExpressionResult
+    result: |expr_state|::ExpressionResult
 ) -> Step {
     transition result {
-        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+        |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
             mutable after: |input|::ParserCursor = rest;
             after.constant_position = cursor.constant_position;
             set_emit(stack, |types|::TypeReferenceNode::ConstExpression { expression: handle }, after)
@@ -659,7 +663,7 @@ machine argument_fallback(
         true ->
             Step::Stop {
                 result: TypeResult::Refused {
-                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::ExpectedStaticArgument },
+                    error: TypeError::Invalid { issue: |expr_state|::TypeIssue::ExpectedStaticArgument },
                     site: cursor
                 }
             },
@@ -726,7 +730,7 @@ machine finish_domain_arguments(
             mutable complete: |membership|::Test = test;
             complete.node.domain_arguments = range;
             stack.expressions.pending_membership = |membership|::Action::Publish { test: complete, rest: rest };
-            set_expr(stack, |expressions|::Step::Membership)
+            set_expr(stack, |expr_state|::Step::Membership)
         },
         |args|::Target::Cast { site } -> {
             mutable cast: |casts|::Site = site;
@@ -807,7 +811,7 @@ machine enter_type(
         kind == |dispatch|::ENTER_TYPE_RETIRED_DYN ->
             Step::Stop {
                 result: TypeResult::Refused {
-                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::RetiredDyn },
+                    error: TypeError::Invalid { issue: |expr_state|::TypeIssue::RetiredDyn },
                     site: cursor
                 }
             },
@@ -846,14 +850,14 @@ machine enter_named(
                 next != LESS && |keywords|::lexeme_equals(|text|::spelling(source, |input|::current_word_span(stream, cursor)), "bool") ->
                     Step::Stop {
                         result: TypeResult::Refused {
-                            error: TypeError::Invalid { issue: |expressions|::TypeIssue::PlainBoolean },
+                            error: TypeError::Invalid { issue: |expr_state|::TypeIssue::PlainBoolean },
                             site: cursor
                         }
                     },
                 !application && next == |input|::PUNCT_LEFT_BRACKET ->
                     Step::Stop {
                         result: TypeResult::Refused {
-                            error: TypeError::Invalid { issue: |expressions|::TypeIssue::RetiredBrackets },
+                            error: TypeError::Invalid { issue: |expr_state|::TypeIssue::RetiredBrackets },
                             site: rest
                         }
                     },
@@ -951,21 +955,21 @@ machine unwind(
         },
         TypeFrame::TypePrimary { level } -> {
             let probe: Probe = stack.probes[frame_slot];
-            let fallback: |expressions|::TypeFallback = stack.type_fallbacks[frame_slot];
+            let fallback: |expr_state|::TypeFallback = stack.type_fallbacks[frame_slot];
             stack.expressions.base = probe.base;
             let accepted: bool8 = match fallback {
-                |expressions|::TypeFallback::Required -> true,
+                |expr_state|::TypeFallback::Required -> true,
                 _ -> {
                     let index: u64 = current.arena_index as u64;
                     index > 0 && index <= tables.type_references.nodes.length && applied_type(@tables.type_references, tables.type_references.nodes[index - 1])
-                        && |expressions|::accepts_type_operand(source, stream, @stack.expressions, level, cursor)
+                        && |expr_primary|::accepts_type_operand(source, stream, @stack.expressions, level, cursor)
                 }
             };
             transition accepted {
-                true -> set_expr(stack, |expressions|::finish_type_operand(stream, @mutable tables.expressions, level, probe.cursor, current, cursor)),
+                true -> set_expr(stack, |expr_primary|::finish_type_operand(stream, @mutable tables.expressions, level, probe.cursor, current, cursor)),
                 false -> {
                     transition fallback {
-                        |expressions|::TypeFallback::Name { name, members, rest } ->
+                        |expr_state|::TypeFallback::Name { name, members, rest } ->
                             retry_name(current.generation, tables, stack, probe, level, name, members, rest),
                         _ -> Step::Stop { result: TypeResult::Incomplete }
                     }
@@ -974,7 +978,7 @@ machine unwind(
         },
         TypeFrame::ZeroValue { base, level } -> {
             stack.expressions.base = base;
-            set_expr(stack, |expressions|::finish_zero_value(stream, @mutable tables.expressions, @stack.expressions, level, current, cursor))
+            set_expr(stack, |expr_suffixes|::finish_zero_value(stream, @mutable tables.expressions, @stack.expressions, level, current, cursor))
         },
         TypeFrame::AppliedRequirement { base, level, separator, target, after_member,.. } -> {
             stack.expressions.base = base;
@@ -985,7 +989,7 @@ machine unwind(
                 true ->
                     set_expr(
                         stack,
-                        |expressions|::begin_applied_requirement(
+                        |expr_suffixes|::begin_applied_requirement(
                             source,
                             stream,
                             @mutable tables.expressions,
@@ -1034,16 +1038,16 @@ machine fixed_array(
     cursor: |input|::ParserCursor,
     tables: @mutable |trees|::SyntaxTreeTables,
     element: |spans|::PageHandle,
-    result: |expressions|::ExpressionResult
+    result: |expr_state|::ExpressionResult
 ) -> Step {
     transition result {
-        |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
-        |expressions|::ExpressionResult::Expected { code, site } -> expected(site, code),
-        |expressions|::ExpressionResult::Refused { error, site } ->
+        |expr_state|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
+        |expr_state|::ExpressionResult::Expected { code, site } -> expected(site, code),
+        |expr_state|::ExpressionResult::Refused { error, site } ->
             Step::Stop {
                 result: TypeResult::Refused { error: TypeError::Expression { issue: error }, site: site }
             },
-        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+        |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
             let index: u64 = handle.arena_index as u64;
             transition {
@@ -1116,7 +1120,7 @@ public data Stack {
     frames: [TypeFrame; 128];
     probes: [Probe; 128];
     static_targets: [StaticTarget; 128];
-    type_fallbacks: [|expressions|::TypeFallback; 128];
+    type_fallbacks: [|expr_state|::TypeFallback; 128];
     depth: u64;
     pending_static: StaticTarget;
     pending_frame: SmallFrame;
@@ -1125,8 +1129,8 @@ public data Stack {
     pending_selection_position: |generic|::SelectionPosition;
     pending_cast: |casts|::Action;
     pending_emit: |types|::TypeReferenceNode;
-    pending_expr_step: |expressions|::Step;
-    expressions: |expressions|::ExpressionStack;
+    pending_expr_step: |expr_state|::Step;
+    expressions: |expr_state|::ExpressionStack;
 }
 
 public data SimpleTypeResult [copy] {
@@ -1260,7 +1264,7 @@ machine invalid_selection(
         true ->
             Step::Stop {
                 result: TypeResult::Refused {
-                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::ExpectedScopedTypeSelection },
+                    error: TypeError::Invalid { issue: |expr_state|::TypeIssue::ExpectedScopedTypeSelection },
                     site: site
                 }
             },
@@ -1273,7 +1277,7 @@ machine invalid_arguments(
 ) -> Step {
     Step::Stop {
         result: TypeResult::Refused {
-            error: TypeError::Expression { issue: |expressions|::ExpressionError::ExplicitArguments },
+            error: TypeError::Expression { issue: |expr_state|::ExpressionError::ExplicitArguments },
             site: separator
         }
     }
@@ -1329,7 +1333,7 @@ machine resume_operand(
         StaticTarget::Call { call } ->
             set_expr(
                 stack,
-                |expressions|::resume_static_operand(
+                |expr_suffixes|::resume_static_operand(
                     source,
                     stream,
                     @mutable tables.expressions,
@@ -1762,9 +1766,9 @@ public machine parse_expression_handle(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    goal: |expressions|::Goal,
+    goal: |expr_state|::Goal,
     tables: @mutable |trees|::SyntaxTreeTables
-) -> |expressions|::ExpressionResult {
+) -> |expr_state|::ExpressionResult {
     let result: TypeResult = parse(source, stream, cursor, generation, Start::Expression { goal: goal }, tables);
     expression_result(result)
 }
@@ -1774,10 +1778,10 @@ public machine parse_expression_handle_with_stack(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    goal: |expressions|::Goal,
+    goal: |expr_state|::Goal,
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable Stack
-) -> |expressions|::ExpressionResult {
+) -> |expr_state|::ExpressionResult {
     initialize(stack);
     stack.expressions.goal = goal;
     let checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(tables);
@@ -1792,26 +1796,26 @@ public machine parse_expression_handle_with_stack(
         0u64
     );
     transition status {
-        |expressions|::FAST_PARSED -> {
+        |expr_state|::FAST_PARSED -> {
             mutable rest: |input|::ParserCursor = cursor;
             rest.pos = |input|::bounded_pos(stack.expressions.fast_pos);
-            |expressions|::ExpressionResult::Parsed { handle: stack.expressions.fast_handle, rest: rest }
+            |expr_state|::ExpressionResult::Parsed { handle: stack.expressions.fast_handle, rest: rest }
         },
-        |expressions|::FAST_EXPECTED -> {
+        |expr_state|::FAST_EXPECTED -> {
             |trees|::rewind_operand(tables, checkpoint);
             mutable site: |input|::ParserCursor = cursor;
             site.pos = |input|::bounded_pos(stack.expressions.fast_pos);
-            |expressions|::ExpressionResult::Expected { code: stack.expressions.fast_expected_code, site: site }
+            |expr_state|::ExpressionResult::Expected { code: stack.expressions.fast_expected_code, site: site }
         },
-        |expressions|::FAST_REFUSED -> {
+        |expr_state|::FAST_REFUSED -> {
             |trees|::rewind_operand(tables, checkpoint);
             mutable site: |input|::ParserCursor = cursor;
             site.pos = |input|::bounded_pos(stack.expressions.fast_pos);
-            |expressions|::ExpressionResult::Refused { error: stack.expressions.fast_error, site: site }
+            |expr_state|::ExpressionResult::Refused { error: stack.expressions.fast_error, site: site }
         },
-        |expressions|::FAST_INCOMPLETE -> {
+        |expr_state|::FAST_INCOMPLETE -> {
             |trees|::rewind_operand(tables, checkpoint);
-            |expressions|::ExpressionResult::Incomplete
+            |expr_state|::ExpressionResult::Incomplete
         },
         _ -> {
             let result: TypeResult = match run(
@@ -1839,20 +1843,20 @@ public machine parse_expression_handle_with_stack(
 
 public machine expression_result(
     result: TypeResult
-) -> |expressions|::ExpressionResult {
+) -> |expr_state|::ExpressionResult {
     transition result {
-        TypeResult::Parsed { handle, rest } -> |expressions|::ExpressionResult::Parsed { handle: handle, rest: rest },
-        TypeResult::Incomplete -> |expressions|::ExpressionResult::Incomplete,
+        TypeResult::Parsed { handle, rest } -> |expr_state|::ExpressionResult::Parsed { handle: handle, rest: rest },
+        TypeResult::Incomplete -> |expr_state|::ExpressionResult::Incomplete,
         TypeResult::Refused { error as selected_error, site } -> {
             let error: TypeError = selected_error;
             transition error {
-                TypeError::Expected { code } -> |expressions|::ExpressionResult::Expected { code: code, site: site },
+                TypeError::Expected { code } -> |expr_state|::ExpressionResult::Expected { code: code, site: site },
                 TypeError::Invalid { issue } ->
-                    |expressions|::ExpressionResult::Refused {
-                        error: |expressions|::ExpressionError::CastTarget { issue: issue },
+                    |expr_state|::ExpressionResult::Refused {
+                        error: |expr_state|::ExpressionError::CastTarget { issue: issue },
                         site: site
                     },
-                TypeError::Expression { issue } -> |expressions|::ExpressionResult::Refused { error: issue, site: site }
+                TypeError::Expression { issue } -> |expr_state|::ExpressionResult::Refused { error: issue, site: site }
             }
         }
     }
@@ -1861,7 +1865,7 @@ public machine expression_result(
 data Start [copy] {
     case Symbol;
     case Type(position: TypePosition);
-    case Expression(goal: |expressions|::Goal);
+    case Expression(goal: |expr_state|::Goal);
 }
 
 public machine initialize(
@@ -1875,8 +1879,8 @@ public machine initialize(
     stack.expressions.matches.bound = 0;
     stack.expressions.static_lists.count = 0;
     stack.expressions.static_lists.depth = 0;
-    stack.expressions.lists = |expressions|::ExpressionLists { .. };
-    stack.expressions.goal = |expressions|::Goal::Expression;
+    stack.expressions.lists = |expr_state|::ExpressionLists { .. };
+    stack.expressions.goal = |expr_state|::Goal::Expression;
 }
 
 public data Progress [copy] {
@@ -1892,7 +1896,7 @@ public machine statement_operand_handoff(
     stack: @mutable Stack
 ) -> Progress {
     transition stack.expressions.handoff {
-        |expressions|::Step::Block { opening, depth } -> {
+        |expr_state|::Step::Block { opening, depth } -> {
             transition stack.depth == 0u64 {
                 true -> Progress::Block { opening: opening, depth: depth },
                 false -> Progress::Done { result: TypeResult::Incomplete }
@@ -1916,9 +1920,9 @@ public machine statement_operand(
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable Stack,
-    operand: |expressions|::Step
+    operand: |expr_state|::Step
 ) -> Progress {
-    let inline_step: |expressions|::Step = |expressions|::run_until_handoff(
+    let inline_step: |expr_state|::Step = |expressions|::run_until_handoff(
         source,
         stream,
         generation,
@@ -1929,17 +1933,17 @@ public machine statement_operand(
         8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64
     );
     transition inline_step {
-        |expressions|::Step::Stop { result } -> {
+        |expr_state|::Step::Stop { result } -> {
             transition stack.depth == 0u64 {
                 true ->
                     Progress::Done {
                         result: match result {
-                            |expressions|::ExpressionResult::Parsed { handle, rest } -> TypeResult::Parsed { handle: handle, rest: rest },
-                            |expressions|::ExpressionResult::Expected { code, site } ->
+                            |expr_state|::ExpressionResult::Parsed { handle, rest } -> TypeResult::Parsed { handle: handle, rest: rest },
+                            |expr_state|::ExpressionResult::Expected { code, site } ->
                                 TypeResult::Refused { error: TypeError::Expected { code: code }, site: site },
-                            |expressions|::ExpressionResult::Refused { error, site } ->
+                            |expr_state|::ExpressionResult::Refused { error, site } ->
                                 TypeResult::Refused { error: TypeError::Expression { issue: error }, site: site },
-                            |expressions|::ExpressionResult::Incomplete -> TypeResult::Incomplete
+                            |expr_state|::ExpressionResult::Incomplete -> TypeResult::Incomplete
                         }
                     },
                 false -> {
@@ -1951,7 +1955,7 @@ public machine statement_operand(
                 }
             }
         },
-        |expressions|::Step::Block { opening, depth } -> {
+        |expr_state|::Step::Block { opening, depth } -> {
             transition stack.depth == 0u64 {
                 true -> Progress::Block { opening: opening, depth: depth },
                 false -> Progress::Done { result: TypeResult::Incomplete }
@@ -1969,7 +1973,7 @@ public machine statement_operand(
 
 public data ProofMember [copy] {
     case Conjunct(test: |values|::TableMembershipExpression, rest: |input|::ParserCursor);
-    case Expression(result: |expressions|::ExpressionResult);
+    case Expression(result: |expr_state|::ExpressionResult);
 }
 
 // The clause cursor owns the fact checkpoint. A conjunction transfers
@@ -1996,18 +2000,18 @@ public machine parse_proof_membership_with_stack(
     stack: @mutable Stack
 ) -> ProofMember {
     initialize(stack);
-    stack.expressions.goal = |expressions|::Goal::ProofFact { logical: false };
+    stack.expressions.goal = |expr_state|::Goal::ProofFact { logical: false };
     let form: |membership|::Form = match alternatives {
         true -> |membership|::Form::Alternatives,
         false -> |membership|::Form::Conjunct
     };
     let action: |membership|::Action = |membership|::begin(stream, separator, subject, 0, 0, form);
     stack.expressions.pending_membership = action;
-    let first: Step = set_expr(stack, |expressions|::Step::Membership);
+    let first: Step = set_expr(stack, |expr_state|::Step::Membership);
     transition run(source, stream, subject.generation, tables, stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
         Step::Conjunct { test, rest } -> ProofMember::Conjunct { test: test, rest: rest },
         Step::Stop { result } -> ProofMember::Expression { result: expression_result(result) },
-        _ -> ProofMember::Expression { result: |expressions|::ExpressionResult::Incomplete }
+        _ -> ProofMember::Expression { result: |expr_state|::ExpressionResult::Incomplete }
     }
 }
 
@@ -2068,7 +2072,7 @@ machine parse_with_stack(
             },
         Start::Expression { goal } -> {
             stack.expressions.goal = goal;
-            set_expr(stack, |expressions|::Step::Operand { cursor: cursor, depth: 0 })
+            set_expr(stack, |expr_state|::Step::Operand { cursor: cursor, depth: 0 })
         }
     };
     let result: TypeResult = match run(source, stream, generation, tables, stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
@@ -2134,13 +2138,13 @@ machine evaluate(
             stack.frames[slot] = TypeFrame::Constant { request: request };
             stack.depth = slot + 1;
             stack.expressions.goal = match request {
-                Embedded::CallValue -> |expressions|::Goal::ConstInteger,
-                Embedded::Argument { .. } -> |expressions|::Goal::ConstInteger,
-                Embedded::Length { .. } -> |expressions|::Goal::Expression
+                Embedded::CallValue -> |expr_state|::Goal::ConstInteger,
+                Embedded::Argument { .. } -> |expr_state|::Goal::ConstInteger,
+                Embedded::Length { .. } -> |expr_state|::Goal::Expression
             };
             mutable start: |input|::ParserCursor = cursor;
             start.constant_position = true;
-            set_expr(stack, |expressions|::Step::Operand { cursor: start, depth: stack.expressions.base })
+            set_expr(stack, |expr_state|::Step::Operand { cursor: start, depth: stack.expressions.base })
         }
     }
 }
@@ -2154,11 +2158,11 @@ machine finish_call_value(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable Stack,
     probe: Probe,
-    result: |expressions|::ExpressionResult
+    result: |expr_state|::ExpressionResult
 ) -> Step {
     let depth: u64 = stack.depth;
     transition result {
-        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+        |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
             let index: u64 = handle.arena_index as u64;
             transition {
                 index == 0 || index > tables.expressions.nodes.length || depth == 0 || depth > stack.frames.length ->
@@ -2199,19 +2203,19 @@ machine finish_expression(
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable Stack,
-    result: |expressions|::ExpressionResult
+    result: |expr_state|::ExpressionResult
 ) -> Step {
     let depth: u64 = stack.depth;
     transition {
         depth == 0 -> {
             transition result {
-                |expressions|::ExpressionResult::Parsed { handle, rest } -> Step::Stop { result: TypeResult::Parsed { handle: handle, rest: rest } },
-                |expressions|::ExpressionResult::Expected { code, site } -> expected(site, code),
-                |expressions|::ExpressionResult::Refused { error, site } ->
+                |expr_state|::ExpressionResult::Parsed { handle, rest } -> Step::Stop { result: TypeResult::Parsed { handle: handle, rest: rest } },
+                |expr_state|::ExpressionResult::Expected { code, site } -> expected(site, code),
+                |expr_state|::ExpressionResult::Refused { error, site } ->
                     Step::Stop {
                         result: TypeResult::Refused { error: TypeError::Expression { issue: error }, site: site }
                     },
-                |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete }
+                |expr_state|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete }
             }
         },
         depth <= stack.frames.length -> {
@@ -2226,7 +2230,7 @@ machine finish_expression(
                         Embedded::Length { element } -> fixed_array(stack, stream, probe.cursor, tables, element, result),
                         Embedded::CallValue -> {
                             transition {
-                                result in |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
+                                result in |expr_state|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
                                 classify_argument(stream, @tables.expressions, result) in ArgumentResult::Value ->
                                     finish_call_value(source, stream, generation, tables, stack, probe, result),
                                 _ -> expected(probe.cursor, GREATER)
@@ -2250,10 +2254,10 @@ machine finish_argument_probe(
     stack: @mutable Stack,
     probe: Probe,
     required: bool8,
-    result: |expressions|::ExpressionResult
+    result: |expr_state|::ExpressionResult
 ) -> Step {
     transition result {
-        |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
+        |expr_state|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
         _ -> {
             transition classify_argument(stream, @tables.expressions, result) {
                 ArgumentResult::Value -> static_argument_expression(stack, probe.cursor, result),
@@ -2330,8 +2334,8 @@ machine cast_step(
         |casts|::Action::Ready { site, rest } -> set_cast(stack, |casts|::publish(stream, site, rest, tables)),
         |casts|::Action::Resume { base, depth, value, rest } -> {
             stack.expressions.base = base;
-            let result: |expressions|::ExpressionResult = |expressions|::ExpressionResult::Parsed { handle: value, rest: rest };
-            set_expr(stack, |expressions|::Step::Value { result: result, depth: depth })
+            let result: |expr_state|::ExpressionResult = |expr_state|::ExpressionResult::Parsed { handle: value, rest: rest };
+            set_expr(stack, |expr_state|::Step::Value { result: result, depth: depth })
         }
     }
 }
@@ -2379,7 +2383,7 @@ machine retry_name(
     rest: |input|::ParserCursor
 ) -> Step {
     rewind_probe(stack, tables, probe);
-    set_expr(stack, |expressions|::ordinary_name(rest, generation, @mutable tables.expressions, level, name, members))
+    set_expr(stack, |expr_primary|::ordinary_name(rest, generation, @mutable tables.expressions, level, name, members))
 }
 
 machine advance_type(
@@ -2393,10 +2397,10 @@ machine advance_type(
     let depth: u64 = stack.depth;
     transition step {
         Step::ExpressionPending -> {
-            let selected_next: |expressions|::Step = stack.pending_expr_step;
-            let next: |expressions|::Step = selected_next;
+            let selected_next: |expr_state|::Step = stack.pending_expr_step;
+            let next: |expr_state|::Step = selected_next;
             transition next {
-                |expressions|::Step::Membership -> {
+                |expr_state|::Step::Membership -> {
                     let selected_action: |membership|::Action = stack.expressions.pending_membership;
                     let action: |membership|::Action = selected_action;
                     transition action {
@@ -2422,12 +2426,12 @@ machine advance_type(
                                 true -> Step::Conjunct { test: test.node, rest: rest },
                                 false -> {
                                     stack.expressions.pending_membership = |membership|::publish(stream, @mutable tables.expressions, test, rest);
-                                    set_expr(stack, |expressions|::Step::Membership)
+                                    set_expr(stack, |expr_state|::Step::Membership)
                                 }
                             }
                         },
                         |membership|::Action::Complete { value, rest, depth as level } -> {
-                            transition (stack.expressions.goal in |expressions|::Goal::ProofFact) && level == 0 {
+                            transition (stack.expressions.goal in |expr_state|::Goal::ProofFact) && level == 0 {
                                 true -> Step::Stop { result: TypeResult::Parsed { handle: value, rest: rest } },
                                 false ->
                                     set_expr(
@@ -2460,23 +2464,23 @@ machine advance_type(
                         }
                     }
                 },
-                |expressions|::Step::ProofSelectors { start, depth as level, first } ->
-                    set_expr(stack, |expressions|::resume_proof_selectors(source, stream, generation, tables, @mutable stack.expressions, start, level, first)),
-                |expressions|::Step::Block { opening, depth as level } -> {
+                |expr_state|::Step::ProofSelectors { start, depth as level, first } ->
+                    set_expr(stack, |expr_match|::resume_proof_selectors(source, stream, generation, tables, @mutable stack.expressions, start, level, first)),
+                |expr_state|::Step::Block { opening, depth as level } -> {
                     transition depth == 0 {
                         true -> Step::Block { opening: opening, depth: level },
                         false -> Step::Stop { result: TypeResult::Incomplete }
                     }
                 },
-                |expressions|::Step::Stop { result } -> finish_expression(source, stream, generation, tables, stack, result),
-                |expressions|::Step::StaticType -> {
+                |expr_state|::Step::Stop { result } -> finish_expression(source, stream, generation, tables, stack, result),
+                |expr_state|::Step::StaticType -> {
                     stack.pending_static = StaticTarget::Call { call: stack.expressions.pending_static_type };
                     Step::Static
                 },
-                |expressions|::Step::TypePrimary -> {
+                |expr_state|::Step::TypePrimary -> {
                     let cursor: |input|::ParserCursor = stack.expressions.pending_type_cursor;
                     let level: u64 = stack.expressions.pending_type_depth;
-                    let fallback: |expressions|::TypeFallback = stack.expressions.pending_type_fallback;
+                    let fallback: |expr_state|::TypeFallback = stack.expressions.pending_type_fallback;
                     let probe: Probe = begin_probe(stack, tables, cursor);
                     transition level <= stack.expressions.frames.length {
                         false -> Step::Stop { result: TypeResult::Incomplete },
@@ -2495,7 +2499,7 @@ machine advance_type(
                         }
                     }
                 },
-                |expressions|::Step::ZeroValue { cursor, depth as level } -> {
+                |expr_state|::Step::ZeroValue { cursor, depth as level } -> {
                     let base: u64 = stack.expressions.base;
                     transition level < stack.expressions.frames.length {
                         false -> Step::Stop { result: TypeResult::Incomplete },
@@ -2507,7 +2511,7 @@ machine advance_type(
                         }
                     }
                 },
-                |expressions|::Step::AppliedRequirement -> {
+                |expr_state|::Step::AppliedRequirement -> {
                     let cursor: |input|::ParserCursor = stack.expressions.pending_applied_cursor;
                     let separator: u64 = stack.expressions.pending_applied_separator;
                     let head_end: u64 = stack.expressions.pending_applied_head_end;
@@ -2532,7 +2536,7 @@ machine advance_type(
                         }
                     }
                 },
-                |expressions|::Step::Cast { value, cursor, depth as level } -> {
+                |expr_state|::Step::Cast { value, cursor, depth as level } -> {
                     let base: u64 = stack.expressions.base;
                     transition level <= stack.expressions.frames.length {
                         false -> Step::Stop { result: TypeResult::Incomplete },
@@ -2708,7 +2712,7 @@ machine run(
             let retired: bool8 = match result {
                 TypeResult::Refused { error as reason,.. } ->
                     match reason {
-                        TypeError::Invalid { issue } -> issue in |expressions|::TypeIssue::PlainBoolean,
+                        TypeError::Invalid { issue } -> issue in |expr_state|::TypeIssue::PlainBoolean,
                         _ -> false
                     },
                 _ -> false
@@ -2720,11 +2724,11 @@ machine run(
                     let next: Step = match pending {
                         TypeFrame::TypePrimary { level } -> {
                             let probe: Probe = stack.probes[depth - 1];
-                            let fallback: |expressions|::TypeFallback = stack.type_fallbacks[depth - 1];
+                            let fallback: |expr_state|::TypeFallback = stack.type_fallbacks[depth - 1];
                             stack.depth = depth - 1;
                             match fallback {
-                                |expressions|::TypeFallback::Required -> step,
-                                |expressions|::TypeFallback::Name { name, members, rest } -> {
+                                |expr_state|::TypeFallback::Required -> step,
+                                |expr_state|::TypeFallback::Name { name, members, rest } -> {
                                     retry_name(generation, tables, stack, probe, level, name, members, rest)
                                 }
                             }

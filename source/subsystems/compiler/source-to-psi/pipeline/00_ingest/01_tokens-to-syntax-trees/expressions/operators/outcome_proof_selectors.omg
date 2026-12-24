@@ -1,6 +1,6 @@
 // expressions/parse.rs::destructure_fields. No expression can interrupt
 // this suffix. Write directly into the dispatch page and commit at '}'.
-use parse.omg as expressions;
+use parse/state.omg as expr_state;
 use patterns/match_arms.omg as arms;
 use patterns/match_fields.omg as fields;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
@@ -19,7 +19,7 @@ public machine parse(
     generation: u32,
     page: @mutable |flow|::DispatchPage,
     frame: @mutable |arms|::Frame
-) -> |expressions|::ExpressionResult {
+) -> |expr_state|::ExpressionResult {
     let first: u64 = page.used.outcome_proof_selectors as u64;
     read(source, stream, cursor, generation, page, frame, first, first)
 }
@@ -33,22 +33,22 @@ machine read(
     frame: @mutable |arms|::Frame,
     first: u64,
     index: u64
-) -> |expressions|::ExpressionResult
+) -> |expr_state|::ExpressionResult
     requires first <= index && index <= 4294967295
     terminates by 4294967295 - index {
     transition {
         |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE -> {
             frame.decomposition.proof_selectors = |values|::appended_span(first as u32, generation, index - first);
             page.used.outcome_proof_selectors = index as u32;
-            |expressions|::ExpressionResult::Parsed {
+            |expr_state|::ExpressionResult::Parsed {
                 handle: |spans|::PageHandle { .. },
                 rest: |input|::cursor_advance(stream, cursor)
             }
         },
-        index >= page.outcome_proof_selectors.length || index == 4294967295 -> |expressions|::ExpressionResult::Incomplete,
+        index >= page.outcome_proof_selectors.length || index == 4294967295 -> |expr_state|::ExpressionResult::Incomplete,
         _ -> {
             transition |input|::take_identifier(stream, cursor, generation) {
-                |input|::IdentifierResult::Refused { .. } -> |expressions|::ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },
+                |input|::IdentifierResult::Refused { .. } -> |expr_state|::ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },
                 |input|::IdentifierResult::Taken { member as output_field, rest as after_field } -> {
                     let renamed: bool8 = |input|::cursor_code(stream, after_field) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
                     let target: |input|::ParserCursor = match renamed {
@@ -60,7 +60,7 @@ machine read(
                         false -> |input|::IdentifierResult::Taken { member: output_field, rest: after_field }
                     };
                     transition local {
-                        |input|::IdentifierResult::Refused { .. } -> |expressions|::ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: target },
+                        |input|::IdentifierResult::Refused { .. } -> |expr_state|::ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: target },
                         |input|::IdentifierResult::Taken { member as binding, rest } -> {
                             let field: |tokens|::TokenSpan = spelling_span(output_field.source_span.span);
                             let name: |tokens|::TokenSpan = spelling_span(binding.source_span.span);
@@ -68,22 +68,22 @@ machine read(
                             let separator: u8 = |input|::cursor_code(stream, rest);
                             transition {
                                 conflict in Conflict::Output ->
-                                    |expressions|::ExpressionResult::Refused {
-                                        error: |expressions|::ExpressionError::DuplicateProofSelector { name: field },
+                                    |expr_state|::ExpressionResult::Refused {
+                                        error: |expr_state|::ExpressionError::DuplicateProofSelector { name: field },
                                         site: cursor
                                     },
                                 |keywords|::lexeme_equals(|text|::spelling(source, name), "_") ->
-                                    |expressions|::ExpressionResult::Refused {
-                                        error: |expressions|::ExpressionError::OmittedProofBinding,
+                                    |expr_state|::ExpressionResult::Refused {
+                                        error: |expr_state|::ExpressionError::OmittedProofBinding,
                                         site: cursor
                                     },
                                 conflict in Conflict::Binding ->
-                                    |expressions|::ExpressionResult::Refused {
-                                        error: |expressions|::ExpressionError::DuplicateEvidenceTerm { name: name },
+                                    |expr_state|::ExpressionResult::Refused {
+                                        error: |expr_state|::ExpressionError::DuplicateEvidenceTerm { name: name },
                                         site: cursor
                                     },
                                 separator != |input|::PUNCT_COMMA && separator != |input|::PUNCT_RIGHT_BRACE ->
-                                    |expressions|::ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_BRACE, site: rest },
+                                    |expr_state|::ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_BRACE, site: rest },
                                 _ -> {
                                     page.outcome_proof_selectors[index] = |flow|::TableOutcomeProofSelector { output_field: output_field, binding: binding };
                                     let next: |input|::ParserCursor = match separator == |input|::PUNCT_COMMA {

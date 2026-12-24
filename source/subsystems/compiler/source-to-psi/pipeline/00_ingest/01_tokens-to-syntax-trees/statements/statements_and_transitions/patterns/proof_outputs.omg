@@ -1,7 +1,7 @@
 // statements/destructuring.rs::try_parse_proof_output_binding.
 // Parse the selectors before the call. The caller owns rollback on failure.
 use {source_parser_token_input}/token_input.omg as input;
-use {source_parser_expressions}/parse.omg as expressions;
+use {source_parser_expressions}/parse/state.omg as expr_state;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg as punct;
@@ -139,9 +139,9 @@ machine parse_call(
     stack: @mutable |refs|::Stack,
     bindings: |spans|::PageHandleSpan
 ) -> Result {
-    transition |refs|::parse_expression_handle_with_stack(source, stream, start, generation, |expressions|::Goal::Expression, table, stack) {
-        |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
-        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+    transition |refs|::parse_expression_handle_with_stack(source, stream, start, generation, |expr_state|::Goal::Expression, table, stack) {
+        |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
+        |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
             let id: u64 = handle.arena_index as u64;
             transition id > 0 && id <= table.expressions.nodes.length && (table.expressions.nodes[id - 1] in |values|::ExpressionNode::Call) && |input|::cursor_code(
                     stream,
