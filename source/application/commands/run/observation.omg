@@ -1,7 +1,7 @@
 // Single-run observation, matching source-rust/application/src/execution/observation.rs.
 // Only a completed interpreter observation owns streams. Publish termination
 // last so a failed write cannot leave a record claiming the run completed.
-use project_build/build_lease.omg as files;
+use project_build/inputs/build_lease.omg as files;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;

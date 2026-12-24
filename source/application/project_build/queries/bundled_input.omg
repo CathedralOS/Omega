@@ -1,0 +1,267 @@
+// The command host owns this storage alongside the completed activation.
+// One library capture supplies every child of the same root, including
+// repeated requests with different aliases. Each row still needs its own
+// package evaluation before it can supply an import or a provider.
+use commands/packages/packages.omg;
+use commands/packages/toolchain.omg;
+use commands/packages/toolchain_snapshot.omg as snapshot;
+use project_build/queries/bundled_view.omg;
+use {build_entry}/host/dependencies/dependency_requests.omg as requests;
+use {build_entry}/host/bundled/bundled_requests.omg as bundled;
+use {pm_bundled_build_store}/catalog.omg;
+use {pm_bundled_build_store}/member.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {wire}/record_views.omg as views;
+use {backend_target}/target_profile.omg as targets;
+
+public const MAX_MEMBERS: u64 = 4096u64;
+
+public data Source [copy] {
+    // Original receiver ordinal, independent of this batch's storage index.
+    slot: u64;
+    package_key: [u8; 32];
+    directory: u64;
+    first: u64;
+    count: u64;
+    byte_count: u64;
+    content: [u8; 32];
+    entry: |member|::EntryPath;
+}
+
+// Project and SourceRunScratch live in OS page memory. Never construct a
+// workspace on the entry stack. The capture and all offsets expire together.
+public data Workspace {
+    opened: bool8;
+    release: bool8;
+    library: |snapshot|::Snapshot;
+    audit: |packages|::PackageAuditScratch;
+    bytes: [u8; 8388608];
+    catalog: [|catalog|::Entry; MAX_MEMBERS];
+    batch: Batch;
+}
+
+public data Batch {
+    members: [|member|::Entry; MAX_MEMBERS];
+    sources: [Source; |publish|::CANONICAL_MAX_STRUCT_OPS];
+    count: u64;
+    used: u64;
+}
+
+public data Result [copy] {
+    case Empty;
+    case OtherSource;
+    case InvalidRequest;
+    case UnsupportedHost;
+    case LibraryUnavailable;
+    case InvalidRoot;
+    case MissingCore;
+    case InvalidDigest;
+    case InvalidCatalog;
+    case MissingPackage(slot: u64);
+    case MissingDirectory(slot: u64);
+    case MissingEntry(slot: u64);
+    case Capacity;
+    case Captured;
+}
+
+public machine reset(
+    workspace: @mutable Workspace
+) {
+    workspace.opened = false;
+    workspace.library = |snapshot|::Snapshot::Unavailable;
+    workspace.batch.count = 0;
+    workspace.batch.used = 0;
+}
+
+public machine view<'library>(
+    workspace: @'library Workspace
+) -> |bundled_view|::View<'library> {
+    |bundled_view|::View {
+        snapshot: workspace.library,
+        bytes: @workspace.bytes[..],
+        records: @workspace.audit.records[..]
+    }
+}
+
+// Call only for the completed receiver. A failed batch publishes no prefix.
+// A second stage must see the same snapshot or the same discovery failure.
+public machine collect(
+    host: @|requests|::Host,
+    profile: u8,
+    expected: @[u8],
+    workspace: @mutable Workspace
+) -> Result
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates? {
+    blocks? collect_range(host, 0, host.registrations.count, profile, expected, workspace)
+}
+
+// A mixed Build also issues local Path requests. Its evaluator can select
+// a single bundled registration without renumbering any other occurrence.
+// On success batch.sources[0] belongs to slot. Consume that row before
+// reusing the batch. The installed snapshot survives until reset.
+public machine collect_one(
+    host: @|requests|::Host,
+    slot: u64,
+    profile: u8,
+    expected: @[u8],
+    workspace: @mutable Workspace
+) -> Result
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates? {
+    blocks? collect_range(host, slot, slot +| 1, profile, expected, workspace)
+}
+
+machine collect_range(
+    host: @|requests|::Host,
+    first: u64,
+    end: u64,
+    profile: u8,
+    expected: @[u8],
+    workspace: @mutable Workspace
+) -> Result
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates? {
+    workspace.batch.count = 0;
+    workspace.batch.used = 0;
+    let count: u64 = host.registrations.count;
+    transition {
+        count != host.registrations.product_count || count > host.issued.length || count > host.dependencies.length -> Result::InvalidRequest,
+        first > end || end > count -> Result::InvalidRequest,
+        count == 0 -> Result::Empty,
+        !all_bundled(@host.dependencies[first..end], 0) -> Result::OtherSource,
+        profile != |targets|::PROFILE_LINUX_X64 && profile != |targets|::PROFILE_LINUX_ARM64 && profile != |targets|::PROFILE_WINDOWS_X64 && profile != |targets|::PROFILE_WINDOWS_ARM64 && profile != |targets|::PROFILE_MACOS_X64 && profile != |targets|::PROFILE_MACOS_ARM64 ->
+            Result::UnsupportedHost,
+        _ -> {
+            match workspace.opened {
+                false -> {
+                    let opened: |snapshot|::Snapshot = blocks? |toolchain|::capture_host(
+                        profile,
+                        expected,
+                        @mutable workspace.bytes[..],
+                        @mutable workspace.audit
+                    );
+                    workspace.library = opened;
+                    workspace.release = expected.length != 0;
+                    workspace.opened = true;
+                },
+                true -> {}
+            };
+            transition workspace.library {
+                |snapshot|::Snapshot::RelativeRoot -> Result::InvalidRoot,
+                |snapshot|::Snapshot::MissingCore -> Result::MissingCore,
+                |snapshot|::Snapshot::InvalidDigest -> Result::InvalidDigest,
+                |snapshot|::Snapshot::Verified { count as entries, used, identity } -> {
+                    transition {
+                        workspace.release != (expected.length != 0) -> Result::InvalidDigest,
+                        workspace.release && !|views|::view_bytes_equal(@identity[..], |views|::FieldSpan { offset: 0, length: 32 }, expected) ->
+                            Result::InvalidDigest,
+                        entries > workspace.audit.records.length || used > workspace.bytes.length -> Result::LibraryUnavailable,
+                        _ ->
+                            stage(
+                                host,
+                                first,
+                                end - first,
+                                @identity,
+                                @workspace.bytes[..used],
+                                @workspace.audit.records[..entries],
+                                @mutable workspace.catalog[..],
+                                @mutable workspace.batch,
+                                0,
+                                0
+                            )
+                    }
+                },
+                _ -> Result::LibraryUnavailable
+            }
+        }
+    }
+}
+
+machine all_bundled(
+    dependencies: @[|requests|::Dependency],
+    index: u64
+) -> bool8
+    requires index <= dependencies.length
+    terminates by dependencies.length - index {
+    transition {
+        index == dependencies.length -> true,
+        !(dependencies[index].source in |requests|::Source::Bundled) -> false,
+        _ -> all_bundled(dependencies, index + 1)
+    }
+}
+
+machine stage(
+    host: @|requests|::Host,
+    first: u64,
+    total: u64,
+    library: @[u8; 32],
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    scratch: @mutable [|catalog|::Entry],
+    batch: @mutable Batch,
+    index: u64,
+    start: u64
+) -> Result
+    requires index <= total
+    terminates by total - index {
+    let request: u64 = first +| index;
+    transition {
+        start > batch.members.length -> Result::Capacity,
+        index == total -> {
+            batch.count = index;
+            batch.used = start;
+            Result::Captured
+        },
+        request >= host.issued.length || index >= batch.sources.length -> Result::InvalidRequest,
+        _ -> {
+            let identity: u64 = host.issued[request].marker.opaque_identity;
+            let kind: u64 = host.issued[request].marker.structural_type;
+            let limits: |member|::Limits = |member|::Limits { entries: MAX_MEMBERS, bytes: 268435456, depth: 64 };
+            let acquired: |bundled|::Acquisition = |bundled|::acquire(
+                host,
+                identity,
+                kind,
+                library,
+                bytes,
+                entries,
+                limits,
+                scratch,
+                @mutable batch.members[start..]
+            );
+            transition acquired {
+                |bundled|::Acquisition::Acquired { slot, package_key, directory, count, byte_count, content, entry,.. } -> {
+                    transition {
+                        slot != request || directory >= entries.length -> Result::InvalidRequest,
+                        count > batch.members.length - start -> Result::Capacity,
+                        entry in |member|::EntryPath::Missing -> Result::MissingEntry { slot: slot },
+                        _ -> {
+                            batch.sources[index] = Source {
+                                slot: slot,
+                                package_key: package_key,
+                                directory: directory,
+                                first: start,
+                                count: count,
+                                byte_count: byte_count,
+                                content: content,
+                                entry: entry
+                            };
+                            stage(host, first, total, library, bytes, entries, scratch, batch, index + 1, start + count)
+                        }
+                    }
+                },
+                |bundled|::Acquisition::InvalidCatalog -> Result::InvalidCatalog,
+                |bundled|::Acquisition::InvalidLibrary -> Result::LibraryUnavailable,
+                |bundled|::Acquisition::MissingDirectory -> Result::MissingDirectory { slot: request },
+                |bundled|::Acquisition::MissingPackage -> Result::MissingPackage { slot: request },
+                |bundled|::Acquisition::Capacity -> Result::Capacity,
+                _ -> Result::InvalidRequest
+            }
+        }
+    }
+}

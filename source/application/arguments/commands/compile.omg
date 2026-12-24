@@ -4,7 +4,7 @@ use {cli_options}/test_selection.omg as filters;
 use {cli_options}/build_profile.omg;
 use arguments/invocation.omg as request;
 use arguments/build_inputs.omg as capture;
-use project_build/staged_entry.omg as staged;
+use project_build/planning/staged_entry.omg as staged;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {cli_options}/compile.omg;
 use {system}/arguments/arguments.omg as argv;

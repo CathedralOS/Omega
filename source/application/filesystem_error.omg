@@ -1,4 +1,4 @@
-use project_build/host_target.omg as hosted;
+use project_build/inputs/host_target.omg as hosted;
 use {backend_target}/target_profile.omg as targets;
 use {system}/filesystem/filesystem.omg as fs;
 

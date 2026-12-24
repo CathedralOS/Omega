@@ -7,8 +7,8 @@ use saved_program/identities.omg as index_pages;
 use saved_program/input.omg as snapshot;
 use read_file.omg as pages;
 use arguments/build_inputs.omg as capture;
-use project_build/build_inputs.omg as inventory;
-use project_build/page_slabs.omg;
+use project_build/inputs/build_inputs.omg as inventory;
+use project_build/inputs/page_slabs.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {application_source_to_native}/application_image.omg as executable;
 use commands/compile/saved_psi.omg as saved;
@@ -19,19 +19,19 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/stderr.omg as err;
 
-use project_build/host_target.omg as hosted;
+use project_build/inputs/host_target.omg as hosted;
 use project_build/project_build.omg as build;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-use project_build/staged_entry.omg as staged;
-use project_build/build_directory.omg as output;
+use project_build/planning/staged_entry.omg as staged;
+use project_build/inputs/build_directory.omg as output;
 use {omega_package_manager}/driver/staged_entry.omg as project;
 use {system}/arguments/arguments.omg as argv;
 use {system}/console/console.omg as out;
 use {system}/time/time_host.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
-use project_build/source_diagnostics.omg as diagnostics;
-use project_build/slab_views.omg;
+use project_build/diagnostics/source_diagnostics.omg as diagnostics;
+use project_build/inputs/slab_views.omg;
 
 public machine list_profiles(
     root_arg_index: u64,

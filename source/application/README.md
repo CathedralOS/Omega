@@ -19,7 +19,7 @@ and selects a handler or prints [usage](arguments/usage.omg).
 
 For `source analyze`, `source complexity`, `source rewrite` and source-mode
 `psi inspect`, [target resolution](arguments/target.omg) maps one `--target`
-to a profile. An omitted target uses the [host](project_build/host_target.omg).
+to a profile. An omitted target uses the [host](project_build/inputs/host_target.omg).
 Analysis uses that profile for both source and saved Psi inputs.
 
 | Command | Read the request | Handle it | Next decision |
@@ -66,7 +66,7 @@ For `run --tests`, `build --tests` and `build --compare-tests`, the
 in the [request](arguments/options/test_selection.omg) before reusing the
 argument buffer. The request travels with the command's source inventory.
 
-After the Build returns for a target, [plan](project_build/test_selection.omg)
+After the Build returns for a target, [plan](project_build/testing/test_selection.omg)
 joins that request with the [registered names and tags](project_build/entry/activation/group_catalog.omg).
 [Selection](../subsystems/compiler/foundation/test-selection/selection.omg)
 validates every operand before writing one decision per registration.
@@ -88,7 +88,7 @@ several registrations use it. [Product pages](project_build/test_groups/product_
 reads the syntax, bindings and checked facts for an additional file without
 replacing the entry page.
 
-[The scheduler](project_build/test_schedule.omg) receives that Product, the
+[The scheduler](project_build/testing/test_schedule.omg) receives that Product, the
 typed pages and the selected registrations. It calls
 [admission and discovery](project_build/test_groups/entries.omg), then
 [preflight](project_build/test_groups/preflight.omg) freezes one
@@ -96,13 +96,13 @@ typed pages and the selected registrations. It calls
 order. Each registration stores the end of its range and the engines to run.
 A refusal clears the plan. Empty groups keep a zero-length range.
 
-[Plan reporting](project_build/test_notes.omg) writes the scheduled engines
+[Plan reporting](project_build/testing/test_notes.omg) writes the scheduled engines
 before either runner allocates streams. At this point the hosted runner
 has no retained runtime binding receipt. It publishes each artifact just
 before execution.
 
-Follow `execute` in [psi_tests.omg](project_build/psi_tests.omg) for
-`run --tests` or [build_tests.omg](project_build/build_tests.omg) for
+Follow `execute` in [psi_tests.omg](project_build/testing/psi_tests.omg) for
+`run --tests` or [build_tests.omg](project_build/testing/build_tests.omg) for
 `build --tests` and `build --compare-tests`. Each runner owns its capture
 buffers, asks the roster for the next test and records the verdict.
 An unavailable engine leaves its test in the roster. When no engine can
@@ -110,7 +110,7 @@ run, the runner records an incomplete result without publishing an artifact
 and continues to the next test. A failed test blocks build publication.
 The [report](project_build/test_groups/results.omg) retains one row per test,
 including its group ordinal, symbol and engine verdict.
-[Result reporting](project_build/test_report.omg) checks the runner's totals,
+[Result reporting](project_build/testing/test_report.omg) checks the runner's totals,
 resolves names and writes each row before the command reuses the checked
 Product workspace. Discovery failures go directly to the same reporter
 before either runner starts.
@@ -122,7 +122,7 @@ must still match on that file.
 For `build --tests`, [engine planning](project_build/test_groups/engine_plan.omg)
 translates Build policies to the scheduler and chooses engines for the target.
 [Native admission](project_build/test_groups/native_admission.omg) checks a direct
-entry without invoking Psi. The [native launcher](project_build/native_test.omg)
+entry without invoking Psi. The [native launcher](project_build/native/native_test.omg)
 emits, runs and removes one executable. [Result assessment](project_build/test_groups/engine_results.omg)
 requires every started engine to pass its own expectations. With
 `--compare-tests` both observations must also agree. Private filesystems,
@@ -191,9 +191,9 @@ original receiver and the ticket. An unfinished binding at return cancels
 the pending registrations. The launcher supplies the checked sites and retains the
 executed paths before Product publication.
 
-For a local Application, [Product preparation](project_build/bound_product.omg)
+For a local Application, [Product preparation](project_build/planning/bound_product.omg)
 resolves the executed alias against the original Build imports.
-[Source capture](project_build/build_sources.omg) looks up the entry and
+[Source capture](project_build/inputs/build_sources.omg) looks up the entry and
 each imported helper in the Build and successor captures before reading
 new paths. A supplied Application uses only the frozen package for authored
 files. The [Product checker](project_build/project_build.omg) checks the same
@@ -235,7 +235,7 @@ a process entry contract in the output artifact.
 [Source parsing](commands/parse.omg) and [profile listing](commands/compile/profiles.omg)
 share [one file reader and syntax page](parsed_file.omg). It reads through EOF, validates UTF-8
 and calls the [single-file parser](../subsystems/compiler/source-to-psi/source-syntax/source_syntax.omg).
-For malformed input, follow [source diagnostics](project_build/source_diagnostics.omg)
+For malformed input, follow [source diagnostics](project_build/diagnostics/source_diagnostics.omg)
 for project builds or [single-file diagnostics](parsed_file.omg). Profile listing stops at the parsed
 root declarations. It never resolves imports or runs the Build.
 

@@ -1,0 +1,90 @@
+// Resolve each target's test request after Build activation, before preparing
+// the Product. Both runners consume the same mask in registration order.
+use {build_entry}/activation/group_catalog.omg;
+use {build_entry}/activation/returned_groups.omg as returned;
+use {cli_options}/test_selection.omg as options;
+use {compiler_foundation}/test-selection/selection.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/console/stderr.omg as err;
+use project_build/diagnostics/selector_diagnostic.omg as diagnostic;
+
+public data Outcome [copy] {
+    case Ready;
+    case Empty;
+    case Failed;
+}
+
+public machine plan(
+    request: @|options|::Request,
+    registrations: @|returned|::Executed,
+    catalog: @mutable |group_catalog|::Catalog,
+    selected: @mutable [bool8]
+) -> Outcome
+    reaches |process|::StandardError {
+    let count: u64 = registrations.count;
+    let operands: u64 = request.count;
+    let used: u64 = request.used;
+    transition {
+        count > selected.length || operands > request.selectors.length || used > request.text.length -> invalid(),
+        operands == 0 -> include_all(@mutable selected[..count], 0),
+        !|group_catalog|::prepare(registrations, @request.text[..used], catalog) -> invalid(),
+        catalog.count != count || count > catalog.groups.length || catalog.used > catalog.text.length || catalog.tag_count > catalog.tags.length -> invalid(),
+        _ -> {
+            let text: @[u8] = @catalog.text[..catalog.used];
+            let groups: @[|selection|::Group] = @catalog.groups[..count];
+            let tags: @[|selection|::Text] = @catalog.tags[..catalog.tag_count];
+            let selectors: @[|selection|::Selector] = @request.selectors[..operands];
+            transition |selection|::select_all(text, groups, tags, selectors, selected) {
+                |selection|::Selection::Selected -> Outcome::Ready,
+                |selection|::Selection::Skipped -> Outcome::Empty,
+                |selection|::Selection::InvalidRegistration -> invalid(),
+                |selection|::Selection::Unknown { operand } -> {
+                    transition operand < selectors.length {
+                        false -> invalid(),
+                        true -> {
+                            |diagnostic|::report(text, selectors, groups, tags, operand);
+                            Outcome::Failed
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Without a Build, a source has no registered test groups or tags.
+public machine report_unregistered(
+    request: @|options|::Request
+)
+    reaches |process|::StandardError {
+    let groups: [|selection|::Group; 0] = [];
+    let tags: [|selection|::Text; 0] = [];
+    match request.count > 0 && request.count <= request.selectors.length && request.used <= request.text.length {
+        true -> |diagnostic|::report(@request.text[..request.used], @request.selectors[..request.count], @groups[..], @tags[..], 0),
+        false -> {}
+    }
+}
+
+machine invalid(
+) -> Outcome
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write_line("omega: invalid test registration or selector storage");
+    Outcome::Failed
+}
+
+// Unfiltered requests need no projection of Build names or tags.
+machine include_all(
+    selected: @mutable [bool8],
+    index: u64
+) -> Outcome
+    requires index <= selected.length
+    terminates by selected.length - index {
+    transition {
+        selected.length == 0 -> Outcome::Empty,
+        index == selected.length -> Outcome::Ready,
+        _ -> {
+            selected[index] = true;
+            include_all(selected, index + 1)
+        }
+    }
+}

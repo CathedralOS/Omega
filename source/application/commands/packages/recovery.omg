@@ -1,7 +1,7 @@
 // Resume completes a recorded publication. Discard also completes any
 // recorded publication before it can clear an uncommitted review.
 use commands/packages/build_edit.omg;
-use project_build/host_target.omg as hosted;
+use project_build/inputs/host_target.omg as hosted;
 use {backend_target}/target_profile.omg as profile;
 use {omega_package_manager}/driver/driver.omg as pm_driver;
 use {omega_package_manager}/driver/planning/command_plan.omg as planning;

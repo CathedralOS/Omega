@@ -1,0 +1,315 @@
+use {application_test_groups}/registered_sources.omg;
+use {application_test_groups}/product_pages.omg;
+// Both Build modes share discovery and publication. Ordinary builds run
+// each scheduled engine. Explicit comparison requires both observations.
+// The interpreter-only run command enters through psi_tests.omg.
+use project_build/planning/activation.omg;
+use project_build/planning/bound_product.omg as bound;
+use project_build/inputs/build_directory.omg as output;
+use project_build/inputs/build_sources.omg;
+use project_build/inputs/host_target.omg as hosted;
+use project_build/native/native_test.omg;
+use {application_source_to_native}/application_image.omg as executable;
+use {application_test_groups}/comparison_diagnostic.omg as diagnostic;
+use {application_test_groups}/engine_plan.omg;
+use {application_test_groups}/engine_results.omg as results;
+use {application_test_groups}/entries.omg as test_entries;
+use {application_test_groups}/native_admission.omg;
+use {application_test_groups}/results.omg as outcomes;
+use {application_test_groups}/roster.omg;
+use {backend_target}/target_profile.omg as targets;
+use {build_planning}/observations.omg as limits;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public machine execute<'a>(
+    report: @mutable |outcomes|::Report,
+    compare: bool8,
+    roster: @|roster|::Plan,
+    input: |product_pages|::Input<'a>,
+    pages: @|build_sources|::Workspace,
+    product: @|bound|::Workspace,
+    directory: @|output|::Directory,
+    target: u8,
+    emission: @mutable |executable|::Workspace,
+    work_budget: u64,
+    execution: @mutable |activation|::InterpreterWorkspace
+) -> |test_entries|::GroupRunResult
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    report.count = 0;
+    let start: u64 = pages.files[0].source.start;
+    let len: u64 = pages.files[0].source.len;
+    transition start > pages.pool.length || len > pages.pool.length - start {
+        true -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        false ->
+            blocks? allocate_and_run(
+                report,
+                compare,
+                roster,
+                input,
+                @pages.pool[start..start + len],
+                @product.checked,
+                @pages.entry_binding,
+                directory,
+                target,
+                emission,
+                work_budget,
+                execution
+            )
+    }
+}
+
+data StreamBuffers {
+    psi_stdout: [u8; |limits|::INSTALLED_STDOUT_LIMIT_BYTES];
+    psi_stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
+    native_stdout: [u8; |limits|::INSTALLED_STDOUT_LIMIT_BYTES];
+    native_stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
+}
+
+machine allocate_and_run<'a>(
+    report: @mutable |outcomes|::Report,
+    compare: bool8,
+    roster: @|roster|::Plan,
+    input: |product_pages|::Input<'a>,
+    source: @[u8],
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    directory: @|output|::Directory,
+    target: u8,
+    emission: @mutable |executable|::Workspace,
+    work_budget: u64,
+    execution: @mutable |activation|::InterpreterWorkspace
+) -> |test_entries|::GroupRunResult
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition |vm_pages|::allocate_zeroed::<StreamBuffers>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<StreamBuffers> = move owned;
+            let slots: @mutable [StreamBuffers] = |vm_pages|::as_mut_slice::<StreamBuffers>(@mutable storage);
+            let result: |test_entries|::GroupRunResult = blocks? run_roster(
+                report,
+                compare,
+                roster,
+                input,
+                source,
+                product,
+                binding,
+                directory,
+                target,
+                emission,
+                work_budget,
+                execution,
+                slots,
+                |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
+            );
+            |vm_pages|::release_plain::<StreamBuffers>(move storage);
+            result
+        }
+    }
+}
+
+machine run_roster<'a>(
+    report: @mutable |outcomes|::Report,
+    compare: bool8,
+    roster: @|roster|::Plan,
+    input: |product_pages|::Input<'a>,
+    source: @[u8],
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    directory: @|output|::Directory,
+    target: u8,
+    emission: @mutable |executable|::Workspace,
+    work_budget: u64,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    slots: @mutable [StreamBuffers],
+    cursor: |roster|::Cursor
+) -> |test_entries|::GroupRunResult
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition |roster|::next(roster, cursor) {
+        |roster|::Step::Invalid -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        |roster|::Step::Done { totals, last_failure } ->
+            |test_entries|::GroupRunResult::Completed {
+                admitted_groups: roster.group_count,
+                totals: totals,
+                last_failure: last_failure
+            },
+        |roster|::Step::Test { requirement, symbol, adapter, engines as plan, after } -> {
+            let group_index: u64 = after.registration;
+            transition {
+                slots.length == 0 || group_index >= execution.dependencies.groups.rows.length -> |test_entries|::GroupRunResult::DiscoveryFailed,
+                _ -> {
+                    let verdict: |outcomes|::Verdict = match !plan.psi && !plan.native {
+                        true -> |outcomes|::unavailable(plan, compare),
+                        false ->
+                            blocks? run_single_entry(
+                                compare,
+                                plan,
+                                group_index,
+                                input,
+                                source,
+                                product,
+                                binding,
+                                requirement,
+                                symbol,
+                                adapter,
+                                directory,
+                                target,
+                                emission,
+                                work_budget,
+                                execution,
+                                @mutable slots[0].psi_stdout[..],
+                                @mutable slots[0].psi_stderr[..],
+                                @mutable slots[0].native_stdout[..],
+                                @mutable slots[0].native_stderr[..]
+                            )
+                    };
+                    transition |outcomes|::append(report, after.registration, symbol, verdict) {
+                        false -> |test_entries|::GroupRunResult::DiscoveryFailed,
+                        true ->
+                            blocks? run_roster(
+                                report,
+                                compare,
+                                roster,
+                                input,
+                                source,
+                                product,
+                                binding,
+                                directory,
+                                target,
+                                emission,
+                                work_budget,
+                                execution,
+                                slots,
+                                |roster|::record(after, symbol, |outcomes|::failure(verdict))
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_single_entry<'a>(
+    compare: bool8,
+    plan: |engine_plan|::Plan,
+    registration: u64,
+    input: |product_pages|::Input<'a>,
+    source: @[u8],
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    requirement: u32,
+    symbol: u32,
+    adapter: u32,
+    directory: @|output|::Directory,
+    target: u8,
+    emission: @mutable |executable|::Workspace,
+    work_budget: u64,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    psi_stdout: @mutable [u8],
+    psi_stderr: @mutable [u8],
+    native_stdout: @mutable [u8],
+    native_stderr: @mutable [u8]
+) -> |
+    outcomes|::Verdict
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let published: |frontend|::ApplicationPublication = |registered_sources|::publish(
+        input,
+        source,
+        binding,
+        requirement,
+        symbol,
+        adapter,
+        target,
+        product,
+        @mutable emission.publication,
+        @mutable emission.artifact[..]
+    );
+    transition !published.ok || published.written == 0 || published.written > emission.artifact.length || published.entry_machine_id == 0 {
+        true -> |outcomes|::Verdict::Failed { reason: |diagnostic|::Failure::PsiFailed },
+        false -> {
+            let host: u8 = |hosted|::HostTarget::profile();
+            let psi: |results|::Psi = match plan.psi {
+                false -> |results|::Psi::Disabled,
+                true -> {
+                    execution.vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
+                    let capture: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
+                        @emission.artifact[..published.written],
+                        published.fingerprint,
+                        published.entry_machine_id,
+                        |targets|::profile_target_name(target),
+                        work_budget,
+                        @mutable execution.identities[..],
+                        @mutable execution.dec_scratch[..],
+                        @mutable execution.metadata,
+                        @mutable execution.tables,
+                        @mutable execution.vm,
+                        psi_stdout,
+                        psi_stderr
+                    );
+
+                    |results|::Psi::Ran { capture: capture }
+                }
+            };
+            let native: |results|::Native = match {
+                plan.native_disabled -> |results|::Native::Disabled,
+                !plan.native || target != host -> |results|::Native::Unavailable,
+                // A native-only invocation still needs service and exit
+                // checks when comparison was requested but Psi is disabled.
+                compare && plan.psi -> blocks? |native_test|::run(directory, target, published, emission, native_stdout, native_stderr),
+                _ -> {
+                    let admission: |native_admission|::Result = |native_admission|::inspect(
+                        @emission.artifact[..published.written],
+                        published,
+                        @emission.publication,
+                        @mutable execution.identities[..],
+                        @mutable execution.dec_scratch[..],
+                        @mutable execution.metadata,
+                        @mutable execution.tables
+                    );
+                    match admission {
+                        |native_admission|::Result::Invalid -> |results|::Native::EmissionFailed,
+                        |native_admission|::Result::Unsupported -> |results|::Native::Unsupported,
+                        |native_admission|::Result::Direct -> blocks? |native_test|::run(directory, target, published, emission, native_stdout, native_stderr)
+                    }
+                }
+            };
+            let failure: |diagnostic|::Failure = |results|::judge(
+                @execution.dependencies.groups.streams,
+                registration,
+                plan,
+                compare,
+                host,
+                psi,
+                native,
+                psi_stdout,
+                psi_stderr,
+                native_stdout,
+                native_stderr
+            );
+            |outcomes|::for_build(failure, plan, compare, native)
+        }
+    }
+}
