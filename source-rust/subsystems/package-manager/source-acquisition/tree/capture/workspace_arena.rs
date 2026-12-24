@@ -27,13 +27,13 @@ use crate::source_acquisition::limits::{
 use crate::source_acquisition::selection::{SourceCaptureRequest, SourceSelectionError};
 use crate::source_acquisition::tree::ResolvedLocalSource;
 use crate::source_acquisition::tree::filesystem::{
-    FILE_READ_BUFFER_BYTES, IoResultAt, capability_metadata_is_executable, io_error,
-    open_canonical_source_root_with_metadata, open_captured_directory_with_metadata,
-    read_opened_file_bytes, require_same_entry, require_unchanged_source_file,
+    FILE_READ_BUFFER_BYTES, IoResultAt, RETAINED_DIRECTORY_HANDLES,
+    capability_metadata_is_executable, io_error, open_canonical_source_root_with_metadata,
+    open_captured_directory_with_metadata, read_opened_file_bytes, require_same_entry,
+    require_unchanged_source_file,
 };
 use crate::source_acquisition::tree::identity::SourceIdentityHasher;
 
-const MAX_RETAINED_HANDLES: usize = 4096;
 const NO_PARENT: u32 = u32::MAX;
 
 struct DirNode {
@@ -65,7 +65,6 @@ struct FileEntry {
     is_other: bool,
 }
 
-#[derive(Default)]
 struct WorkspaceTreeArena {
     anchors: Vec<(PathBuf, u32)>, // Sorted by anchor root path (e.g. `\\?\C:\`).
     dirs: Vec<DirNode>,
@@ -73,7 +72,9 @@ struct WorkspaceTreeArena {
     file_entries: Vec<FileEntry>, // Contiguous slices sorted by `name`.
     raw_names: Vec<OsString>, // Contiguous slices sorted by name.
     canonical_requests: Vec<(PathBuf, PathBuf, u32)>, // Sorted by requested path -> (canonical, dir_id).
-    retained_handles: usize,
+    handle_limit: usize,
+    retained_handles: Vec<u32>, // Directories holding a `handle`; a ring once full.
+    oldest_retained: usize,     // Ring slot replaced by the next retained handle.
     read_scratch: Vec<u8>,
     verify_stack: Vec<(u32, PathBuf, Vec<u8>, usize)>,
 }
@@ -96,7 +97,9 @@ pub fn with_workspace_tree_or_current<T>(work: impl FnOnce() -> T) -> T {
             ACTIVE_WORKSPACE_TREE.set(None);
         }
     }
-    ACTIVE_WORKSPACE_TREE.set(Some(Rc::new(RefCell::new(WorkspaceTreeArena::default()))));
+    ACTIVE_WORKSPACE_TREE.set(Some(Rc::new(RefCell::new(WorkspaceTreeArena::new(
+        RETAINED_DIRECTORY_HANDLES,
+    )))));
     let _restore = Restore;
     work()
 }
@@ -199,6 +202,22 @@ fn insert_sorted<T>(vec: &mut Vec<T>, index: usize, value: T) {
 }
 
 impl WorkspaceTreeArena {
+    fn new(handle_limit: usize) -> Self {
+        Self {
+            anchors: Vec::new(),
+            dirs: Vec::new(),
+            dir_children: Vec::new(),
+            file_entries: Vec::new(),
+            raw_names: Vec::new(),
+            canonical_requests: Vec::new(),
+            handle_limit,
+            retained_handles: Vec::new(),
+            oldest_retained: 0,
+            read_scratch: Vec::new(),
+            verify_stack: Vec::new(),
+        }
+    }
+
     fn record_canonical_request(&mut self, requested: &Path, canonical: &Path, dir_id: u32) {
         if let Err(slot) = self
             .canonical_requests
@@ -212,13 +231,24 @@ impl WorkspaceTreeArena {
         }
     }
 
+    /// Keep `handle` open for reuse, closing the oldest retained one at the limit.
+    /// `get_or_open_dir_handle` reopens a closed directory without following links
+    /// and requires it to be the same entry the arena first observed.
     fn record_handle(&mut self, dir_id: u32, handle: Arc<CapabilityDirectory>) {
-        if self.dirs[dir_id as usize].handle.is_none()
-            && self.retained_handles < MAX_RETAINED_HANDLES
-        {
-            self.dirs[dir_id as usize].handle = Some(handle);
-            self.retained_handles += 1;
+        if self.dirs[dir_id as usize].handle.is_some() {
+            return;
         }
+        if self.retained_handles.len() < self.handle_limit {
+            self.retained_handles.push(dir_id);
+        } else {
+            let Some(slot) = self.retained_handles.get_mut(self.oldest_retained) else {
+                return;
+            };
+            let closed = std::mem::replace(slot, dir_id);
+            self.dirs[closed as usize].handle = None;
+            self.oldest_retained = (self.oldest_retained + 1) % self.handle_limit;
+        }
+        self.dirs[dir_id as usize].handle = Some(handle);
     }
 
     fn resolve_root(
@@ -433,7 +463,9 @@ impl WorkspaceTreeArena {
                     .clone();
                 let (dir, meta) = open_canonical_source_root_with_metadata(&anchor_path)?;
                 let target_id = chain.last().copied().unwrap_or(dir_id);
-                if self.dirs[target_id as usize].metadata.is_none() {
+                if let Some(existing_meta) = &self.dirs[target_id as usize].metadata {
+                    require_same_entry(existing_meta, &meta, &anchor_path)?;
+                } else {
                     self.dirs[target_id as usize].metadata = Some(meta);
                 }
                 let arc = Arc::new(dir);
@@ -1073,7 +1105,7 @@ mod tests {
     fn sibling_roots_resolve_from_their_parent_listing_like_canonicalize() {
         let fixture = Workspace::with_packages("arena-roots", ["first", "second", "Third"]);
         let workspace = &fixture.0;
-        let mut arena = WorkspaceTreeArena::default();
+        let mut arena = WorkspaceTreeArena::new(RETAINED_DIRECTORY_HANDLES);
         // An empty arena has no anchor to walk from.
         assert_eq!(arena.resolve_verbatim_root(&workspace.join("first")), None);
         arena.resolve_root(&workspace.join("first")).unwrap();
@@ -1100,12 +1132,67 @@ mod tests {
         let workspace = &fixture.0;
         let linked = workspace.join("linked");
         std::os::unix::fs::symlink(workspace.join("target"), &linked).unwrap();
-        let mut arena = WorkspaceTreeArena::default();
+        let mut arena = WorkspaceTreeArena::new(RETAINED_DIRECTORY_HANDLES);
         arena.resolve_root(&workspace.join("first")).unwrap();
         assert_eq!(arena.resolve_verbatim_root(&linked), None);
         assert_eq!(
             arena.resolve_root(&linked).unwrap().0,
             workspace.join("target")
         );
+    }
+
+    fn write_wide_package(package: &Path) {
+        for directory in 0..12 {
+            let nested = package.join(format!("area_{directory}")).join("inner");
+            std::fs::create_dir_all(&nested).unwrap();
+            std::fs::write(nested.join("unit.omg"), format!("// unit {directory}\n")).unwrap();
+        }
+    }
+
+    fn open_handles(arena: &WorkspaceTreeArena) -> usize {
+        arena.dirs.iter().filter(|dir| dir.handle.is_some()).count()
+    }
+
+    #[test]
+    fn closing_old_handles_keeps_captures_and_the_closing_sweep_unchanged() {
+        let fixture = Workspace::with_packages("arena-handles", ["first", "second", "third"]);
+        let packages = ["first", "second", "third"].map(|name| fixture.0.join(name));
+        for package in &packages {
+            write_wide_package(package);
+        }
+        let mut unbounded = WorkspaceTreeArena::new(usize::MAX);
+        for handle_limit in [0, 1, 3] {
+            let mut bounded = WorkspaceTreeArena::new(handle_limit);
+            for package in &packages {
+                let limits = LocalSourceLimits::default();
+                let expected = unbounded.capture_entire_tree(package, limits).unwrap();
+                let observed = bounded.capture_entire_tree(package, limits).unwrap();
+                let (expected, observed) = (expected.unwrap(), observed.unwrap());
+                assert_eq!(expected.normalized.file_count, 12);
+                assert_eq!(expected.normalized, observed.normalized);
+                assert!(open_handles(&bounded) <= handle_limit);
+            }
+            assert!(open_handles(&unbounded) > 3);
+            bounded.verify_all_visited().unwrap();
+            assert!(open_handles(&bounded) <= handle_limit);
+        }
+    }
+
+    #[test]
+    fn a_directory_replaced_after_its_handle_closed_is_refused() {
+        let fixture = Workspace::with_packages("arena-replaced", ["first", "second", "third"]);
+        let package = fixture.0.join("first");
+        write_wide_package(&package);
+        // Windows refuses to rename a directory while a handle beneath it is open.
+        let mut arena = WorkspaceTreeArena::new(0);
+        arena
+            .capture_entire_tree(&package, LocalSourceLimits::default())
+            .unwrap();
+        // The original stays on disk under another name, so its identity is not reused.
+        let replaced = package.join("area_0");
+        std::fs::rename(&replaced, fixture.0.join("second").join("moved")).unwrap();
+        std::fs::create_dir_all(replaced.join("inner")).unwrap();
+        std::fs::write(replaced.join("inner").join("unit.omg"), "// unit 0\n").unwrap();
+        assert!(arena.verify_all_visited().is_err());
     }
 }

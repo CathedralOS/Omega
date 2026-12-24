@@ -15,15 +15,12 @@ use crate::source_acquisition::tree::filesystem::{
     CapturedEntryObservation, require_unchanged_entry,
 };
 use crate::source_acquisition::tree::filesystem::{
-    IoResultAt, io_error, open_captured_directory, open_captured_directory_with_metadata,
+    IoResultAt, RETAINED_DIRECTORY_HANDLES, io_error, open_captured_directory,
+    open_captured_directory_with_metadata,
 };
 
-/// Cap retained capability directory handles so deep or wide trees never press
-/// against host file-descriptor limits while still avoiding per-file root walks.
-pub(super) const MAX_OPEN_DIRECTORIES: usize = 256;
-
 // Bounded cache of open capability directory handles keyed by sorted relative path.
-// Clears on reaching `MAX_OPEN_DIRECTORIES` so deep trees stay below host FD limits.
+// Clears on reaching `RETAINED_DIRECTORY_HANDLES` so deep trees stay below host FD limits.
 pub(super) struct OpenDirectoryHandles {
     root: Arc<CapabilityDirectory>,
     entries: Vec<(PathBuf, Arc<CapabilityDirectory>)>,
@@ -51,7 +48,7 @@ impl OpenDirectoryHandles {
         if let Ok(existing_index) = find_sorted_dir_entry(&self.entries, relative_path) {
             return Ok(Arc::clone(&self.entries[existing_index].1));
         }
-        if self.entries.len() >= MAX_OPEN_DIRECTORIES {
+        if self.entries.len() >= RETAINED_DIRECTORY_HANDLES {
             self.entries.clear();
         }
         let parent = relative_path.parent().unwrap_or(Path::new(""));

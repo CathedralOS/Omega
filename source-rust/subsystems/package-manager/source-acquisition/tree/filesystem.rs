@@ -141,6 +141,14 @@ pub(crate) fn open_captured_directory_with_metadata(
 
 pub(crate) const FILE_READ_BUFFER_BYTES: usize = 64 * 1024;
 
+/// How many directory handles one capture structure keeps open for reuse. Several
+/// structures are live at once, and macOS allows a process only 256 descriptors
+/// by default. Windows has no comparable limit and pays more to reopen a directory.
+#[cfg(not(windows))]
+pub(crate) const RETAINED_DIRECTORY_HANDLES: usize = 48;
+#[cfg(windows)]
+pub(crate) const RETAINED_DIRECTORY_HANDLES: usize = 4096;
+
 #[cfg(all(test, unix))]
 pub(crate) fn read_capability_file_bounded(
     directory: &CapabilityDirectory,
