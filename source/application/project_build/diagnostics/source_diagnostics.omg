@@ -499,7 +499,7 @@ machine bound_detail(
                 !local.is_param || !argument.known || argument.minimum != argument.maximum -> 0,
                 op != |ir|::OP_CONST_UINT && op != |ir|::OP_CONST_INT -> 0,
                 _ ->
-                    match local.entry_range {
+                    match |ir|::local_entry_range_at(program, formal - 1u64) {
                         |ir|::EntryRange::Bounded { minimum, maximum } -> {
                             let value: i128 = argument.minimum;
                             let comparison: u8 = match {

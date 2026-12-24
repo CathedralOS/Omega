@@ -330,7 +330,7 @@ machine bound_matches_target(
                     false,
                 !program.locals[position].is_param || program.locals[position].entry_multiple != 0 -> false,
                 _ -> {
-                    let range: |ir|::EntryRange = program.locals[position].entry_range;
+                    let range: |ir|::EntryRange = |ir|::local_entry_range_at(program, position);
                     match |ir|::callable_bound_at(program, scope - 1u64) {
                         |ir|::CallableBound::Input { maximum } -> program.guarantees[target -1] in |ir|::ScalarGuarantee::Precondition && exact(range, maximum),
                         |ir|::CallableBound::Output { maximum } ->

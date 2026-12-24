@@ -257,8 +257,8 @@ public machine test_quotient_and_remainder_share_the_operand_ranges()
     program.machine_count = 1;
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     require_ok(quotient == 3 && remainder == 4);
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 10, maximum: 11 };
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 7, maximum: 8 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 10, maximum: 11 });
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: 7, maximum: 8 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && verdict.discharged_obligations == 2);
     require_ok(verdict.exact_arithmetic_proved[2] && verdict.exact_arithmetic_proved[3]);
@@ -266,14 +266,14 @@ public machine test_quotient_and_remainder_share_the_operand_ranges()
     require_ok(|cverdict|::range_known_at(@verdict, 3) && |cverdict|::value_range_at(@verdict, 3).minimum == 2 && |cverdict|::value_range_at(@verdict, 3).maximum == 4);
 
     // A different quotient is possible at each end of the full carrier.
-    program.locals[0].entry_range = |lpir|::EntryRange::Unrestricted;
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 2, maximum: 2 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Unrestricted);
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: 2, maximum: 2 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && verdict.discharged_obligations == 2);
     require_ok(|cverdict|::range_known_at(@verdict, 2) && |cverdict|::value_range_at(@verdict, 2).minimum == 0 && |cverdict|::value_range_at(@verdict, 2).maximum == 9223372036854775807u64);
     require_ok(|cverdict|::range_known_at(@verdict, 3) && |cverdict|::value_range_at(@verdict, 3).minimum == 0 && |cverdict|::value_range_at(@verdict, 3).maximum == 1);
 
-    program.locals[1].entry_range = |lpir|::EntryRange::Unrestricted;
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Unrestricted);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO);
 }
@@ -1801,7 +1801,7 @@ public machine test_only_disjoint_integer_ranges_exclude_an_equality_crash()
         ..
     };
     program.machine_count = 1;
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 3i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 3i128 });
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && verdict.checked_block_count == 3 && guard == 5);
@@ -1820,7 +1820,7 @@ public machine test_only_disjoint_integer_ranges_exclude_an_equality_crash()
     require_ok(verdict.admitted && verdict.checked_block_count == 3);
 
     // The checked remainder itself is below four even when the input is not.
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 100i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 100i128 });
     program.insts[4].arg_a = remainder;
     program.insts[4].arg_b = candidate;
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -3732,13 +3732,13 @@ public machine test_op_param_preserves_entry_range_and_refuses_overflow()
     program.machine_count = 1u32;
 
     // Positive: param in [0, 155] + 100 fits in u8.
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 155i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 155i128 });
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin: param in [0, 156] + 100 can overflow u8.
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 156i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 156i128 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
@@ -3858,7 +3858,7 @@ public machine test_slice_index_at_length_minus_one_admits_and_length_minus_zero
         ..
     };
     program.machine_count = 1u32;
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 1000i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 1000i128 });
 
     // Positive: `window[window.length - 1]` with `window.length >= 1` is strictly in bounds.
     mutable verdict: |cverdict|::CheckedProgramVerdict;
@@ -3904,8 +3904,8 @@ public machine test_saved_length_only_bounds_indices_of_the_measured_slice()
         ..
     };
     program.machine_count = 1;
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 1000i128 };
-    program.locals[1].entry_range = program.locals[0].entry_range;
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 1000i128 });
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::local_entry_range_at(@program, (0) as u64));
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && index == 7 && receiver == 8);
@@ -4002,7 +4002,7 @@ public machine test_array_init_index_read_propagates_element_union_range()
         ..
     };
     program.machine_count = 1u32;
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 1i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 1i128 });
     program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 10i128, maximum: 20i128 };
 
     // Positive: every element of `[10, 20]` lies in `[10, 20]`.
@@ -4042,7 +4042,7 @@ public machine test_bool_param_entry_range_and_comparison_intervals_fail_closed(
         ..
     };
     program.machine_count = 1u32;
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 0i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 0i128 });
     program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 0i128 };
 
     // Positive: `false && (3 < 5)` is provably `false` (`[0, 0]`).
@@ -4051,12 +4051,12 @@ public machine test_bool_param_entry_range_and_comparison_intervals_fail_closed(
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin 1: out-of-range bool entry_range `[0, 2]` must be refused.
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 2i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 2i128 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
 
     // Negative twin 2: `true && (3 < 5)` is `true`, so `result == false` must be refused.
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 1i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 1i128 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -4092,7 +4092,7 @@ public machine test_immutable_local_array_and_length_alias_discharge_soundly()
         ..
     };
     program.machine_count = 1u32;
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 1i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 1i128 });
     program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 4i128, maximum: 8i128 };
 
     // Positive: immutable `arr_local` preserves `[4, 8]` across `OP_STORE_LOCAL` / `OP_LOAD_LOCAL`.
@@ -4129,7 +4129,7 @@ public machine test_signed_bitwise_and_interval_seeding_and_refusal()
         ..
     };
     program.machine_count = 1u32;
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 112i128, maximum: 127i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 112i128, maximum: 127i128 });
     program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 40i128, maximum: 63i128 };
 
     // Positive: `raw in [112, 127]` fixes bits 4..6 = 1, so `raw & 63i64` is provably in `[48, 63]`.
@@ -4138,7 +4138,7 @@ public machine test_signed_bitwise_and_interval_seeding_and_refusal()
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin: `raw in [0, 127]` allows `0 & 63 = 0 < 40` and must fail closed.
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 127i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 127i128 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
@@ -4166,7 +4166,7 @@ public machine test_shift_image_intervals_positive_negative_and_refusal()
         ..
     };
     program.machine_count = 1u32;
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: -16i128, maximum: -4i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: -16i128, maximum: -4i128 });
     program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: -64i128, maximum: -16i128 };
 
     // Positive: negative signed `i8` `[-16, -4] << 2` fits in `i8` and proves `[-64, -16]`.
@@ -4175,13 +4175,13 @@ public machine test_shift_image_intervals_positive_negative_and_refusal()
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin: `[-33, -4] << 2` overflows `i8` (`-132 < -128`) and must fail closed.
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: -33i128, maximum: -4i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: -33i128, maximum: -4i128 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 
     // Positive: signed arithmetic right shift `[-17, -9] >> 2` proves `[-5, -3]` (floor division).
     program.insts[2].op = |lpir|::OP_SHR;
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: -17i128, maximum: -9i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: -17i128, maximum: -9i128 });
     program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: -5i128, maximum: -3i128 };
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
@@ -4216,8 +4216,8 @@ public machine test_wrapping_and_saturating_arithmetic_intervals_and_refusal()
         ..
     };
     program.machine_count = 1u32;
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 40i128, maximum: 80i128 };
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 10i128, maximum: 20i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 40i128, maximum: 80i128 });
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: 10i128, maximum: 20i128 });
     program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 50i128, maximum: 100i128 };
 
     // Positive: non-wrapping `u8` `[40, 80] +% [10, 20]` proves `[50, 100]`.
@@ -4226,7 +4226,7 @@ public machine test_wrapping_and_saturating_arithmetic_intervals_and_refusal()
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin: boundary-crossing `[240, 255] +% [10, 20]` wraps and must fail closed.
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 240i128, maximum: 255i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 240i128, maximum: 255i128 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 
@@ -4380,7 +4380,7 @@ public machine test_zero_remainder_survives_exact_arithmetic_and_record_projecti
     program.field_bound_count = 1;
     let input: u32 = |lpir|::append_local(@mutable program, 5, |lowered_types|::TYPE_U64, true, false);
     let temporary: u32 = |lpir|::append_local(@mutable program, 6, |lowered_types|::TYPE_U16, false, false);
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 1, maximum: 4095 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 1, maximum: 4095 });
     let block: u32 = |lpir|::append_block(@mutable program);
     let count: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, input, 0, 0);
     let scale: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0, 0, 2);
@@ -4543,8 +4543,8 @@ public machine test_sibling_equality_requires_both_writes_and_the_scalar_bound()
     let root: u32 = |lpir|::append_local(@mutable program, 4, destination, true, true);
     let input: u32 = |lpir|::append_local(@mutable program, 5, |lowered_types|::TYPE_I32, true, false);
     let other: u32 = |lpir|::append_local(@mutable program, 6, |lowered_types|::TYPE_I32, true, false);
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: -2147483648, maximum: 60 };
-    program.locals[2].entry_range = program.locals[1].entry_range;
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: -2147483648, maximum: 60 });
+    |lpir|::set_local_entry_range(@mutable program, (2) as u64, |lpir|::local_entry_range_at(@program, (1) as u64));
     let block: u32 = |lpir|::append_block(@mutable program);
     let zero: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0, 0, 0);
     let peer: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0, 0, 0);
@@ -4581,10 +4581,10 @@ public machine test_sibling_equality_requires_both_writes_and_the_scalar_bound()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == write);
     program.insts[7].arg_a = input;
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: -2147483648, maximum: 61 };
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: -2147483648, maximum: 61 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == write);
-    program.locals[1].entry_range = program.locals[2].entry_range;
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::local_entry_range_at(@program, (2) as u64));
     program.blocks[0].inst_count = 6;
     program.inst_count = 6;
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -4677,7 +4677,7 @@ public machine test_signed_field_bound_restoration_admits_negative_and_refuses_v
     program.machine_count = 1u32;
     program.field_bounds[0] = |lpir|::FieldBound { owner: 20u32, depth: 1u64, upper: true, endpoint: 60u64, .. };
     program.field_bound_count = 1u64;
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: -2147483648i128, maximum: 60i128 };
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: -2147483648i128, maximum: 60i128 });
 
     // Positive: signed `i32` in `[-2147483648, 60]` restores `self.field <= 60` after writing `61`.
     mutable verdict: |cverdict|::CheckedProgramVerdict;
@@ -4685,12 +4685,12 @@ public machine test_signed_field_bound_restoration_admits_negative_and_refuses_v
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin 1: `[-2147483648, 61]` fails to restore `<= 60` and must fail closed.
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: -2147483648i128, maximum: 61i128 };
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: -2147483648i128, maximum: 61i128 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
 
     // Negative twin 2: adding `lower: true` (`>= 0`) rejects `[-1, 60]` fail-closed.
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: -1i128, maximum: 60i128 };
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: -1i128, maximum: 60i128 });
     program.field_bounds[0] = |lpir|::FieldBound { owner: 20u32, depth: 1u64, lower: true, endpoint: 0u64, .. };
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
@@ -4878,7 +4878,7 @@ public machine test_policy_shift_and_trapping_normal_intervals_and_refusal()
     let cnt_v: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_UINT, ty_u8, 0u32, 0u32, 2u64);
     let shl_v: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_SHL, ty_u8, lhs_v, cnt_v, 2u64);
     |lpir|::set_block_terminator(@mutable program, blk, |lpir|::TERM_RETURN, shl_v, 0u32, 0u32, 0u32);
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 50i128, maximum: 100i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 50i128, maximum: 100i128 });
     program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 200i128, maximum: 255i128 };
     program.machines[0] = |lpir|::LoweredMachine {
         sym_id: 1u32,
@@ -4902,7 +4902,7 @@ public machine test_policy_shift_and_trapping_normal_intervals_and_refusal()
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 
     // 2. Wrapping left shift `[200, 255]u8 <<% 1` -> `[144, 254]` (single wrapped residue window).
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 200i128, maximum: 255i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 200i128, maximum: 255i128 });
     program.insts[1].imm_u64 = 1u64;
     program.insts[2].imm_u64 = 1u64;
     program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 144i128, maximum: 254i128 };
@@ -4910,13 +4910,13 @@ public machine test_policy_shift_and_trapping_normal_intervals_and_refusal()
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin 2: `[100, 200]u8 <<% 1` crosses wrap boundary -> `[0, 255]`, refuses `>= 100`.
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 100i128, maximum: 200i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 100i128, maximum: 200i128 });
     program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 100i128, maximum: 255i128 };
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 
     // 3. Covered trapping add `[200, 250]u8 +! 10u8` -> normal-path interval `[210, 255]`.
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 200i128, maximum: 250i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 200i128, maximum: 250i128 });
     program.insts[1].imm_u64 = 10u64;
     program.insts[2].op = |lpir|::OP_ADD;
     program.insts[2].imm_u64 = 3u64;
@@ -4971,7 +4971,7 @@ public machine test_narrow_index_preserves_the_measured_slice()
         ..
     };
     let input: u32 = |lpir|::append_local(@mutable program, 20, slice, true, false);
-    program.locals[2].entry_range = |lpir|::EntryRange::Bounded { minimum: 4, maximum: 4 };
+    |lpir|::set_local_entry_range(@mutable program, (2) as u64, |lpir|::EntryRange::Bounded { minimum: 4, maximum: 4 });
     let caller: u32 = |lpir|::append_block(@mutable program);
     |lpir|::begin_block_insts(@mutable program, caller);
     let view: u32 = |lpir|::append_inst(@mutable program, caller, |lpir|::OP_LOAD_LOCAL, slice, input, 0, 0);
@@ -5013,7 +5013,7 @@ public machine test_narrow_index_preserves_the_measured_slice()
     program.insts[5].imm_u64 = 4;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
-    program.locals[2].entry_range = |lpir|::EntryRange::Bounded { minimum: 4294967296, maximum: 4294967296 };
+    |lpir|::set_local_entry_range(@mutable program, (2) as u64, |lpir|::EntryRange::Bounded { minimum: 4294967296, maximum: 4294967296 });
     program.insts[5].imm_u64 = 4294967295;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted);
@@ -5042,7 +5042,7 @@ public machine test_slice_length_parameter_comparison_window_and_refusal()
     // Callee (machine 0): last_byte(items: @[u8], count: u64) -> u8 requires count > 0 && count <= items.length
     let p_items: u32 = |lpir|::append_local(@mutable program, 10u32, slice_ty, true, false);
     let p_count: u32 = |lpir|::append_local(@mutable program, 11u32, |lowered_types|::TYPE_U64, true, false);
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 18446744073709551615i128 };
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 18446744073709551615i128 });
     let b0: u32 = |lpir|::append_block(@mutable program);
     let ld_items: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, slice_ty, p_items, 0u32, 0u64);
     let ld_count: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, p_count, 0u32, 0u64);
@@ -5068,7 +5068,7 @@ public machine test_slice_length_parameter_comparison_window_and_refusal()
 
     // Caller (machine 1): calls last_byte(caller_items, 3) where caller_items.length == 4.
     let p_caller_items: u32 = |lpir|::append_local(@mutable program, 20u32, slice_ty, true, false);
-    program.locals[2].entry_range = |lpir|::EntryRange::Bounded { minimum: 4i128, maximum: 4i128 };
+    |lpir|::set_local_entry_range(@mutable program, (2) as u64, |lpir|::EntryRange::Bounded { minimum: 4i128, maximum: 4i128 });
     let b1: u32 = |lpir|::append_block(@mutable program);
     |lpir|::begin_block_insts(@mutable program, b1);
     let ld_citems: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, slice_ty, p_caller_items, 0u32, 0u64);
@@ -5149,7 +5149,7 @@ public machine test_embedded_call_result_and_dead_branch_join_pruning()
 
     // Machine 1: caller(x: u64 in 40..63) -> u64 ensures result in 40..63 { pass(x) }
     let p_x: u32 = |lpir|::append_local(@mutable program, 11u32, |lowered_types|::TYPE_U64, true, false);
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 40i128, maximum: 63i128 };
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: 40i128, maximum: 63i128 });
     let b1: u32 = |lpir|::append_block(@mutable program);
     |lpir|::begin_block_insts(@mutable program, b1);
     let ld_x: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, p_x, 0u32, 0u64);
@@ -5176,7 +5176,7 @@ public machine test_embedded_call_result_and_dead_branch_join_pruning()
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin A: widening caller input to 39..63 refuses postcondition.
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 39i128, maximum: 63i128 };
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: 39i128, maximum: 63i128 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 
@@ -5202,7 +5202,7 @@ public machine test_embedded_call_result_and_dead_branch_join_pruning()
 
     // Machine 1: read_origin(v: i64 requires v == 17) -> i64 { v }
     let p_v: u32 = |lpir|::append_local(@mutable program, 20u32, |lowered_types|::TYPE_I64, true, false);
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 17i128, maximum: 17i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 17i128, maximum: 17i128 });
     let rb0: u32 = |lpir|::append_block(@mutable program);
     |lpir|::begin_block_insts(@mutable program, rb0);
     let ld_v: u32 = |lpir|::append_inst(@mutable program, rb0, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_I64, p_v, 0u32, 0u64);
@@ -5461,7 +5461,7 @@ public machine test_const_float_ieee_ordering_nan_and_arithmetic_fail_closed()
     // while [1.25, 3.5] and qNaN are refused fail-closed.
     |lpir|::init_lowered_program(@mutable program);
     let p_win: u32 = |lpir|::append_local(@mutable program, 10u32, |lowered_types|::TYPE_F32, true, false);
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 1065353216i128, maximum: 1077936128i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 1065353216i128, maximum: 1077936128i128 });
     let b0: u32 = |lpir|::append_block(@mutable program);
     let c0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, 0u64);
     |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, c0, 0u32, 0u32, 0u32);
@@ -5479,7 +5479,7 @@ public machine test_const_float_ieee_ordering_nan_and_arithmetic_fail_closed()
     };
 
     let p_in: u32 = |lpir|::append_local(@mutable program, 11u32, |lowered_types|::TYPE_F32, true, false);
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 1067450368i128, maximum: 1076887552i128 };
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: 1067450368i128, maximum: 1076887552i128 });
     let b1: u32 = |lpir|::append_block(@mutable program);
     |lpir|::begin_block_insts(@mutable program, b1);
     let ld_in: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_F32, p_in, 0u32, 0u64);
@@ -5506,12 +5506,12 @@ public machine test_const_float_ieee_ordering_nan_and_arithmetic_fail_closed()
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin A1: widening caller upper bound to 3.5f32 (> 3.0f32) refuses precondition.
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 1067450368i128, maximum: 1080033280i128 };
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: 1067450368i128, maximum: 1080033280i128 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
 
     // Negative twin A2: passing qNaN f32 constant to bounded callee refuses precondition.
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 1067450368i128, maximum: 1076887552i128 };
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: 1067450368i128, maximum: 1076887552i128 });
     require_ok(f_two == 3u32);
     program.insts[2].imm_u64 = 2143289344u64;
     program.args[0] = f_two;
@@ -6077,7 +6077,7 @@ public machine test_mutable_window_borrowed_case_test_and_nested_zero_structural
     |lpir|::init_lowered_program(@mutable program);
     let l_mut: u32 = |lpir|::append_local(@mutable program, 1u32, mut_slice, true, false);
     let l_sum: u32 = |lpir|::append_local(@mutable program, 2u32, ref_choice_ty, true, false);
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 4i128, maximum: 4i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 4i128, maximum: 4i128 });
     let b0: u32 = |lpir|::append_block(@mutable program);
     let p_mut: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, mut_slice, l_mut, 0u32, 0u64);
     let p_sum: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, ref_choice_ty, l_sum, 0u32, 0u64);
@@ -6143,7 +6143,7 @@ public machine test_deref_scalar_precondition_and_postcondition_fail_closed()
 
     // Machine 0: overwrite(slot: @mutable u64) -> u64 requires $slot == 7 ensures $slot == 9 { $slot = 9; 0 }
     let p_slot: u32 = |lpir|::append_local(@mutable program, 10u32, mut_u64_ty, true, false);
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 7i128, maximum: 7i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 7i128, maximum: 7i128 });
     let b0: u32 = |lpir|::append_block(@mutable program);
     let c9: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 9u64);
     _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_U64, p_slot, c9, 0u64);
@@ -6216,14 +6216,14 @@ public machine test_deref_scalar_precondition_and_postcondition_fail_closed()
     // The call owes only the domain, even with a narrower entry requirement.
     program.insts[3].imm_u64 = 7;
     |lpir|::set_deref_ensure(@mutable program, 0u64, |lpir|::DerefPostcondition { .. });
-    program.locals[0].restoration = |lpir|::EntryRange::Bounded { minimum: 7, maximum: 9 };
-    program.result_ranges[1] = program.locals[0].restoration;
+    |lpir|::set_local_restoration(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 7, maximum: 9 });
+    program.result_ranges[1] = |lpir|::local_restoration_at(@program, (0) as u64);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
-    program.result_ranges[1] = program.locals[0].entry_range;
+    program.result_ranges[1] = |lpir|::local_entry_range_at(@program, (0) as u64);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
-    program.result_ranges[1] = program.locals[0].restoration;
+    program.result_ranges[1] = |lpir|::local_restoration_at(@program, (0) as u64);
     program.insts[0].imm_u64 = 10;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
@@ -6498,7 +6498,7 @@ public machine test_parameter_indexed_array_field_bound_twins()
     let p_idx0: u32 = |lpir|::append_local(@mutable program, 11u32, |lowered_types|::TYPE_U64, true, false);
     let l_row0: u32 = |lpir|::append_local(@mutable program, 12u32, row_ty, false, false);
     let l_idx0: u32 = |lpir|::append_local(@mutable program, 13u32, |lowered_types|::TYPE_U64, false, false);
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 3i128 };
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 3i128 });
     let b0: u32 = |lpir|::append_block(@mutable program);
     let ld_r0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, row_ty, p_row0, 0u32, 0u64);
     let _st_r0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_STORE_LOCAL, row_ty, l_row0, ld_r0, 0u64);
@@ -6840,7 +6840,7 @@ public machine test_float_branch_narrowing_nan_safety_and_dead_join_exclusion_tw
 
     // Callee 0: verify_window(v: f32) -> i32 requires v >= 1.0f32 && v <= 3.0f32 { 0 }
     let p_v: u32 = |lpir|::append_local(@mutable program, 10u32, |lowered_types|::TYPE_F32, true, false);
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 1065353216i128, maximum: 1077936128i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 1065353216i128, maximum: 1077936128i128 });
     let b_cal: u32 = |lpir|::append_block(@mutable program);
     let c_zero: u32 = |lpir|::append_inst(@mutable program, b_cal, |lpir|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, 0u64);
     |lpir|::set_block_terminator(@mutable program, b_cal, |lpir|::TERM_RETURN, c_zero, 0u32, 0u32, 0u32);
@@ -6939,7 +6939,7 @@ public machine test_float_branch_narrowing_nan_safety_and_dead_join_exclusion_tw
 
     // Machine 1: read_origin(v: i64) -> i64 requires v == 17 { v }
     let p_ro: u32 = |lpir|::append_local(@mutable program, 20u32, |lowered_types|::TYPE_I64, true, false);
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 17i128, maximum: 17i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 17i128, maximum: 17i128 });
     let b_ro: u32 = |lpir|::append_block(@mutable program);
     |lpir|::begin_block_insts(@mutable program, b_ro);
     let ld_ro: u32 = |lpir|::append_inst(@mutable program, b_ro, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_I64, p_ro, 0u32, 0u64);
@@ -7094,10 +7094,10 @@ public machine test_affine_guard_at_call_and_recomputed_index()
         second: |lpir|::GuardSubject { local: second, .. },
         second_max: 60
     };
-    program.locals[3].entry_range = |lpir|::EntryRange::Bounded { minimum: 0, maximum: 60 };
+    |lpir|::set_local_entry_range(@mutable program, (3) as u64, |lpir|::EntryRange::Bounded { minimum: 0, maximum: 60 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted);
-    program.locals[3].entry_range = |lpir|::EntryRange::Bounded { minimum: 0, maximum: 61 };
+    |lpir|::set_local_entry_range(@mutable program, (3) as u64, |lpir|::EntryRange::Bounded { minimum: 0, maximum: 61 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
 
@@ -7801,7 +7801,7 @@ public machine test_policy_integer_cast_and_wrapping_mul_interval_twins()
     // Callee 0: verify_prod(value: i64) -> i64 requires value >= 50 && value <= 200 { value }
     let p_val: u32 = |lpir|::append_local(@mutable program, 10u32, |lowered_types|::TYPE_I64, true, false);
     require_ok(p_val == 1u32);
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 50i128, maximum: 200i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 50i128, maximum: 200i128 });
     let b_cal: u32 = |lpir|::append_block(@mutable program);
     |lpir|::begin_block_insts(@mutable program, b_cal);
     let ld_val: u32 = |lpir|::append_inst(@mutable program, b_cal, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_I64, p_val, 0u32, 0u64);
@@ -7823,8 +7823,8 @@ public machine test_policy_integer_cast_and_wrapping_mul_interval_twins()
     let p_lhs: u32 = |lpir|::append_local(@mutable program, 11u32, |lowered_types|::TYPE_I64, true, false);
     let p_rhs: u32 = |lpir|::append_local(@mutable program, 12u32, |lowered_types|::TYPE_I64, true, false);
     require_ok(p_lhs == 2u32 && p_rhs == 3u32);
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 10i128, maximum: 20i128 };
-    program.locals[2].entry_range = |lpir|::EntryRange::Bounded { minimum: 5i128, maximum: 10i128 };
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: 10i128, maximum: 20i128 });
+    |lpir|::set_local_entry_range(@mutable program, (2) as u64, |lpir|::EntryRange::Bounded { minimum: 5i128, maximum: 10i128 });
     let b_caller: u32 = |lpir|::append_block(@mutable program);
     |lpir|::begin_block_insts(@mutable program, b_caller);
     let ld_l: u32 = |lpir|::append_inst(@mutable program, b_caller, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_I64, p_lhs, 0u32, 0u64);
@@ -7856,7 +7856,7 @@ public machine test_policy_integer_cast_and_wrapping_mul_interval_twins()
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin: widening rhs to [5,11] yields [50,220] -> precondition refused.
-    program.locals[2].entry_range = |lpir|::EntryRange::Bounded { minimum: 5i128, maximum: 11i128 };
+    |lpir|::set_local_entry_range(@mutable program, (2) as u64, |lpir|::EntryRange::Bounded { minimum: 5i128, maximum: 11i128 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -7880,8 +7880,8 @@ public machine test_block_param_slice_collection_length_join_twins()
     let p_a: u32 = |lpir|::append_local(@mutable program, 11u32, mut_slice_i64, true, false);
     let p_b: u32 = |lpir|::append_local(@mutable program, 12u32, mut_slice_i64, true, false);
     require_ok(p_a == 2u32 && p_b == 3u32);
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 2i128, maximum: 2i128 };
-    program.locals[2].entry_range = |lpir|::EntryRange::Bounded { minimum: 2i128, maximum: 2i128 };
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: 2i128, maximum: 2i128 });
+    |lpir|::set_local_entry_range(@mutable program, (2) as u64, |lpir|::EntryRange::Bounded { minimum: 2i128, maximum: 2i128 });
 
     let b_entry: u32 = |lpir|::append_block(@mutable program);
     let b_left: u32 = |lpir|::append_block(@mutable program);
@@ -7927,12 +7927,12 @@ public machine test_block_param_slice_collection_length_join_twins()
 
     // Negative twin 1: arm 2 has length 0 -> joined length [0,2] refuses index 0.
     require_ok(c_idx == 5u32);
-    program.locals[2].entry_range = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 0i128 };
+    |lpir|::set_local_entry_range(@mutable program, (2) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 0i128 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 
     // Negative twin 2: both arms have length 2, index 2 is out of bounds -> refused.
-    program.locals[2].entry_range = |lpir|::EntryRange::Bounded { minimum: 2i128, maximum: 2i128 };
+    |lpir|::set_local_entry_range(@mutable program, (2) as u64, |lpir|::EntryRange::Bounded { minimum: 2i128, maximum: 2i128 });
     program.insts[4].imm_u64 = 2u64;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -10125,18 +10125,8 @@ public machine test_result_lower_bound_twins()
     mutable program: |lpir|::LoweredProgram;
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(@mutable program);
-    program.locals[0] = |lpir|::LoweredLocal {
-        type_id: |lowered_types|::TYPE_U64,
-        is_param: true,
-        entry_range: |lpir|::EntryRange::Unrestricted,
-        ..
-    };
-    program.locals[1] = |lpir|::LoweredLocal {
-        type_id: |lowered_types|::TYPE_U64,
-        is_param: true,
-        entry_range: |lpir|::EntryRange::Unrestricted,
-        ..
-    };
+    program.locals[0] = |lpir|::LoweredLocal { type_id: |lowered_types|::TYPE_U64, is_param: true, .. };
+    program.locals[1] = |lpir|::LoweredLocal { type_id: |lowered_types|::TYPE_U64, is_param: true, .. };
     program.local_count = 2u32;
 
     // 1. Positive twin: `ensures result == 0 || result >= n, result == 0 || result >= 4096` with return 0.
@@ -10176,8 +10166,8 @@ public machine test_result_lower_bound_twins()
 
     // 3. Positive twin 2: return `n + bump` satisfies `result >= n` without allow_zero.
     program.result_lower_bounds[0].has_zero_or_const = false;
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 4097i128, maximum: 8192i128 };
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 4095i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 4097i128, maximum: 8192i128 });
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 4095i128 });
     let b2: u32 = |lpir|::append_block(@mutable program);
     |lpir|::begin_block_insts(@mutable program, b2);
     let pn: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, 1u32, 0u32, 0u64);
@@ -10190,7 +10180,7 @@ public machine test_result_lower_bound_twins()
     require_ok(|checker|::is_admitted(@verdict));
 
     // 4. Positive twin 3: return 4096 under entry `n <= 4096` satisfies `result >= n`.
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 4096i128 };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 4096i128 });
     let b3: u32 = |lpir|::append_block(@mutable program);
     |lpir|::begin_block_insts(@mutable program, b3);
     let c4096: u32 = |lpir|::append_inst(@mutable program, b3, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 4096u64);
@@ -10220,18 +10210,13 @@ machine run_nonzero_result_lower_bound_caller_twins()
     |lpir|::init_lowered_program(@mutable program);
 
     // Local 1 (slot 0): `do_map` param `aligned >= 4096`.
-    program.locals[0] = |lpir|::LoweredLocal {
-        type_id: |lowered_types|::TYPE_U64,
-        is_param: true,
-        entry_range: |lpir|::EntryRange::Bounded { minimum: 4096i128, maximum: 18446744073709551615i128 },
-        ..
-    };
+    program.locals[0] = |lpir|::LoweredLocal { type_id: |lowered_types|::TYPE_U64, is_param: true, .. };
+    |lpir|::set_local_entry_range(@mutable program, 0u64, |lpir|::EntryRange::Bounded { minimum: 4096i128, maximum: 18446744073709551615i128 });
     // Local 2 (slot 1): `caller` immutable local `aligned`.
     program.locals[1] = |lpir|::LoweredLocal {
         type_id: |lowered_types|::TYPE_U64,
         is_param: false,
         is_mutable: false,
-        entry_range: |lpir|::EntryRange::Unrestricted,
         ..
     };
     program.local_count = 2u32;
@@ -10332,30 +10317,10 @@ machine run_no_wrap_guard_twins()
     |fixture_types|::seed(@mutable program.types);
     |lpir|::init_lowered_program(@mutable program);
 
-    program.locals[0] = |lpir|::LoweredLocal {
-        type_id: |lowered_types|::TYPE_U64,
-        is_param: true,
-        entry_range: |lpir|::EntryRange::Unrestricted,
-        ..
-    };
-    program.locals[1] = |lpir|::LoweredLocal {
-        type_id: |lowered_types|::TYPE_U64,
-        is_param: true,
-        entry_range: |lpir|::EntryRange::Unrestricted,
-        ..
-    };
-    program.locals[2] = |lpir|::LoweredLocal {
-        type_id: |lowered_types|::TYPE_U64,
-        is_param: true,
-        entry_range: |lpir|::EntryRange::Unrestricted,
-        ..
-    };
-    program.locals[3] = |lpir|::LoweredLocal {
-        type_id: |lowered_types|::TYPE_U64,
-        is_param: true,
-        entry_range: |lpir|::EntryRange::Unrestricted,
-        ..
-    };
+    program.locals[0] = |lpir|::LoweredLocal { type_id: |lowered_types|::TYPE_U64, is_param: true, .. };
+    program.locals[1] = |lpir|::LoweredLocal { type_id: |lowered_types|::TYPE_U64, is_param: true, .. };
+    program.locals[2] = |lpir|::LoweredLocal { type_id: |lowered_types|::TYPE_U64, is_param: true, .. };
+    program.locals[3] = |lpir|::LoweredLocal { type_id: |lowered_types|::TYPE_U64, is_param: true, .. };
     program.local_count = 4u32;
 
     let callee_blk: u32 = |lpir|::append_block(@mutable program);
@@ -11443,7 +11408,7 @@ machine run_array_length_entry_range_case(
 
     let c_bytes: u32 = |lpir|::append_local(@mutable program, 10u32, arr_ref, true, false);
     require_ok(c_bytes == 1u32);
-    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: required_min, maximum: required_max };
+    |lpir|::set_local_entry_range(@mutable program, (0) as u64, |lpir|::EntryRange::Bounded { minimum: required_min, maximum: required_max });
     let c_blk: u32 = |lpir|::append_block(@mutable program);
     |lpir|::begin_block_insts(@mutable program, c_blk);
     let c_arr: u32 = |lpir|::append_inst(@mutable program, c_blk, |lpir|::OP_LOAD_LOCAL, arr_ref, c_bytes, 0u32, 0u64);

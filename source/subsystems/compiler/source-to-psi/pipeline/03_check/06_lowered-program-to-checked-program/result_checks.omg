@@ -70,7 +70,7 @@ machine proves_parameter_exits(
         remaining == 0 -> true,
         slot >= program.locals.length || !|check_workspace|::state_slot_in_window(states, slot) || slot >= (program.local_count as u64) -> false,
         _ -> {
-            let restored: bool8 = match program.locals[slot].restoration {
+            let restored: bool8 = match |lpir|::local_restoration_at(program, slot) {
                 |lpir|::EntryRange::Unrestricted -> true,
                 |lpir|::EntryRange::Bounded { minimum, maximum } -> |integer_bounds|::within(|check_workspace|::state_range_at(states, slot), minimum, maximum)
             };
@@ -124,7 +124,7 @@ machine apply_domains(
         true -> {
             let post: |lpir|::DerefPostcondition = |lpir|::DerefPostcondition {
                 param_local: (slot + 1) as u32,
-                range: program.locals[slot].restoration
+                range: |lpir|::local_restoration_at(program, slot)
             };
             apply_post(program, callee, arg_base, states, post);
             apply_domains(program, callee, arg_base, states, offset + 1)
@@ -1735,9 +1735,9 @@ machine proves_ensures_comparisons(
                 false,
             goal.left == goal.right -> !(goal.relation in |lpir|::ParameterRelation::Less),
             _ -> {
-                let range_entails: bool8 = match program.locals[left_id - 1u64].entry_range {
+                let range_entails: bool8 = match |lpir|::local_entry_range_at(program, left_id - 1u64) {
                     |lpir|::EntryRange::Bounded { minimum as lmin, maximum as lmax } ->
-                        match program.locals[right_id - 1u64].entry_range {
+                        match |lpir|::local_entry_range_at(program, right_id - 1u64) {
                             |lpir|::EntryRange::Bounded { minimum as rmin, maximum as rmax } ->
                                 match goal.relation {
                                     |lpir|::ParameterRelation::Equal -> lmin == lmax && rmin == rmax && lmin == rmin,

@@ -3528,7 +3528,7 @@ machine bounded_caller_rhs_entails(
             match right_loc.is_mutable {
                 true -> false,
                 false ->
-                    match right_loc.entry_range {
+                    match |ir|::local_entry_range_at(program, (right.local as u64) - 1u64) {
                         |ir|::EntryRange::Bounded { minimum, maximum } ->
                             minimum <= maximum && maximum >= 0i128 && maximum <= LIN_OFFSET_LIMIT && lhs_total +% maximum <= rhs_total,
                         _ -> false

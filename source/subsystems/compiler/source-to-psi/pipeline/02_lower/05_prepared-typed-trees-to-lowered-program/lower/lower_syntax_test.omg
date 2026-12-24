@@ -2694,11 +2694,11 @@ public machine test_boolean_and_domain_membership_parameter_bounds()
     );
     require_ok(!program.residual_requires[0]);
     require_ok(flag_local == 1u32 && x_local == 2u32);
-    let flag_ok: bool8 = match program.locals[0].entry_range {
+    let flag_ok: bool8 = match |lpir|::local_entry_range_at(@program, (0) as u64) {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == 0i128,
         _ -> false
     };
-    let x_ok: bool8 = match program.locals[1].entry_range {
+    let x_ok: bool8 = match |lpir|::local_entry_range_at(@program, (1) as u64) {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == 10i128,
         _ -> false
     };
@@ -2707,12 +2707,12 @@ public machine test_boolean_and_domain_membership_parameter_bounds()
     require_ok(program.locals[1].minimum_op == |lpir|::OP_NONE && program.locals[1].maximum_op == |lpir|::OP_NONE);
 
     // A prior 2 < value < 20 keeps only the lower comparison after membership.
-    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 3, maximum: 19 };
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: 3, maximum: 19 });
     program.locals[1].minimum_op = |lpir|::OP_GT;
     program.locals[1].maximum_op = |lpir|::OP_LT;
     let precondition: |pbounds|::Target = |pbounds|::Target::Machine { machine_index: 0, postcondition: false };
     |pbounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, make_span(1, 1), precondition, @mutable program);
-    match program.locals[1].entry_range {
+    match |lpir|::local_entry_range_at(@program, (1) as u64) {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> require_ok(minimum == 3 && maximum == 10),
         _ -> require_ok(false)
     };
@@ -3582,15 +3582,15 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
         @mutable program
     );
     require_ok(!program.residual_requires[0]);
-    let c_ok: bool8 = match program.locals[0].entry_range {
+    let c_ok: bool8 = match |lpir|::local_entry_range_at(@program, (0) as u64) {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == 0i128,
         _ -> false
     };
-    let b_ok: bool8 = match program.locals[2].entry_range {
+    let b_ok: bool8 = match |lpir|::local_entry_range_at(@program, (2) as u64) {
         |lpir|::EntryRange::Bounded { minimum,.. } -> minimum == 1i128,
         _ -> false
     };
-    let x_ok: bool8 = match program.locals[3].entry_range {
+    let x_ok: bool8 = match |lpir|::local_entry_range_at(@program, (3) as u64) {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 1i128 && maximum == 255i128,
         _ -> false
     };
@@ -3658,7 +3658,7 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
         |pbounds|::Target::Machine { machine_index: 0u64, postcondition: false },
         @mutable program
     );
-    let x_kept: bool8 = match program.locals[3].entry_range {
+    let x_kept: bool8 = match |lpir|::local_entry_range_at(@program, (3) as u64) {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 1i128 && maximum == 255i128,
         _ -> false
     };
@@ -3681,7 +3681,7 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
     prepared.specs.type_args_count = 1;
     prepared.specs.structured_types[0] = |tside|::TYPE_I32;
     program.locals[3].type_id = |tside|::TYPE_I32;
-    program.locals[3].entry_range = |lpir|::EntryRange::Unrestricted;
+    |lpir|::set_local_entry_range(@mutable program, (3) as u64, |lpir|::EntryRange::Unrestricted);
     let generic_requirement: |pbounds|::Target = |pbounds|::Target::Machine { machine_index: 0, postcondition: false };
     |pbounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, make_span(2, 1), generic_requirement, @mutable program);
     require_ok(!program.residual_requires[0] && program.guard_count == 2 && program.guards[1].carrier == |tside|::TYPE_I32);
@@ -3698,7 +3698,7 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
     program.machines[0].spec_id = 0;
     typed.expr_types[8] = |tside|::TYPE_U8;
     program.locals[3].type_id = |tside|::TYPE_U8;
-    program.locals[3].entry_range = |lpir|::EntryRange::Bounded { minimum: 1, maximum: 255 };
+    |lpir|::set_local_entry_range(@mutable program, (3) as u64, |lpir|::EntryRange::Bounded { minimum: 1, maximum: 255 });
 
     // A reversed comparison sets the upper endpoint. The weaker inclusive
     // clause keeps the strict operator that actually excludes five.
@@ -5343,7 +5343,7 @@ public machine test_float_bounds_and_direct_result_param_equality_twins()
         @mutable program
     );
     require_ok(!program.residual_requires[0]);
-    let f32_ok: bool8 = match program.locals[0].entry_range {
+    let f32_ok: bool8 = match |lpir|::local_entry_range_at(@program, (0) as u64) {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 1067450368i128 && maximum == 1076887552i128,
         _ -> false
     };
@@ -5482,7 +5482,10 @@ public machine test_compound_and_alternative_requirements_keep_all_operands()
             factor.local == second && scale == 20 && addend.local == first && comparison == |lpir|::OP_LT && endpoint == 60,
         _ -> false
     };
-    require_ok(disjunction && affine && program.locals[0].entry_range in |lpir|::EntryRange::Unrestricted && program.locals[1].entry_range in |lpir|::EntryRange::Unrestricted);
+    require_ok(disjunction && affine && |lpir|::local_entry_range_at(@program, (0) as u64) in |lpir|::EntryRange::Unrestricted && |lpir|::local_entry_range_at(
+        @program,
+        (1) as u64
+    ) in |lpir|::EntryRange::Unrestricted);
     typed.call_targets[5] = 7;
     |pbounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, make_span(0, 1), owner, @mutable program);
     require_ok(program.residual_requires[0] && program.guard_count == 2);

@@ -1675,7 +1675,7 @@ public machine test_shared_slice_length_belongs_to_the_checked_parameter()
         @mutable workspace
     );
     check(
-        match workspace.lowered.locals[0].entry_range {
+        match |ir|::local_entry_range_at(@workspace.lowered, 0u64) {
             |ir|::EntryRange::Bounded { minimum, maximum } -> minimum == 2 && maximum == 2,
             _ -> false
         }
@@ -2139,7 +2139,7 @@ public machine test_checked_literal_result_publication()
 
         // Remove just the premise. The same verdict no longer justifies
         // returning an unrestricted parameter under this result bound.
-        workspace.lowered.locals[0].entry_range = |ir|::EntryRange::Unrestricted;
+        |ir|::set_local_entry_range(@mutable workspace.lowered, 0u64, |ir|::EntryRange::Unrestricted);
         let unproved: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, output, @mutable bytes[..]);
         check(!unproved.ok && unproved.written == 0);
 

@@ -229,7 +229,7 @@ machine bounded_parameters(
         false -> {
             let slot: u64 = query.first + index;
             let local: u32 = (slot + 1) as u32;
-            let current: u64 = match program.locals[slot].entry_range {
+            let current: u64 = match |ir|::local_entry_range_at(program, slot) {
                 |ir|::EntryRange::Bounded { minimum, maximum } if minimum >= 0 && minimum <= maximum && maximum <= limit as i128 ->
                     bit(program, query, local, false) | bit(program, query, local, true),
                 _ -> 0

@@ -4187,15 +4187,16 @@ machine retain_origin(
     initializer: u32,
     suspension_position: bool8
 ) {
-    match emitted > before && emitted <= program.inst_count && (emitted as u64) <= program.origins.length && site.span.start < site.span.end {
+    match emitted > before && emitted <= program.inst_count && (emitted as u64) <= program.origins.length && site.span.start < site.span.end && site.source_id <= 4294967295u64
+            && site.span.start <= 4294967295u64 && site.span.end <= 4294967295u64 {
         true -> {
             program.origins[(emitted - 1) as u64] = |lpir|::OperationOrigin {
-                source_id: site.source_id,
-                start: site.span.start,
-                end: site.span.end,
-                initializer: initializer,
-                suspension_position: suspension_position
+                source_id: site.source_id as u32,
+                start: site.span.start as u32,
+                end: site.span.end as u32,
+                initializer: initializer
             };
+            program.origin_suspension[(emitted - 1) as u64] = suspension_position;
         },
         false -> {}
     };
@@ -7126,12 +7127,12 @@ machine lower_instance(
                                 match (dbounds.carrier == param_ty || (restore && dbounds.carrier == |tside|::reference_carrier(@typed.pool, param_ty)))
                                         && dbounds.interval in |lpir|::EntryRange::Bounded {
                                     true -> {
-                                        program.locals[(local_id - 1u32) as u64].entry_range = dbounds.interval;
+                                        |lpir|::set_local_entry_range(program, (local_id - 1u32) as u64, dbounds.interval);
                                         match restore {
                                             true ->
                                                 match dbounds.complete {
                                                     true -> {
-                                                        program.locals[(local_id - 1u32) as u64].restoration = dbounds.interval;
+                                                        |lpir|::set_local_restoration(program, (local_id - 1u32) as u64, dbounds.interval);
                                                     },
                                                     false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, param_sym)
                                                 },
