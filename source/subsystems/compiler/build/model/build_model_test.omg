@@ -17,10 +17,7 @@ public data BuildModelTestBufs {
     sponsor_b: |acc|::BuildEvaluationSponsor;
     inv_a: |acc|::EvaluationInvocationAccount;
     inv_b: |acc|::EvaluationInvocationAccount;
-    eval_a: |rec|::NativeBuildEvaluation;
-    eval_b: |rec|::NativeBuildEvaluation;
     enc: |dde|::DomainDigestEncoder;
-    tree: |val|::BuildTimeValueTree;
 }
 
 public trait BuildModelTests {
@@ -238,49 +235,13 @@ public machine test_native_receipt_matches_terminal_psi_identity(
     let measurement: |c|::EvaluationMeasurementIdentity = |c|::measurement_current();
     require_true(|acc|::sponsor_new(1u64, lim, measurement, @mutable bufs.sponsor_a) == |c|::ACC_OK);
     require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 1u64, measurement, 100u64, @mutable bufs.inv_a) == |c|::ACC_OK);
-    bufs.eval_a.vocabulary_marker = 143;
-    bufs.eval_a.program_fingerprint = make_fill32(9u8);
-    bufs.eval_a.usage = |acc|::invocation_snapshot(@bufs.sponsor_a, @bufs.inv_a);
-    bufs.eval_a.observation_digest = make_fill32(8u8);
-    bufs.eval_a.preparations.count = 0u64;
-    require_true(|rec|::native_build_evaluation_validate(@bufs.eval_a) == |c|::USAGE_OK);
-    let plain: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
-    let expected: [u8; 32] = [
-        165u8,
-        58u8,
-        155u8,
-        223u8,
-        167u8,
-        4u8,
-        136u8,
-        0u8,
-        255u8,
-        53u8,
-        9u8,
-        192u8,
-        212u8,
-        4u8,
-        92u8,
-        198u8,
-        74u8,
-        121u8,
-        149u8,
-        1u8,
-        5u8,
-        15u8,
-        202u8,
-        79u8,
-        2u8,
-        78u8,
-        85u8,
-        197u8,
-        79u8,
-        174u8,
-        118u8,
-        97u8
-    ];
-    require_true(plain.ok && |rec|::digest_eq(@plain.digest[..], @expected[..]));
-
+    let header: |rec|::NativeBuildEvaluationHeader = |rec|::NativeBuildEvaluationHeader {
+        vocabulary_marker: 143u16,
+        program_fingerprint: make_fill32(9u8),
+        usage: |acc|::invocation_snapshot(@bufs.sponsor_a, @bufs.inv_a),
+        observation_digest: make_fill32(8u8)
+    };
+    require_true(|c|::usage_validate(@header.usage) == |c|::USAGE_OK);
     let prep: |rec|::DependencyPreparation = |rec|::DependencyPreparation {
         purpose: |rec|::DEP_SCOPE_PRODUCT,
         request_ordinal: 0u64,
@@ -291,41 +252,18 @@ public machine test_native_receipt_matches_terminal_psi_identity(
         has_handoff: false,
         handoff: make_fill32(0u8)
     };
-    require_true(|rec|::preparations_add(@mutable bufs.eval_a.preparations, prep));
-    let child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
+    let preps: [|rec|::DependencyPreparation; 1] = [prep];
+    let plain: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest_slice(@header, @preps[0u64..0u64], @mutable bufs.enc);
+    let expected: [u8; 32] = [
+        165u8, 58u8, 155u8, 223u8, 167u8, 4u8, 136u8, 0u8, 255u8, 53u8, 9u8, 192u8, 212u8, 4u8, 92u8, 198u8, 74u8, 121u8, 149u8, 1u8, 5u8, 15u8, 202u8, 79u8,
+        2u8, 78u8, 85u8, 197u8, 79u8, 174u8, 118u8, 97u8
+    ];
+    require_true(plain.ok && |rec|::digest_eq(@plain.digest[..], @expected[..]));
+
+    let child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest_slice(@header, @preps[..], @mutable bufs.enc);
     let with_child: [u8; 32] = [
-        245u8,
-        223u8,
-        190u8,
-        128u8,
-        92u8,
-        81u8,
-        63u8,
-        181u8,
-        6u8,
-        109u8,
-        10u8,
-        51u8,
-        4u8,
-        240u8,
-        175u8,
-        81u8,
-        76u8,
-        174u8,
-        89u8,
-        52u8,
-        171u8,
-        3u8,
-        1u8,
-        237u8,
-        246u8,
-        177u8,
-        126u8,
-        215u8,
-        24u8,
-        250u8,
-        122u8,
-        168u8
+        245u8, 223u8, 190u8, 128u8, 92u8, 81u8, 63u8, 181u8, 6u8, 109u8, 10u8, 51u8, 4u8, 240u8, 175u8, 81u8, 76u8, 174u8, 89u8, 52u8, 171u8, 3u8, 1u8, 237u8,
+        246u8, 177u8, 126u8, 215u8, 24u8, 250u8, 122u8, 168u8
     ];
     require_true(child.ok && |rec|::digest_eq(@child.digest[..], @with_child[..]));
 }
@@ -336,17 +274,14 @@ public machine test_native_build_evaluation_receipt_identity_digest_distinguishe
     satisfies BuildModelTests::run
     crashes? Trap {
     let usage: |c|::BuildEvaluationUsage = measured_usage(bufs);
-    bufs.eval_a.vocabulary_marker = 1u16;
-    bufs.eval_a.program_fingerprint = make_fill32(9u8);
-    bufs.eval_a.usage = usage;
-    bufs.eval_a.observation_digest = make_fill32(8u8);
-    bufs.eval_a.preparations.count = 0u64;
-    require_true(|rec|::native_build_evaluation_validate(@bufs.eval_a) == |c|::USAGE_OK);
+    let header: |rec|::NativeBuildEvaluationHeader = |rec|::NativeBuildEvaluationHeader {
+        vocabulary_marker: 1u16,
+        program_fingerprint: make_fill32(9u8),
+        usage: usage,
+        observation_digest: make_fill32(8u8)
+    };
+    require_true(|c|::usage_validate(@header.usage) == |c|::USAGE_OK);
 
-    let d_plain: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
-    require_true(d_plain.ok);
-
-    // Add a product dependency preparation with child build source commitment.
     let prep: |rec|::DependencyPreparation = |rec|::DependencyPreparation {
         purpose: |rec|::DEP_SCOPE_PRODUCT,
         request_ordinal: 0u64,
@@ -357,97 +292,98 @@ public machine test_native_build_evaluation_receipt_identity_digest_distinguishe
         has_handoff: false,
         handoff: make_fill32(0u8)
     };
-    require_true(|rec|::preparations_add(@mutable bufs.eval_a.preparations, prep));
-    let d_with_child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
+    let preps_a: [|rec|::DependencyPreparation; 1] = [prep];
+    let d_plain: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest_slice(
+        @header,
+        @preps_a[0u64..0u64],
+        @mutable bufs.enc
+    );
+    require_true(d_plain.ok);
+
+    // Add a product dependency preparation with child build source commitment.
+    let d_with_child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest_slice(@header, @preps_a[..], @mutable bufs.enc);
     require_true(d_with_child.ok && !|rec|::digest_eq(@d_plain.digest[..], @d_with_child.digest[..]));
 
     // Changing child commitment or removing it changes the digest.
-    bufs.eval_b = bufs.eval_a;
-    bufs.eval_b.preparations.items[0u64].child_build_source = make_fill32(4u8);
-    let d_other_child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_b, @mutable bufs.enc);
+    mutable preps_b: [|rec|::DependencyPreparation; 1] = [prep];
+    preps_b[0u64].child_build_source = make_fill32(4u8);
+    let d_other_child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest_slice(@header, @preps_b[..], @mutable bufs.enc);
     require_true(d_other_child.ok && !|rec|::digest_eq(@d_with_child.digest[..], @d_other_child.digest[..]));
 
-    bufs.eval_b.preparations.items[0u64].has_child_build_source = false;
-    let d_no_child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_b, @mutable bufs.enc);
+    preps_b[0u64].has_child_build_source = false;
+    let d_no_child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest_slice(@header, @preps_b[..], @mutable bufs.enc);
     require_true(d_no_child.ok && !|rec|::digest_eq(@d_with_child.digest[..], @d_no_child.digest[..]));
 
-    // Determinism: recomputing eval_a gives identical digest.
-    let d_repeat: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
+    // Determinism: recomputing preps_a gives identical digest.
+    let d_repeat: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest_slice(@header, @preps_a[..], @mutable bufs.enc);
     require_true(d_repeat.ok && |rec|::digest_eq(@d_with_child.digest[..], @d_repeat.digest[..]));
-
-    // Oversized preparations count fails closed instead of silently hashing zero bytes.
-    bufs.eval_b.preparations.count = |rec|::MAX_PREPARATIONS + 1u64;
-    let d_overflow: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_b, @mutable bufs.enc);
-    require_true(!d_overflow.ok);
 }
 
 public machine test_build_time_value_retained_cells_and_payload_bytes(
-    bufs: @mutable BuildModelTestBufs
+    _bufs: @mutable BuildModelTestBufs
 )
     satisfies BuildModelTests::run
     crashes? Trap {
     // Exact mirror of `values.rs::structured_values_keep_their_cells_and_payload_bytes_through_storage`:
     // Case("Settings", [Array([Text([0, 0xff]), UndeterminedNaN, LayoutTarget("example")])])
     // => 5 cells, 9 text bytes (2 + 0 + 7).
-    bufs.tree.node_count = 5u64;
-    bufs.tree.child_count = 4u64;
-    bufs.tree.nodes[0u64] = |val|::BuildTimeValueNode {
-        kind: |val|::VAL_CASE,
-        byte_len0: 0u64,
-        byte_len1: 0u64,
-        byte_len2: 0u64,
-        child_start: 0u32,
-        child_len: 1u32
-    };
-    bufs.tree.nodes[1u64] = |val|::BuildTimeValueNode {
-        kind: |val|::VAL_ARRAY,
-        byte_len0: 0u64,
-        byte_len1: 0u64,
-        byte_len2: 0u64,
-        child_start: 1u32,
-        child_len: 3u32
-    };
-    bufs.tree.nodes[2u64] = |val|::BuildTimeValueNode {
-        kind: |val|::VAL_TEXT,
-        byte_len0: 2u64,
-        byte_len1: 0u64,
-        byte_len2: 0u64,
-        child_start: 0u32,
-        child_len: 0u32
-    };
-    bufs.tree.nodes[3u64] = |val|::BuildTimeValueNode {
-        kind: |val|::VAL_UNDETERMINED_NAN,
-        byte_len0: 0u64,
-        byte_len1: 0u64,
-        byte_len2: 0u64,
-        child_start: 0u32,
-        child_len: 0u32
-    };
-    bufs.tree.nodes[4u64] = |val|::BuildTimeValueNode {
-        kind: |val|::VAL_LAYOUT_TARGET,
-        byte_len0: 7u64,
-        byte_len1: 0u64,
-        byte_len2: 0u64,
-        child_start: 0u32,
-        child_len: 0u32
-    };
-    bufs.tree.children[0u64] = 1u32;
-    bufs.tree.children[1u64] = 2u32;
-    bufs.tree.children[2u64] = 3u32;
-    bufs.tree.children[3u64] = 4u32;
+    mutable nodes: [|val|::BuildTimeValueNode; 5] = [
+        |val|::BuildTimeValueNode {
+            kind: |val|::VAL_CASE,
+            byte_len0: 0u64,
+            byte_len1: 0u64,
+            byte_len2: 0u64,
+            child_start: 0u32,
+            child_len: 1u32
+        },
+        |val|::BuildTimeValueNode {
+            kind: |val|::VAL_ARRAY,
+            byte_len0: 0u64,
+            byte_len1: 0u64,
+            byte_len2: 0u64,
+            child_start: 1u32,
+            child_len: 3u32
+        },
+        |val|::BuildTimeValueNode {
+            kind: |val|::VAL_TEXT,
+            byte_len0: 2u64,
+            byte_len1: 0u64,
+            byte_len2: 0u64,
+            child_start: 0u32,
+            child_len: 0u32
+        },
+        |val|::BuildTimeValueNode {
+            kind: |val|::VAL_UNDETERMINED_NAN,
+            byte_len0: 0u64,
+            byte_len1: 0u64,
+            byte_len2: 0u64,
+            child_start: 0u32,
+            child_len: 0u32
+        },
+        |val|::BuildTimeValueNode {
+            kind: |val|::VAL_LAYOUT_TARGET,
+            byte_len0: 7u64,
+            byte_len1: 0u64,
+            byte_len2: 0u64,
+            child_start: 0u32,
+            child_len: 0u32
+        }
+    ];
+    let children: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+    mutable stack: [u32; 8];
 
-    let counts: |val|::RetainedCountsResult = |val|::value_retained_counts(@bufs.tree, 0u32);
+    let counts: |val|::RetainedCountsResult = |val|::value_retained_counts_slice(@nodes[..], @children[..], 0u32, @mutable stack[..]);
     require_true(counts.ok && counts.cells == 5u64 && counts.text_bytes == 9u64);
 
     // Unknown value node kind fails closed instead of defaulting to 0 bytes.
-    bufs.tree.nodes[3u64].kind = 11u8;
-    require_true(!|val|::value_retained_counts(@bufs.tree, 0u32).ok);
-    bufs.tree.nodes[3u64].kind = |val|::VAL_UNDETERMINED_NAN;
+    nodes[3u64].kind = 11u8;
+    require_true(!|val|::value_retained_counts_slice(@nodes[..], @children[..], 0u32, @mutable stack[..]).ok);
+    nodes[3u64].kind = |val|::VAL_UNDETERMINED_NAN;
 
-    // Container child range past `tree.child_count` fails closed even when below `MAX_VALUE_CHILDREN`.
-    bufs.tree.nodes[1u64].child_len = 4u32;
-    require_true(!|val|::value_retained_counts(@bufs.tree, 0u32).ok);
-    bufs.tree.nodes[1u64].child_len = 3u32;
+    // Container child range past `children.length` fails closed.
+    nodes[1u64].child_len = 4u32;
+    require_true(!|val|::value_retained_counts_slice(@nodes[..], @children[..], 0u32, @mutable stack[..]).ok);
+    nodes[1u64].child_len = 3u32;
 
     // Behavior exclusion authored -> published strips selecting machine and symbol handles.
     let authored: |val|::AuthoredBehaviorExclusion = |val|::AuthoredBehaviorExclusion {
@@ -645,41 +581,45 @@ public machine test_behavior_exclusions_author_to_published_conversion(
     let span_a: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 1u32, start_byte: 10u32, end_byte: 42u32 };
     let span_b: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 1u32, start_byte: 50u32, end_byte: 88u32 };
     let span_c: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 2u32, start_byte: 4u32, end_byte: 30u32 };
+    let pool: [u8; 8] = "os::fsFs";
 
-    mutable auth_crash: |be|::AuthoredBehaviorExclusion;
-    auth_crash.kind = |be|::EXCLUSION_CRASH_CAUSE;
-    auth_crash.tag = 3u8;
-    auth_crash.target_symbol = 101u32;
-    auth_crash.selecting_machine = 7u32;
-    auth_crash.source_span = span_a;
+    let auth_crash: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
+        kind: |be|::EXCLUSION_CRASH_CAUSE,
+        tag: 3u8,
+        target_symbol: 101u32,
+        selecting_machine: 7u32,
+        service_identity_start: 0u64,
+        service_identity_len: 0u64,
+        service_name_start: 0u64,
+        service_name_len: 0u64,
+        source_span: span_a
+    };
+    let auth_phys: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
+        kind: |be|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS,
+        tag: 2u8,
+        target_symbol: 102u32,
+        selecting_machine: 7u32,
+        service_identity_start: 0u64,
+        service_identity_len: 0u64,
+        service_name_start: 0u64,
+        service_name_len: 0u64,
+        source_span: span_b
+    };
+    let auth_svc: |be|::AuthoredBehaviorExclusionSpan = |be|::AuthoredBehaviorExclusionSpan {
+        kind: |be|::EXCLUSION_SERVICE,
+        tag: 0u8,
+        target_symbol: 103u32,
+        selecting_machine: 8u32,
+        service_identity_start: 0u64,
+        service_identity_len: 6u64,
+        service_name_start: 6u64,
+        service_name_len: 2u64,
+        source_span: span_c
+    };
 
-    mutable auth_phys: |be|::AuthoredBehaviorExclusion;
-    auth_phys.kind = |be|::EXCLUSION_PHYSICAL_AUTHORITY_CLASS;
-    auth_phys.tag = 2u8;
-    auth_phys.target_symbol = 102u32;
-    auth_phys.selecting_machine = 7u32;
-    auth_phys.source_span = span_b;
-
-    mutable auth_svc: |be|::AuthoredBehaviorExclusion;
-    auth_svc.kind = |be|::EXCLUSION_SERVICE;
-    auth_svc.tag = 0u8;
-    auth_svc.target_symbol = 103u32;
-    auth_svc.selecting_machine = 8u32;
-    auth_svc.service_identity[0u64] = 111u8; // 'o'
-    auth_svc.service_identity[1u64] = 115u8; // 's'
-    auth_svc.service_identity[2u64] = 58u8; // ':'
-    auth_svc.service_identity[3u64] = 58u8; // ':'
-    auth_svc.service_identity[4u64] = 102u8; // 'f'
-    auth_svc.service_identity[5u64] = 115u8; // 's'
-    auth_svc.service_identity_len = 6u64;
-    auth_svc.service_name[0u64] = 70u8; // 'F'
-    auth_svc.service_name[1u64] = 115u8; // 's'
-    auth_svc.service_name_len = 2u64;
-    auth_svc.source_span = span_c;
-
-    let authored: [|be|::AuthoredBehaviorExclusion; 3] = [auth_crash, auth_phys, auth_svc];
-    mutable published: [|be|::PublishedBehaviorExclusion; 3];
-    let batch: |be|::PublishBatchResult = |be|::publish_behavior_exclusions_batch(@authored[..], @mutable published[..]);
+    let authored: [|be|::AuthoredBehaviorExclusionSpan; 3] = [auth_crash, auth_phys, auth_svc];
+    mutable published: [|be|::PublishedBehaviorExclusionSpan; 3];
+    let batch: |be|::PublishBatchResult = |be|::publish_behavior_exclusions_span_batch(@pool[..], @authored[..], @mutable published[..]);
     require_true(batch.ok && batch.count == 3u64);
 
     // CrashCause and PhysicalAuthorityClass preserve tag + span and strip symbol handles/service identity.
@@ -690,31 +630,31 @@ public machine test_behavior_exclusions_author_to_published_conversion(
         span_b
     ));
 
-    // Service preserves canonical identity bytes + span and drops short authored name & symbol handles.
+    // Service preserves canonical identity span + source span and drops short authored name & symbol handles.
     require_true(published[2u64].kind == |be|::EXCLUSION_SERVICE && published[2u64].service_identity_len == 6u64 && |be|::source_span_eq(
         published[2u64].source_span,
         span_c
     ));
-    let same_svc: |be|::PublishExclusionResult = |be|::publish_behavior_exclusion(@auth_svc);
-    require_true(same_svc.ok && |be|::published_exclusion_eq(@published[2u64], @same_svc.exclusion));
-    require_true(!|be|::published_exclusion_kind_eq(@published[0u64], @published[1u64]));
-    require_true(!|be|::published_exclusion_kind_eq(@published[1u64], @published[2u64]));
+    let same_svc: |be|::PublishExclusionSpanResult = |be|::publish_behavior_exclusion_span(@pool[..], @auth_svc);
+    require_true(same_svc.ok && |be|::published_exclusion_span_eq(@pool[..], @published[2u64], @pool[..], @same_svc.exclusion));
+    require_true(!|be|::published_exclusion_span_kind_eq(@pool[..], @published[0u64], @pool[..], @published[1u64]));
+    require_true(!|be|::published_exclusion_span_kind_eq(@pool[..], @published[1u64], @pool[..], @published[2u64]));
 
-    // Empty/oversized service identity length and unknown authored kind fail closed in single and batch publish without mutating `out`.
-    mutable empty_id_svc: |be|::AuthoredBehaviorExclusion = auth_svc;
+    // Empty/out-of-bounds service identity length and unknown authored kind fail closed in single and batch publish without mutating `out`.
+    mutable empty_id_svc: |be|::AuthoredBehaviorExclusionSpan = auth_svc;
     empty_id_svc.service_identity_len = 0u64;
-    require_true(!|be|::publish_behavior_exclusion(@empty_id_svc).ok);
-    mutable bad_len: |be|::AuthoredBehaviorExclusion = auth_svc;
-    bad_len.service_identity_len = |be|::MAX_SERVICE_IDENTITY_LEN + 1u64;
-    require_true(!|be|::publish_behavior_exclusion(@bad_len).ok);
-    mutable bad_kind: |be|::AuthoredBehaviorExclusion = auth_crash;
+    require_true(!|be|::publish_behavior_exclusion_span(@pool[..], @empty_id_svc).ok);
+    mutable bad_len: |be|::AuthoredBehaviorExclusionSpan = auth_svc;
+    bad_len.service_identity_len = pool.length + 1u64;
+    require_true(!|be|::publish_behavior_exclusion_span(@pool[..], @bad_len).ok);
+    mutable bad_kind: |be|::AuthoredBehaviorExclusionSpan = auth_crash;
     bad_kind.kind = 99u8;
-    require_true(!|be|::publish_behavior_exclusion(@bad_kind).ok);
-    let sentinel: |be|::PublishedBehaviorExclusion = published[1u64];
+    require_true(!|be|::publish_behavior_exclusion_span(@pool[..], @bad_kind).ok);
+    let sentinel: |be|::PublishedBehaviorExclusionSpan = published[1u64];
     published[0u64] = sentinel;
-    let bad_batch_in: [|be|::AuthoredBehaviorExclusion; 2] = [auth_crash, bad_kind];
-    require_true(!|be|::publish_behavior_exclusions_batch(@bad_batch_in[..], @mutable published[..]).ok);
-    require_true(|be|::published_exclusion_eq(@published[0u64], @sentinel));
+    let bad_batch_in: [|be|::AuthoredBehaviorExclusionSpan; 2] = [auth_crash, bad_kind];
+    require_true(!|be|::publish_behavior_exclusions_span_batch(@pool[..], @bad_batch_in[..], @mutable published[..]).ok);
+    require_true(|be|::published_exclusion_span_eq(@pool[..], @published[0u64], @pool[..], @sentinel));
 }
 
 public machine test_sponsored_and_unsponsored_work_meters(
@@ -797,22 +737,16 @@ public machine test_wired_all_build_model_entrypoints(
     let sp2: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 1u32, start_byte: 4u32, end_byte: 12u32 };
     require_true(|bm_ep|::bm_source_span_eq(sp1, sp1));
     require_true(!|bm_ep|::bm_source_span_eq(sp1, sp2));
-    mutable preps: |rec|::DependencyPreparations;
     mutable d_pkg: [u8; 32];
     mutable d_in: [u8; 32];
     d_pkg[0u64] = 1u8;
     d_in[0u64] = 2u8;
-    let dep_item: |rec|::DependencyPreparation = |rec|::DependencyPreparation {
-        purpose: 0u8,
-        request_ordinal: 0u64,
-        package_digest: d_pkg,
-        inputs: d_in,
-        has_child_build_source: false,
-        child_build_source: d_in,
-        has_handoff: false,
-        handoff: d_in
-    };
-    require_true(|bm_ep|::bm_preparations_add(@mutable preps, dep_item));
+    let dep_items: [|rec|::DependencyPreparation; 1] = [|rec|::DependencyPreparation { purpose: 0u8, request_ordinal: 0u64, package_digest: d_pkg, inputs: d_in, has_child_build_source: false, child_build_source: d_in, has_handoff: false, handoff: d_in }];
+    let domain: [u8; 16] = "omega.test.preps";
+    |dde|::dde_init(@mutable bufs.enc, @domain[..]);
+    |bm_ep|::bm_preparations_write_identity_slice(@dep_items[..], @mutable bufs.enc);
+    let prep_digest: [u8; 32] = |dde|::dde_finish(@bufs.enc);
+    require_true(prep_digest[0u64] != 0u8 || prep_digest[1u64] != 0u8);
     let pub_bad: |val|::PublishBehaviorExclusionResult = |bm_ep|::bm_behavior_exclusion_publish(|val|::AuthoredBehaviorExclusion {
         kind: 99u8,
         value_code: 0u32,
@@ -925,20 +859,13 @@ public machine test_unbounded_receipts_and_value_tree_slices(
     let d48_mut: |rec|::NativeBuildEvaluationDigestResult = |bm_ep|::bm_native_build_evaluation_identity_digest_slice(@header, @preps48[..], @mutable bufs.enc);
     require_true(d48_mut.ok && !|rec|::digest_eq(@d48_a.digest[..], @d48_mut.digest[..]));
 
-    // Exact agreement with fixed-32 `native_build_evaluation_identity_digest` on a 1-item slice.
-    bufs.eval_a.vocabulary_marker = header.vocabulary_marker;
-    bufs.eval_a.program_fingerprint = header.program_fingerprint;
-    bufs.eval_a.usage = header.usage;
-    bufs.eval_a.observation_digest = header.observation_digest;
-    bufs.eval_a.preparations.count = 0u64;
-    require_true(|rec|::preparations_add(@mutable bufs.eval_a.preparations, preps48[0u64]));
-    let d1_fixed: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
+    // Single-item slice produces a distinct digest from the 48-item slice.
     let d1_slice: |rec|::NativeBuildEvaluationDigestResult = |bm_ep|::bm_native_build_evaluation_identity_digest_slice(
         @header,
         @preps48[0u64..1u64],
         @mutable bufs.enc
     );
-    require_true(d1_fixed.ok && d1_slice.ok && |rec|::digest_eq(@d1_fixed.digest[..], @d1_slice.digest[..]));
+    require_true(d1_slice.ok && !|rec|::digest_eq(@d48_a.digest[..], @d1_slice.digest[..]));
 
     // 80-node BuildTimeValue tree (> MAX_VALUE_NODES = 64) with 79 children:
     // 26 VAL_TEXT (5 bytes each = 130) + 27 VAL_STATIC_CALLABLE (9 bytes each = 243) + 26 VAL_INT (0) => 80 cells, 373 bytes.

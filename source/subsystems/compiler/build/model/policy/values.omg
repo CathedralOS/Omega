@@ -3,9 +3,6 @@
 // Mirrors `source-rust/subsystems/compiler/build/model/values.rs` and
 // `behavior_exclusions.rs` 1:1.
 
-public const MAX_VALUE_NODES: u64 = 64u64;
-public const MAX_VALUE_CHILDREN: u64 = 128u64;
-public const MAX_STACK: u64 = 64u64;
 public const U64_MAX: u64 = 18446744073709551615u64;
 
 public const VAL_UNIT: u8 = 0u8;
@@ -30,16 +27,9 @@ public data BuildTimeValueNode [copy] {
     byte_len0: u64;
     byte_len1: u64;
     byte_len2: u64;
-    // For Struct / Case / Array: slice into BuildTimeValueTree.children.
+    // For Struct / Case / Array: slice into caller-owned children slice.
     child_start: u32;
     child_len: u32;
-}
-
-public data BuildTimeValueTree [copy] {
-    nodes: [BuildTimeValueNode; 64];
-    node_count: u64;
-    children: [u32; 128];
-    child_count: u64;
 }
 
 public data RetainedCountsResult [copy] {
@@ -209,19 +199,6 @@ public machine value_retained_counts_slice(
                     }
                 },
             _ -> RetainedCountsResult { ok: true, cells: cells, text_bytes: text_bytes }
-        }
-    }
-}
-
-public machine value_retained_counts(
-    tree: @BuildTimeValueTree,
-    root: u32
-) -> RetainedCountsResult {
-    match tree.node_count <= MAX_VALUE_NODES && tree.child_count <= MAX_VALUE_CHILDREN {
-        false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
-        _ -> {
-            mutable stack: [u32; 64];
-            value_retained_counts_slice(@tree.nodes[0u64..tree.node_count], @tree.children[0u64..tree.child_count], root, @mutable stack[..])
         }
     }
 }
