@@ -424,145 +424,134 @@ machine index_plan_labels(
     }
 }
 
-machine assemble_plan_loop(
-    plan: @[PlanStep],
-    label_pos: @[u64],
-    i: u64,
+machine encode_branch_word(
+    step: PlanStep,
+    displacement: i64,
     out: @mutable [u8],
     pos: u64
 ) -> |io|::AppendBytesResult
-    requires label_pos.length == 256u64 && i <= plan.length && plan.length <= MAX_ASSEMBLE_PLAN_STEPS && pos <= out.length
-    ensures result.next_len <= out.length
-    terminates by plan.length - i {
-    transition i < plan.length {
-        true -> {
-            let st: PlanStep = plan[i];
-            let step_ok: bool8 = st.r0 < 32u8 && st.r1 < 32u8 && st.r2_or_cond < 32u8;
-            match step_ok {
-                true ->
-                    match st.kind == STEP_ZERO {
-                        true -> {
-                            let r: |io|::AppendBytesResult = push_word_le(out, pos, word_movz(st.r0, 0u16, 0u8));
-                            match r.ok {
-                                true -> assemble_plan_loop(plan, label_pos, i + 1u64, out, r.next_len),
-                                false -> r
-                            }
-                        },
+    requires step.r0 < 32u8 && step.r1 < 32u8 && step.r2_or_cond < 32u8 && pos <= out.length
+    ensures result.next_len <= out.length {
+    transition step.kind == STEP_CBZ && displacement >= -262144i64 && displacement < 262144i64 {
+        true -> push_word_le(out, pos, word_cbz(step.r0, displacement)),
+        false ->
+            match step.kind == STEP_B_COND && step.r2_or_cond < 16u8 && displacement >= -262144i64 && displacement < 262144i64 {
+                true -> push_word_le(out, pos, word_b_cond(step.r2_or_cond, displacement)),
+                false ->
+                    match step.kind == STEP_B && displacement >= -33554432i64 && displacement < 33554432i64 {
+                        true -> push_word_le(out, pos, word_b(displacement)),
                         false ->
-                            match st.kind == STEP_ONE {
+                            match step.kind == STEP_TBNZ7 && displacement >= -8192i64 && displacement < 8192i64 {
                                 true -> {
-                                    let r: |io|::AppendBytesResult = push_word_le(out, pos, word_movz(st.r0, 1u16, 0u8));
-                                    match r.ok {
-                                        true -> assemble_plan_loop(plan, label_pos, i + 1u64, out, r.next_len),
-                                        false -> r
-                                    }
+                                    let imm14: u32 = encode_signed_imm14(displacement);
+                                    push_word_le(out, pos, 926416896u32 | (imm14 << 5u32) | (step.r0 as u32))
                                 },
-                                false ->
-                                    match st.kind == STEP_LDRB_REG {
-                                        true -> {
-                                            let r: |io|::AppendBytesResult = push_word_le(out, pos, word_rrr(945842176u32, st.r0, st.r1, st.r2_or_cond));
-                                            match r.ok {
-                                                true -> assemble_plan_loop(plan, label_pos, i + 1u64, out, r.next_len),
-                                                false -> r
-                                            }
-                                        },
-                                        false ->
-                                            match st.kind == STEP_ADD_IMM && st.imm_or_target <= 4095u16 {
-                                                true -> {
-                                                    let r: |io|::AppendBytesResult = push_word_le(
-                                                        out,
-                                                        pos,
-                                                        word_rri12(|io|::ADD_IMMEDIATE, st.r0, st.r1, st.imm_or_target)
-                                                    );
-                                                    match r.ok {
-                                                        true -> assemble_plan_loop(plan, label_pos, i + 1u64, out, r.next_len),
-                                                        false -> r
-                                                    }
-                                                },
-                                                false ->
-                                                    match st.kind == STEP_CMP_REG {
-                                                        true -> {
-                                                            let r: |io|::AppendBytesResult = push_word_le(out, pos, word_cmp_reg(st.r0, st.r1));
-                                                            match r.ok {
-                                                                true -> assemble_plan_loop(plan, label_pos, i + 1u64, out, r.next_len),
-                                                                false -> r
-                                                            }
-                                                        },
-                                                        false ->
-                                                            match st.kind == STEP_CMP_IMM {
-                                                                true ->
-                                                                    match st.imm_or_target <= 4095u16 {
-                                                                        true -> {
-                                                                            let r: |io|::AppendBytesResult = push_word_le(
-                                                                                out,
-                                                                                pos,
-                                                                                word_cmp_imm(true, st.r0, st.imm_or_target)
-                                                                            );
-                                                                            match r.ok {
-                                                                                true -> assemble_plan_loop(plan, label_pos, i + 1u64, out, r.next_len),
-                                                                                false -> r
-                                                                            }
-                                                                        },
-                                                                        false -> |io|::AppendBytesResult { ok: false, next_len: pos }
-                                                                    },
-                                                                false ->
-                                                                    match st.imm_or_target <= 255u16 {
-                                                                        false -> |io|::AppendBytesResult { ok: false, next_len: pos },
-                                                                        true -> {
-                                                                            let tgt: u64 = label_pos[st.imm_or_target as u64];
-                                                                            match tgt < plan.length && tgt < MAX_ASSEMBLE_PLAN_STEPS && i < MAX_ASSEMBLE_PLAN_STEPS {
-                                                                                true -> {
-                                                                                    let disp: i64 = (tgt as i64) - (i as i64);
-                                                                                    let r: |io|::AppendBytesResult = match st.kind == STEP_CBZ
-                                                                                            && disp >= -262144i64 && disp < 262144i64 {
-                                                                                        true -> push_word_le(out, pos, word_cbz(st.r0, disp)),
-                                                                                        false ->
-                                                                                            match st.kind == STEP_B_COND && st.r2_or_cond < 16u8
-                                                                                                    && disp >= -262144i64 && disp < 262144i64 {
-                                                                                                true -> push_word_le(out, pos, word_b_cond(st.r2_or_cond, disp)),
-                                                                                                false ->
-                                                                                                    match st.kind == STEP_B && disp >= -33554432i64
-                                                                                                            && disp < 33554432i64 {
-                                                                                                        true -> push_word_le(out, pos, word_b(disp)),
-                                                                                                        false ->
-                                                                                                            match st.kind == STEP_TBNZ7 && disp >= -8192i64
-                                                                                                                    && disp < 8192i64 {
-                                                                                                                true -> {
-                                                                                                                    let imm14: u32 = encode_signed_imm14(disp);
-                                                                                                                    push_word_le(
-                                                                                                                        out,
-                                                                                                                        pos,
-                                                                                                                        926416896u32 | (imm14 << 5u32) | (st.r0 as u32)
-                                                                                                                    )
-                                                                                                                },
-                                                                                                                false ->
-                                                                                                                    |io|::AppendBytesResult {
-                                                                                                                        ok: false,
-                                                                                                                        next_len: pos
-                                                                                                                    }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    };
-                                                                                    match r.ok {
-                                                                                        true -> assemble_plan_loop(plan, label_pos, i + 1u64, out, r.next_len),
-                                                                                        false -> r
-                                                                                    }
-                                                                                },
-                                                                                false -> |io|::AppendBytesResult { ok: false, next_len: pos }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
+                                false -> |io|::AppendBytesResult { ok: false, next_len: pos }
                             }
-                    },
-                false -> |io|::AppendBytesResult { ok: false, next_len: pos }
+                    }
             }
-        },
-        false -> |io|::AppendBytesResult { ok: true, next_len: pos }
+    }
+}
+
+machine encode_branch_plan_step(
+    step: PlanStep,
+    step_index: u64,
+    plan_len: u64,
+    label_pos: @[u64],
+    out: @mutable [u8],
+    pos: u64
+) -> |io|::AppendBytesResult
+    requires label_pos.length == 256u64 && step_index < plan_len && plan_len <= MAX_ASSEMBLE_PLAN_STEPS && pos <= out.length
+    requires step.r0 < 32u8 && step.r1 < 32u8 && step.r2_or_cond < 32u8
+    ensures result.next_len <= out.length {
+    transition step.imm_or_target <= 255u16 {
+        false -> |io|::AppendBytesResult { ok: false, next_len: pos },
+        true -> {
+            let target_step: u64 = label_pos[step.imm_or_target as u64];
+            transition target_step < plan_len && target_step < MAX_ASSEMBLE_PLAN_STEPS && step_index < MAX_ASSEMBLE_PLAN_STEPS {
+                false -> |io|::AppendBytesResult { ok: false, next_len: pos },
+                true -> encode_branch_word(step, (target_step as i64) - (step_index as i64), out, pos)
+            }
+        }
+    }
+}
+
+machine encode_cmp_or_branch_plan_step(
+    step: PlanStep,
+    step_index: u64,
+    plan_len: u64,
+    label_pos: @[u64],
+    out: @mutable [u8],
+    pos: u64
+) -> |io|::AppendBytesResult
+    requires label_pos.length == 256u64 && step_index < plan_len && plan_len <= MAX_ASSEMBLE_PLAN_STEPS && pos <= out.length
+    requires step.r0 < 32u8 && step.r1 < 32u8 && step.r2_or_cond < 32u8
+    ensures result.next_len <= out.length {
+    transition step.kind == STEP_ADD_IMM && step.imm_or_target <= 4095u16 {
+        true -> push_word_le(out, pos, word_rri12(|io|::ADD_IMMEDIATE, step.r0, step.r1, step.imm_or_target)),
+        false ->
+            match step.kind == STEP_CMP_REG {
+                true -> push_word_le(out, pos, word_cmp_reg(step.r0, step.r1)),
+                false ->
+                    match step.kind == STEP_CMP_IMM {
+                        true ->
+                            match step.imm_or_target <= 4095u16 {
+                                true -> push_word_le(out, pos, word_cmp_imm(true, step.r0, step.imm_or_target)),
+                                false -> |io|::AppendBytesResult { ok: false, next_len: pos }
+                            },
+                        false -> encode_branch_plan_step(step, step_index, plan_len, label_pos, out, pos)
+                    }
+            }
+    }
+}
+
+machine encode_plan_step(
+    step: PlanStep,
+    step_index: u64,
+    plan_len: u64,
+    label_pos: @[u64],
+    out: @mutable [u8],
+    pos: u64
+) -> |io|::AppendBytesResult
+    requires label_pos.length == 256u64 && step_index < plan_len && plan_len <= MAX_ASSEMBLE_PLAN_STEPS && pos <= out.length
+    ensures result.next_len <= out.length {
+    transition step.r0 < 32u8 && step.r1 < 32u8 && step.r2_or_cond < 32u8 {
+        false -> |io|::AppendBytesResult { ok: false, next_len: pos },
+        true ->
+            match step.kind == STEP_ZERO {
+                true -> push_word_le(out, pos, word_movz(step.r0, 0u16, 0u8)),
+                false ->
+                    match step.kind == STEP_ONE {
+                        true -> push_word_le(out, pos, word_movz(step.r0, 1u16, 0u8)),
+                        false ->
+                            match step.kind == STEP_LDRB_REG {
+                                true -> push_word_le(out, pos, word_rrr(945842176u32, step.r0, step.r1, step.r2_or_cond)),
+                                false -> encode_cmp_or_branch_plan_step(step, step_index, plan_len, label_pos, out, pos)
+                            }
+                    }
+            }
+    }
+}
+
+machine assemble_plan_loop(
+    plan: @[PlanStep],
+    label_pos: @[u64],
+    step_index: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> |io|::AppendBytesResult
+    requires label_pos.length == 256u64 && step_index <= plan.length && plan.length <= MAX_ASSEMBLE_PLAN_STEPS && pos <= out.length
+    ensures result.next_len <= out.length
+    terminates by plan.length - step_index {
+    transition step_index < plan.length {
+        false -> |io|::AppendBytesResult { ok: true, next_len: pos },
+        true -> {
+            let step_result: |io|::AppendBytesResult = encode_plan_step(plan[step_index], step_index, plan.length, label_pos, out, pos);
+            match step_result.ok {
+                true -> assemble_plan_loop(plan, label_pos, step_index + 1u64, out, step_result.next_len),
+                false -> step_result
+            }
+        }
     }
 }
 
