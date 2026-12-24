@@ -2220,6 +2220,8 @@ machine guarded(
         direct -> true,
         block < workspace.dominators.length && |argument_order|::guarded(program, @workspace.branches[..], @workspace.history, @workspace.dominators[block], left, left_length, right, right_length, strict) ->
             true,
+        block < workspace.dominators.length && branch_conjunct_proves_order(program, facts, workspace, verdict, block, left, left_length, right, right_length, strict) ->
+            true,
         strict || left_length || block >= workspace.dominators.length || b.local == 0u32 -> false,
         _ -> {
             let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, left);
@@ -4653,11 +4655,11 @@ machine collection_length_range_holds(
             let span_ok: bool8 = match span.kind {
                 WIN_SPAN_CONST -> |integer_bounds|::within(|cverdict|::unsigned_interval(span.const_len, span.const_len), minimum, maximum),
                 WIN_SPAN_FULL_BASE ->
-                    span.value_id > 0u32 && ((span.value_id as u64) - 1u64) < |lpir|::MAX_LOWERED_INSTS && |integer_bounds|::within(
+                    span.value_id > 0u32 && ((span.value_id as u64) - 1u64) < |lpir|::MAX_LOWERED_INSTS && (|integer_bounds|::within(
                         |check_workspace|::collection_length_at(workspace, (span.value_id as u64) - 1u64),
                         minimum,
                         maximum
-                    ),
+                    ) || fixed_array_len_within(program, facts, span.value_id, minimum, maximum)),
                 WIN_SPAN_VALUE ->
                     span.value_id > 0u32 && (span.value_id as u64) <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
                         verdict,
@@ -4692,7 +4694,16 @@ machine collection_length_range_holds(
             span_ok || start_lt_end || diff_eq_const
         }
     };
-    win_ok
+    win_ok || fixed_array_len_within(program, facts, actual, minimum, maximum) || (block < workspace.dominators.length && branch_tightens_collection_len(
+        program,
+        facts,
+        workspace,
+        verdict,
+        block,
+        actual,
+        minimum,
+        maximum
+    ))
 }
 
 machine branch_proves_diff_eq_const(
@@ -5021,6 +5032,680 @@ machine branch_proves_multiple(
                 match same_target && div_iv.known && div_iv.minimum == div_iv.maximum && div_iv.minimum > 0i128 && div_iv.minimum <= 18446744073709551615i128 {
                     true -> ((div_iv.minimum as u64) % multiple) == 0u64,
                     false -> false
+                }
+            }
+        }
+    }
+}
+
+// --- Shard 1 PR #3: Fixed-Array Length, Aliased-Length Branches, Conjunct Orders ---
+
+machine fixed_array_len_within(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    value_id: u32,
+    minimum: i128,
+    maximum: i128
+) -> bool8 {
+    let idx: u64 = value_id as u64;
+    transition idx == 0u64 || idx > program.insts.length || idx >(program.inst_count as u64) {
+        true -> false,
+        false -> {
+            let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, program.insts[idx - 1u64].type_id as u32);
+            match |lowered_types|::array_length(@facts.pool, carrier) {
+                |lowered_types|::FixedArrayLength::Literal { value } -> |integer_bounds|::within(|cverdict|::unsigned_interval(value, value), minimum, maximum),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine inst_is_collection_len(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    history: @|projection_bounds|::History,
+    observed: u32,
+    target_col: u32,
+    target_col_local: u32
+) -> bool8 {
+    let init: u32 = |branch_bounds|::unique_immutable_init(program, observed);
+    let idx: u64 = init as u64;
+    transition idx == 0u64 || idx > program.insts.length || idx >(program.inst_count as u64) {
+        true -> false,
+        false -> {
+            let row: |lpir|::LoweredInst = program.insts[idx - 1u64];
+            row.op == |lpir|::OP_COLLECTION_LENGTH && ((target_col_local != 0u32 && |branch_bounds|::stable_collection_local(program, facts, row.arg_a) == target_col_local)
+                || row.arg_a == target_col || |projection_bounds|::same_path(program, history, row.arg_a, target_col, 0u64, 16u64))
+        }
+    }
+}
+
+machine branch_tightens_collection_len(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    block: u64,
+    actual: u32,
+    minimum: i128,
+    maximum: i128
+) -> bool8
+    requires block < workspace.dominators.length {
+    let col_local: u32 = |branch_bounds|::stable_collection_local(program, facts, actual);
+    let base_iv: |cverdict|::Interval = match actual > 0u32 && ((actual as u64) - 1u64) < |lpir|::MAX_LOWERED_INSTS {
+        true -> |check_workspace|::collection_length_at(workspace, (actual as u64) - 1u64),
+        false -> |cverdict|::Interval { .. }
+    };
+    let seed_iv: |cverdict|::Interval = match base_iv.known {
+        true -> base_iv,
+        false -> |cverdict|::unsigned_interval(0u64, 18446744073709551615u64)
+    };
+    let positive: @|branch_bounds|::BlockSet = @workspace.dominators[block].positive;
+    let negative: @|branch_bounds|::BlockSet = @workspace.dominators[block].negative;
+    let raw_limit: u64 = match positive.limit > negative.limit {
+        true -> positive.limit,
+        false -> negative.limit
+    };
+    let capped: u64 = match raw_limit <= workspace.branches.length {
+        true -> raw_limit,
+        false -> workspace.branches.length
+    };
+    let tightened: |cverdict|::Interval = scan_len_branches(program, facts, workspace, verdict, actual, col_local, positive, negative, 0u64, capped, seed_iv);
+    |integer_bounds|::within(tightened, minimum, maximum)
+
+    machine narrow_len_interval(
+        current: |cverdict|::Interval,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        op: u8,
+        want: bool8,
+        const_val: u32,
+        len_on_left: bool8
+    ) -> |cverdict|::Interval {
+        let cid: u64 = const_val as u64;
+        transition cid == 0u64 || cid > |cverdict|::MAX_CHECKED_VALUES || !|cverdict|::range_known_at(verdict, cid - 1u64) {
+            true -> current,
+            false -> {
+                let c_iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, cid - 1u64);
+                let ord: |branch_bounds|::Order = |branch_bounds|::order(op, want, len_on_left);
+                let new_min: i128 = match {
+                    !ord.less && ord.greater && !ord.equal && c_iv.minimum < 18446744073709551615i128 -> c_iv.minimum +% 1i128,
+                    !ord.less && (ord.greater || ord.equal) -> c_iv.minimum,
+                    _ -> current.minimum
+                };
+                let new_max: i128 = match {
+                    !ord.greater && ord.less && !ord.equal && c_iv.maximum > 0i128 -> c_iv.maximum -% 1i128,
+                    !ord.greater && (ord.less || ord.equal) -> c_iv.maximum,
+                    _ -> current.maximum
+                };
+                let lo: i128 = match new_min > current.minimum {
+                    true -> new_min,
+                    false -> current.minimum
+                };
+                let hi: i128 = match new_max < current.maximum {
+                    true -> new_max,
+                    false -> current.maximum
+                };
+                match lo <= hi {
+                    true -> |cverdict|::Interval { known: true, minimum: lo, maximum: hi },
+                    false -> current
+                }
+            }
+        }
+    }
+
+    machine apply_len_atom(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        history: @|projection_bounds|::History,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        op: u8,
+        lhs: u32,
+        rhs: u32,
+        want: bool8,
+        actual: u32,
+        col_local: u32,
+        current: |cverdict|::Interval
+    ) -> |cverdict|::Interval {
+        let l_is: bool8 = inst_is_collection_len(program, facts, history, lhs, actual, col_local);
+        let r_is: bool8 = !l_is && inst_is_collection_len(program, facts, history, rhs, actual, col_local);
+        match {
+            l_is -> narrow_len_interval(current, verdict, op, want, rhs, true),
+            r_is -> narrow_len_interval(current, verdict, op, want, lhs, false),
+            _ -> current
+        }
+    }
+
+    machine walk_len_edge(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        history: @|projection_bounds|::History,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        ids: @mutable [u32],
+        dirs: @mutable [bool8],
+        work_count: u64,
+        actual: u32,
+        col_local: u32,
+        current: |cverdict|::Interval,
+        fuel: u64
+    ) -> |cverdict|::Interval
+        requires ids.length == 16u64 && dirs.length == 16u64 && work_count <= 16u64
+        terminates by fuel {
+        transition work_count == 0u64 || fuel == 0u64 {
+            true -> current,
+            false -> {
+                let top: u64 = work_count - 1u64;
+                let init: u32 = |branch_bounds|::unique_immutable_init(program, ids[top]);
+                let want: bool8 = dirs[top];
+                let idx: u64 = init as u64;
+                transition idx == 0u64 || idx > program.insts.length || idx >(program.inst_count as u64) {
+                    true -> walk_len_edge(program, facts, history, verdict, ids, dirs, top, actual, col_local, current, fuel - 1u64),
+                    false -> {
+                        let row: |lpir|::LoweredInst = program.insts[idx - 1u64];
+                        transition {
+                            row.op == |lpir|::OP_LOG_NOT -> {
+                                ids[top] = row.arg_a;
+                                dirs[top] = !want;
+                                walk_len_edge(program, facts, history, verdict, ids, dirs, work_count, actual, col_local, current, fuel - 1u64)
+                            },
+                            (want && row.op == |lpir|::OP_LOG_AND) || (!want && row.op == |lpir|::OP_LOG_OR) -> {
+                                ids[top] = row.arg_a;
+                                dirs[top] = want;
+                                let next_c: u64 = match work_count < 16u64 {
+                                    true -> {
+                                        ids[work_count] = row.arg_b;
+                                        dirs[work_count] = want;
+                                        work_count + 1u64
+                                    },
+                                    false -> work_count
+                                };
+                                walk_len_edge(program, facts, history, verdict, ids, dirs, next_c, actual, col_local, current, fuel - 1u64)
+                            },
+                            _ -> {
+                                let next_iv: |cverdict|::Interval = apply_len_atom(
+                                    program,
+                                    facts,
+                                    history,
+                                    verdict,
+                                    row.op,
+                                    row.arg_a,
+                                    row.arg_b,
+                                    want,
+                                    actual,
+                                    col_local,
+                                    current
+                                );
+                                walk_len_edge(program, facts, history, verdict, ids, dirs, top, actual, col_local, next_iv, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_len_branches(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        actual: u32,
+        col_local: u32,
+        positive: @|branch_bounds|::BlockSet,
+        negative: @|branch_bounds|::BlockSet,
+        slot: u64,
+        limit: u64,
+        current: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires slot <= limit && limit <= workspace.branches.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> current,
+            false -> {
+                let yes: bool8 = |branch_bounds|::has_block(positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(negative, slot);
+                let edge: |branch_bounds|::Branch = workspace.branches[slot];
+                let next_iv: |cverdict|::Interval = match yes != no {
+                    false -> current,
+                    true -> {
+                        mutable ids: [u32; 16];
+                        mutable dirs: [bool8; 16];
+                        match {
+                            (yes && edge.op == |lpir|::OP_LOG_AND) || (!yes && edge.op == |lpir|::OP_LOG_OR) -> {
+                                ids[0] = edge.left_value;
+                                dirs[0] = yes;
+                                ids[1] = edge.right_value;
+                                dirs[1] = yes;
+                                walk_len_edge(
+                                    program,
+                                    facts,
+                                    @workspace.history,
+                                    verdict,
+                                    @mutable ids[..],
+                                    @mutable dirs[..],
+                                    2u64,
+                                    actual,
+                                    col_local,
+                                    current,
+                                    32u64
+                                )
+                            },
+                            edge.op == |lpir|::OP_LOG_NOT -> {
+                                ids[0] = edge.left_value;
+                                dirs[0] = !yes;
+                                walk_len_edge(
+                                    program,
+                                    facts,
+                                    @workspace.history,
+                                    verdict,
+                                    @mutable ids[..],
+                                    @mutable dirs[..],
+                                    1u64,
+                                    actual,
+                                    col_local,
+                                    current,
+                                    32u64
+                                )
+                            },
+                            _ ->
+                                apply_len_atom(
+                                    program,
+                                    facts,
+                                    @workspace.history,
+                                    verdict,
+                                    edge.op,
+                                    edge.left_value,
+                                    edge.right_value,
+                                    yes,
+                                    actual,
+                                    col_local,
+                                    current
+                                )
+                        }
+                    }
+                };
+                scan_len_branches(program, facts, workspace, verdict, actual, col_local, positive, negative, slot + 1u64, limit, next_iv)
+            }
+        }
+    }
+}
+
+machine branch_conjunct_proves_order(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    block: u64,
+    left: u32,
+    left_length: bool8,
+    right: u32,
+    right_length: bool8,
+    strict: bool8
+) -> bool8
+    requires block < workspace.dominators.length {
+    let left_col: u32 = match left_length {
+        true -> |branch_bounds|::stable_collection_local(program, facts, left),
+        false -> 0u32
+    };
+    let right_col: u32 = match right_length {
+        true -> |branch_bounds|::stable_collection_local(program, facts, right),
+        false -> 0u32
+    };
+    let left_step_base: u32 = match strict || left_length {
+        true -> 0u32,
+        false -> {
+            let u: u32 = |branch_bounds|::unique_immutable_init(program, left);
+            let us: u64 = (u as u64) -| 1u64;
+            match u != 0u32 && us < program.insts.length && program.insts[us].op == |lpir|::OP_ADD {
+                true -> |order_proof|::successor_base(program, program.insts[us]),
+                false -> 0u32
+            }
+        }
+    };
+    let positive: @|branch_bounds|::BlockSet = @workspace.dominators[block].positive;
+    let negative: @|branch_bounds|::BlockSet = @workspace.dominators[block].negative;
+    let raw_limit: u64 = match positive.limit > negative.limit {
+        true -> positive.limit,
+        false -> negative.limit
+    };
+    let capped: u64 = match raw_limit <= workspace.branches.length {
+        true -> raw_limit,
+        false -> workspace.branches.length
+    };
+    scan_ord_branches(
+        program,
+        facts,
+        workspace,
+        verdict,
+        left,
+        left_length,
+        left_col,
+        left_step_base,
+        right,
+        right_length,
+        right_col,
+        strict,
+        positive,
+        negative,
+        0u64,
+        capped
+    )
+
+    machine matches_ord_side(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        history: @|projection_bounds|::History,
+        observed: u32,
+        target: u32,
+        is_length: bool8,
+        col_local: u32
+    ) -> bool8 {
+        match is_length {
+            true -> inst_is_collection_len(program, facts, history, observed, target, col_local),
+            false -> {
+                let o_init: u32 = |branch_bounds|::unique_immutable_init(program, observed);
+                let t_init: u32 = |branch_bounds|::unique_immutable_init(program, target);
+                let o_w: u32 = |branch_bounds|::before_widening(program, facts, o_init);
+                let t_w: u32 = |branch_bounds|::before_widening(program, facts, t_init);
+                let o_loc: u32 = |branch_bounds|::stable_local(program, o_w);
+                let t_loc: u32 = |branch_bounds|::stable_local(program, t_w);
+                observed == target || o_init == t_init || o_w == t_w || (o_loc != 0u32 && o_loc == t_loc)
+            }
+        }
+    }
+
+    machine atom_proves_ord(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        history: @|projection_bounds|::History,
+        op: u8,
+        lhs: u32,
+        rhs: u32,
+        want: bool8,
+        left: u32,
+        left_length: bool8,
+        left_col: u32,
+        left_step_base: u32,
+        right: u32,
+        right_length: bool8,
+        right_col: u32,
+        strict: bool8
+    ) -> bool8 {
+        let ord_fwd: |branch_bounds|::Order = |branch_bounds|::order(op, want, true);
+        let ord_rev: |branch_bounds|::Order = |branch_bounds|::order(op, want, false);
+        let fwd_ok: bool8 = !ord_fwd.greater && (ord_fwd.less || ord_fwd.equal) && (!strict || !ord_fwd.equal);
+        let rev_ok: bool8 = !ord_rev.greater && (ord_rev.less || ord_rev.equal) && (!strict || !ord_rev.equal);
+        let direct: bool8 = (fwd_ok && matches_ord_side(program, facts, history, lhs, left, left_length, left_col) && matches_ord_side(
+            program,
+            facts,
+            history,
+            rhs,
+            right,
+            right_length,
+            right_col
+        )) || (rev_ok && matches_ord_side(program, facts, history, rhs, left, left_length, left_col) && matches_ord_side(
+            program,
+            facts,
+            history,
+            lhs,
+            right,
+            right_length,
+            right_col
+        ));
+        let fwd_strict: bool8 = !ord_fwd.greater && ord_fwd.less && !ord_fwd.equal;
+        let rev_strict: bool8 = !ord_rev.greater && ord_rev.less && !ord_rev.equal;
+        let step_ok: bool8 = !direct && left_step_base != 0u32 && ((fwd_strict && matches_ord_side(program, facts, history, lhs, left_step_base, false, 0u32)
+            && matches_ord_side(program, facts, history, rhs, right, right_length, right_col)) || (rev_strict && matches_ord_side(
+            program,
+            facts,
+            history,
+            rhs,
+            left_step_base,
+            false,
+            0u32
+        ) && matches_ord_side(program, facts, history, lhs, right, right_length, right_col)));
+        direct || step_ok
+    }
+
+    machine walk_ord_edge(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        history: @|projection_bounds|::History,
+        ids: @mutable [u32],
+        dirs: @mutable [bool8],
+        work_count: u64,
+        left: u32,
+        left_length: bool8,
+        left_col: u32,
+        left_step_base: u32,
+        right: u32,
+        right_length: bool8,
+        right_col: u32,
+        strict: bool8,
+        fuel: u64
+    ) -> bool8
+        requires ids.length == 16u64 && dirs.length == 16u64 && work_count <= 16u64
+        terminates by fuel {
+        transition work_count == 0u64 || fuel == 0u64 {
+            true -> false,
+            false -> {
+                let top: u64 = work_count - 1u64;
+                let init: u32 = |branch_bounds|::unique_immutable_init(program, ids[top]);
+                let want: bool8 = dirs[top];
+                let idx: u64 = init as u64;
+                transition idx == 0u64 || idx > program.insts.length || idx >(program.inst_count as u64) {
+                    true ->
+                        walk_ord_edge(
+                            program,
+                            facts,
+                            history,
+                            ids,
+                            dirs,
+                            top,
+                            left,
+                            left_length,
+                            left_col,
+                            left_step_base,
+                            right,
+                            right_length,
+                            right_col,
+                            strict,
+                            fuel - 1u64
+                        ),
+                    false -> {
+                        let row: |lpir|::LoweredInst = program.insts[idx - 1u64];
+                        transition {
+                            row.op == |lpir|::OP_LOG_NOT -> {
+                                ids[top] = row.arg_a;
+                                dirs[top] = !want;
+                                walk_ord_edge(
+                                    program,
+                                    facts,
+                                    history,
+                                    ids,
+                                    dirs,
+                                    work_count,
+                                    left,
+                                    left_length,
+                                    left_col,
+                                    left_step_base,
+                                    right,
+                                    right_length,
+                                    right_col,
+                                    strict,
+                                    fuel - 1u64
+                                )
+                            },
+                            (want && row.op == |lpir|::OP_LOG_AND) || (!want && row.op == |lpir|::OP_LOG_OR) -> {
+                                ids[top] = row.arg_a;
+                                dirs[top] = want;
+                                let next_c: u64 = match work_count < 16u64 {
+                                    true -> {
+                                        ids[work_count] = row.arg_b;
+                                        dirs[work_count] = want;
+                                        work_count + 1u64
+                                    },
+                                    false -> work_count
+                                };
+                                walk_ord_edge(
+                                    program,
+                                    facts,
+                                    history,
+                                    ids,
+                                    dirs,
+                                    next_c,
+                                    left,
+                                    left_length,
+                                    left_col,
+                                    left_step_base,
+                                    right,
+                                    right_length,
+                                    right_col,
+                                    strict,
+                                    fuel - 1u64
+                                )
+                            },
+                            atom_proves_ord(program, facts, history, row.op, row.arg_a, row.arg_b, want, left, left_length, left_col, left_step_base, right, right_length, right_col, strict) ->
+                                true,
+                            _ ->
+                                walk_ord_edge(
+                                    program,
+                                    facts,
+                                    history,
+                                    ids,
+                                    dirs,
+                                    top,
+                                    left,
+                                    left_length,
+                                    left_col,
+                                    left_step_base,
+                                    right,
+                                    right_length,
+                                    right_col,
+                                    strict,
+                                    fuel - 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_ord_branches(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        left: u32,
+        left_length: bool8,
+        left_col: u32,
+        left_step_base: u32,
+        right: u32,
+        right_length: bool8,
+        right_col: u32,
+        strict: bool8,
+        positive: @|branch_bounds|::BlockSet,
+        negative: @|branch_bounds|::BlockSet,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= workspace.branches.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> false,
+            false -> {
+                let yes: bool8 = |branch_bounds|::has_block(positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(negative, slot);
+                let edge: |branch_bounds|::Branch = workspace.branches[slot];
+                let hit: bool8 = yes != no && match {
+                    (yes && edge.op == |lpir|::OP_LOG_AND) || (!yes && edge.op == |lpir|::OP_LOG_OR) -> {
+                        mutable ids: [u32; 16];
+                        mutable dirs: [bool8; 16];
+                        ids[0] = edge.left_value;
+                        dirs[0] = yes;
+                        ids[1] = edge.right_value;
+                        dirs[1] = yes;
+                        walk_ord_edge(
+                            program,
+                            facts,
+                            @workspace.history,
+                            @mutable ids[..],
+                            @mutable dirs[..],
+                            2u64,
+                            left,
+                            left_length,
+                            left_col,
+                            left_step_base,
+                            right,
+                            right_length,
+                            right_col,
+                            strict,
+                            32u64
+                        )
+                    },
+                    edge.op == |lpir|::OP_LOG_NOT -> {
+                        mutable ids: [u32; 16];
+                        mutable dirs: [bool8; 16];
+                        ids[0] = edge.left_value;
+                        dirs[0] = !yes;
+                        walk_ord_edge(
+                            program,
+                            facts,
+                            @workspace.history,
+                            @mutable ids[..],
+                            @mutable dirs[..],
+                            1u64,
+                            left,
+                            left_length,
+                            left_col,
+                            left_step_base,
+                            right,
+                            right_length,
+                            right_col,
+                            strict,
+                            32u64
+                        )
+                    },
+                    _ ->
+                        atom_proves_ord(
+                            program,
+                            facts,
+                            @workspace.history,
+                            edge.op,
+                            edge.left_value,
+                            edge.right_value,
+                            yes,
+                            left,
+                            left_length,
+                            left_col,
+                            left_step_base,
+                            right,
+                            right_length,
+                            right_col,
+                            strict
+                        )
+                };
+                match hit {
+                    true -> true,
+                    false ->
+                        scan_ord_branches(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            left,
+                            left_length,
+                            left_col,
+                            left_step_base,
+                            right,
+                            right_length,
+                            right_col,
+                            strict,
+                            positive,
+                            negative,
+                            slot + 1u64,
+                            limit
+                        )
                 }
             }
         }

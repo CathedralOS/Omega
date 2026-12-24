@@ -1359,7 +1359,7 @@ public machine admits(
                 let v_ok: bool8 = difference_arg_ok(program, facts, guard.carrier, value, v_arg);
                 let l_ok: bool8 = difference_arg_ok(program, facts, guard.carrier, lower, l_arg);
                 let u_ok: bool8 = difference_arg_ok(program, facts, guard.carrier, upper, u_arg);
-                v_ok && l_ok && u_ok && difference_bound_proved(
+                v_ok && l_ok && u_ok && (difference_bound_proved(
                     program,
                     facts,
                     verdict,
@@ -1378,7 +1378,20 @@ public machine admits(
                     branches,
                     positive,
                     negative
-                )
+                ) || (guard.carrier == |types|::TYPE_U64 && upper.is_length && !value.is_length && !lower.is_length && diff_bound_const_window_holds(
+                    program,
+                    facts,
+                    history,
+                    verdict,
+                    workspace,
+                    caller_machine_idx,
+                    v_arg,
+                    l_arg,
+                    u_arg,
+                    branches,
+                    positive,
+                    negative
+                )))
             },
             |ir|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
                 let left: u32 = actual(program, call, first);
@@ -7452,8 +7465,20 @@ machine window_branch_or_guard_proves(
                 true -> raw_limit,
                 false -> branches.length
             };
-            scan_win_branches(program, facts, verdict, offset.local, collection, need, branches, positive, negative, 0u64, capped) || (caller_machine_idx != 0u32
-                && caller_guard_proves_window(program, facts, verdict, caller_machine_idx, offset.local, collection, need, branches, positive, negative, 0u64))
+            scan_win_branches(program, facts, verdict, caller_machine_idx, offset.local, collection, need, branches, positive, negative, 0u64, capped)
+                || (caller_machine_idx != 0u32 && caller_guard_proves_window(
+                program,
+                facts,
+                verdict,
+                caller_machine_idx,
+                offset.local,
+                collection,
+                need,
+                branches,
+                positive,
+                negative,
+                0u64
+            ))
         }
     }
 
@@ -7663,6 +7688,7 @@ machine window_branch_or_guard_proves(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
         base_local: u32,
         collection: u32,
         need: u64,
@@ -7680,10 +7706,24 @@ machine window_branch_or_guard_proves(
                 let yes: bool8 = |bounds|::has_block(positive, slot);
                 let no: bool8 = |bounds|::has_block(negative, slot);
                 let edge: |bounds|::Branch = branches[slot];
-                let hit: bool8 = yes != no && check_win_edge(program, facts, verdict, edge, yes, base_local, collection, need);
+                let hit: bool8 = yes != no && check_win_edge(program, facts, verdict, caller_machine_idx, edge, yes, base_local, collection, need);
                 transition hit {
                     true -> true,
-                    false -> scan_win_branches(program, facts, verdict, base_local, collection, need, branches, positive, negative, slot + 1u64, limit)
+                    false ->
+                        scan_win_branches(
+                            program,
+                            facts,
+                            verdict,
+                            caller_machine_idx,
+                            base_local,
+                            collection,
+                            need,
+                            branches,
+                            positive,
+                            negative,
+                            slot + 1u64,
+                            limit
+                        )
                 }
             }
         }
@@ -7693,6 +7733,7 @@ machine window_branch_or_guard_proves(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
         edge: |bounds|::Branch,
         want_true: bool8,
         base_local: u32,
@@ -7707,14 +7748,27 @@ machine window_branch_or_guard_proves(
                 dirs[0] = want_true;
                 ids[1] = edge.right_value;
                 dirs[1] = want_true;
-                walk_win(program, facts, verdict, @mutable ids[..], @mutable dirs[..], 2u64, base_local, collection, need, 32u64)
+                walk_win(program, facts, verdict, caller_machine_idx, @mutable ids[..], @mutable dirs[..], 2u64, base_local, collection, need, 32u64)
             },
             edge.op == |ir|::OP_LOG_NOT -> {
                 ids[0] = edge.left_value;
                 dirs[0] = !want_true;
-                walk_win(program, facts, verdict, @mutable ids[..], @mutable dirs[..], 1u64, base_local, collection, need, 32u64)
+                walk_win(program, facts, verdict, caller_machine_idx, @mutable ids[..], @mutable dirs[..], 1u64, base_local, collection, need, 32u64)
             },
-            _ -> atom_win_margin(program, facts, verdict, edge.op, edge.left_value, edge.right_value, want_true, base_local, collection, need)
+            _ ->
+                atom_win_margin(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    edge.op,
+                    edge.left_value,
+                    edge.right_value,
+                    want_true,
+                    base_local,
+                    collection,
+                    need
+                )
         }
     }
 
@@ -7722,6 +7776,7 @@ machine window_branch_or_guard_proves(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
         ids: @mutable [u32],
         dirs: @mutable [bool8],
         work_count: u64,
@@ -7743,7 +7798,7 @@ machine window_branch_or_guard_proves(
                     row.op == |ir|::OP_LOG_NOT -> {
                         ids[top] = row.arg_a;
                         dirs[top] = !want;
-                        walk_win(program, facts, verdict, ids, dirs, work_count, base_local, collection, need, fuel - 1u64)
+                        walk_win(program, facts, verdict, caller_machine_idx, ids, dirs, work_count, base_local, collection, need, fuel - 1u64)
                     },
                     (want && row.op == |ir|::OP_LOG_AND) || (!want && row.op == |ir|::OP_LOG_OR) -> {
                         ids[top] = row.arg_a;
@@ -7756,10 +7811,10 @@ machine window_branch_or_guard_proves(
                             },
                             false -> work_count
                         };
-                        walk_win(program, facts, verdict, ids, dirs, next_count, base_local, collection, need, fuel - 1u64)
+                        walk_win(program, facts, verdict, caller_machine_idx, ids, dirs, next_count, base_local, collection, need, fuel - 1u64)
                     },
-                    atom_win_margin(program, facts, verdict, row.op, row.arg_a, row.arg_b, want, base_local, collection, need) -> true,
-                    _ -> walk_win(program, facts, verdict, ids, dirs, top, base_local, collection, need, fuel - 1u64)
+                    atom_win_margin(program, facts, verdict, caller_machine_idx, row.op, row.arg_a, row.arg_b, want, base_local, collection, need) -> true,
+                    _ -> walk_win(program, facts, verdict, caller_machine_idx, ids, dirs, top, base_local, collection, need, fuel - 1u64)
                 }
             }
         }
@@ -7769,6 +7824,7 @@ machine window_branch_or_guard_proves(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
         op: u8,
         lhs: u32,
         rhs: u32,
@@ -7778,30 +7834,72 @@ machine window_branch_or_guard_proves(
         need: u64
     ) -> bool8 {
         let ord: |bounds|::Order = |bounds|::order(op, want, true);
-        let fwd: bool8 = !ord.greater && (ord.less || ord.equal) && pair_proves_win(program, facts, verdict, lhs, rhs, base_local, collection, need);
-        let rev: bool8 = !fwd && !ord.less && (ord.greater || ord.equal) && pair_proves_win(program, facts, verdict, rhs, lhs, base_local, collection, need);
+        let fwd: bool8 = !ord.greater && (ord.less || ord.equal) && pair_proves_win(
+            program,
+            facts,
+            verdict,
+            caller_machine_idx,
+            lhs,
+            rhs,
+            base_local,
+            collection,
+            need
+        );
+        let rev: bool8 = !fwd && !ord.less && (ord.greater || ord.equal) && pair_proves_win(
+            program,
+            facts,
+            verdict,
+            caller_machine_idx,
+            rhs,
+            lhs,
+            base_local,
+            collection,
+            need
+        );
         fwd || rev
+    }
+
+    machine is_len_or_bounded_by_collection(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        caller_machine_idx: u32,
+        val: u32,
+        collection: u32
+    ) -> bool8 {
+        is_len_of_collection_local(program, facts, val, collection) || (caller_machine_idx != 0u32 && param_bounded_by_collection_len(
+            program,
+            caller_machine_idx,
+            |bounds|::stable_local(program, val),
+            collection
+        ))
     }
 
     machine pair_proves_win(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
         low_val: u32,
         high_val: u32,
         base_local: u32,
         collection: u32,
         need: u64
     ) -> bool8 {
-        // Form 1: `base_local <= col.length - M` with M >= need (exact sub).
+        // Form 1: `base_local <= upper - M` with `upper <= col.length` and M >= need.
         let sub_row: |ir|::LoweredInst = exact(program, verdict, high_val, |ir|::OP_SUB);
         let form1: bool8 = |bounds|::stable_local(program, low_val) == base_local && sub_row.op == |ir|::OP_SUB && sub_row.type_id == |types|::TYPE_U64
-            && is_len_of_collection_local(program, facts, sub_row.arg_a, collection) && const_val_ge(verdict, sub_row.arg_b, need, false);
-        // Form 2: `base_local + M <= col.length` with M >= need (exact add).
+            && is_len_or_bounded_by_collection(program, facts, caller_machine_idx, sub_row.arg_a, collection) && const_val_ge(
+            verdict,
+            sub_row.arg_b,
+            need,
+            false
+        );
+        // Form 2: `base_local + M <= upper` with `upper <= col.length` and M >= need.
         let add_row: |ir|::LoweredInst = exact(program, verdict, low_val, |ir|::OP_ADD);
-        let form2: bool8 = !form1 && add_row.op == |ir|::OP_ADD && add_row.type_id == |types|::TYPE_U64 && is_len_of_collection_local(
+        let form2: bool8 = !form1 && add_row.op == |ir|::OP_ADD && add_row.type_id == |types|::TYPE_U64 && is_len_or_bounded_by_collection(
             program,
             facts,
+            caller_machine_idx,
             high_val,
             collection
         ) && ((|bounds|::stable_local(program, add_row.arg_a) == base_local && const_val_ge(verdict, add_row.arg_b, need, false)) || (|bounds|::stable_local(
@@ -8900,5 +8998,122 @@ machine field_difference_bound_holds(
             value
         )));
         via_sub || via_add
+    }
+}
+
+// --- Shard 1 PR #3: Constant-Count DifferenceBound Window & Bounded-End -----
+
+machine param_bounded_by_collection_len(
+    program: @|ir|::LoweredProgram,
+    caller_machine_idx: u32,
+    scalar_local: u32,
+    collection_local: u32
+) -> bool8 {
+    let owner: u64 = (caller_machine_idx as u64) -| 1u64;
+    let limit: u64 = match program.comparison_count <= program.comparisons.length {
+        true -> program.comparison_count,
+        false -> program.comparisons.length
+    };
+    transition caller_machine_idx == 0u32 || scalar_local == 0u32 || collection_local == 0u32 {
+        true -> false,
+        false -> scan_cmp(program, owner, scalar_local, collection_local, 0u64, limit)
+    }
+
+    machine scan_cmp(
+        program: @|ir|::LoweredProgram,
+        owner: u64,
+        scalar_local: u32,
+        collection_local: u32,
+        idx: u64,
+        limit: u64
+    ) -> bool8
+        requires idx <= limit && limit <= program.comparisons.length
+        terminates by limit - idx {
+        transition idx >= limit {
+            true -> false,
+            false -> {
+                let cmp: |ir|::ParameterComparison = program.comparisons[idx];
+                let hit: bool8 = cmp.owner == owner && cmp.carrier == |types|::TYPE_U64 && !cmp.left_length && cmp.right_length && cmp.left == scalar_local
+                    && cmp.right == collection_local;
+                let rev_eq: bool8 = !hit && cmp.owner == owner && cmp.carrier == |types|::TYPE_U64 && cmp.left_length && !cmp.right_length && cmp.left == collection_local
+                    && cmp.right == scalar_local && (cmp.relation in |ir|::ParameterRelation::Equal);
+                match hit || rev_eq {
+                    true -> true,
+                    false -> scan_cmp(program, owner, scalar_local, collection_local, idx + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine diff_bound_const_window_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    caller_machine_idx: u32,
+    v_arg: u32,
+    l_arg: u32,
+    u_arg: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let collection: u32 = stable_window_collection_local(program, facts, u_arg);
+    let len_iv: |checks|::Interval = match u_arg == 0u32 {
+        true -> |checks|::Interval { .. },
+        false -> |flow|::collection_length_at(workspace, (u_arg as u64) - 1u64)
+    };
+    transition collection == 0u32 {
+        true -> false,
+        false ->
+            try_const_pair(program, facts, history, verdict, caller_machine_idx, l_arg, v_arg, collection, len_iv, branches, positive, negative)
+                || try_const_pair(program, facts, history, verdict, caller_machine_idx, v_arg, l_arg, collection, len_iv, branches, positive, negative)
+    }
+
+    machine try_const_pair(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        cursor_arg: u32,
+        count_arg: u32,
+        collection: u32,
+        len_iv: |checks|::Interval,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet
+    ) -> bool8 {
+        let cid: u64 = count_arg as u64;
+        transition cid == 0u64 || cid > |checks|::MAX_CHECKED_VALUES || !|checks|::range_known_at(verdict, cid - 1u64) {
+            true -> false,
+            false -> {
+                let c_iv: |checks|::Interval = |checks|::value_range_at(verdict, cid - 1u64);
+                transition c_iv.minimum < 0i128 || c_iv.maximum <= 0i128 || c_iv.maximum > 18446744073709551615i128 {
+                    true -> false,
+                    false -> {
+                        let need: u64 = c_iv.maximum as u64;
+                        let offset: |bounds|::Operand = peel_call_offset_operand(program, facts, verdict, cursor_arg);
+                        let range_fits: bool8 = len_iv.known && len_iv.minimum >= (need as i128) && len_iv.minimum <= 18446744073709551615i128
+                            && offset.range.known && offset.range.minimum >= 0i128 && offset.range.maximum <= len_iv.minimum - (need as i128);
+                        range_fits || |collection_bounds|::fits_window(program, caller_machine_idx, offset, collection, need) || window_branch_or_guard_proves(
+                            program,
+                            facts,
+                            history,
+                            verdict,
+                            caller_machine_idx,
+                            offset,
+                            collection,
+                            need,
+                            branches,
+                            positive,
+                            negative
+                        )
+                    }
+                }
+            }
+        }
     }
 }
