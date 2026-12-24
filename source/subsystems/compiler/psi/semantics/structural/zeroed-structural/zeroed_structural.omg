@@ -1,12 +1,10 @@
 // 1:1 Omega port of `structural/zeroed_structural.rs`:
 // - `types_are_dense` & `find_type_position` (O(1) dense fast path + linear fallback)
-// - `zeroed_declaration_graph` / `zeroed_declaration_graph_into` (explicit-stack 3-color DFS with `Finish(pos)` frames)
-// - `element_uses_declared_zeroes` / `element_uses_declared_zeroes_into` (repeated zeroed fixed-array element eligibility)
-// - `zeroed_sum_summary` / `zeroed_sum_summary_into` (bottom-up memoized `(cells, leaves, has_selection)` summary without unrolling arrays)
+// - `zeroed_declaration_graph_into` (explicit-stack 3-color DFS with `Finish(pos)` frames)
+// - `element_uses_declared_zeroes_into` (repeated zeroed fixed-array element eligibility)
+// - `zeroed_sum_summary_into` (bottom-up memoized `(cells, leaves, has_selection)` summary without unrolling arrays)
 // - `zeroed_byte_array_predicates_hold` (UTF-8, ASCII, NoNul, NonEmpty on zero octets)
 
-public const MAX_TYPES: u64 = 32u64;
-public const MAX_STACK: u64 = 64u64;
 public const MAX_UNBOUNDED_TYPES: u64 = 1048576u64;
 public const MAX_UNBOUNDED_STACK: u64 = 1048576u64;
 public const MAX_ZEROED_LEAVES: u64 = 131072u64;
@@ -733,42 +731,6 @@ public machine zeroed_declaration_graph_into(
     }
 }
 
-/// 1:1 port of `zeroed_structural::zeroed_declaration_graph` using an explicit
-/// stack with 3-color `state[pos]` and `FRAME_FINISH(pos)` frames so exiting
-/// nodes never re-lookup `find_type_position`.
-///
-/// When `declared_zeroes_only` is true, enforces the additional predicate of
-/// `element_uses_declared_zeroes` (rejecting views, empty/byte arrays, and byte fields).
-public machine zeroed_declaration_graph(
-    types: @[ZeroedTypeDesc],
-    fields: @[ZeroedFieldDesc],
-    root: u64,
-    allow_established_fields: bool8,
-    modulo_references: bool8,
-    declared_zeroes_only: bool8
-) -> bool8 {
-    match types.length > MAX_TYPES {
-        true -> false,
-        _ -> {
-            mutable state: [u32; 32] = zero_value::<[u32; 32]>();
-            mutable stack_kind: [u32; 64] = zero_value::<[u32; 64]>();
-            mutable stack_val: [u64; 64] = zero_value::<[u64; 64]>();
-            let res: ZeroedGraphResult = zeroed_declaration_graph_into(
-                types,
-                fields,
-                root,
-                allow_established_fields,
-                modulo_references,
-                declared_zeroes_only,
-                @mutable state [..],
-                @mutable stack_kind[..],
-                @mutable stack_val[..]
-            );
-            res.ok && res.valid
-        }
-    }
-}
-
 /// Caller-owned slice variant of `element_uses_declared_zeroes`.
 public machine element_uses_declared_zeroes_into(
     types: @[ZeroedTypeDesc],
@@ -779,15 +741,6 @@ public machine element_uses_declared_zeroes_into(
     stack_val: @mutable [u64]
 ) -> ZeroedGraphResult {
     zeroed_declaration_graph_into(types, fields, element, false, false, true, state, stack_kind, stack_val)
-}
-
-/// 1:1 port of `zeroed_structural::element_uses_declared_zeroes`.
-public machine element_uses_declared_zeroes(
-    types: @[ZeroedTypeDesc],
-    fields: @[ZeroedFieldDesc],
-    element: u64
-) -> bool8 {
-    zeroed_declaration_graph(types, fields, element, false, false, true)
 }
 
 machine zeroed_sum_invalid(
@@ -1230,51 +1183,6 @@ public machine zeroed_sum_summary_into(
                 }
             },
             _ -> {}
-        }
-    }
-}
-
-/// 1:1 port of `zeroed_structural::zeroed_sum_summary` / `has_zeroed_sum_selections_indexed`.
-/// Computes `(valid, cells, leaves, has_selection)` bottom-up without unrolling fixed arrays.
-public machine zeroed_sum_summary(
-    types: @[ZeroedTypeDesc],
-    fields: @[ZeroedFieldDesc],
-    root: u64
-) -> ZeroedSumSummary {
-    let invalid: ZeroedSumSummary = ZeroedSumSummary {
-        valid: false,
-        cells: 0u64,
-        leaves: 0u64,
-        has_selection: false
-    };
-    match types.length > MAX_TYPES {
-        true -> invalid,
-        _ -> {
-            mutable state: [u32; 32] = zero_value::<[u32; 32]>();
-            mutable stack_kind: [u32; 64] = zero_value::<[u32; 64]>();
-            mutable stack_val: [u64; 64] = zero_value::<[u64; 64]>();
-            mutable done: [bool8; 32] = zero_value::<[bool8; 32]>();
-            mutable ok_buf: [bool8; 32] = zero_value::<[bool8; 32]>();
-            mutable cells_arr: [u64; 32] = zero_value::<[u64; 32]>();
-            mutable leaves_arr: [u64; 32] = zero_value::<[u64; 32]>();
-            mutable sel_arr: [bool8; 32] = zero_value::<[bool8; 32]>();
-            let res: ZeroedSumSummaryResult = zeroed_sum_summary_into(
-                types,
-                fields,
-                root,
-                @mutable state [..],
-                @mutable stack_kind[..],
-                @mutable stack_val[..],
-                @mutable done[..],
-                @mutable ok_buf[..],
-                @mutable cells_arr[..],
-                @mutable leaves_arr[..],
-                @mutable sel_arr[..]
-            );
-            match res.ok {
-                true -> res.summary,
-                _ -> invalid
-            }
         }
     }
 }

@@ -23,6 +23,87 @@ machine require_true(
     }
 }
 
+machine check_graph(
+    types: @[|zs|::ZeroedTypeDesc],
+    fields: @[|zs|::ZeroedFieldDesc],
+    root: u64,
+    allow_established_fields: bool8,
+    modulo_references: bool8,
+    declared_zeroes_only: bool8
+) -> bool8 {
+    mutable state: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable stack_kind: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable stack_val: [u64; 32] = zero_value::<[u64; 32]>();
+    let res: |zs|::ZeroedGraphResult = |zs|::zeroed_declaration_graph_into(
+        types,
+        fields,
+        root,
+        allow_established_fields,
+        modulo_references,
+        declared_zeroes_only,
+        @mutable state [..],
+        @mutable stack_kind[..],
+        @mutable stack_val[..]
+    );
+    res.ok && res.valid
+}
+
+machine check_element_zeroes(
+    types: @[|zs|::ZeroedTypeDesc],
+    fields: @[|zs|::ZeroedFieldDesc],
+    element: u64
+) -> bool8 {
+    mutable state: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable stack_kind: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable stack_val: [u64; 32] = zero_value::<[u64; 32]>();
+    let res: |zs|::ZeroedGraphResult = |zs|::element_uses_declared_zeroes_into(
+        types,
+        fields,
+        element,
+        @mutable state [..],
+        @mutable stack_kind[..],
+        @mutable stack_val[..]
+    );
+    res.ok && res.valid
+}
+
+machine check_sum_summary(
+    types: @[|zs|::ZeroedTypeDesc],
+    fields: @[|zs|::ZeroedFieldDesc],
+    root: u64
+) -> |zs|::ZeroedSumSummary {
+    mutable state: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable stack_kind: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable stack_val: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable done: [bool8; 16] = zero_value::<[bool8; 16]>();
+    mutable ok_buf: [bool8; 16] = zero_value::<[bool8; 16]>();
+    mutable cells_arr: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable leaves_arr: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable sel_arr: [bool8; 16] = zero_value::<[bool8; 16]>();
+    let res: |zs|::ZeroedSumSummaryResult = |zs|::zeroed_sum_summary_into(
+        types,
+        fields,
+        root,
+        @mutable state [..],
+        @mutable stack_kind[..],
+        @mutable stack_val[..],
+        @mutable done[..],
+        @mutable ok_buf[..],
+        @mutable cells_arr[..],
+        @mutable leaves_arr[..],
+        @mutable sel_arr[..]
+    );
+    match res.ok {
+        true -> res.summary,
+        _ -> |zs|::ZeroedSumSummary {
+                valid: false,
+                cells: 0u64,
+                leaves: 0u64,
+                has_selection: false
+            }
+    }
+}
+
 public machine test_zeroed_declaration_graph_and_cycles()
     satisfies ZeroedStructuralTests::run
     crashes? Trap {
@@ -179,15 +260,15 @@ public machine test_zeroed_declaration_graph_and_cycles()
     ];
 
     require_true(|zs|::types_are_dense(@types[..]));
-    require_true(|zs|::zeroed_declaration_graph(@types[..], @fields[..], 2u64, false, false, false));
-    require_true(|zs|::zeroed_declaration_graph(@types[..], @fields[..], 3u64, false, false, false));
-    require_true(!|zs|::zeroed_declaration_graph(@types[..], @fields[..], 6u64, false, false, false));
+    require_true(check_graph(@types[..], @fields[..], 2u64, false, false, false));
+    require_true(check_graph(@types[..], @fields[..], 3u64, false, false, false));
+    require_true(!check_graph(@types[..], @fields[..], 6u64, false, false, false));
 
     // Type 5 requires both allow_established_fields and modulo_references to succeed.
-    require_true(!|zs|::zeroed_declaration_graph(@types[..], @fields[..], 5u64, false, false, false));
-    require_true(!|zs|::zeroed_declaration_graph(@types[..], @fields[..], 5u64, true, false, false));
-    require_true(!|zs|::zeroed_declaration_graph(@types[..], @fields[..], 5u64, false, true, false));
-    require_true(|zs|::zeroed_declaration_graph(@types[..], @fields[..], 7u64, true, true, false));
+    require_true(!check_graph(@types[..], @fields[..], 5u64, false, false, false));
+    require_true(!check_graph(@types[..], @fields[..], 5u64, true, false, false));
+    require_true(!check_graph(@types[..], @fields[..], 5u64, false, true, false));
+    require_true(check_graph(@types[..], @fields[..], 7u64, true, true, false));
 
     // Cycle: Type 10 (FixedArray length 2 -> Type 20) -> Type 20 (Record -> field -> Type 10)
     // Also exercises sparse (non-dense) IDs.
@@ -227,7 +308,7 @@ public machine test_zeroed_declaration_graph_and_cycles()
     ];
     let cyc_fields: [|zs|::ZeroedFieldDesc; 1] = [|zs|::ZeroedFieldDesc { erased: false, kind: |zs|::FIELD_STRUCTURAL, structural_target: 10u64, scalar_accepts_zero: false, byte_zero_valid: false }];
     require_true(!|zs|::types_are_dense(@cyc_types[..]));
-    require_true(!|zs|::zeroed_declaration_graph(@cyc_types[..], @cyc_fields[..], 10u64, false, false, false));
+    require_true(!check_graph(@cyc_types[..], @cyc_fields[..], 10u64, false, false, false));
 }
 
 public machine test_zeroed_sum_summary_and_byte_predicates()
@@ -351,17 +432,17 @@ public machine test_zeroed_sum_summary_and_byte_predicates()
         }
     ];
 
-    let s3: |zs|::ZeroedSumSummary = |zs|::zeroed_sum_summary(@types[..], @fields[..], 3u64);
+    let s3: |zs|::ZeroedSumSummary = check_sum_summary(@types[..], @fields[..], 3u64);
     require_true(s3.valid);
     require_true(s3.cells == 201u64);
     require_true(s3.leaves == 400u64);
     require_true(s3.has_selection);
 
-    let s4: |zs|::ZeroedSumSummary = |zs|::zeroed_sum_summary(@types[..], @fields[..], 4u64);
+    let s4: |zs|::ZeroedSumSummary = check_sum_summary(@types[..], @fields[..], 4u64);
     require_true(!s4.valid);
 
-    require_true(|zs|::element_uses_declared_zeroes(@types[..], @fields[..], 2u64));
-    require_true(!|zs|::element_uses_declared_zeroes(@types[..], @fields[..], 5u64));
+    require_true(check_element_zeroes(@types[..], @fields[..], 2u64));
+    require_true(!check_element_zeroes(@types[..], @fields[..], 5u64));
 
     let utf8_ascii: [u32; 2] = [|zs|::BPRED_VALID_UTF8, |zs|::BPRED_ASCII_ONLY];
     let no_nul: [u32; 1] = [|zs|::BPRED_NO_NUL];
@@ -396,8 +477,7 @@ public machine test_zeroed_structural_unbounded_slices()
 
     require_true(|zs|::types_are_dense(@types[..]));
 
-    // 1. Deep 72-node graph succeeds via caller-owned slices (legacy wrapper rejects >32).
-    require_true(!|zs|::zeroed_declaration_graph(@types[..], @fields[..], 72u64, false, false, false));
+    // 1. Deep 72-node graph succeeds via caller-owned slices.
     let g_ok: |zs|::ZeroedGraphResult = |zs|::zeroed_declaration_graph_into(
         @types[..],
         @fields[..],
@@ -693,18 +773,18 @@ public machine test_target_sum_zeroed_graph_and_summary()
         }
     ];
 
-    require_true(|zs|::zeroed_declaration_graph(@types[..], @fields[..], 1u64, false, false, false));
-    let s1: |zs|::ZeroedSumSummary = |zs|::zeroed_sum_summary(@types[..], @fields[..], 1u64);
+    require_true(check_graph(@types[..], @fields[..], 1u64, false, false, false));
+    let s1: |zs|::ZeroedSumSummary = check_sum_summary(@types[..], @fields[..], 1u64);
     require_true(s1.valid && s1.has_selection && s1.leaves == 3u64);
 
-    // Negative: missing zero case fails both zeroed_declaration_graph and zeroed_sum_summary.
-    require_true(!|zs|::zeroed_declaration_graph(@types[..], @fields[..], 2u64, false, false, false));
-    let s2: |zs|::ZeroedSumSummary = |zs|::zeroed_sum_summary(@types[..], @fields[..], 2u64);
+    // Negative: missing zero case fails both zeroed_declaration_graph_into and zeroed_sum_summary_into.
+    require_true(!check_graph(@types[..], @fields[..], 2u64, false, false, false));
+    let s2: |zs|::ZeroedSumSummary = check_sum_summary(@types[..], @fields[..], 2u64);
     require_true(!s2.valid);
 
-    let s3: |zs|::ZeroedSumSummary = |zs|::zeroed_sum_summary(@types[..], @fields[..], 3u64);
+    let s3: |zs|::ZeroedSumSummary = check_sum_summary(@types[..], @fields[..], 3u64);
     require_true(!s3.valid);
 
-    // Negative: non-zero-valid direct field fails zeroed_declaration_graph on TargetSum.
-    require_true(!|zs|::zeroed_declaration_graph(@types[..], @fields[..], 4u64, false, false, false));
+    // Negative: non-zero-valid direct field fails zeroed_declaration_graph_into on TargetSum.
+    require_true(!check_graph(@types[..], @fields[..], 4u64, false, false, false));
 }
