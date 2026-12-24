@@ -41,12 +41,6 @@
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/object/private_object_composition.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/object_artifact/replay/boundary/completion_receipts.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/runtime_provisions.rs
-1 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/boundary_application/boundary_application.rs
-1 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/boundary_application/native_telescope.rs
-1 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/process_entry.rs
-1 source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/memory/memory.rs
-1 source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/packed_integer/packed_integer.rs
-1 source-rust/subsystems/compiler/psi-to-code/targets/register-model/src/constraint_catalog.rs
 1 source-rust/subsystems/compiler/psi/access/validated-placements/resources.rs
 1 source-rust/subsystems/compiler/psi/artifact/authorization/selection_questions/selection_questions.rs
 1 source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/block_wire/assembly_exit.rs
@@ -175,8 +169,6 @@
 1 source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/binding.rs
 1 source-rust/subsystems/interpreter/memory/custody/affine_frontier.rs
 1 source-rust/subsystems/interpreter/memory/references/origin_backings.rs
-2 source/subsystems/compiler/psi-to-code/driver/image/component_settlement/component_settlement.omg
-1 source/subsystems/compiler/psi-to-code/driver/psiart_to_admitted_input/lowering/dense_values.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline/admit_pipeline.omg
 2 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/calling_policy_plans/plans/calling_policies.omg
 3 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/loop_fusion.omg

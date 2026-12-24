@@ -1041,7 +1041,7 @@ fn validate_operand_ties(
         }
         let fixed_views_compatible = match (operand.fixed_view, tied.fixed_view) {
             (Some(left), Some(right)) => left == right,
-            _ => true,
+            (None, _) | (_, None) => true,
         };
         let pair_reads = operand.access.reads() || tied.access.reads();
         let pair_writes = operand.access.writes() || tied.access.writes();

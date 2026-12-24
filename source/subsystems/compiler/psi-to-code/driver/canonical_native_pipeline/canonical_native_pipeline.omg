@@ -95,6 +95,8 @@ public data CanonicalNativeResult [copy] {
     program_fingerprint: [u8; 32];
 }
 
+const ABI_UNKNOWN: u8 = 0u8;
+
 public machine abi_for_profile(
     selected_profile: u8
 ) -> u8 {
@@ -106,7 +108,7 @@ public machine abi_for_profile(
         |target_profile_mod|::PROFILE_MACOS_ARM64 -> |frame_proto|::ABI_DARWIN_AAPCS64,
         |target_profile_mod|::PROFILE_WINDOWS_ARM64 -> |frame_proto|::ABI_AAPCS64,
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP -> |frame_proto|::ABI_ALPHA,
-        _ -> 0u8
+        _ -> ABI_UNKNOWN
     }
 }
 

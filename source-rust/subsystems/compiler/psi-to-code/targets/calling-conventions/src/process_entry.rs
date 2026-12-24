@@ -89,10 +89,10 @@ impl PhysicalArrival {
         &self,
         owner: TargetProfile,
     ) -> Result<Option<TargetEntryStackGuarantee>, String> {
-        match self.entry_stack_closure {
-            Some(close) => close(owner).map(Some),
-            None => Ok(None),
-        }
+        let Some(close) = self.entry_stack_closure else {
+            return Ok(None);
+        };
+        close(owner).map(Some)
     }
 }
 

@@ -574,7 +574,11 @@ machine exits(
                     blocks.rows[i].exit = |body|::ScalarExit::ExternalCompletion { edge: edge, boundary: boundary, value: reg };
                     reg != 0
                 },
-                _ -> true
+                |body|::ScalarExit::ReturnUnit { .. } -> true,
+                |body|::ScalarExit::ReturnStructural { .. } -> true,
+                |body|::ScalarExit::Jump { .. } -> true,
+                |body|::ScalarExit::StructuralCase { .. } -> true,
+                |body|::ScalarExit::Crash { .. } -> true
             };
             transition ok {
                 true -> exits(map, blocks, i + 1, remaining - 1),

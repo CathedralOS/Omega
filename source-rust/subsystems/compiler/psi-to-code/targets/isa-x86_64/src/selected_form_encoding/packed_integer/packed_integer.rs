@@ -2627,7 +2627,7 @@ impl VectorTransfer {
     fn for_kind(kind: Kind) -> Result<Option<Self>, Error> {
         // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
         #[allow(clippy::wildcard_enum_match_arm)]
-        let (family, is_load, byte_count, index_scale, byte_offset) = match kind {
+        let matched = match kind {
             Kind::PackedLoad128 { byte_offset } | Kind::PackedStore128 { byte_offset } => {
                 let is_load = matches!(kind, Kind::PackedLoad128 { .. });
                 let family = if is_load {
@@ -2636,62 +2636,67 @@ impl VectorTransfer {
                     Family::PackedStore128
                 };
                 let offset = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
-                (family, is_load, 16, None, offset)
+                Some((family, is_load, 16, None, offset))
             }
             Kind::PackedLoad32ZeroExtendIndexed => {
-                (Family::PackedLoad32ZeroExtendIndexed, true, 4, Some(4), 0)
+                Some((Family::PackedLoad32ZeroExtendIndexed, true, 4, Some(4), 0))
             }
-            Kind::PackedLoad32ScaledIndexed { byte_offset, scale } => (
+            Kind::PackedLoad32ScaledIndexed { byte_offset, scale } => Some((
                 Family::PackedLoad32ScaledIndexed,
                 true,
                 4,
                 Some(scale),
                 byte_offset,
-            ),
-            Kind::PackedLoad64ZeroExtendIndexed { byte_offset, scale } => (
+            )),
+            Kind::PackedLoad64ZeroExtendIndexed { byte_offset, scale } => Some((
                 Family::PackedLoad64ZeroExtendIndexed,
                 true,
                 8,
                 Some(scale),
                 byte_offset,
-            ),
-            Kind::PackedStore32Indexed => (Family::PackedStore32Indexed, false, 4, Some(4), 0),
-            Kind::PackedStore64Indexed { byte_offset, scale } => (
+            )),
+            Kind::PackedStore32Indexed => {
+                Some((Family::PackedStore32Indexed, false, 4, Some(4), 0))
+            }
+            Kind::PackedStore64Indexed { byte_offset, scale } => Some((
                 Family::PackedStore64Indexed,
                 false,
                 8,
                 Some(scale),
                 byte_offset,
-            ),
-            Kind::PackedLoad128Indexed { byte_offset, scale } => (
+            )),
+            Kind::PackedLoad128Indexed { byte_offset, scale } => Some((
                 Family::PackedLoad128Indexed,
                 true,
                 16,
                 Some(scale),
                 byte_offset,
-            ),
-            Kind::PackedStore128Indexed { byte_offset, scale } => (
+            )),
+            Kind::PackedStore128Indexed { byte_offset, scale } => Some((
                 Family::PackedStore128Indexed,
                 false,
                 16,
                 Some(scale),
                 byte_offset,
-            ),
-            Kind::PackedLoad256Indexed { byte_offset, scale } => (
+            )),
+            Kind::PackedLoad256Indexed { byte_offset, scale } => Some((
                 Family::PackedLoad256Indexed,
                 true,
                 32,
                 Some(scale),
                 byte_offset,
-            ),
-            Kind::PackedStore256Indexed { byte_offset, scale } => (
+            )),
+            Kind::PackedStore256Indexed { byte_offset, scale } => Some((
                 Family::PackedStore256Indexed,
                 false,
                 32,
                 Some(scale),
                 byte_offset,
-            ),
-            _ => return Ok(None),
+            )),
+            _ => None,
+        };
+        let Some((family, is_load, byte_count, index_scale, byte_offset)) = matched else {
+            return Ok(None);
         };
         Ok(Some(Self {
             family,
