@@ -31,6 +31,8 @@ public const CONTRACT_WASM64_WASI: u8 = 10u8;
 public const CONTRACT_WASM64_FREESTANDING: u8 = 11u8;
 public const CONTRACT_ALPHA_BOOTSTRAP: u8 = 12u8;
 public const CONTRACT_LINUX_RISCV64: u8 = 13u8;
+public const CONTRACT_IOS_ARM64: u8 = 14u8;
+public const CONTRACT_IOS_ARM64_SIMULATOR: u8 = 15u8;
 public const CONTRACT_COUNT: u64 = |installed|::ENTRY_PKG_COUNT;
 
 public const SUPPLIER_NONE: u8 = 0u8;

@@ -70,7 +70,7 @@ machine int64_shape(
     |voc|::shape_integer(8u32, 8u16)
 }
 
-// O(1) lookup of all 14 closed `ProgramEntryPhysicalContractPackage` arrival rows.
+// O(1) lookup of all 16 closed `ProgramEntryPhysicalContractPackage` arrival rows.
 public machine physical_arrival(
     pkg: u8
 ) -> PhysicalArrival {
@@ -257,6 +257,32 @@ public machine physical_arrival(
                 has_result: true,
                 result_shape: i32s,
                 replay_kind: REPLAY_LINUX_RISCV64,
+                has_entry_stack_closure: false
+            },
+        // ENTRY_PKG_IOS_ARM64 = 15
+        15u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_AAPCS64,
+                policy: |voc|::POLICY_DARWIN_AAPCS64,
+                parameter_count: 4u8,
+                parameter_shapes: [i32s, addr, addr, addr],
+                has_result: true,
+                result_shape: i32s,
+                replay_kind: REPLAY_ORDINARY,
+                has_entry_stack_closure: false
+            },
+        // ENTRY_PKG_IOS_ARM64_SIMULATOR = 16
+        16u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_AAPCS64,
+                policy: |voc|::POLICY_DARWIN_AAPCS64,
+                parameter_count: 4u8,
+                parameter_shapes: [i32s, addr, addr, addr],
+                has_result: true,
+                result_shape: i32s,
+                replay_kind: REPLAY_ORDINARY,
                 has_entry_stack_closure: false
             },
         _ ->

@@ -24,7 +24,6 @@ use {build_inputs_package_selection_and_generated}/installed_contracts.omg as em
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_calling.omg as calling;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_projection.omg as projection;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
-use {build_inputs_build_execution_inputs}/installed/installed_core.omg as core;
 use {backend_target}/target_profile.omg as targets;
 use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;
@@ -94,7 +93,7 @@ public machine physical_slot_and_storage_parent(
         @mutable storage.storage_page,
         @mutable storage.names
     ) in |vocabulary|::Binding::Bound);
-    require_true(surface.import_count == 0 && storage.storage_page.source_id == 40 && storage.storage_page.generation == 6);
+    require_true(surface.import_count == 0 && storage.storage_page.source_id == 39 && storage.storage_page.generation == 6);
     x64_policy(@storage.names.calling);
     verify_x64(storage);
     check_plan(storage, @surface.types, "linux_x86_64_entry_plan");
@@ -210,7 +209,7 @@ public machine physical_slot_and_storage_parent(
         }
     };
     check_plan(storage, @surface.types, "linux_x86_64_entry_plan");
-    check_surface(@storage.names.service, 4648, "b550ee80395cc44e6a61e7be8b7e52776ea4f7a61de9cb7ee8b0dc2be292e408");
+    check_surface(@storage.names.service, 4128, "5856d58890a2ea1985042bfc8bfc49281ad706d87a7b47a90c940267f5146e5b");
     require_true(storage.names.methods.count == 2);
     method(
         @storage.names.methods.items[0],
@@ -220,15 +219,15 @@ public machine physical_slot_and_storage_parent(
     );
     method(
         @storage.names.methods.items[1],
-        "ProgramStorageEntry",
-        "7251bfde9145a59cda67765383177089b955aba0d577b03b3ac41b0e1022a84e",
-        "f7ae185feaa5d3b1b899ea781d858bf88f19ed81b1dbcb35a65be65dbf4a1f2f"
+        "HostedProgramEntry",
+        "cfd491ce1aef145eeacb62472c91b90e268348af012677da3b2c066b5b16859b",
+        "71a32e0260b26be7a06a29716911b562817e4113ae436b0c02cfe7de1e3fd392"
     );
     check_names(
         @storage.names,
         37,
         6,
-        "nominal(toolchain-source-owner(32:38c9815b6cad2cba71c8daaeae0b5b92ff53c56146f575bd4f4991b6b380624a),path(targets::linux_x86_64::LinuxX86_64Application))",
+        "nominal(toolchain-source-owner(32:e95ace402b1bdbc6eba4e85afd77e4d4ad3001ac19305ad067016298d26c82a7),path(targets::linux_x86_64::LinuxX86_64Application))",
         "toolchain-contract::targets::linux_x86_64::LinuxX86_64Application",
         "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_x86_64::LinuxX86_64Application\\)\\)),arguments(),lifetimes())"
     );
@@ -237,11 +236,11 @@ public machine physical_slot_and_storage_parent(
     let source: @[u8] = |embedded|::installed_source(|selection|::CONTRACT_LINUX_X86_64 as u64);
     let parent: |projection|::ImportedParent = storage.storage_page.parent;
     let missing: u64 = storage.workspace.page.roots.import_count;
-    require_true(missing == 3 && |storage_parent|::storage_import(source, @storage.workspace.page.roots, parent, 7) == missing);
+    require_true(missing == 2 && |storage_parent|::storage_import(source, @storage.workspace.page.roots, parent, 7) == missing);
     // The parser must reject an actual duplicate use before a qualifier
     // can select either occurrence on the entry page.
     mutable duplicate: [u8; 16384];
-    let added: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], 0, "use {omega}/language/core/memory/region.omg as storage;\n");
+    let added: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], 0, "use {omega}/language/core/memory/region.omg as shapes;\n");
     let complete: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], added.next_pos, source);
     match added.ok && complete.ok && complete.next_pos <= duplicate.length {
         true -> require_true(|syntax|::parse_page(@duplicate[..complete.next_pos], 37, 7, @mutable storage.workspace.page) in |syntax|::ParseResult::Parse),
@@ -250,47 +249,46 @@ public machine physical_slot_and_storage_parent(
         }
     };
     // Even the same imported spelling must not accept a different core file.
-    let extent: @[u8] = |core|::source(5);
     require_true(!|storage_parent|::project_parent(
         |targets|::entry_slot_semantic_arrival_requirement(primary),
         "memory/layout.omg",
-        extent,
-        40,
+        helpers,
+        39,
         6,
         parent,
-        2,
+        1,
         @mutable storage.storage_page
     ));
-    // Keep the admitted signature and selected parent intact, but replace
-    // the first field type with an undeclared name on the real core page.
-    let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], 0, extent);
-    match copied.ok && copied.next_pos >= 14 && copied.next_pos <= duplicate.length {
+    // Corrupting the trait's crash type or arrival method name must be refused.
+    let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable duplicate[..], 0, helpers);
+    match copied.ok && copied.next_pos >= 15 && copied.next_pos <= duplicate.length {
         false -> {
             crash Trap;
         },
         true -> {
-            require_true(corrupt_address(@mutable duplicate[..copied.next_pos], 14, "Zddress"));
+            require_true(replace_pattern(@mutable duplicate[..copied.next_pos], 13, "crashes? Trap", "crashes? Zrap"));
             require_true(!|storage_parent|::project_parent(
                 |targets|::entry_slot_semantic_arrival_requirement(primary),
                 "entry/entry_shapes.omg",
                 @duplicate[..copied.next_pos],
-                40,
+                39,
                 6,
                 parent,
-                2,
+                1,
                 @mutable storage.storage_page
             ));
             require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
-            // A valid integer type of equal width must also be refused.
-            require_true(corrupt_address(@mutable duplicate[..copied.next_pos], 14, "u64    "));
+            // Restoring the crash type and renaming the required method must also fail.
+            require_true(replace_pattern(@mutable duplicate[..copied.next_pos], 13, "crashes? Zrap", "crashes? Trap"));
+            require_true(replace_pattern(@mutable duplicate[..copied.next_pos], 15, "machine enter()", "machine other()"));
             require_true(!|storage_parent|::project_parent(
                 |targets|::entry_slot_semantic_arrival_requirement(primary),
                 "entry/entry_shapes.omg",
                 @duplicate[..copied.next_pos],
-                40,
+                39,
                 6,
                 parent,
-                2,
+                1,
                 @mutable storage.storage_page
             ));
             require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
@@ -299,11 +297,11 @@ public machine physical_slot_and_storage_parent(
     require_true(!|storage_parent|::project_parent(
         "HostedProgramEntry::other",
         "entry/entry_shapes.omg",
-        extent,
-        40,
+        helpers,
+        39,
         6,
         parent,
-        2,
+        1,
         @mutable storage.storage_page
     ));
     require_true(storage.storage_page.generation == 0);
@@ -325,7 +323,7 @@ public machine cli_slot_and_selected_roots(
     mutable surface: |projection|::LocalSurface;
     let first: u64 = selected(storage, primary, 7);
     let second: u64 = selected(storage, alternate, 8);
-    require_true(first == 7 && second == 8);
+    require_true(first == 6 && second == 7);
     mutable profile: |driver|::SourceTargetProfile;
     require_true(|seed|::project_installed_contract(@storage.sources, primary.owner, @mutable profile));
     require_true(|installed|::project_installed_entry(
@@ -361,7 +359,7 @@ public machine cli_slot_and_selected_roots(
         @storage.names,
         37,
         8,
-        "nominal(toolchain-source-owner(32:38c9815b6cad2cba71c8daaeae0b5b92ff53c56146f575bd4f4991b6b380624a),path(targets::linux_x86_64::LinuxX86_64CliApplication))",
+        "nominal(toolchain-source-owner(32:e95ace402b1bdbc6eba4e85afd77e4d4ad3001ac19305ad067016298d26c82a7),path(targets::linux_x86_64::LinuxX86_64CliApplication))",
         "toolchain-contract::targets::linux_x86_64::LinuxX86_64CliApplication",
         "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_x86_64::LinuxX86_64CliApplication\\)\\)),arguments(),lifetimes())"
     );
@@ -386,7 +384,7 @@ machine selected(
         |frontend|::Selection::Selected { source_id, symbol, root_index, physical_source_digest } -> {
             // Rust --emit-psi physical source commitment for linux_x86_64.
             let expected: |blake3|::Hash = |blake3|::Hash {
-                bytes: "\xb3\x2c\x1e\x44\xc9\x47\x4d\xb0\x31\xfc\xcd\x4c\x61\xfb\xf8\x95\xe4\xc3\x00\x00\x58\xd6\xfe\xb6\x43\x6a\xf6\x83\x0c\x90\x51\x40"
+                bytes: "\x01\xc5\x18\x57\x7c\xad\xa6\x24\xea\x80\x6d\xbd\x74\xb4\xff\x93\x17\x67\x9f\xc5\x43\xbd\x9a\x05\xdc\xb2\xf4\x64\xa7\xae\xa9\xd4"
             };
             let actual: |blake3|::Hash = |blake3|::Hash { bytes: physical_source_digest };
             require_true(|blake3|::hash_eq(@expected, @actual));
@@ -467,7 +465,7 @@ public machine typed_parent_requirements(
             crash Trap;
         }
     };
-    check_surface(@storage.names.service, 4620, "dbe5acf768261c24af3c702a11a819dc0f2a0933c06afada57e0ac7ac14428a4");
+    check_surface(@storage.names.service, 4100, "e9d834f1e4ca2c070a653ddd759633058d9bc9465f66fe458cc187d17e0f7f57");
     require_true(storage.names.methods.count == 2);
     method(
         @storage.names.methods.items[0],
@@ -477,21 +475,21 @@ public machine typed_parent_requirements(
     );
     method(
         @storage.names.methods.items[1],
-        "ProgramStorageEntry",
-        "7251bfde9145a59cda67765383177089b955aba0d577b03b3ac41b0e1022a84e",
-        "f7ae185feaa5d3b1b899ea781d858bf88f19ed81b1dbcb35a65be65dbf4a1f2f"
+        "HostedProgramEntry",
+        "cfd491ce1aef145eeacb62472c91b90e268348af012677da3b2c066b5b16859b",
+        "71a32e0260b26be7a06a29716911b562817e4113ae436b0c02cfe7de1e3fd392"
     );
     check_names(
         @storage.names,
         81,
         2,
-        "nominal(toolchain-source-owner(32:4406b0eed48a4cd0ccc13baa02b581f66cdce41cbabfdfe32382ff334e9f426e),path(targets::linux_arm64::LinuxArm64Application))",
+        "nominal(toolchain-source-owner(32:76864a8736ce02f7f68fbc6afcbf27b189f3e70d61d982ce589c7bab36bc5274),path(targets::linux_arm64::LinuxArm64Application))",
         "toolchain-contract::targets::linux_arm64::LinuxArm64Application",
         "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_arm64::LinuxArm64Application\\)\\)),arguments(),lifetimes())"
     );
     let prior: |projection|::ImportedParent = check_binding(physical_binding, 2);
     require_true(surface.scope_count == 2 && surface.import_count == 0);
-    require_true(storage.storage_page.generation == 2 && storage.storage_page.source_id == 84 && storage.storage_page.parent.ordinal == 0);
+    require_true(storage.storage_page.generation == 2 && storage.storage_page.source_id == 83 && storage.storage_page.parent.ordinal == 0);
     check_storage(@storage.storage_page);
     check_policy(surface.policy, 2);
     require_true(surface.requirement_count == 1);
@@ -530,7 +528,7 @@ public machine typed_parent_requirements(
         @storage.names,
         81,
         3,
-        "nominal(toolchain-source-owner(32:4406b0eed48a4cd0ccc13baa02b581f66cdce41cbabfdfe32382ff334e9f426e),path(targets::linux_arm64::LinuxArm64CliApplication))",
+        "nominal(toolchain-source-owner(32:76864a8736ce02f7f68fbc6afcbf27b189f3e70d61d982ce589c7bab36bc5274),path(targets::linux_arm64::LinuxArm64CliApplication))",
         "toolchain-contract::targets::linux_arm64::LinuxArm64CliApplication",
         "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_arm64::LinuxArm64CliApplication\\)\\)),arguments(),lifetimes())"
     );
@@ -595,11 +593,11 @@ public machine typed_parent_requirements(
     // Two identical named declarations must also refuse.
     let source: @[u8] = |embedded|::installed_source(|selection|::CONTRACT_LINUX_ARM64 as u64);
     require_true(|calling|::select(source, @storage.workspace.page.roots, prior.reference, prior.ordinal, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
-    let provider: |parser|::Root = storage.workspace.page.roots.items[5];
-    storage.workspace.page.roots.items[5] = storage.workspace.page.roots.items[6];
+    let provider: |parser|::Root = storage.workspace.page.roots.items[4];
+    storage.workspace.page.roots.items[4] = storage.workspace.page.roots.items[5];
     require_true(|calling|::select(source, @storage.workspace.page.roots, current.reference, current.ordinal, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
+    storage.workspace.page.roots.items[4] = provider;
     storage.workspace.page.roots.items[5] = provider;
-    storage.workspace.page.roots.items[6] = provider;
     require_true(|calling|::select(source, @storage.workspace.page.roots, current.reference, current.ordinal, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
     let shapes: |driver|::EntryContractSourceFile = storage.sources.files[2];
     storage.sources.files[2].is_selected = false;
@@ -712,7 +710,7 @@ machine check_policy(
             // The plan belongs to the named implementation. The next root
             // independently satisfies CallingPolicy::plan.
             require_true(ordinal == 2 && |calling|::valid_for(policy, generation) && !|calling|::valid_for(policy, 1));
-            require_true(import_index == 0 && conformance_index == 5 && plan_index == 0)
+            require_true(import_index == 0 && conformance_index == 4 && plan_index == 0)
         },
         _ -> {
             crash Trap;
@@ -738,20 +736,21 @@ machine check_binding(
     }
 }
 
-machine corrupt_address(
+machine replace_pattern(
     source: @mutable [u8],
     end: u64,
+    needle: @[u8],
     replacement: @[u8]
 ) -> bool8
     requires end <= source.length
     terminates by source.length - end {
     transition {
-        end < 14 -> false,
-        |targets|::bytes_eq(@source[end - 14..end], "base: address;") || |targets|::bytes_eq(@source[end - 14..end], "base: Zddress;") -> {
-            let written: |bytes|::WriteResult = |bytes|::write_bytes(source, end - 8, replacement);
-            written.ok && written.next_pos == end - 1
+        needle.length == 0 || needle.length != replacement.length || end < needle.length -> false,
+        |targets|::bytes_eq(@source[end - needle.length..end], needle) -> {
+            let written: |bytes|::WriteResult = |bytes|::write_bytes(source, end - needle.length, replacement);
+            written.ok && written.next_pos == end
         },
-        end < source.length -> corrupt_address(source, end + 1, replacement),
+        end < source.length -> replace_pattern(source, end + 1, needle, replacement),
         _ -> false
     }
 }
@@ -760,14 +759,14 @@ machine check_storage(
     page: @|storage_parent|::Page
 )
     crashes? Trap {
-    require_true(page.import_index == 2 && page.parent.ordinal == 0);
+    require_true(page.import_index == 1 && page.parent.ordinal == 0);
     require_true(page.surface.scope_count == 1 && page.surface.requirement_count == 1);
-    require_true(page.surface.types.metrics.domain_checks == 2);
+    require_true(page.surface.types.metrics.domain_checks == 0);
     let index: u64 = page.surface.requirements[0].signature_index;
     match index < page.parsed.roots.signatures.items.length && index < page.parsed.roots.signatures.used as u64 {
         true -> {
             require_true(page.parsed.roots.signatures.items[index].span.source_id == page.source_id as u64);
-            require_true(page.parsed.roots.signatures.items[index].parameters.count == 2);
+            require_true(page.parsed.roots.signatures.items[index].parameters.count == 0);
         },
         false -> {
             crash Trap;
@@ -775,32 +774,7 @@ machine check_storage(
     };
     let signature: u32 = page.surface.requirements[0].machine_type;
     require_true(|typed|::type_kind(@page.surface.types.pool, signature) == |typed|::TY_KIND_MACHINE);
-    require_true(|typed|::type_data_b(@page.surface.types.pool, signature) == 2 && |typed|::type_data_c(@page.surface.types.pool, signature) == |typed|::TYPE_UNIT);
-    let first: u64 = |typed|::type_data_a(@page.surface.types.pool, signature) as u64;
-    match first + 1 < page.surface.types.pool.args.length && first + 1 < page.surface.types.pool.args_count as u64 {
-        true -> {
-            let extent: u32 = page.surface.types.pool.args[first];
-            require_true(|typed|::type_kind(@page.surface.types.pool, extent) == |typed|::TY_KIND_DATA && extent == page.surface.types.pool.args[first + 1]);
-            let owner: u32 = |typed|::type_data_a(@page.surface.types.pool, extent);
-            let base: u64 = |symbols|::find_child_by_name_and_kind(
-                @page.symbols,
-                owner,
-                |symbols|::lookup_name_id(@page.symbols.names, "base"),
-                |symbols|::KIND_FIELD
-            ) as u64;
-            let length: u64 = |symbols|::find_child_by_name_and_kind(
-                @page.symbols,
-                owner,
-                |symbols|::lookup_name_id(@page.symbols.names, "length"),
-                |symbols|::KIND_FIELD
-            ) as u64;
-            require_true(base > 0 && base <= page.surface.types.sym_types.length && page.surface.types.sym_types[base - 1] == |typed|::TYPE_ADDRESS);
-            require_true(length > 0 && length <= page.surface.types.sym_types.length && page.surface.types.sym_types[length - 1] == |typed|::TYPE_U64);
-        },
-        false -> {
-            crash Trap;
-        }
-    }
+    require_true(|typed|::type_data_b(@page.surface.types.pool, signature) == 0 && |typed|::type_data_c(@page.surface.types.pool, signature) == |typed|::TYPE_UNIT)
 }
 
 // Framed identity text extracted from Rust --emit-psi for the four
@@ -906,11 +880,11 @@ machine verify_x64(
     crashes? Trap {
     require_true(same(
         @storage.names.policy_machine,
-        "nominal(toolchain-source-owner(32:38c9815b6cad2cba71c8daaeae0b5b92ff53c56146f575bd4f4991b6b380624a),path(entry/platforms/linux/x86_64/entry.omg::plan))"
+        "nominal(toolchain-source-owner(32:e95ace402b1bdbc6eba4e85afd77e4d4ad3001ac19305ad067016298d26c82a7),path(entry/platforms/linux/x86_64/entry.omg::plan))"
     ));
     require_true(same(
         @storage.names.policy_entry,
-        "nominal(toolchain-source-owner(32:38c9815b6cad2cba71c8daaeae0b5b92ff53c56146f575bd4f4991b6b380624a),path(entry/platforms/linux/x86_64/entry.omg::plan::plan))"
+        "nominal(toolchain-source-owner(32:e95ace402b1bdbc6eba4e85afd77e4d4ad3001ac19305ad067016298d26c82a7),path(entry/platforms/linux/x86_64/entry.omg::plan::plan))"
     ));
     check_realization(storage)
 }
@@ -921,11 +895,11 @@ machine verify_arm(
     crashes? Trap {
     require_true(same(
         @storage.names.policy_machine,
-        "nominal(toolchain-source-owner(32:4406b0eed48a4cd0ccc13baa02b581f66cdce41cbabfdfe32382ff334e9f426e),path(entry/platforms/linux/arm64/entry.omg::plan))"
+        "nominal(toolchain-source-owner(32:76864a8736ce02f7f68fbc6afcbf27b189f3e70d61d982ce589c7bab36bc5274),path(entry/platforms/linux/arm64/entry.omg::plan))"
     ));
     require_true(same(
         @storage.names.policy_entry,
-        "nominal(toolchain-source-owner(32:4406b0eed48a4cd0ccc13baa02b581f66cdce41cbabfdfe32382ff334e9f426e),path(entry/platforms/linux/arm64/entry.omg::plan::plan))"
+        "nominal(toolchain-source-owner(32:76864a8736ce02f7f68fbc6afcbf27b189f3e70d61d982ce589c7bab36bc5274),path(entry/platforms/linux/arm64/entry.omg::plan::plan))"
     ));
     check_realization(storage)
 }
@@ -1447,15 +1421,15 @@ public machine test_selected_sources_share_installed_pages(
     mutable imports: |authored|::EntryImports;
     let linux: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
     require_true(|selection|::select_entry_slot(@mutable entries, linux, false) == |selection|::SEED_OK);
-    // Rust selects 28 Build files, the local body, 3 physical sources and 23 core files.
-    require_true(|selected_sources|::count(false, 28, 1, @imports, @entries) == 55);
-    require_true(|selected_sources|::count(false, 28, 2, @imports, @entries) == 56);
-    // Importing a unit already reached by the physical entry does not count it twice.
+    // Rust selects 28 Build files, the local body, 3 physical sources and 15 core/library closure files.
+    require_true(|selected_sources|::count(false, 28, 1, @imports, @entries) == 47);
+    require_true(|selected_sources|::count(false, 28, 2, @imports, @entries) == 48);
+    // Importing a unit already reached by the physical entry (indexing.omg) does not count it twice.
     imports.edges[0] = |authored|::Occurrence {
-        target: |authored|::Target::Installed { slot: |authored|::PRELUDE_COUNT - 1 },
+        target: |authored|::Target::Installed { slot: |authored|::PRELUDE_COUNT - 2 },
         ..
     };
     imports.count = 1;
-    require_true(|selected_sources|::count(false, 28, 1, @imports, @entries) == 55);
-    require_true(|selected_sources|::count(true, 0, 1, @imports, @entries) == 79);
+    require_true(|selected_sources|::count(false, 28, 1, @imports, @entries) == 47);
+    require_true(|selected_sources|::count(true, 0, 1, @imports, @entries) == 84);
 }
