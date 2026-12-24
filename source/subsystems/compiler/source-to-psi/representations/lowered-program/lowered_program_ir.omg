@@ -374,9 +374,9 @@ public data LoweredLocal [copy] {
 // to the terminator, independently of the instruction that made the value.
 // A zero statement means the exit has no known top-level ordinal.
 public data ExitOrigin [copy] {
-    source_id: u64;
-    start: u64;
-    end: u64;
+    source_id: u32;
+    start: u32;
+    end: u32;
     statement: u32;
 }
 

@@ -145,7 +145,12 @@ machine symbols_into(
                 false -> {}
             };
             output.publication.multiplicity[index] = resolved.multiplicity[index];
-            output.publication.build_prelude_data[index] = resolved.build_prelude_data[index];
+            match resolved.build_prelude_data[index] {
+                true -> {
+                    _ = |publication|::set_build_prelude_data(@mutable output.publication, index, true);
+                },
+                false -> {}
+            };
             match resolved.machine_attached_data[index] != 0u32 {
                 true -> {
                     _ = |publication|::set_machine_attached_data(@mutable output.publication, index, resolved.machine_attached_data[index]);
@@ -175,7 +180,12 @@ machine symbols_into(
                 },
                 false -> {}
             };
-            output.publication.has_body[index] = resolved.machine_overloads[index].has_body;
+            match resolved.machine_overloads[index].has_body {
+                true -> {
+                    _ = |publication|::set_has_body(@mutable output.publication, index, true);
+                },
+                false -> {}
+            };
             output.publication.contract[index] = |declarations|::contract_module(resolved, (index + 1) as u32);
             let m_origin: |publication|::Origin = origin(resolved.machine_name_spans[index]);
             match m_origin.source_id != 0u64 || m_origin.span.start != 0u64 || m_origin.span.end != 0u64 {
@@ -184,9 +194,26 @@ machine symbols_into(
                 },
                 false -> {}
             };
-            output.publication.build_role[index] = build_role(resolved, index, name);
-            output.publication.protocol_id[index] = protocol_id(resolved, index, name);
-            output.publication.installed_core[index] = installed_core(resolved, index);
+            let role_val: u8 = build_role(resolved, index, name);
+            match role_val != 0u8 {
+                true -> {
+                    _ = |publication|::set_build_role(@mutable output.publication, index, role_val);
+                },
+                false -> {}
+            };
+            let proto_val: u8 = protocol_id(resolved, index, name);
+            match proto_val != 0u8 {
+                true -> {
+                    _ = |publication|::set_protocol_id(@mutable output.publication, index, proto_val);
+                },
+                false -> {}
+            };
+            match installed_core(resolved, index) {
+                true -> {
+                    _ = |publication|::set_installed_core(@mutable output.publication, index, true);
+                },
+                false -> {}
+            };
             match input.access_policies[index].application.arena_index != 0 {
                 true -> {
                     _ = |frozen|::set_has_cleanup(output, index, true);
@@ -211,13 +238,19 @@ machine symbols_into(
                     );
                 }
             };
-            output.declarations[index] = |frozen|::Declaration {
+            let decl_val: |frozen|::Declaration = |frozen|::Declaration {
                 entry_name: match resolved.symbol_kind[index] == |declarations|::KIND_MACHINE && resolved.symbol_parent[index] == |declarations|::ROOT_SYMBOL {
                     true -> name,
                     false -> 0
                 },
                 default_entry: name != 0 && name == default_name,
                 request: request_member(@resolved.build_names, name)
+            };
+            match decl_val.entry_name != 0u32 || decl_val.default_entry || !(decl_val.request in |frozen|::RequestMember::Other) {
+                true -> {
+                    _ = |frozen|::set_declaration(output, index, decl_val);
+                },
+                false -> {}
             };
             output.sym_types[index] = input.sym_types[index];
             match input.binding_domains[index] != 0u32 {
@@ -431,7 +464,6 @@ machine clear_tail(
         true -> {
             output.publication.first_member[index] = 0u32;
             output.publication.next_member[index] = 0u32;
-            output.declarations[index] = |frozen|::Declaration { .. };
             output.sym_types[index] = 0;
             output.boundary_owner[index] = 0;
             output.variant_owner[index] = 0;

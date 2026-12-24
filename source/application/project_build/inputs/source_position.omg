@@ -40,9 +40,9 @@ public machine position(
             match {
                 refusal.kind == |verdict|::CHECK_REFUSAL_POSTCONDITION && block > 0 && block <= lowered.block_count as u64 && block <= lowered.blocks.length -> {
                     let site: |ir|::ExitOrigin = lowered.blocks[block - 1].exit_origin;
-                    match site.source_id == 0 && site.start < site.end && site.end <= source.length {
+                    match site.source_id == 0u32 && site.start < site.end && (site.end as u64) <= source.length {
                         true -> {
-                            location.length = |src|::format_source_position(source, site.start, @mutable location.bytes[..]);
+                            location.length = |src|::format_source_position(source, site.start as u64, @mutable location.bytes[..]);
                         },
                         false -> {}
                     }

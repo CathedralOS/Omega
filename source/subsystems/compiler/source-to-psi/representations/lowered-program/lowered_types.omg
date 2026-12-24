@@ -193,6 +193,15 @@ public data SparseTypeU32Table {
     values: [u32; MAX_SPARSE_TYPE_U32];
 }
 
+public data SparseDeclarationTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; SPARSE_TYPE_U32_BUCKETS];
+    keys: [u32; MAX_SPARSE_TYPE_U32];
+    entry_buckets: [u16; MAX_SPARSE_TYPE_U32];
+    values: [Declaration; MAX_SPARSE_TYPE_U32];
+}
+
 public data SparseDataParametersTable {
     count: u64;
     overflowed: bool8;
@@ -225,7 +234,7 @@ public data LoweredTypes {
     selection_names: |publication|::NamePool;
     boundary_types: BoundaryTypes;
     has_cleanup: SparseTypeU8Table;
-    declarations: [Declaration; MAX_SYMBOLS];
+    declarations: SparseDeclarationTable;
     symbol_count: u64;
     data_parameters: SparseDataParametersTable;
     field_applications: [FieldApplication; MAX_TYPES];
@@ -1077,6 +1086,7 @@ public machine clear_lowered_types_sparse_tables(
     clear_dp(@mutable facts.data_parameters);
     clear_wait(@mutable facts.waiting);
     clear_u8(@mutable facts.domain_predicates);
+    clear_decl(@mutable facts.declarations);
 
     machine clear_cc(
         table: @mutable SparseCallableContractTable
@@ -1097,6 +1107,23 @@ public machine clear_lowered_types_sparse_tables(
 
     machine clear_u32(
         table: @mutable SparseTypeU32Table
+    ) {
+        match table.count == 0u64 && !table.overflowed {
+            true -> {},
+            false -> {
+                let limit: u64 = match table.count <= MAX_SPARSE_TYPE_U32 {
+                    true -> table.count,
+                    false -> MAX_SPARSE_TYPE_U32
+                };
+                |publication|::pub_clear_sparse_index(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
+                table.count = 0u64;
+                table.overflowed = false;
+            }
+        }
+    }
+
+    machine clear_decl(
+        table: @mutable SparseDeclarationTable
     ) {
         match table.count == 0u64 && !table.overflowed {
             true -> {},
@@ -1169,6 +1196,7 @@ public machine lowered_types_sparse_overflowed(
 ) -> bool8 {
     facts.callable_contracts.overflowed || facts.binding_domains.overflowed || facts.byte_field_domains.overflowed || facts.has_cleanup.overflowed
         || facts.boundary_crashes.overflowed || facts.data_parameters.overflowed || facts.waiting.overflowed || facts.domain_predicates.overflowed
+        || facts.declarations.overflowed
 }
 
 public machine callable_contract_at(
@@ -1566,6 +1594,62 @@ public machine set_domain_predicate_mask(
         false -> {
             facts.domain_predicates.overflowed = true;
             false
+        }
+    }
+}
+
+public machine declaration_at(
+    facts: @LoweredTypes,
+    slot: u64
+) -> Declaration {
+    let raw: u64 = |publication|::pub_sparse_find(@facts.declarations.buckets[..], @facts.declarations.keys[..], facts.declarations.count, slot);
+    match raw > 0u64 && raw - 1u64 < facts.declarations.values.length {
+        true -> facts.declarations.values[raw - 1u64],
+        false -> Declaration { .. }
+    }
+}
+
+public machine set_declaration(
+    facts: @mutable LoweredTypes,
+    slot: u64,
+    value: Declaration
+) -> bool8 {
+    let is_default: bool8 = value.entry_name == 0u32 && !value.default_entry && value.request in RequestMember::Other;
+    match is_default {
+        true -> {
+            let raw: u64 = |publication|::pub_sparse_find(@facts.declarations.buckets[..], @facts.declarations.keys[..], facts.declarations.count, slot);
+            match raw > 0u64 && raw - 1u64 < facts.declarations.values.length {
+                true -> {
+                    facts.declarations.values[raw - 1u64] = Declaration { .. };
+                },
+                false -> {}
+            };
+            true
+        },
+        false -> {
+            let res: |publication|::SparseIndexInsert = |publication|::pub_sparse_insert(
+                @mutable facts.declarations.buckets[..],
+                @mutable facts.declarations.keys[..],
+                @mutable facts.declarations.entry_buckets[..],
+                facts.declarations.count,
+                slot
+            );
+            match res.ok && res.entry_index < facts.declarations.values.length {
+                true -> {
+                    facts.declarations.values[res.entry_index] = value;
+                    match res.inserted && facts.declarations.count < MAX_SPARSE_TYPE_U32 {
+                        true -> {
+                            facts.declarations.count = facts.declarations.count + 1u64;
+                        },
+                        false -> {}
+                    };
+                    true
+                },
+                false -> {
+                    facts.declarations.overflowed = true;
+                    false
+                }
+            }
         }
     }
 }

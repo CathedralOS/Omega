@@ -320,6 +320,18 @@ public data SparseU32MediumTable {
     values: [u32; MAX_SPARSE_PARAMETER_STARTS];
 }
 
+public const MAX_SPARSE_PUB_U8: u64 = 8192u64;
+public const SPARSE_PUB_U8_BUCKETS: u64 = 16384u64;
+
+public data SparsePubU8Table {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; SPARSE_PUB_U8_BUCKETS];
+    keys: [u32; MAX_SPARSE_PUB_U8];
+    entry_buckets: [u16; MAX_SPARSE_PUB_U8];
+    values: [u8; MAX_SPARSE_PUB_U8];
+}
+
 public data SparseU32SmallTable {
     count: u64;
     overflowed: bool8;
@@ -346,12 +358,12 @@ public data Publication {
     parameter_start: SparseU32MediumTable;
     parameter_count: [u32; MAX_SYMBOLS];
     lifetime_count: SparseU32MediumTable;
-    has_body: [bool8; MAX_SYMBOLS];
+    has_body: SparsePubU8Table;
     contract: [bool8; MAX_SYMBOLS];
     prefix: SparsePrefixTable;
-    build_role: [u8; MAX_SYMBOLS];
-    protocol_id: [u8; MAX_SYMBOLS];
-    installed_core: [bool8; MAX_SYMBOLS];
+    build_role: SparsePubU8Table;
+    protocol_id: SparsePubU8Table;
+    installed_core: SparsePubU8Table;
     machine_origin: SparseOriginTable;
     symbol_kind: [u8; MAX_SYMBOLS];
     symbol_name: [u32; MAX_SYMBOLS];
@@ -366,7 +378,7 @@ public data Publication {
     data_lifetime_count: SparseU32MediumTable;
     stored_view_owner: SparseU32SmallTable;
     multiplicity: [u8; MAX_SYMBOLS];
-    build_prelude_data: [bool8; MAX_SYMBOLS];
+    build_prelude_data: SparsePubU8Table;
     machine_attached_data: SparseU32MediumTable;
     core_vocabulary: SparseCoreVocabularyTable;
 }
@@ -498,7 +510,7 @@ public machine matches_protocol(
     slot: u64,
     protocol: u8
 ) -> bool8 {
-    slot < (facts.symbol_count as u64) && slot < MAX_SYMBOLS && protocol < 255 && facts.protocol_id[slot] == protocol + 1
+    slot < (facts.symbol_count as u64) && slot < MAX_SYMBOLS && protocol < 255 && protocol_id_at(facts, slot) == protocol + 1
 }
 
 machine bytes_equal_slice(
@@ -880,6 +892,11 @@ public machine clear_publication_sparse_tables(
     clear_u32_small(@mutable facts.stored_view_owner);
     clear_u32_medium(@mutable facts.data_lifetime_count);
     clear_u32_medium(@mutable facts.machine_attached_data);
+    clear_u8(@mutable facts.has_body);
+    clear_u8(@mutable facts.build_role);
+    clear_u8(@mutable facts.protocol_id);
+    clear_u8(@mutable facts.installed_core);
+    clear_u8(@mutable facts.build_prelude_data);
 
     machine clear_u32_medium(
         table: @mutable SparseU32MediumTable
@@ -890,6 +907,23 @@ public machine clear_publication_sparse_tables(
                 let limit: u64 = match table.count <= MAX_SPARSE_PARAMETER_STARTS {
                     true -> table.count,
                     false -> MAX_SPARSE_PARAMETER_STARTS
+                };
+                pub_clear_sparse_index(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
+                table.count = 0u64;
+                table.overflowed = false;
+            }
+        }
+    }
+
+    machine clear_u8(
+        table: @mutable SparsePubU8Table
+    ) {
+        match table.count == 0u64 && !table.overflowed {
+            true -> {},
+            false -> {
+                let limit: u64 = match table.count <= MAX_SPARSE_PUB_U8 {
+                    true -> table.count,
+                    false -> MAX_SPARSE_PUB_U8
                 };
                 pub_clear_sparse_index(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
                 table.count = 0u64;
@@ -920,7 +954,8 @@ public machine publication_sparse_overflowed(
     facts: @Publication
 ) -> bool8 {
     facts.machine_origin.overflowed || facts.prefix.overflowed || facts.core_vocabulary.overflowed || facts.parameter_start.overflowed || facts.lifetime_count.overflowed
-        || facts.stored_view_owner.overflowed || facts.data_lifetime_count.overflowed || facts.machine_attached_data.overflowed
+        || facts.stored_view_owner.overflowed || facts.data_lifetime_count.overflowed || facts.machine_attached_data.overflowed || facts.has_body.overflowed
+        || facts.build_role.overflowed || facts.protocol_id.overflowed || facts.installed_core.overflowed || facts.build_prelude_data.overflowed
 }
 
 public machine pub_u32_table_at(
@@ -1384,6 +1419,214 @@ public machine set_machine_attached_data(
         },
         false -> {
             facts.machine_attached_data.overflowed = true;
+            false
+        }
+    }
+}
+
+public machine has_body_at(
+    facts: @Publication,
+    slot: u64
+) -> bool8 {
+    pub_u8_table_at(@facts.has_body.buckets[..], @facts.has_body.keys[..], @facts.has_body.values[..], facts.has_body.count, slot) != 0u8
+}
+
+public machine set_has_body(
+    facts: @mutable Publication,
+    slot: u64,
+    value: bool8
+) -> bool8 {
+    let encoded: u8 = match value {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let res: SparseIndexInsert = pub_u8_table_set(
+        @mutable facts.has_body.buckets[..],
+        @mutable facts.has_body.keys[..],
+        @mutable facts.has_body.entry_buckets[..],
+        @mutable facts.has_body.values[..],
+        facts.has_body.count,
+        slot,
+        encoded
+    );
+    match res.ok {
+        true -> {
+            match res.inserted && facts.has_body.count < MAX_SPARSE_PUB_U8 {
+                true -> {
+                    facts.has_body.count = facts.has_body.count + 1u64;
+                },
+                false -> {}
+            };
+            true
+        },
+        false -> {
+            facts.has_body.overflowed = true;
+            false
+        }
+    }
+}
+
+public machine build_role_at(
+    facts: @Publication,
+    slot: u64
+) -> u8 {
+    pub_u8_table_at(@facts.build_role.buckets[..], @facts.build_role.keys[..], @facts.build_role.values[..], facts.build_role.count, slot)
+}
+
+public machine set_build_role(
+    facts: @mutable Publication,
+    slot: u64,
+    value: u8
+) -> bool8 {
+    let res: SparseIndexInsert = pub_u8_table_set(
+        @mutable facts.build_role.buckets[..],
+        @mutable facts.build_role.keys[..],
+        @mutable facts.build_role.entry_buckets[..],
+        @mutable facts.build_role.values[..],
+        facts.build_role.count,
+        slot,
+        value
+    );
+    match res.ok {
+        true -> {
+            match res.inserted && facts.build_role.count < MAX_SPARSE_PUB_U8 {
+                true -> {
+                    facts.build_role.count = facts.build_role.count + 1u64;
+                },
+                false -> {}
+            };
+            true
+        },
+        false -> {
+            facts.build_role.overflowed = true;
+            false
+        }
+    }
+}
+
+public machine protocol_id_at(
+    facts: @Publication,
+    slot: u64
+) -> u8 {
+    pub_u8_table_at(@facts.protocol_id.buckets[..], @facts.protocol_id.keys[..], @facts.protocol_id.values[..], facts.protocol_id.count, slot)
+}
+
+public machine set_protocol_id(
+    facts: @mutable Publication,
+    slot: u64,
+    value: u8
+) -> bool8 {
+    let res: SparseIndexInsert = pub_u8_table_set(
+        @mutable facts.protocol_id.buckets[..],
+        @mutable facts.protocol_id.keys[..],
+        @mutable facts.protocol_id.entry_buckets[..],
+        @mutable facts.protocol_id.values[..],
+        facts.protocol_id.count,
+        slot,
+        value
+    );
+    match res.ok {
+        true -> {
+            match res.inserted && facts.protocol_id.count < MAX_SPARSE_PUB_U8 {
+                true -> {
+                    facts.protocol_id.count = facts.protocol_id.count + 1u64;
+                },
+                false -> {}
+            };
+            true
+        },
+        false -> {
+            facts.protocol_id.overflowed = true;
+            false
+        }
+    }
+}
+
+public machine installed_core_at(
+    facts: @Publication,
+    slot: u64
+) -> bool8 {
+    pub_u8_table_at(@facts.installed_core.buckets[..], @facts.installed_core.keys[..], @facts.installed_core.values[..], facts.installed_core.count, slot) != 0u8
+}
+
+public machine set_installed_core(
+    facts: @mutable Publication,
+    slot: u64,
+    value: bool8
+) -> bool8 {
+    let encoded: u8 = match value {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let res: SparseIndexInsert = pub_u8_table_set(
+        @mutable facts.installed_core.buckets[..],
+        @mutable facts.installed_core.keys[..],
+        @mutable facts.installed_core.entry_buckets[..],
+        @mutable facts.installed_core.values[..],
+        facts.installed_core.count,
+        slot,
+        encoded
+    );
+    match res.ok {
+        true -> {
+            match res.inserted && facts.installed_core.count < MAX_SPARSE_PUB_U8 {
+                true -> {
+                    facts.installed_core.count = facts.installed_core.count + 1u64;
+                },
+                false -> {}
+            };
+            true
+        },
+        false -> {
+            facts.installed_core.overflowed = true;
+            false
+        }
+    }
+}
+
+public machine build_prelude_data_at(
+    facts: @Publication,
+    slot: u64
+) -> bool8 {
+    pub_u8_table_at(
+        @facts.build_prelude_data.buckets[..],
+        @facts.build_prelude_data.keys[..],
+        @facts.build_prelude_data.values[..],
+        facts.build_prelude_data.count,
+        slot
+    ) != 0u8
+}
+
+public machine set_build_prelude_data(
+    facts: @mutable Publication,
+    slot: u64,
+    value: bool8
+) -> bool8 {
+    let encoded: u8 = match value {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let res: SparseIndexInsert = pub_u8_table_set(
+        @mutable facts.build_prelude_data.buckets[..],
+        @mutable facts.build_prelude_data.keys[..],
+        @mutable facts.build_prelude_data.entry_buckets[..],
+        @mutable facts.build_prelude_data.values[..],
+        facts.build_prelude_data.count,
+        slot,
+        encoded
+    );
+    match res.ok {
+        true -> {
+            match res.inserted && facts.build_prelude_data.count < MAX_SPARSE_PUB_U8 {
+                true -> {
+                    facts.build_prelude_data.count = facts.build_prelude_data.count + 1u64;
+                },
+                false -> {}
+            };
+            true
+        },
+        false -> {
+            facts.build_prelude_data.overflowed = true;
             false
         }
     }

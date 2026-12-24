@@ -5777,11 +5777,16 @@ machine drain_lower_worklist(
                                             && id <= tables.expressions.spans.length {
                                         true -> {
                                             let site: |rel|::SyntaxSourceSpan = tables.expressions.spans[id - 1];
-                                            program.blocks[(block_id - 1) as u64].exit_origin = |lpir|::ExitOrigin {
-                                                source_id: site.source_id,
-                                                start: site.span.start,
-                                                end: site.span.end,
-                                                statement: work.local_id
+                                            match site.source_id <= 4294967295u64 && site.span.start <= 4294967295u64 && site.span.end <= 4294967295u64 {
+                                                true -> {
+                                                    program.blocks[(block_id - 1) as u64].exit_origin = |lpir|::ExitOrigin {
+                                                        source_id: site.source_id as u32,
+                                                        start: site.span.start as u32,
+                                                        end: site.span.end as u32,
+                                                        statement: work.local_id
+                                                    };
+                                                },
+                                                false -> {}
                                             };
                                         },
                                         false -> {}

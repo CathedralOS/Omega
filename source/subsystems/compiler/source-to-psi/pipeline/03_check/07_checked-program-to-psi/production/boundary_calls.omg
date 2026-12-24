@@ -658,8 +658,8 @@ public machine emit(
                 },
                 binding || selecting || grouping || recording -> |requests|::Request::Unsupported,
                 selected -> selection_request(resolved, typed, inst.selection, inst.arg_a, catalog, input),
-                catalog.collect_requests && row.symbol > 0 && (row.symbol as u64) <= program.types.declarations.length ->
-                    |requests|::classify(resolved, typed, program.types.declarations[(row.symbol - 1) as u64].request, row.symbol, signature),
+                catalog.collect_requests && row.symbol > 0 && (row.symbol as u64) <= |types|::MAX_SYMBOLS ->
+                    |requests|::classify(resolved, typed, |types|::declaration_at(@program.types, (row.symbol - 1) as u64).request, row.symbol, signature),
                 catalog.collect_requests -> |requests|::Request::Unsupported,
                 _ -> |requests|::Request::Unsupported
             };
