@@ -3124,8 +3124,6 @@ impl<'input> SideTableTyper<'input> {
                 machine_name,
                 machine_index,
             );
-            self.top_level_machine_by_name
-                .insert(0, machine_name, machine_index);
             if let Some(sym) = symbol {
                 self.top_level_machine_by_symbol
                     .insert(sym.raw(), machine_index);
