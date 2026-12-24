@@ -46,38 +46,8 @@ public data WorkspaceIdentityResult [copy] {
 machine zero32(
 ) -> [u8; 32] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ]
 }
 
@@ -223,19 +193,6 @@ public machine validate_external_canonical_path_slice(
     }
 }
 
-public machine validate_external_canonical_path(
-    path: Path64
-) -> CanonicalPathResult {
-    transition (path.len == 0u64 || path.len > 64u64) {
-        true -> CanonicalPathResult {
-                err: ERR_INVALID_CANONICAL_PATH,
-                norm_allocs: 0u64,
-                component_passes: 0u64
-            },
-        false -> validate_external_canonical_path_slice(@path.bytes[0u64..path.len])
-    }
-}
-
 public machine external_local_recovery_owned_bytes(
     path_len: u64
 ) -> u64 {
@@ -342,16 +299,6 @@ public machine parse_domain_digest_hex_slice(
                 false -> Digest32Result { err: ERR_INVALID_DIGEST, bytes: zero32(), heap_allocs: 0u64 }
             }
         },
-        false -> Digest32Result { err: ERR_INVALID_DIGEST, bytes: zero32(), heap_allocs: 0u64 }
-    }
-}
-
-public machine parse_domain_digest_hex(
-    hex: @[u8; 64],
-    hex_len: u64
-) -> Digest32Result {
-    transition (hex_len == 64u64) {
-        true -> parse_domain_digest_hex_slice(@hex[..]),
         false -> Digest32Result { err: ERR_INVALID_DIGEST, bytes: zero32(), heap_allocs: 0u64 }
     }
 }

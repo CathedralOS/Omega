@@ -192,16 +192,6 @@ public machine summarize_captured_entries_slice(
     summarize_entries_slice_loop(entries, 0u64, 0u64, true, 0u64, 0u64)
 }
 
-public machine summarize_captured_entries(
-    entries: @[CapturedEntry; 8],
-    count: u64
-) -> CaptureSummary {
-    transition (count > 8u64) {
-        true -> invalid_capture_summary(),
-        false -> summarize_captured_entries_slice(@entries[0u64..count])
-    }
-}
-
 machine invalid_observation_envelope(
 ) -> ObservationEnvelope {
     ObservationEnvelope {

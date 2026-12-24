@@ -180,18 +180,6 @@ public machine verify_directory_member_names_slice(
     }
 }
 
-public machine verify_directory_member_names(
-    listed: @[u64; 8],
-    listed_len: u64,
-    closed: @[u64; 8],
-    closed_len: u64
-) -> u64 {
-    transition (listed_len != closed_len || listed_len > 8u64) {
-        true -> ERR_SOURCE_CHANGED,
-        false -> verify_directory_member_names_slice(@listed[0u64..listed_len], @closed[0u64..closed_len])
-    }
-}
-
 // Mirrors `git/objects/batch/request.rs::verify_git_batch_request_identity`.
 public machine verify_batch_request_identity(
     info: BatchRequestIdentity
