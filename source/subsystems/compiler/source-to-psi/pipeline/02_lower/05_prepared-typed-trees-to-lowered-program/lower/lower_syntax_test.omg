@@ -7754,6 +7754,155 @@ public machine test_result_lower_bound_lowering_twins()
     require_ok(program.residual_ensures[0] && program.result_lower_bound_count == 0u64);
 }
 
+public machine test_generic_slice_length_param_comparison_twins()
+    satisfies ResultLowerBoundLowerTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    mutable clauses: |machines|::ClausePage;
+
+    let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "copy_elements");
+    let binder_name: u32 = |rside|::intern_name(@mutable resolved.names, "Item");
+    let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 0u32, 0u64, 4u64);
+    let binder_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, fn_sym, binder_name, false, 0u32, 5u64, 10u64);
+    let src_sym: u32 = 3u32;
+    let dst_sym: u32 = 4u32;
+    let idx_sym: u32 = 5u32;
+    require_ok(fn_sym > 0u32 && (fn_sym as u64) <= |rside|::MAX_SYMBOLS && binder_sym > 0u32);
+    resolved.symbol_count = 5u32;
+    resolved.type_parameters[(fn_sym - 1u32) as u64] = make_span(0, 1);
+
+    let item_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, binder_sym, 0u32, 0u32);
+    let slice_item: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, item_ty, 0u32, 0u32);
+    let ref_slice_item: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_item, |tside|::REF_ACCESS_SHARED, 0u32);
+    let mut_slice_item: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_item, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let slice_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U64, 0u32, 0u32);
+    let ref_slice_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_u64, |tside|::REF_ACCESS_SHARED, 0u32);
+    let mut_slice_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_u64, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let arg_syms: [u32; 1] = [0u32];
+    let arg_tys: [u32; 1] = [|tside|::TYPE_U64];
+    let spec: u32 = |pside|::register_application(@mutable prepared, fn_sym, 0u32, false, 1u64, @arg_syms[..], @arg_tys[..]);
+    require_ok(spec != |pside|::SPEC_NONE && ref_slice_u64 != 0u32 && mut_slice_u64 != 0u32);
+
+    // 0 = src, 1 = dst, 2 = src.length, 3 = dst.length, 4 = (src.length == dst.length), 5 = idx, 6 = (idx <= src.length).
+    tables.expressions.count = 7u64;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: make_span(0, 1),
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, |ids|::ident_missing(), make_span(0, 1), |exprs|::StaticSymbolApplication { .. })
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        members: make_span(0, 1),
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, |ids|::ident_missing(), make_span(0, 1), |exprs|::StaticSymbolApplication { .. })
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Member {
+        slot: |exprs|::store_member(@mutable tables.expressions, |exprs|::TableMemberExpression { receiver: make_handle(0),.. })
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Member {
+        slot: |exprs|::store_member(@mutable tables.expressions, |exprs|::TableMemberExpression { receiver: make_handle(1),.. })
+    };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Equal,
+            left: make_handle(2),
+            right: make_handle(3),
+            ..
+        }
+    };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Name {
+        members: make_span(0, 1),
+        extra: |exprs|::store_name_extra(@mutable tables.expressions, |ids|::ident_missing(), make_span(0, 1), |exprs|::StaticSymbolApplication { .. })
+    };
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::LessOrEqual,
+            left: make_handle(5),
+            right: make_handle(2),
+            ..
+        }
+    };
+    resolved.expr_syms[0] = src_sym;
+    resolved.expr_syms[1] = dst_sym;
+    resolved.expr_syms[5] = idx_sym;
+    typed.expr_types[0] = ref_slice_item;
+    typed.expr_types[1] = mut_slice_item;
+    typed.expr_types[2] = |tside|::TYPE_U64;
+    typed.expr_types[3] = |tside|::TYPE_U64;
+    typed.expr_types[4] = |tside|::TYPE_BOOL;
+    typed.expr_types[5] = |tside|::TYPE_U64;
+    typed.expr_types[6] = |tside|::TYPE_BOOL;
+    clauses.fact_count = 2u32;
+    clauses.facts[0] = |machines|::ProofFact::Expression { value: make_handle(4) };
+    clauses.facts[1] = |machines|::ProofFact::Expression { value: make_handle(6) };
+    typed.fact_values[0] = make_handle(4);
+    typed.fact_values[1] = make_handle(6);
+
+    // Positive twin: monomorphized `copy_elements<u64>` lowers both generic slice-length comparisons.
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let p_src: u32 = |lpir|::append_local(@mutable program, src_sym, ref_slice_u64, true, false);
+    let p_dst: u32 = |lpir|::append_local(@mutable program, dst_sym, mut_slice_u64, true, true);
+    let p_idx: u32 = |lpir|::append_local(@mutable program, idx_sym, |tside|::TYPE_U64, true, false);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: fn_sym,
+        spec_id: spec,
+        param_start: 0u32,
+        param_count: 3u32,
+        return_type: |tside|::TYPE_UNIT,
+        ..
+    };
+    program.machine_count = 1u32;
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(0, 2),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    require_ok(program.comparison_count == 2u64);
+    require_ok(program.comparisons[0].left == p_src && program.comparisons[0].left_length && program.comparisons[0].right == p_dst && program.comparisons[0].right_length
+        && (program.comparisons[0].relation in |lpir|::ParameterRelation::Equal));
+    require_ok(program.comparisons[1].left == p_idx && !program.comparisons[1].left_length && program.comparisons[1].right == p_src && program.comparisons[1].right_length
+        && (program.comparisons[1].relation in |lpir|::ParameterRelation::LessOrEqual));
+
+    // Negative twin: mismatched lowered parameter type (`@[u8]` vs specialized `@[u64]`) refuses both.
+    let slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+    let ref_slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_u8, |tside|::REF_ACCESS_SHARED, 0u32);
+    |lpir|::init_lowered_program(@mutable program);
+    _ = |lpir|::append_local(@mutable program, src_sym, ref_slice_u8, true, false);
+    _ = |lpir|::append_local(@mutable program, dst_sym, mut_slice_u64, true, true);
+    _ = |lpir|::append_local(@mutable program, idx_sym, |tside|::TYPE_U64, true, false);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: fn_sym,
+        spec_id: spec,
+        param_start: 0u32,
+        param_count: 3u32,
+        return_type: |tside|::TYPE_UNIT,
+        ..
+    };
+    program.machine_count = 1u32;
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(0, 2),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    require_ok(program.comparison_count == 0u64);
+}
+
 public machine test_slice_length_result_upper_bound_lowering_twins()
     satisfies ResultLowerBoundLowerTests::run
     crashes? Trap {

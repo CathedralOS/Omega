@@ -816,7 +816,7 @@ public machine retain_math_predicate(
                         true -> {
                             let target: |ir|::LoweredMachine = program.machines[machine_index];
                             match postcondition {
-                                false -> |pb_root|::retain_identity(tables, resolved, typed, target, machine_index, generation, slot, program),
+                                false -> |pb_root|::retain_identity(tables, resolved, typed, prepared, target, machine_index, generation, slot, program),
                                 true -> retain_region_measure_identity(source, tables, resolved, typed, machine_index, target, generation, slot, program)
                             }
                         },
@@ -1124,6 +1124,7 @@ public machine retain_pair(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     target: |ir|::LoweredMachine,
     owner: u64,
     generation: u32,
@@ -1150,6 +1151,7 @@ public machine retain_pair(
                 tables,
                 resolved,
                 typed,
+                prepared,
                 target,
                 owner,
                 generation,

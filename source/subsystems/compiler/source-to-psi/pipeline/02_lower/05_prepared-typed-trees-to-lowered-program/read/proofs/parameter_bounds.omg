@@ -4,6 +4,7 @@
 // Submodules (`parameter_bounds/`): `region_and_no_wrap.omg`, `result_bounds.omg`, `boolean_and_domains.omg`, `float_and_intervals.omg`, `ensures_and_linear.omg`.
 
 use read/proofs/embed_equations.omg;
+use read/typing/instance_types.omg;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use read/proofs/data_bounds.omg;
 use read/proofs/integer_carrier.omg;
@@ -21,6 +22,22 @@ use read/proofs/parameter_bounds/result_bounds.omg as pb_res;
 use read/proofs/parameter_bounds/boolean_and_domains.omg as pb_bool;
 use read/proofs/parameter_bounds/float_and_intervals.omg as pb_flt;
 use read/proofs/parameter_bounds/ensures_and_linear.omg as pb_lin;
+
+// Close a template expression type under a monomorphized machine's
+// specialization when comparing against lowered parameter types.
+public machine substituted_expr_type(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: |ir|::LoweredMachine,
+    declared: u32
+) -> u32 {
+    let instance: u64 = target.spec_id as u64;
+    transition instance == 0u64 || instance >(prepared.specs.count as u64) || instance > |pside|::MAX_SPECS || prepared.specs.template_sym[instance - 1u64] != target.sym_id {
+        true -> declared,
+        false -> |instance_types|::applied_type(resolved, typed, prepared, target.spec_id, target.spec_id, declared)
+    }
+}
 
 public data Target [copy] {
     case Machine(machine_index: u64, postcondition: bool8);
@@ -402,6 +419,7 @@ public machine retain_identity(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     target: |ir|::LoweredMachine,
     owner: u64,
     generation: u32,
@@ -430,6 +448,7 @@ public machine retain_identity(
                                 tables,
                                 resolved,
                                 typed,
+                                prepared,
                                 target,
                                 owner,
                                 generation,
@@ -538,6 +557,7 @@ public machine collect(
                                                 tables,
                                                 resolved,
                                                 typed,
+                                                prepared,
                                                 machine_index,
                                                 generation,
                                                 a - 1,
@@ -784,6 +804,7 @@ public machine collect(
                                                         tables,
                                                         resolved,
                                                         typed,
+                                                        prepared,
                                                         program.machines[machine_index],
                                                         machine_index,
                                                         generation,
@@ -1457,6 +1478,7 @@ machine compare(
                                     let narrowed: bool8 = |pb_flt|::narrow(
                                         resolved,
                                         typed,
+                                        prepared,
                                         machine_row,
                                         machine_index,
                                         postcondition,

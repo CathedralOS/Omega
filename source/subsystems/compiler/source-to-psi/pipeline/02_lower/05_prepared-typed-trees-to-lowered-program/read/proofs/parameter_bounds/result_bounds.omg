@@ -639,7 +639,7 @@ public machine retain_result_upper_param(
     ) -> UpperParamTarget {
         let direct_local: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, handle, program);
         let length_local: u32 = match direct_local == |ir|::LOCAL_NONE && carrier == |tside|::TYPE_U64 {
-            true -> find_slice_length_param(tables, resolved, typed, target, generation, handle, program),
+            true -> find_slice_length_param(tables, resolved, typed, prepared, target, generation, handle, program),
             false -> |ir|::LOCAL_NONE
         };
         let field_subj: |ir|::GuardSubject = match allow_field && direct_local == |ir|::LOCAL_NONE && length_local == |ir|::LOCAL_NONE {
@@ -797,6 +797,7 @@ public machine retain_result_upper_param(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
         target: |ir|::LoweredMachine,
         generation: u32,
         handle: |rel|::PageHandle,
@@ -813,7 +814,13 @@ public machine retain_result_upper_param(
                         let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, resolved.expr_syms[recv - 1]);
                         let id: u64 = local as u64;
                         transition id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1].is_param
-                                && program.locals[id - 1].type_id == typed.expr_types[recv - 1] {
+                                && program.locals[id - 1].type_id == |pb_root|::substituted_expr_type(
+                                resolved,
+                                typed,
+                                prepared,
+                                target,
+                                typed.expr_types[recv - 1]
+                            ) {
                             true -> local,
                             false -> |ir|::LOCAL_NONE
                         }
@@ -828,6 +835,7 @@ public machine retain_parameters(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     target: |ir|::LoweredMachine,
     owner: u64,
     generation: u32,
@@ -840,7 +848,7 @@ public machine retain_parameters(
     let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
     let left_direct: u32 = parameter(tables, resolved, typed, target, carrier, generation, lhs, program);
     let left_slice: u32 = match left_direct == |ir|::LOCAL_NONE {
-        true -> slice_length_parameter(tables, resolved, typed, target, generation, lhs, program),
+        true -> slice_length_parameter(tables, resolved, typed, prepared, target, generation, lhs, program),
         false -> |ir|::LOCAL_NONE
     };
     let left_is_len: bool8 = left_direct == |ir|::LOCAL_NONE && left_slice != |ir|::LOCAL_NONE;
@@ -850,7 +858,7 @@ public machine retain_parameters(
     };
     let right_direct: u32 = parameter(tables, resolved, typed, target, carrier, generation, rhs, program);
     let right_slice: u32 = match right_direct == |ir|::LOCAL_NONE {
-        true -> slice_length_parameter(tables, resolved, typed, target, generation, rhs, program),
+        true -> slice_length_parameter(tables, resolved, typed, prepared, target, generation, rhs, program),
         false -> |ir|::LOCAL_NONE
     };
     let right_is_len: bool8 = right_direct == |ir|::LOCAL_NONE && right_slice != |ir|::LOCAL_NONE;
@@ -901,6 +909,7 @@ public machine retain_parameters(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
         target: |ir|::LoweredMachine,
         generation: u32,
         handle: |rel|::PageHandle,
@@ -917,7 +926,13 @@ public machine retain_parameters(
                         let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, resolved.expr_syms[recv - 1]);
                         let id: u64 = local as u64;
                         transition id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1].is_param
-                                && program.locals[id - 1].type_id == typed.expr_types[recv - 1] {
+                                && program.locals[id - 1].type_id == |pb_root|::substituted_expr_type(
+                                resolved,
+                                typed,
+                                prepared,
+                                target,
+                                typed.expr_types[recv - 1]
+                            ) {
                             true -> local,
                             false -> |ir|::LOCAL_NONE
                         }
