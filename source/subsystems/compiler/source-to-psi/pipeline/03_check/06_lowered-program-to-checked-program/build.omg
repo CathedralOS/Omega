@@ -9,6 +9,7 @@ use proof_read_deps_test.omg as proof_read_dep_tests;
 use stage06_wiring_test.omg as wiring_tests;
 use unsafe_atoms_test.omg as unsafe_atom_tests;
 use shard2_bounds_and_loans_test.omg as shard2_tests;
+use shard3_arith_and_results_test.omg as shard3_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -77,4 +78,5 @@ machine build(
     _ = builder.tests.group::<|unsafe_atom_tests|::UnsafeAtomExportTests::run>();
     _ = builder.tests.group::<|result_tests|::CaseEnsuresAndCfgTests::run>();
     _ = builder.tests.group::<|shard2_tests|::Shard2BoundsAndLoansTests::run>();
+    _ = builder.tests.group::<|shard3_tests|::Shard3ArithAndResultsTests::run>();
 }
