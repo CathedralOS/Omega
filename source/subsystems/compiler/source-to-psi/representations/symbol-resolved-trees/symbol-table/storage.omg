@@ -2,8 +2,6 @@
 // `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/storage.rs`.
 
 public const SYM_PAGE_ROWS: u64 = 16u64;
-public const SYM_MAX_PAGES: u64 = 32u64;
-public const SYM_MAX_ROWS: u64 = SYM_PAGE_ROWS * SYM_MAX_PAGES;
 
 public data SymbolHandle [copy] {
     arena_index: u32;
@@ -20,14 +18,6 @@ public data SymbolNode [copy] {
     parent: SymbolHandle;
     children: HandleSpan;
     name_id: u32;
-}
-
-public data SymbolRowsTable {
-    len: u64;
-    page_count: u64;
-    pending: u64;
-    generation: u32;
-    rows: [SymbolNode; SYM_MAX_ROWS];
 }
 
 public machine sym_handle_invalid(
@@ -219,60 +209,4 @@ public machine sym_rows_get_slice(
         },
         false -> false
     }
-}
-
-public machine sym_rows_init(
-    tbl: @mutable SymbolRowsTable
-) {
-    let init_meta: SymRowsMeta = sym_rows_meta_init();
-    tbl.len = init_meta.len;
-    tbl.page_count = init_meta.page_count;
-    tbl.pending = init_meta.pending;
-    tbl.generation = init_meta.generation;
-}
-
-public machine sym_rows_is_valid(
-    tbl: @SymbolRowsTable,
-    h: SymbolHandle
-) -> bool8 {
-    sym_rows_is_valid_slice(@tbl.rows[..], tbl.len, tbl.generation, h)
-}
-
-// Appends one symbol node, starting a new bounded page every `SYM_PAGE_ROWS` inserts.
-public machine sym_rows_insert(
-    tbl: @mutable SymbolRowsTable,
-    node: SymbolNode
-) -> SymbolHandle {
-    let meta: SymRowsMeta = SymRowsMeta {
-        len: tbl.len,
-        page_count: tbl.page_count,
-        pending: tbl.pending,
-        generation: tbl.generation
-    };
-    let res: SymRowsInsertResult = sym_rows_insert_slice(@mutable tbl.rows[..], meta, node);
-    match res.ok {
-        false -> sym_handle_invalid(),
-        true -> {
-            tbl.len = res.meta.len;
-            tbl.page_count = res.meta.page_count;
-            tbl.pending = res.meta.pending;
-            res.handle
-        }
-    }
-}
-
-// O(1) endpoint-only span validation across storage pages (matching `HierarchyStorage::contains_span`).
-public machine sym_rows_contains_span(
-    tbl: @SymbolRowsTable,
-    span: HandleSpan
-) -> bool8 {
-    sym_rows_contains_span_slice(@tbl.rows[..], tbl.len, tbl.generation, span)
-}
-
-public machine sym_rows_get(
-    tbl: @SymbolRowsTable,
-    h: SymbolHandle,
-    out: @mutable SymbolNode
-) -> bool8 {
-    sym_rows_get_slice(@tbl.rows[..], tbl.len, tbl.generation, h, out)
 }

@@ -180,40 +180,71 @@ public machine test_type_reference_shell_unwrapping_and_call_target_dispatch()
 public machine test_only_the_first_machine_state_selects_the_cleanup_owner()
     satisfies Stage02TypeReferenceResolutionTests::run
     crashes? Trap {
-    mutable table: |symbols|::SymbolRowsTable;
-    |symbols|::sym_rows_init(@mutable table);
-    let owner: |symbols|::SymbolHandle = |symbols|::sym_rows_insert(@mutable table, |symbols|::SymbolNode { kind: |kinds|::KIND_MACHINE,.. });
-    let binder: |symbols|::SymbolHandle = |symbols|::sym_rows_insert(
-        @mutable table,
+    mutable rows: [|symbols|::SymbolNode; 8];
+    let r0: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
+        @mutable rows[..],
+        |symbols|::sym_rows_meta_init(),
+        |symbols|::SymbolNode { kind: |kinds|::KIND_MACHINE, .. }
+    );
+    assert_equal_bool(r0.ok, true);
+    let owner: |symbols|::SymbolHandle = r0.handle;
+    let r1: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
+        @mutable rows[..],
+        r0.meta,
         |symbols|::SymbolNode { kind: |kinds|::KIND_GENERIC_PARAM, parent: owner, .. }
     );
-    let entry: |symbols|::SymbolHandle = |symbols|::sym_rows_insert(@mutable table, |symbols|::SymbolNode { kind: |kinds|::KIND_STATE, parent: owner,.. });
-    let other: |symbols|::SymbolHandle = |symbols|::sym_rows_insert(@mutable table, |symbols|::SymbolNode { kind: |kinds|::KIND_STATE, parent: owner,.. });
-    table.rows[0].children = |symbols|::HandleSpan { start: binder, count: 3 };
-    let contract: |symbols|::SymbolHandle = |symbols|::sym_rows_insert(@mutable table, |symbols|::SymbolNode { kind: |kinds|::KIND_TRAIT,.. });
-    let requirement: |symbols|::SymbolHandle = |symbols|::sym_rows_insert(
-        @mutable table,
+    assert_equal_bool(r1.ok, true);
+    let binder: |symbols|::SymbolHandle = r1.handle;
+    let r2: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
+        @mutable rows[..],
+        r1.meta,
+        |symbols|::SymbolNode { kind: |kinds|::KIND_STATE, parent: owner, .. }
+    );
+    assert_equal_bool(r2.ok, true);
+    let entry: |symbols|::SymbolHandle = r2.handle;
+    let r3: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
+        @mutable rows[..],
+        r2.meta,
+        |symbols|::SymbolNode { kind: |kinds|::KIND_STATE, parent: owner, .. }
+    );
+    assert_equal_bool(r3.ok, true);
+    let other: |symbols|::SymbolHandle = r3.handle;
+    rows[0].children = |symbols|::HandleSpan { start: binder, count: 3 };
+    let r4: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
+        @mutable rows[..],
+        r3.meta,
+        |symbols|::SymbolNode { kind: |kinds|::KIND_TRAIT, .. }
+    );
+    assert_equal_bool(r4.ok, true);
+    let contract: |symbols|::SymbolHandle = r4.handle;
+    let r5: |symbols|::SymRowsInsertResult = |symbols|::sym_rows_insert_slice(
+        @mutable rows[..],
+        r4.meta,
         |symbols|::SymbolNode { kind: |kinds|::KIND_STATE, parent: contract, .. }
     );
-    table.rows[4].children = |symbols|::HandleSpan { start: requirement, count: 1 };
+    assert_equal_bool(r5.ok, true);
+    let requirement: |symbols|::SymbolHandle = r5.handle;
+    rows[4].children = |symbols|::HandleSpan { start: requirement, count: 1 };
     let stale: |symbols|::SymbolHandle = |symbols|::SymbolHandle { arena_index: entry.arena_index, generation: 2 };
-    check_selection(@table, entry, owner);
-    check_selection(@table, other, other);
-    check_selection(@table, owner, owner);
-    check_selection(@table, binder, binder);
-    check_selection(@table, requirement, requirement);
-    check_selection(@table, stale, stale);
-    check_selection(@table, |symbols|::sym_handle_invalid(), |symbols|::sym_handle_invalid());
-    table.rows[0].children.start.generation = 2;
-    check_selection(@table, entry, entry);
+    check_selection(@rows[..], r5.meta.len, r5.meta.generation, entry, owner);
+    check_selection(@rows[..], r5.meta.len, r5.meta.generation, other, other);
+    check_selection(@rows[..], r5.meta.len, r5.meta.generation, owner, owner);
+    check_selection(@rows[..], r5.meta.len, r5.meta.generation, binder, binder);
+    check_selection(@rows[..], r5.meta.len, r5.meta.generation, requirement, requirement);
+    check_selection(@rows[..], r5.meta.len, r5.meta.generation, stale, stale);
+    check_selection(@rows[..], r5.meta.len, r5.meta.generation, |symbols|::sym_handle_invalid(), |symbols|::sym_handle_invalid());
+    rows[0].children.start.generation = 2;
+    check_selection(@rows[..], r5.meta.len, r5.meta.generation, entry, entry);
 
     machine check_selection(
-        table: @|symbols|::SymbolRowsTable,
+        rows: @[|symbols|::SymbolNode],
+        len: u64,
+        generation: u32,
         selected: |symbols|::SymbolHandle,
         expected: |symbols|::SymbolHandle
     )
         crashes? Trap {
-        let actual: |symbols|::SymbolHandle = |type_reference_queries|::lookup_cleanup_machine(table, selected);
+        let actual: |symbols|::SymbolHandle = |type_reference_queries|::lookup_cleanup_machine(rows, len, generation, selected);
         assert_equal_u32(actual.arena_index, expected.arena_index);
         assert_equal_u32(actual.generation, expected.generation);
     }
