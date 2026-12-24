@@ -3366,7 +3366,7 @@ public machine type_mathematical_definition(
                     _ -> |tside|::TYPE_NONE
                 };
                 let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-                transition ty == |tside|::TYPE_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_PARAM
+                transition |tside|::is_boolean_type(@typed.pool, ty) || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_PARAM
                         || kind == |tside|::TY_KIND_GENERIC_INSTANCE {
                     true -> ty,
                     false -> {
@@ -3441,7 +3441,11 @@ public machine type_mathematical_definition(
                 },
             _ -> {
                 let actual: u32 = match tables.expressions.nodes[index - 1] {
-                    |exprs|::ExpressionNode::Boolean { .. } -> |tside|::TYPE_BOOL,
+                    |exprs|::ExpressionNode::Boolean { .. } ->
+                        match |tside|::is_boolean_type(@typed.pool, result) {
+                            true -> result,
+                            false -> |tside|::TYPE_BOOL
+                        },
                     |exprs|::ExpressionNode::Name { members, extra } -> {
                         let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                         let symbol: u32 = resolved.expr_syms[index - 1];
