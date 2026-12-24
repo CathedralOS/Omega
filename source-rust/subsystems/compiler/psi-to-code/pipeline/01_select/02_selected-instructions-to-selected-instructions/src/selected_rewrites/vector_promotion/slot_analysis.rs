@@ -550,7 +550,8 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings_with_scratch(
         terminator_successors(&block.terminator)
             .into_iter()
             .any(|succ| {
-                matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation)
+                !succ.structural_bindings.is_empty()
+                    && matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation)
                     && succ.structural_bindings.iter().any(|sb| {
                         !matches!(
                             sb.transport,

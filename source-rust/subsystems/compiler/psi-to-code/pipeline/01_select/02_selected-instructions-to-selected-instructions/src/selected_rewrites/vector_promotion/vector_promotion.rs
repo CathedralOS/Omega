@@ -1369,17 +1369,17 @@ fn promote_function(
         machine_fresh = false;
         cfg_mutated = true;
         let post_contract_multi_def = collect_multi_def_vregs(function);
-        cleanup::fold_scalar_immediates_with_scratch(
+        let inner_fold1 = cleanup::fold_scalar_immediates_with_scratch(
             function,
             environment,
             keys,
             |v| post_contract_multi_def.contains(&v),
             scalar_imm_scratch,
         );
-        cleanup::fold_boolean_branches(function, environment, |v| {
+        let inner_bool1 = cleanup::fold_boolean_branches(function, environment, |v| {
             post_contract_multi_def.contains(&v)
         });
-        cleanup::dce_and_copy_prop_with_scratch(
+        let inner_dce1 = cleanup::dce_and_copy_prop_with_scratch(
             function,
             &slot_sizes,
             &all_non_escaping,
@@ -1389,23 +1389,27 @@ fn promote_function(
             true,
             dce_scratch,
         );
-        cleanup::fold_scalar_immediates_with_scratch(
-            function,
-            environment,
-            keys,
-            |v| post_contract_multi_def.contains(&v),
-            scalar_imm_scratch,
-        );
-        if cleanup::fold_boolean_branches(function, environment, |v| {
-            post_contract_multi_def.contains(&v)
-        }) | cleanup::fold_constant_branches(
+        let inner_fold2 = (inner_bool1 || inner_dce1)
+            && cleanup::fold_scalar_immediates_with_scratch(
+                function,
+                environment,
+                keys,
+                |v| post_contract_multi_def.contains(&v),
+                scalar_imm_scratch,
+            );
+        let inner_bool2 = (inner_dce1 || inner_fold2)
+            && cleanup::fold_boolean_branches(function, environment, |v| {
+                post_contract_multi_def.contains(&v)
+            });
+        let inner_const2 = cleanup::fold_constant_branches(
             function,
             environment,
             keys,
             |v| post_contract_multi_def.contains(&v),
             true,
-        ) {
-            cleanup::dce_and_copy_prop_with_scratch(
+        );
+        let inner_dce2 = (inner_bool2 || inner_const2)
+            && cleanup::dce_and_copy_prop_with_scratch(
                 function,
                 &slot_sizes,
                 &all_non_escaping,
@@ -1415,10 +1419,24 @@ fn promote_function(
                 true,
                 dce_scratch,
             );
-        }
-        crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
+        let blocks_before_merge = function.blocks.len();
+        let threaded_inner =
+            crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
         crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(function);
-        let post_merge_multi = collect_multi_def_vregs(function);
+        let inner_mutated = inner_fold1
+            || inner_bool1
+            || inner_dce1
+            || inner_fold2
+            || inner_bool2
+            || inner_const2
+            || inner_dce2
+            || threaded_inner
+            || function.blocks.len() != blocks_before_merge;
+        let post_merge_multi = if inner_mutated {
+            collect_multi_def_vregs(function)
+        } else {
+            post_contract_multi_def
+        };
         let mut post_merge_mem_del = false;
         let post_merge_forwarded = cleanup::forward_split_store32_to_load64(
             function,

@@ -47,6 +47,18 @@ impl<V> VregStampMap<V> {
     fn len(&self) -> usize {
         self.len
     }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.inner.clear();
+        self.len = 0;
+    }
+}
+
+impl<V> Default for VregStampMap<V> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Compact linear set for small local/incoming slot sets (typically 0..8 items).
@@ -69,6 +81,17 @@ impl<T: Eq> SmallSet<T> {
     #[inline]
     fn contains(&self, item: &T) -> bool {
         self.items.contains(item)
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.items.clear();
+    }
+}
+
+impl<T: Eq> Default for SmallSet<T> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -326,6 +349,7 @@ pub(super) enum LicmPtrRoot {
     External(VirtualRegisterId),
 }
 
+#[derive(Default)]
 pub(super) struct PtrOriginInfo {
     pub(super) origins: VregStampMap<(LicmPtrRoot, u32)>,
     pub(super) escaped_locals: SmallSet<LocalStorageSlotId>,
@@ -336,6 +360,27 @@ pub(super) struct PtrOriginInfo {
     /// (either its entry `StructuralParameter` vreg or its `Incoming` `Load64` vreg),
     /// paired with `Some(def_block_idx)` if defined by an instruction or `None` if entry-live.
     pub(super) param_root_vreg: Vec<(PlaceId, VirtualRegisterId, Option<usize>)>,
+}
+
+impl PtrOriginInfo {
+    pub(super) fn clear(&mut self) {
+        self.origins.clear();
+        self.escaped_locals.clear();
+        self.escaped_incoming.clear();
+        self.escaped_owned_params.clear();
+        self.escaped_mutable_params.clear();
+        self.param_root_vreg.clear();
+    }
+}
+
+#[derive(Default)]
+pub(super) struct PtrOriginScratch {
+    param_access_by_place: Vec<(PlaceId, StructuralAccess)>,
+    stack_by_value_places: Vec<PlaceId>,
+    abi_transport_zero_place: StampMap<PlaceId>,
+    incoming_addr_vregs: StampSet,
+    prop_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)>,
+    worklist: Vec<VirtualRegisterId>,
 }
 
 fn lookup_place_access(
@@ -357,36 +402,55 @@ pub(super) fn build_pointer_origins(
     function: &SelectedFunction,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> PtrOriginInfo {
-    let mut param_access_by_place: Vec<(PlaceId, StructuralAccess)> = Vec::new();
-    let mut stack_by_value_places: Vec<PlaceId> = Vec::new();
+    let mut out = PtrOriginInfo::default();
+    let mut scratch = PtrOriginScratch::default();
+    build_pointer_origins_into(function, is_multi_def, &mut out, &mut scratch);
+    out
+}
+
+pub(super) fn build_pointer_origins_into(
+    function: &SelectedFunction,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    out: &mut PtrOriginInfo,
+    scratch: &mut PtrOriginScratch,
+) {
+    out.clear();
+    scratch.param_access_by_place.clear();
+    scratch.stack_by_value_places.clear();
+    scratch.abi_transport_zero_place.clear();
+    scratch.incoming_addr_vregs.clear();
+    scratch.prop_edges.clear();
+    scratch.worklist.clear();
+    let param_access_by_place = &mut scratch.param_access_by_place;
+    let stack_by_value_places = &mut scratch.stack_by_value_places;
     if let Some(structural) = &function.structural {
         for p in &structural.parameters {
-            if lookup_place_access(&param_access_by_place, p.semantic.place).is_none() {
+            if lookup_place_access(param_access_by_place, p.semantic.place).is_none() {
                 param_access_by_place.push((p.semantic.place, p.semantic.access));
             }
             if matches!(
                 p.target.placement.locations.first(),
                 Some(ValueLocation::Stack { .. })
             ) {
-                push_unique_place(&mut stack_by_value_places, p.semantic.place);
+                push_unique_place(stack_by_value_places, p.semantic.place);
             }
         }
     }
     for (_, params) in &function.structural_block_parameters {
         for p in params.iter() {
-            if lookup_place_access(&param_access_by_place, p.place).is_none() {
+            if lookup_place_access(param_access_by_place, p.place).is_none() {
                 param_access_by_place.push((p.place, p.access));
             }
         }
     }
 
-    let mut origins: VregStampMap<(LicmPtrRoot, u32)> = VregStampMap::new();
-    let mut param_root_vreg: Vec<(PlaceId, VirtualRegisterId, Option<usize>)> = Vec::new();
-    let mut abi_transport_zero_place: StampMap<PlaceId> = StampMap::new();
-    let mut escaped_locals: SmallSet<LocalStorageSlotId> = SmallSet::new();
-    let mut escaped_incoming: SmallSet<(u32, u32)> = SmallSet::new();
-    let mut escaped_owned_params: Vec<PlaceId> = Vec::new();
-    let mut escaped_mutable_params: Vec<PlaceId> = Vec::new();
+    let origins = &mut out.origins;
+    let param_root_vreg = &mut out.param_root_vreg;
+    let abi_transport_zero_place = &mut scratch.abi_transport_zero_place;
+    let escaped_locals = &mut out.escaped_locals;
+    let escaped_incoming = &mut out.escaped_incoming;
+    let escaped_owned_params = &mut out.escaped_owned_params;
+    let escaped_mutable_params = &mut out.escaped_mutable_params;
     let mark_escaped = |root: LicmPtrRoot,
                         is_edge_use: bool,
                         escaped_locals: &mut SmallSet<LocalStorageSlotId>,
@@ -423,15 +487,15 @@ pub(super) fn build_pointer_origins(
     for r in &function.virtual_registers {
         match r.origin {
             VirtualRegisterOrigin::StructuralParameter { place, .. } => {
-                if let Some(access) = lookup_place_access(&param_access_by_place, place) {
+                if let Some(access) = lookup_place_access(param_access_by_place, place) {
                     if is_multi_def(r.id) {
                         mark_escaped(
                             LicmPtrRoot::StructuralParam { place, access },
                             false,
-                            &mut escaped_locals,
-                            &mut escaped_incoming,
-                            &mut escaped_owned_params,
-                            &mut escaped_mutable_params,
+                            escaped_locals,
+                            escaped_incoming,
+                            escaped_owned_params,
+                            escaped_mutable_params,
                         );
                     } else {
                         origins.insert(r.id, (LicmPtrRoot::StructuralParam { place, access }, 0));
@@ -464,9 +528,9 @@ pub(super) fn build_pointer_origins(
         }
     }
 
-    let mut incoming_addr_vregs = StampSet::new();
+    let incoming_addr_vregs = &mut scratch.incoming_addr_vregs;
     let mut any_incoming_addr = false;
-    let mut prop_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
+    let prop_edges = &mut scratch.prop_edges;
     for block in &function.blocks {
         for inst in &block.instructions {
             #[allow(clippy::wildcard_enum_match_arm)]
@@ -525,7 +589,7 @@ pub(super) fn build_pointer_origins(
                                     abi_transport_zero_place.get(dst_op.virtual_register.0)
                                 && stack_by_value_places.contains(&place)
                                 && let Some(access) =
-                                    lookup_place_access(&param_access_by_place, place)
+                                    lookup_place_access(param_access_by_place, place)
                             {
                                 Some(LicmPtrRoot::StructuralParam { place, access })
                             } else {
@@ -546,10 +610,10 @@ pub(super) fn build_pointer_origins(
                         mark_escaped(
                             root,
                             false,
-                            &mut escaped_locals,
-                            &mut escaped_incoming,
-                            &mut escaped_owned_params,
-                            &mut escaped_mutable_params,
+                            escaped_locals,
+                            escaped_incoming,
+                            escaped_owned_params,
+                            escaped_mutable_params,
                         );
                         continue;
                     };
@@ -559,10 +623,10 @@ pub(super) fn build_pointer_origins(
                         mark_escaped(
                             root,
                             false,
-                            &mut escaped_locals,
-                            &mut escaped_incoming,
-                            &mut escaped_owned_params,
-                            &mut escaped_mutable_params,
+                            escaped_locals,
+                            escaped_incoming,
+                            escaped_owned_params,
+                            escaped_mutable_params,
                         );
                         continue;
                     }
@@ -601,17 +665,17 @@ pub(super) fn build_pointer_origins(
                     let dst = inst.operands[1].virtual_register;
                     if let Some(&place) = abi_transport_zero_place.get(dst.0)
                         && !stack_by_value_places.contains(&place)
-                        && let Some(access) = lookup_place_access(&param_access_by_place, place)
+                        && let Some(access) = lookup_place_access(param_access_by_place, place)
                     {
                         let root = LicmPtrRoot::StructuralParam { place, access };
                         if is_multi_def(dst) {
                             mark_escaped(
                                 root,
                                 false,
-                                &mut escaped_locals,
-                                &mut escaped_incoming,
-                                &mut escaped_owned_params,
-                                &mut escaped_mutable_params,
+                                escaped_locals,
+                                escaped_incoming,
+                                escaped_owned_params,
+                                escaped_mutable_params,
                             );
                         } else {
                             origins.insert(dst, (root, 0));
@@ -627,9 +691,9 @@ pub(super) fn build_pointer_origins(
 
     if !prop_edges.is_empty() && origins.len() > 0 {
         // Record initial seeds before sorting edges by source register for O(E log E) BFS.
-        let mut worklist: Vec<VirtualRegisterId> = Vec::with_capacity(prop_edges.len().min(64));
+        let worklist = &mut scratch.worklist;
         prop_edges.sort_unstable_by_key(|edge| edge.0.0);
-        for &(src, _, _) in &prop_edges {
+        for &(src, _, _) in prop_edges.iter() {
             if origins.get(&src).is_some() && worklist.last().copied() != Some(src) {
                 worklist.push(src);
             }
@@ -699,10 +763,10 @@ pub(super) fn build_pointer_origins(
                     mark_escaped(
                         root,
                         false,
-                        &mut escaped_locals,
-                        &mut escaped_incoming,
-                        &mut escaped_owned_params,
-                        &mut escaped_mutable_params,
+                        escaped_locals,
+                        escaped_incoming,
+                        escaped_owned_params,
+                        escaped_mutable_params,
                     );
                 }
             }
@@ -713,10 +777,10 @@ pub(super) fn build_pointer_origins(
                 mark_escaped(
                     root,
                     false,
-                    &mut escaped_locals,
-                    &mut escaped_incoming,
-                    &mut escaped_owned_params,
-                    &mut escaped_mutable_params,
+                    escaped_locals,
+                    escaped_incoming,
+                    escaped_owned_params,
+                    escaped_mutable_params,
                 );
             }
         }
@@ -728,23 +792,14 @@ pub(super) fn build_pointer_origins(
                     mark_escaped(
                         root,
                         true,
-                        &mut escaped_locals,
-                        &mut escaped_incoming,
-                        &mut escaped_owned_params,
-                        &mut escaped_mutable_params,
+                        escaped_locals,
+                        escaped_incoming,
+                        escaped_owned_params,
+                        escaped_mutable_params,
                     );
                 }
             });
         }
-    }
-
-    PtrOriginInfo {
-        origins,
-        escaped_locals,
-        escaped_incoming,
-        escaped_owned_params,
-        escaped_mutable_params,
-        param_root_vreg,
     }
 }
 
