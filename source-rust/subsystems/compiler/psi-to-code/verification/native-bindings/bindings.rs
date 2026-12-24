@@ -720,7 +720,7 @@ pub fn validate_native_binding_realization(
             *stack == contract.caller_stack(execution)?
                 && evaluated.locator() == locator
                 && *receipt == execution.receipt()
-                && declared_identity == Some(requirement_identity.as_str())
+                && declared_identity == Some(requirement_identity.as_ref())
         }
         (
             EvaluatedNativeBinding::FunctionField(field),
@@ -741,7 +741,7 @@ pub fn validate_native_binding_realization(
             *stack == contract.caller_stack(execution)?
                 && *target == profile
                 && *receipt == execution.receipt()
-                && declared_identity == Some(requirement_identity.as_str())
+                && declared_identity == Some(requirement_identity.as_ref())
                 && *byte_offset == dispatch.byte_offset
                 && *table_operand == dispatch.table_operand
                 && *dispatch_only == dispatch.dispatch_only
@@ -752,7 +752,7 @@ pub fn validate_native_binding_realization(
         ) => {
             evaluated.target() == syscall.target
                 && evaluated.number() == syscall.number
-                && declared_identity == Some(syscall.requirement_identity.as_str())
+                && declared_identity == Some(syscall.requirement_identity.as_ref())
         }
         _ => false,
     };

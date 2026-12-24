@@ -1057,7 +1057,7 @@ mod tests {
             let name = format!("private_sym_{entry}");
             assert!(!index.contains(&symbols, &name));
             let handle = symbols.insert(SymbolPlan {
-                name: name.clone(),
+                name: name.as_str().into(),
                 ..SymbolPlan::default()
             });
             index.record_inserted(&symbols, handle);
@@ -1069,7 +1069,7 @@ mod tests {
             let name = format!("private_sym_{entry}");
             assert!(!index.contains(&symbols, &name));
             let handle = symbols.insert(SymbolPlan {
-                name: name.clone(),
+                name: name.as_str().into(),
                 ..SymbolPlan::default()
             });
             index.record_inserted(&symbols, handle);
@@ -1079,7 +1079,7 @@ mod tests {
 
         let occupied_before_duplicate = index.occupied_count;
         let duplicate = symbols.insert(SymbolPlan {
-            name: "private_sym_5".to_string(),
+            name: "private_sym_5".into(),
             ..SymbolPlan::default()
         });
         index.record_inserted(&symbols, duplicate);

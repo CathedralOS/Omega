@@ -60,8 +60,8 @@ fn program_context_rejects_another_selector_of_the_same_implementation() {
     for (selected, owner) in [(&first, "FirstMap"), (&other, "SecondMap")] {
         let adapters = retain_selected_provider_adapters(selected).unwrap();
         assert_eq!(adapters.len(), 1);
-        assert_eq!(adapters[0].provider_declaration, owner);
-        assert_eq!(adapters[0].machine_identity, "Shared::read");
+        assert_eq!(adapters[0].provider_declaration.as_ref(), owner);
+        assert_eq!(adapters[0].machine_identity.as_ref(), "Shared::read");
     }
     let psi = terminal_psi::TerminalPsiIdentity {
         vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,

@@ -544,7 +544,7 @@ fn rejoin_system_call(
         mechanism: NormalizedForeignCallMechanism::SystemCall(NormalizedSystemCallBinding {
             target: profile,
             number,
-            requirement_identity: requirement.to_owned(),
+            requirement_identity: requirement.into(),
             execution: target_vocabulary::NormalizedForeignExecution::ProviderPlan {
                 report: provider_plan_report_identity,
                 commitment: *selected_plan.identity_digest().as_bytes(),

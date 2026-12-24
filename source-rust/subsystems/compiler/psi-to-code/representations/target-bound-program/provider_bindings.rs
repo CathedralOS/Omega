@@ -5,19 +5,19 @@ use crate::builtins::SelectedCompilerBuiltin;
 /// Provider rows selected for the reachable boundaries of one native entry.
 pub struct ScopedProviderBindings {
     pub external_bindings: Vec<calling_conventions::ExternalBindingRow>,
-    pub demands: Vec<String>,
+    pub demands: Vec<std::sync::Arc<str>>,
     pub compiler_builtins: Vec<SelectedCompilerBuiltin>,
     pub boundary_application_coverage: boundary_applications::TerminalBoundaryApplicationCoverage,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedProviderAdapter {
-    pub provider_declaration: String, // Selecting declaration, independent of the realizing callable.
+    pub provider_declaration: std::sync::Arc<str>, // Selecting declaration, independent of the realizing callable.
     pub provider_plan_digest: semantic_vocabulary::provider_identity::ProviderPlanDigest, // Full originating plan identity; report fingerprints cannot select it.
-    pub selected_requirement_identity: String, // Original row before specialization or target-family aliasing.
-    pub requirement_identity: String,
-    pub provider_identity: String,
-    pub machine_identity: String,
+    pub selected_requirement_identity: std::sync::Arc<str>, // Original row before specialization or target-family aliasing.
+    pub requirement_identity: std::sync::Arc<str>,
+    pub provider_identity: std::sync::Arc<str>,
+    pub machine_identity: std::sync::Arc<str>,
 }
 
 /// Adapter rows derived from one selected provider closure.
@@ -126,13 +126,14 @@ impl SelectedProviderAdapters {
             {
                 return Err("checked direct leaf has incomplete checked-adapter custody".into());
             }
+            let requirement: std::sync::Arc<str> = std::sync::Arc::from(requirement);
             extra.push(SelectedProviderAdapter {
-                provider_declaration: provider_declaration.clone(),
+                provider_declaration: std::sync::Arc::from(provider_declaration.as_str()),
                 provider_plan_digest: leaf.plan.identity_digest(),
-                selected_requirement_identity: requirement.to_owned(),
-                requirement_identity: requirement.to_owned(),
-                provider_identity: provider_identity.clone(),
-                machine_identity: machine_identity.clone(),
+                selected_requirement_identity: std::sync::Arc::clone(&requirement),
+                requirement_identity: requirement,
+                provider_identity: std::sync::Arc::from(provider_identity.as_str()),
+                machine_identity: std::sync::Arc::from(machine_identity.as_str()),
             });
         }
         if !extra.is_empty() {
@@ -172,7 +173,8 @@ pub fn retain_selected_provider_adapters(
         .plans_with_report_fingerprints()
         .zip(selected.plan_digests().iter().copied())
     {
-        let mut owner = None;
+        let mut owner: Option<std::sync::Arc<str>> = None;
+        let mut provider_identity: Option<std::sync::Arc<str>> = None;
         for row in &plan.rows {
             let build_providers::plans::ProviderBinding::CheckedAdapter {
                 machine_identity,
@@ -181,8 +183,9 @@ pub fn retain_selected_provider_adapters(
             else {
                 continue;
             };
+            let selected_requirement_text = plan.identities.text(row.requirement_identity);
             if plan.provider_type.is_empty()
-                || plan.identities.text(row.requirement_identity).is_empty()
+                || selected_requirement_text.is_empty()
                 || plan.identity_text(*machine_identity).is_empty()
                 || *machine_package_identity != plan.origin_package_identity
             {
@@ -191,22 +194,33 @@ pub fn retain_selected_provider_adapters(
                     plan.name
                 ));
             }
-            let owner = match owner {
-                Some(owner) => owner,
+            let owner = match &owner {
+                Some(owner) => std::sync::Arc::clone(owner),
                 None => {
                     let declared = plan
                         .provider_declaration
                         .as_deref()
                         .filter(|owner| !owner.is_empty())
                         .ok_or("native checked provider plan has no exact selecting declaration")?;
-                    owner = Some(declared);
-                    declared
+                    let shared: std::sync::Arc<str> = std::sync::Arc::from(declared);
+                    owner = Some(std::sync::Arc::clone(&shared));
+                    shared
                 }
             };
-            for requirement in selected.selected_row_requirement_identities(
-                report_fingerprint,
-                plan.identities.text(row.requirement_identity),
-            ) {
+            let provider_identity = match &provider_identity {
+                Some(identity) => std::sync::Arc::clone(identity),
+                None => {
+                    let shared: std::sync::Arc<str> =
+                        std::sync::Arc::from(plan.provider_type.as_str());
+                    provider_identity = Some(std::sync::Arc::clone(&shared));
+                    shared
+                }
+            };
+            let selected_requirement: std::sync::Arc<str> =
+                std::sync::Arc::from(selected_requirement_text);
+            for requirement in selected
+                .selected_row_requirement_identities(report_fingerprint, selected_requirement_text)
+            {
                 let machine = selected
                     .specialized_requirement_row(requirement)
                     .map_or_else(
@@ -221,16 +235,18 @@ pub fn retain_selected_provider_adapters(
                 if machine.is_empty() {
                     return Err("selected checked realization has an empty machine identity".into());
                 }
+                let requirement_identity = if requirement == selected_requirement_text {
+                    std::sync::Arc::clone(&selected_requirement)
+                } else {
+                    std::sync::Arc::from(requirement)
+                };
                 adapters.push(SelectedProviderAdapter {
-                    provider_declaration: owner.to_owned(),
+                    provider_declaration: std::sync::Arc::clone(&owner),
                     provider_plan_digest: plan_digest,
-                    selected_requirement_identity: plan
-                        .identities
-                        .text(row.requirement_identity)
-                        .to_owned(),
-                    requirement_identity: requirement.to_owned(),
-                    provider_identity: plan.provider_type.clone(),
-                    machine_identity: machine.to_owned(),
+                    selected_requirement_identity: std::sync::Arc::clone(&selected_requirement),
+                    requirement_identity,
+                    provider_identity: std::sync::Arc::clone(&provider_identity),
+                    machine_identity: std::sync::Arc::from(machine),
                 });
             }
         }

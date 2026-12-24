@@ -24,10 +24,10 @@ pub struct SelectedCompilerBuiltin {
 }
 
 impl SelectedCompilerBuiltin {
-    pub fn select<'a>(
+    pub fn select<'a, S: AsRef<str>>(
         selected: &'a Arc<SelectedProviderPlanFacts>,
         provenance: impl ExactSizeIterator<Item = CompilerIntrinsicPlanProvenance<'a>>,
-        demanded_boundaries: &[String],
+        demanded_boundaries: &[S],
         artifact: terminal_codec::TerminalArtifactView<'_>,
         direct_leaves: &[direct_boundary_bindings::DirectBoundaryLeaf],
     ) -> Result<Vec<Self>, Vec<Diagnostic>> {

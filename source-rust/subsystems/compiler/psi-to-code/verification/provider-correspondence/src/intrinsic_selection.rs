@@ -14,10 +14,10 @@ pub struct SelectedIntrinsicRow<'a> {
     pub external_realization: Option<&'a str>,
 }
 
-pub fn visit_selected_intrinsics<'a>(
+pub fn visit_selected_intrinsics<'a, S: AsRef<str>>(
     selected: &'a build_providers::selections::SelectedProviderPlanFacts,
     provenance: impl ExactSizeIterator<Item = CompilerIntrinsicPlanProvenance<'a>>,
-    demanded_boundaries: &[String],
+    demanded_boundaries: &[S],
     module: &terminal_psi::TerminalModule,
     mut visit: impl FnMut(
         &str,
@@ -110,6 +110,7 @@ pub fn visit_selected_intrinsics<'a>(
 
     let mut diagnostics = Vec::new();
     for requirement in demanded_boundaries {
+        let requirement = requirement.as_ref();
         let actual_requirement = selected.selected_requirement_identity(requirement);
         let first =
             selected_rows.partition_point(|row| row.requirement_identity < actual_requirement);
@@ -138,13 +139,13 @@ pub fn visit_selected_intrinsics<'a>(
         };
         let unique_boundary = if let Some(index) = &boundary_index {
             index
-                .binary_search_by_key(&requirement.as_str(), |(name, _)| *name)
+                .binary_search_by_key(&requirement, |(name, _)| *name)
                 .ok()
                 .and_then(|pos| index[pos].1)
         } else {
-            let mut matching_boundaries = boundaries.iter().filter(|boundary| {
-                identities.text(boundary.identity) == Some(requirement.as_str())
-            });
+            let mut matching_boundaries = boundaries
+                .iter()
+                .filter(|boundary| identities.text(boundary.identity) == Some(requirement));
             match (matching_boundaries.next(), matching_boundaries.next()) {
                 (Some(boundary), None) => Some(boundary),
                 _ => None,

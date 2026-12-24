@@ -317,7 +317,7 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
                     || selected
                         .selected_requirement_row(requirement_identity)
                         .is_none_or(|(plan, _)| plan.identity_digest().as_bytes() != selected_plan)
-                    || identities.text(boundary.identity) != Some(requirement_identity.as_str())
+                    || identities.text(boundary.identity) != Some(requirement_identity.as_ref())
                     || !binding.has_valid_entry_mechanism()
                     || terminal_semantics::closed_conformances::hosted_primitive_requirement(
                         module, boundary,

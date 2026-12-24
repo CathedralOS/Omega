@@ -53,10 +53,10 @@ impl PhysicalProgramEntry {
         let target_prefix = format!("targets::{target}::");
         let requirement = &application.requirement_identity;
         let mut rows = adapters.rows().iter().filter(|row| {
-            &row.requirement_identity == requirement
+            row.requirement_identity.as_ref() == requirement.as_str()
                 || requirement
                     .strip_prefix(target_prefix.as_str())
-                    .is_some_and(|local| row.requirement_identity == local)
+                    .is_some_and(|local| row.requirement_identity.as_ref() == local)
         });
         let (Some(adapter), None) = (rows.next(), rows.next()) else {
             return Err("physical arrival requires exactly one selected checked adapter".into());
@@ -70,7 +70,7 @@ impl PhysicalProgramEntry {
             .find(|plan| {
                 plan.target == target
                     && plan.provider_declaration.as_deref()
-                        == Some(adapter.provider_declaration.as_str())
+                        == Some(adapter.provider_declaration.as_ref())
                     && plan.identity_digest() == adapter.provider_plan_digest
             })
             .ok_or("physical adapter has no selected provider plan for this target")?;
@@ -86,7 +86,7 @@ impl PhysicalProgramEntry {
             .iter()
             .find(|row| {
                 plan.identity_text(row.row.requirement_identity)
-                    == adapter.selected_requirement_identity
+                    == adapter.selected_requirement_identity.as_ref()
             })
             .ok_or("physical adapter lost its checked requirement row")?;
         let mut candidates = row
@@ -96,7 +96,7 @@ impl PhysicalProgramEntry {
             .filter(|candidate| {
                 module.identities.text(candidate.requirement_identity) == Some(requirement.as_str())
                     && module.identities.text(candidate.candidate_identity)
-                        == Some(adapter.machine_identity.as_str())
+                        == Some(adapter.machine_identity.as_ref())
                     && module.calling_abi_identity(candidate.boundary).as_ref()
                         == Ok(&application.abi)
             });

@@ -165,7 +165,7 @@ pub(crate) fn settle<'execution>(
                         stack: contract.caller_stack(execution).map_err(refuse)?,
                         locator: import.locator().clone(),
                         receipt,
-                        requirement_identity: requirement.to_owned(),
+                        requirement_identity: requirement.into(),
                     },
                     physical,
                 )
@@ -181,7 +181,7 @@ pub(crate) fn settle<'execution>(
                 let source = target_vocabulary::TableBindingSource::BuildBinding {
                     stack: contract.caller_stack(execution).map_err(refuse)?,
                     receipt,
-                    requirement_identity: requirement.to_owned(),
+                    requirement_identity: requirement.into(),
                 };
                 (
                     NormalizedForeignCallMechanism::Table {
@@ -231,7 +231,7 @@ pub(crate) fn settle<'execution>(
                     NormalizedForeignCallMechanism::SystemCall(NormalizedSystemCallBinding {
                         target: request.profile,
                         number: syscall.number(),
-                        requirement_identity: requirement.to_owned(),
+                        requirement_identity: requirement.into(),
                         execution: NormalizedForeignExecution::NativeBinding(receipt),
                     }),
                     physical,

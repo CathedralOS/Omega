@@ -26,7 +26,7 @@ impl super::VerifiedPsiOptimizationInput {
         for (index, plan) in plans.iter().enumerate() {
             plan.validate_external_requirement_applications()?;
             for requirement in plan.requirement_identities() {
-                requirements.push((requirement.as_str(), index, *plan.plan_digest().as_bytes()));
+                requirements.push((requirement.as_ref(), index, *plan.plan_digest().as_bytes()));
             }
         }
         requirements.sort_unstable();

@@ -135,7 +135,7 @@ pub fn emit_native_foreign_adapter(
             bridge,
             locator,
             application,
-            export: export.into(),
+            export,
             image_digest: wire::crypto::blake3::hash(container.contents()).into(),
             container,
         }),

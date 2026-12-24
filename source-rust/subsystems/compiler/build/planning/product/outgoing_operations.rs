@@ -285,7 +285,7 @@ pub(super) fn query_checked_entry(
         {
             continue;
         }
-        let Some(boundary_id) = lookup_boundary(adapter.requirement_identity.as_str()) else {
+        let Some(boundary_id) = lookup_boundary(adapter.requirement_identity.as_ref()) else {
             continue;
         };
         if let Some(machine_id) = resolve_adapter_machine(
@@ -298,8 +298,8 @@ pub(super) fn query_checked_entry(
             local_adapters.insert(
                 boundary_id,
                 (
-                    adapter.provider_identity.clone(),
-                    adapter.machine_identity.clone(),
+                    adapter.provider_identity.to_string(),
+                    adapter.machine_identity.to_string(),
                     machine_id,
                 ),
             );

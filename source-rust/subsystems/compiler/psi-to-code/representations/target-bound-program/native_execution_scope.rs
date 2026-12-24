@@ -357,7 +357,7 @@ impl<'a> NativeScopeBinding<'a> {
                 .is_some_and(|requirement| {
                     adapters
                         .iter()
-                        .any(|row| row.requirement_identity == requirement)
+                        .any(|row| row.requirement_identity.as_ref() == requirement)
                 })
         });
         exits

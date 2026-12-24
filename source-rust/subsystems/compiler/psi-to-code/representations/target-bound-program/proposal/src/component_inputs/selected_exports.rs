@@ -10,36 +10,38 @@ pub(super) fn selected_plan_export_positions(
 ) -> Result<Vec<usize>, IndependentRealizationMismatch> {
     if plan.provider_type.is_empty() {
         return Err(IndependentRealizationMismatch::EmptyProviderType {
-            plan: plan.name.clone(),
+            plan: std::sync::Arc::from(plan.name.as_str()),
         });
     }
     let coverage = plan.validate_against_schema();
     if plan.rows.is_empty() || !coverage.is_empty() {
         return Err(IndependentRealizationMismatch::InvalidPlan {
-            plan: plan.name.clone(),
-            detail: coverage.join("; "),
+            plan: std::sync::Arc::from(plan.name.as_str()),
+            detail: coverage.join("; ").into(),
         });
     }
     for row in &plan.rows {
         if !matches!(row.binding, ProviderBinding::CheckedAdapter { .. }) {
             return Err(IndependentRealizationMismatch::UncheckedRow {
-                requirement_identity: plan.identities.text(row.requirement_identity).to_owned(),
+                requirement_identity: std::sync::Arc::from(
+                    plan.identities.text(row.requirement_identity),
+                ),
             });
         }
     }
     let rows =
         target_provider_admission::selected_provider_candidate_rows(plan, component.module())
             .map_err(|detail| IndependentRealizationMismatch::InvalidPlan {
-                plan: plan.name.clone(),
-                detail,
+                plan: std::sync::Arc::from(plan.name.as_str()),
+                detail: detail.into(),
             })?;
     let mut exports = Vec::with_capacity(rows.len());
     for projected in rows {
         if projected.candidate_positions.is_empty() {
             return Err(IndependentRealizationMismatch::MissingRealization {
-                requirement_identity: plan
-                    .identity_text(projected.row.requirement_identity)
-                    .to_owned(),
+                requirement_identity: std::sync::Arc::from(
+                    plan.identity_text(projected.row.requirement_identity),
+                ),
             });
         }
         for position in projected.candidate_positions {
@@ -51,7 +53,7 @@ pub(super) fn selected_plan_export_positions(
                 .unwrap_or_default();
             if !component.exports_candidate_at(position) {
                 return Err(IndependentRealizationMismatch::MissingExport {
-                    requirement_identity: requirement.to_owned(),
+                    requirement_identity: std::sync::Arc::from(requirement),
                 });
             }
             exports.push(position);
@@ -63,15 +65,16 @@ pub(super) fn selected_plan_export_positions(
         .root_service_reach
         .installation_dependencies;
     if !dependencies.is_empty() {
-        let unresolved: Vec<String> = dependencies
+        let unresolved: Vec<std::sync::Arc<str>> = dependencies
             .iter()
             .map(|dependency| {
-                component
-                    .module()
-                    .identities
-                    .text(dependency.requirement_identity)
-                    .unwrap_or_default()
-                    .to_string()
+                std::sync::Arc::from(
+                    component
+                        .module()
+                        .identities
+                        .text(dependency.requirement_identity)
+                        .unwrap_or_default(),
+                )
             })
             .collect();
         return Err(IndependentRealizationMismatch::UnresolvedInstallationRows {
@@ -83,12 +86,25 @@ pub(super) fn selected_plan_export_positions(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum IndependentRealizationMismatch {
-    EmptyProviderType { plan: String },
-    InvalidPlan { plan: String, detail: String },
-    UncheckedRow { requirement_identity: String },
-    MissingRealization { requirement_identity: String },
-    MissingExport { requirement_identity: String },
-    UnresolvedInstallationRows { requirement_identities: Vec<String> },
+    EmptyProviderType {
+        plan: std::sync::Arc<str>,
+    },
+    InvalidPlan {
+        plan: std::sync::Arc<str>,
+        detail: std::sync::Arc<str>,
+    },
+    UncheckedRow {
+        requirement_identity: std::sync::Arc<str>,
+    },
+    MissingRealization {
+        requirement_identity: std::sync::Arc<str>,
+    },
+    MissingExport {
+        requirement_identity: std::sync::Arc<str>,
+    },
+    UnresolvedInstallationRows {
+        requirement_identities: Vec<std::sync::Arc<str>>,
+    },
 }
 
 impl std::fmt::Display for IndependentRealizationMismatch {
@@ -123,12 +139,22 @@ impl std::fmt::Display for IndependentRealizationMismatch {
             ),
             Self::UnresolvedInstallationRows {
                 requirement_identities,
-            } => write!(
-                formatter,
-                "verified component retains {} unresolved installation-bound requirement row(s) ({}); its service bounds are obligations installation still owes, not resolved reach",
-                requirement_identities.len(),
-                requirement_identities.join(", ")
-            ),
+            } => {
+                write!(
+                    formatter,
+                    "verified component retains {} unresolved installation-bound requirement row(s) (",
+                    requirement_identities.len(),
+                )?;
+                for (index, identity) in requirement_identities.iter().enumerate() {
+                    if index > 0 {
+                        formatter.write_str(", ")?;
+                    }
+                    formatter.write_str(identity)?;
+                }
+                formatter.write_str(
+                    "); its service bounds are obligations installation still owes, not resolved reach",
+                )
+            }
         }
     }
 }

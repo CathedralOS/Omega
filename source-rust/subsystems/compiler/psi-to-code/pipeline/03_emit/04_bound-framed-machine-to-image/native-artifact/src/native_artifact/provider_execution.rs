@@ -367,7 +367,7 @@ fn validate_foreign_provider_binding_indexed(
                 && plan.report_identity() == execution.provider_plan_report_identity
                 && plan
                     .requirement_identities()
-                    .binary_search_by(|candidate| candidate.as_str().cmp(requirement))
+                    .binary_search_by(|candidate| candidate.as_ref().cmp(requirement))
                     .is_ok()
         };
         if !matches_plan(selected_plan)
@@ -521,7 +521,7 @@ fn validate_provider_execution_reports_borrowed<S: AsRef<str>>(
         let requirement_id = execution.requirement_identity();
         let in_plan = plan
             .requirement_identities()
-            .binary_search_by(|candidate| candidate.as_str().cmp(requirement_id))
+            .binary_search_by(|candidate| candidate.as_ref().cmp(requirement_id))
             .ok()
             .is_some_and(|index| {
                 plan.selected_requirement_identity(&plan.requirement_identities()[index])
@@ -618,10 +618,7 @@ mod tests {
         NativeSelectedProviderPlan::new(
             report_identity,
             NativeSelectedProviderPlanDigest::from_digest([digest_byte; 32]),
-            requirements
-                .iter()
-                .map(|&requirement| requirement.to_owned())
-                .collect(),
+            requirements.iter().copied(),
         )
     }
 

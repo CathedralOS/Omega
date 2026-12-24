@@ -136,12 +136,12 @@ enum SelectedRange<'a, 'b> {
 
 impl<'a> SelectedLookup<'a> {
     fn new(selected: &'a [SelectedProviderAdapter]) -> Self {
-        if selected.len() <= 1 || selected.is_sorted_by_key(|row| row.requirement_identity.as_str())
+        if selected.len() <= 1 || selected.is_sorted_by_key(|row| row.requirement_identity.as_ref())
         {
             Self::Direct(selected)
         } else {
             let mut rows: Vec<&SelectedProviderAdapter> = selected.iter().collect();
-            rows.sort_unstable_by_key(|row| row.requirement_identity.as_str());
+            rows.sort_unstable_by_key(|row| row.requirement_identity.as_ref());
             Self::Sorted(rows)
         }
     }
@@ -149,23 +149,23 @@ impl<'a> SelectedLookup<'a> {
     fn matching_range(&self, req_key: &str) -> Option<SelectedRange<'a, '_>> {
         match self {
             Self::Direct(rows) => {
-                let start = rows.partition_point(|row| row.requirement_identity.as_str() < req_key);
-                if start == rows.len() || rows[start].requirement_identity.as_str() != req_key {
+                let start = rows.partition_point(|row| row.requirement_identity.as_ref() < req_key);
+                if start == rows.len() || rows[start].requirement_identity.as_ref() != req_key {
                     return None;
                 }
                 let end = start
                     + rows[start..]
-                        .partition_point(|row| row.requirement_identity.as_str() == req_key);
+                        .partition_point(|row| row.requirement_identity.as_ref() == req_key);
                 Some(SelectedRange::Direct(&rows[start..end]))
             }
             Self::Sorted(rows) => {
-                let start = rows.partition_point(|row| row.requirement_identity.as_str() < req_key);
-                if start == rows.len() || rows[start].requirement_identity.as_str() != req_key {
+                let start = rows.partition_point(|row| row.requirement_identity.as_ref() < req_key);
+                if start == rows.len() || rows[start].requirement_identity.as_ref() != req_key {
                     return None;
                 }
                 let end = start
                     + rows[start..]
-                        .partition_point(|row| row.requirement_identity.as_str() == req_key);
+                        .partition_point(|row| row.requirement_identity.as_ref() == req_key);
                 Some(SelectedRange::Sorted(&rows[start..end]))
             }
         }
@@ -175,9 +175,9 @@ impl<'a> SelectedLookup<'a> {
 impl SelectedRange<'_, '_> {
     fn matches(&self, declaration: &str, provider: &str, machine: &str) -> bool {
         let eq = |row: &SelectedProviderAdapter| {
-            row.provider_declaration == declaration
-                && row.provider_identity == provider
-                && row.machine_identity == machine
+            row.provider_declaration.as_ref() == declaration
+                && row.provider_identity.as_ref() == provider
+                && row.machine_identity.as_ref() == machine
         };
         match self {
             Self::Direct(rows) => rows.iter().any(eq),
@@ -330,12 +330,12 @@ mod tests {
         machine: &str,
     ) -> SelectedProviderAdapter {
         SelectedProviderAdapter {
-            provider_declaration: decl.to_owned(),
+            provider_declaration: decl.into(),
             provider_plan_digest: ProviderPlanDigest::from_digest([0u8; 32]),
-            selected_requirement_identity: req.to_owned(),
-            requirement_identity: req.to_owned(),
-            provider_identity: provider.to_owned(),
-            machine_identity: machine.to_owned(),
+            selected_requirement_identity: req.into(),
+            requirement_identity: req.into(),
+            provider_identity: provider.into(),
+            machine_identity: machine.into(),
         }
     }
 

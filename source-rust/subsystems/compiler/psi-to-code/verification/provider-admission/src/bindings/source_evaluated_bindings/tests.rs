@@ -123,7 +123,7 @@ fn only_demanded_imports_are_prepared_and_duplicates_are_refused() {
     let selected =
         SelectedProviderPlanFacts::from_selected_plans(vec![leaf_plan(import_binding(), 64)])
             .unwrap();
-    let ignored = prepare_source_evaluated_bindings(&selected, &["Leaves::other".into()]).unwrap();
+    let ignored = prepare_source_evaluated_bindings(&selected, &["Leaves::other"]).unwrap();
     assert!(ignored.settlements().is_empty());
     let demanded = ["Leaves::output_string".to_owned()];
     let mut collected = super::collect_demanded_bindings(&selected, &demanded);

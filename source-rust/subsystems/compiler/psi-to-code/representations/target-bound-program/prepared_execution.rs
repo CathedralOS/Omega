@@ -86,7 +86,7 @@ impl PreparedNativeExecution {
         &self.providers.external_bindings
     }
 
-    pub fn demands(&self) -> &[String] {
+    pub fn demands(&self) -> &[std::sync::Arc<str>] {
         &self.providers.demands
     }
 
