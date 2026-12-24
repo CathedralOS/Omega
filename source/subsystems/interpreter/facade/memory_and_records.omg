@@ -540,10 +540,14 @@ public machine execute_structural_storage_copy_observe_mutate(
 ) -> StructuralStorageAndMutateOutcome {
     let empty_proj: [|sestab_cont|::ProjectedQualificationSummary; 0] = [];
     let vacant_status: u8 = |sestab_cont|::validate_vacant_structural_local_contract(|sestab_cont|::SHAPE_RECORD, 0u64, 0u64, 0u64, @empty_proj[..], 0u64);
-    let initial_occ: |sestab|::PlaceOccupancy = |sestab|::empty_occupancy();
-    let first_est: |sestab|::EstablishOutcome = |sestab|::establish_structural_local(initial_occ, request.establish_place, request.establish_multiplicity);
-    let final_est: |sestab|::EstablishOutcome = match request.second_establish_same_place {
-        true -> |sestab|::establish_structural_local(first_est.state, request.establish_place, request.establish_multiplicity),
+    mutable occ_slots: [|sestab|::PlaceOccupancySlot; 8];
+    let first_est: |sestab|::EstablishSliceOutcome = |sestab|::establish_structural_local_slice(
+        @mutable occ_slots[..],
+        request.establish_place,
+        request.establish_multiplicity
+    );
+    let final_est: |sestab|::EstablishSliceOutcome = match request.second_establish_same_place {
+        true -> |sestab|::establish_structural_local_slice(@mutable occ_slots[..], request.establish_place, request.establish_multiplicity),
         false -> first_est
     };
     match vacant_status != |sestab_cont|::VACANT_LOCAL_OK || final_est.status != |sestab|::EST_OK {

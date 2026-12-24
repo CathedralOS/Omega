@@ -126,38 +126,6 @@ public machine validate_whole_element_view_replace(
     |sv|::validate_whole_element_view_replace(check)
 }
 
-public machine empty_occupancy(
-) -> |est|::PlaceOccupancy {
-    |est|::empty_occupancy()
-}
-
-public machine establish_structural_local(
-    st: |est|::PlaceOccupancy,
-    place: u64,
-    multiplicity: u64
-) -> |est|::EstablishOutcome {
-    |est|::establish_structural_local(st, place, multiplicity)
-}
-
-public machine establish_byte_sequence_literal(
-    st: |est|::PlaceOccupancy,
-    place: u64,
-    structural_type: u64,
-    digest: u64,
-    qualifications_hold: bool8
-) -> |est|::EstablishOutcome {
-    |est|::establish_byte_sequence_literal(st, place, structural_type, digest, qualifications_hold)
-}
-
-public machine lookup_scalar_field_contents(
-    stored_present: [bool8; 8],
-    stored_values: [u64; 8],
-    zero_fallback_present: [bool8; 8],
-    slot: u64
-) -> |est|::ScalarCellLookup {
-    |est|::lookup_scalar_field_contents(stored_present, stored_values, zero_fallback_present, slot)
-}
-
 public machine establish_structural_local_slice(
     places: @mutable [|est|::PlaceOccupancySlot],
     place_index: u64,
