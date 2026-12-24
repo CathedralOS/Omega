@@ -1084,7 +1084,7 @@ public machine test_memory_primitive_operations()
     est_bad.place_already_occupied = true;
     assert_true(|pops|::validate_primitive_establishment(est_bad) != 0u8);
 
-    assert_true(|ridx|::runtime_projection_context_new().scalar_count == 0u64);
+    assert_true(|ridx|::empty_projection_path().segment_count == 0u64);
     let rows: [|sid|::SortedMapEntry; 2] = [
         |sid|::SortedMapEntry { key: 1u64, value: 100u64 },
         |sid|::SortedMapEntry { key: 5u64, value: 500u64 }
