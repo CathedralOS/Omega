@@ -1629,8 +1629,8 @@ machine resolve_exact(
             transition configured in ModuleResult::Complete {
                 false -> configured,
                 true -> {
-                    let retained: ModuleResult = match product_entry && entry_file.path.len > 0 {
-                        true -> retain_batch_filenames(bytes, entry_file, additional, @bindings[..], resolved),
+                    let retained: ModuleResult = match entry_file.path.len > 0 {
+                        true -> retain_batch_filenames(bytes, entry_file, additional, @bindings[..], resolved, product_entry),
                         false -> ModuleResult::Complete
                     };
                     transition retained in ModuleResult::Complete {
@@ -1799,12 +1799,15 @@ machine resolve_exact(
         entry_file: |custody|::SourceFile,
         pages: @[|batch|::ParsedSource],
         bindings: @[ResolvedPage],
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        product_entry: bool8
     ) -> ModuleResult {
         // SourceInputs::validate_logical_filenames requires unique
-        // logical names within this Product instance.
+        // logical names within this Product instance. Build entries also
+        // retain installed non-prelude toolchain library paths so service
+        // reach ceilings match their Product counterparts.
         mutable seen: [bool8; |rside|::MAX_NAMES];
-        retain_filenames(bytes, entry_file, pages, bindings, resolved, @mutable seen[..], 0)
+        retain_filenames(bytes, entry_file, pages, bindings, resolved, product_entry, @mutable seen[..], 0)
     }
 
     machine allocate_scopes(
@@ -1969,14 +1972,20 @@ machine resolve_exact(
         pages: @[|batch|::ParsedSource],
         bindings: @[ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        product_entry: bool8,
         seen: @mutable [bool8],
         index: u64
     ) -> ModuleResult
         requires index <= bindings.length
         terminates by bindings.length - index {
         transition {
-            index == bindings.length -> retain_filename(bytes, entry_file, |rside|::ROOT_SYMBOL, true, resolved, seen, 0),
-            bindings[index].module_scope == |rside|::SYMBOL_NONE -> retain_filenames(bytes, entry_file, pages, bindings, resolved, seen, index + 1),
+            index == bindings.length ->
+                match product_entry {
+                    true -> retain_filename(bytes, entry_file, |rside|::ROOT_SYMBOL, true, resolved, seen, 0),
+                    false -> ModuleResult::Complete
+                },
+            bindings[index].module_scope == |rside|::SYMBOL_NONE ->
+                retain_filenames(bytes, entry_file, pages, bindings, resolved, product_entry, seen, index + 1),
             _ -> {
                 let file: |custody|::SourceFile = |packed|::source_file(pages, index);
                 let local: bool8 = |file_inputs|::file_visibility(entry_file, file, bytes).same_instance;
@@ -1988,13 +1997,17 @@ machine resolve_exact(
                     && !|custody|::is_build_prelude_path(@bytes[file.path.start..file.path.start + file.path.len]);
                 let installed: bool8 = !file.has_package_identity && (file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN || file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY)
                     && ((file.package_root.len > 0 && !|custody|::text_span_eq(file.path, bytes, file.package_root, bytes)) || relative_core);
+                let keep_file: bool8 = match product_entry {
+                    true -> local || ((installed || keyed) && file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT),
+                    false -> !local && installed
+                };
                 let saved: ModuleResult = match {
-                    !local && ((!installed && !keyed) || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT) -> ModuleResult::Complete,
+                    !keep_file -> ModuleResult::Complete,
                     file.has_package_identity && !|provenance|::package_key_is_valid(file.package_identity) -> ModuleResult::InvalidPage { index: index },
                     _ -> retain_filename(bytes, file, bindings[index].module_scope, local, resolved, seen, index)
                 };
                 transition saved in ModuleResult::Complete {
-                    true -> retain_filenames(bytes, entry_file, pages, bindings, resolved, seen, index + 1),
+                    true -> retain_filenames(bytes, entry_file, pages, bindings, resolved, product_entry, seen, index + 1),
                     false -> saved
                 }
             }
