@@ -244,3 +244,40 @@ public machine test_contract_prop_lists_unbounded_heapsort()
         @mutable order[0u64..32u64]
     ).ok);
 }
+
+public machine test_embedded_sum_prop_encoding_and_refusals()
+    satisfies IntegerEvidenceTests::run
+    crashes? Trap {
+    mutable payload: |evidence|::Payload;
+    payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
+    let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let ok_prop: |evidence|::ScalarContractProp = |evidence|::ScalarContractProp {
+        relation_tag: |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        left_literal: 10i128,
+        right_literal: 99i128,
+        carrier: u64_ty
+    };
+    require_ok(|evidence|::encode_scalar_contract_prop(@mutable payload, ok_prop));
+    // Matches dsc_mn_s1.psi:64221 byte-for-byte: count(1), tag(16), left count(5), ..., right count(1), lit(99).
+    require_ok(payload.cursor.next_pos == 91u64 && payload.bytes[4] == 16u8 && payload.bytes[5] == 5u8 && payload.bytes[69] == 1u8 && payload.bytes[75] == 99u8);
+
+    // Negative twin 1: signed carrier fails closed.
+    payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
+    mutable bad_prop: |evidence|::ScalarContractProp = ok_prop;
+    bad_prop.carrier = |scalar|::signed_type(64);
+    require_ok(!|evidence|::encode_scalar_contract_prop(@mutable payload, bad_prop));
+
+    // Negative twin 2: zero scale fails closed.
+    payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
+    bad_prop = ok_prop;
+    bad_prop.left_literal = 0i128;
+    require_ok(!|evidence|::encode_scalar_contract_prop(@mutable payload, bad_prop));
+
+    // Negative twin 3: identical addend and factor IDs fail closed.
+    payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
+    bad_prop = ok_prop;
+    bad_prop.right_value_id = 1u64;
+    require_ok(!|evidence|::encode_scalar_contract_prop(@mutable payload, bad_prop));
+}

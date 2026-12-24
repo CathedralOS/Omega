@@ -859,3 +859,57 @@ public machine test_shared_field_sum_requires_the_declared_sources()
     ops[2].constant = 1;
     |fixtures|::require_true(!|body|::proves_normal_bound(@input[..], @row, @table, @params[..], @ops[..], @args[..]));
 }
+
+public machine test_embedded_sum_requirement_decodes_scaled_sum_and_refuses_bad_encoding()
+    satisfies ScalarRequirementsTests::run
+    crashes? Trap {
+    // Wire bytes from Stage 1 Rust (dsc_mn_s1.psi:64221): embed(v1) + embed(v2) * 10 <= 99 on u64.
+    mutable wire: [u8; 91];
+    wire[0] = 1u8; // row count = 1
+    wire[4] = 16u8; // MATH_LESS_OR_EQUAL
+    wire[5] = 5u8; // left table count = 5
+    wire[9] = 2u8;
+    wire[10] = 2u8;
+    wire[11] = 64u8;
+    wire[13] = 1u8; // MathValue(u64, v1)
+    wire[21] = 2u8;
+    wire[22] = 2u8;
+    wire[23] = 64u8;
+    wire[25] = 2u8; // MathValue(u64, v2)
+    wire[33] = 1u8;
+    wire[34] = 0u8;
+    wire[35] = 10u8; // IntegerLiteral(10)
+    wire[51] = 5u8;
+    wire[52] = 1u8;
+    wire[56] = 2u8; // Multiply(1, 2)
+    wire[60] = 3u8;
+    wire[65] = 3u8; // Add(0, 3)
+    wire[69] = 1u8; // right table count = 1
+    wire[73] = 1u8;
+    wire[74] = 0u8;
+    wire[75] = 99u8; // IntegerLiteral(99)
+
+    mutable locals: |homes|::Locals;
+    mutable pos: |cursor|::Cursor;
+    let ok: |conditions|::Comparison = |conditions|::read_entry(@wire[..], @mutable locals, 2u64, @mutable pos);
+    |fixtures|::require_true(pos.offset == wire.length && ok.relation == 6u8);
+    |fixtures|::require_true(|conditions|::same(ok.left, |conditions|::Term::ScaledSum { addend: 1u64, factor: 2u64, scale: 10u64, width: 64u16 }));
+    |fixtures|::require_true(|conditions|::same(ok.right, |conditions|::Term::Constant { bits: 99u64 }));
+
+    // Negative twin 1: zero scale fails closed.
+    wire[35] = 0u8;
+    pos.offset = 0u64;
+    |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 2u64, @mutable pos).relation == 0u8);
+    wire[35] = 10u8;
+
+    // Negative twin 2: identical addend and factor IDs fail closed.
+    wire[25] = 1u8;
+    pos.offset = 0u64;
+    |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 2u64, @mutable pos).relation == 0u8);
+    wire[25] = 2u8;
+
+    // Negative twin 3: wrong operator tag (4 = Subtract instead of 5 = Multiply) fails closed.
+    wire[51] = 4u8;
+    pos.offset = 0u64;
+    |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 2u64, @mutable pos).relation == 0u8);
+}

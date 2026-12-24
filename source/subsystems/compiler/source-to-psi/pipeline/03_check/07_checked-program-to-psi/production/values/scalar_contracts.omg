@@ -208,6 +208,158 @@ machine emit_param_comparison(
     }
 }
 
+machine emit_param_embedded_sums(
+    program: @|ir|::LoweredProgram,
+    machine_slot: u64,
+    param_start: u64,
+    param_count: u64,
+    local_val: @[u64],
+    local_types: @[|scalar|::ScalarType],
+    first_require: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool8 {
+    transition machine_slot >= |ir|::MAX_LOWERED_MACHINES {
+        true -> true,
+        false -> {
+            let target_id: u32 = (machine_slot + 1u64) as u32;
+            transition |ir|::guard_index_ready(program) {
+                true ->
+                    walk_guard_chain(
+                        program,
+                        target_id,
+                        param_start,
+                        param_count,
+                        local_val,
+                        local_types,
+                        first_require,
+                        |ir|::first_guard_for_machine(program, target_id),
+                        |ir|::MAX_ENTRY_GUARDS,
+                        input
+                    ),
+                false ->
+                    scan_guards_linear(program, target_id, param_start, param_count, local_val, local_types, first_require, 0u64, program.guard_count, input)
+            }
+        }
+    }
+
+    machine emit_guard(
+        guard: |ir|::EntryGuard,
+        target_id: u32,
+        param_start: u64,
+        param_count: u64,
+        local_val: @[u64],
+        local_types: @[|scalar|::ScalarType],
+        first_require: u64,
+        input: @mutable |codec|::CanonicalPublishInput
+    ) -> bool8 {
+        transition guard.machine_id != target_id {
+            true -> true,
+            false ->
+                match guard.predicate {
+                    |ir|::ScalarGuard::EmbeddedSum { factor, scale, addend, endpoint } -> {
+                        transition factor.field != 0u32 || factor.is_length || addend.field != 0u32 || addend.is_length || scale == 0u64 || factor.local == 0u32
+                                || addend.local == 0u32 || factor.local == addend.local {
+                            true -> true,
+                            false -> {
+                                let addend_slot: u64 = (addend.local as u64) -| 1u64;
+                                let factor_slot: u64 = (factor.local as u64) -| 1u64;
+                                let in_range: bool8 = addend_slot >= param_start && (addend_slot -| param_start) < param_count && factor_slot >= param_start
+                                    && (factor_slot -| param_start) < param_count && addend_slot < local_val.length && factor_slot < local_val.length
+                                    && addend_slot < local_types.length && factor_slot < local_types.length;
+                                transition !in_range {
+                                    true -> true,
+                                    false -> {
+                                        let av: u64 = local_val[addend_slot];
+                                        let fv: u64 = local_val[factor_slot];
+                                        let at: |scalar|::ScalarType = local_types[addend_slot];
+                                        let ft: |scalar|::ScalarType = local_types[factor_slot];
+                                        transition av == 0u64 || fv == 0u64 || av == fv || !is_integer_carrier(at) || at.signed || at.width > 64u16
+                                                || !|scalar|::same_type(at, ft) {
+                                            true -> true,
+                                            false ->
+                                                push_unique_require(
+                                                    input,
+                                                    first_require,
+                                                    |facts|::ScalarContractProp {
+                                                        relation_tag: |facts|::SCALAR_PROP_MATH_LESS_OR_EQUAL,
+                                                        left_value_id: av,
+                                                        right_value_id: fv,
+                                                        left_literal: scale as i128,
+                                                        right_literal: endpoint as i128,
+                                                        carrier: at
+                                                    }
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> true
+                }
+        }
+    }
+
+    machine walk_guard_chain(
+        program: @|ir|::LoweredProgram,
+        target_id: u32,
+        param_start: u64,
+        param_count: u64,
+        local_val: @[u64],
+        local_types: @[|scalar|::ScalarType],
+        first_require: u64,
+        slot_one_based: u64,
+        fuel: u64,
+        input: @mutable |codec|::CanonicalPublishInput
+    ) -> bool8
+        terminates by fuel {
+        transition {
+            slot_one_based == 0u64 -> true,
+            fuel == 0u64 || slot_one_based > program.guards.length -> false,
+            _ ->
+                match emit_guard(program.guards[slot_one_based - 1u64], target_id, param_start, param_count, local_val, local_types, first_require, input) {
+                    false -> false,
+                    true ->
+                        walk_guard_chain(
+                            program,
+                            target_id,
+                            param_start,
+                            param_count,
+                            local_val,
+                            local_types,
+                            first_require,
+                            |ir|::next_guard_for_machine(program, slot_one_based),
+                            fuel - 1u64,
+                            input
+                        )
+                }
+        }
+    }
+
+    machine scan_guards_linear(
+        program: @|ir|::LoweredProgram,
+        target_id: u32,
+        param_start: u64,
+        param_count: u64,
+        local_val: @[u64],
+        local_types: @[|scalar|::ScalarType],
+        first_require: u64,
+        index: u64,
+        limit: u64,
+        input: @mutable |codec|::CanonicalPublishInput
+    ) -> bool8
+        terminates by limit -| index {
+        transition {
+            index >= limit || index >= program.guards.length -> true,
+            _ ->
+                match emit_guard(program.guards[index], target_id, param_start, param_count, local_val, local_types, first_require, input) {
+                    false -> false,
+                    true -> scan_guards_linear(program, target_id, param_start, param_count, local_val, local_types, first_require, index + 1u64, limit, input)
+                }
+        }
+    }
+}
+
 machine emit_param_comparisons(
     program: @|ir|::LoweredProgram,
     machine_slot: u64,
@@ -859,7 +1011,7 @@ public machine emit(
                 0u64,
                 cmp_limit,
                 input
-            );
+            ) && emit_param_embedded_sums(program, machine_slot, param_start, param_count, local_val, local_types, first_req, input);
             transition !req_ok {
                 true -> invalid,
                 false -> {

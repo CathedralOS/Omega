@@ -82,6 +82,7 @@ public data Term [copy] {
     case Value(id: u64);
     // Exact unsigned scale and offset before any result conversion.
     case Affine(id: u64, width: u16, scale: u64, offset: u64);
+    case ScaledSum(addend: u64, factor: u64, scale: u64, width: u16);
     case Remainder(id: u64, divisor: u64);
     case Additive(left: Operand, right: Operand, subtract: bool8);
     case Widened(id: u64, width: u16);
@@ -203,6 +204,7 @@ public machine input_type(
 ) -> |scalar|::ScalarType {
     match operand {
         Term::Affine { width,.. } -> |scalar|::unsigned_type(width),
+        Term::ScaledSum { width,.. } -> |scalar|::unsigned_type(width),
         Term::Indexed { width,.. } -> |scalar|::unsigned_type(width),
         Term::Widened { width,.. } -> |scalar|::unsigned_type(width),
         _ -> carrier
@@ -699,6 +701,40 @@ machine math_operand(
                         carrier: left.scalar_type,
                         ..
                     },
+                size.value == 5 -> {
+                    let s2: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+                    let factor_val: |scalar|::ScalarValue = math_value(bytes, @mutable reader);
+                    let s3: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+                    let neg: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+                    let scale_lo: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, bytes);
+                    let scale_hi: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, bytes);
+                    let mul_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+                    let mul_a: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
+                    let mul_b: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
+                    let add_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+                    let add_a: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
+                    let add_b: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
+                    transition s2.status == |err|::CODEC_OK && s2.value == 2u8 && factor_val.id != 0u64 && factor_val.id != left.id && !left.scalar_type.signed
+                            && left.scalar_type.width <= 64u16 && |scalar|::same_type(left.scalar_type, factor_val.scalar_type) && s3.status == |err|::CODEC_OK
+                            && s3.value == 1u8 && neg.status == |err|::CODEC_OK && neg.value == 0u8 && scale_lo.status == |err|::CODEC_OK && scale_lo.value > 0u64
+                            && scale_hi.status == |err|::CODEC_OK && scale_hi.value == 0u64 && mul_tag.status == |err|::CODEC_OK && mul_tag.value == 5u8
+                            && mul_a.status == |err|::CODEC_OK && mul_a.value == 1u32 && mul_b.status == |err|::CODEC_OK && mul_b.value == 2u32
+                            && add_tag.status == |err|::CODEC_OK && add_tag.value == 3u8 && add_a.status == |err|::CODEC_OK && add_a.value == 0u32
+                            && add_b.status == |err|::CODEC_OK && add_b.value == 3u32 && reader.offset == bytes.length {
+                        true ->
+                            MathOperand {
+                                carrier: |scalar|::unsigned_type(64),
+                                needs_fit: false,
+                                value: Term::ScaledSum {
+                                    addend: left.id,
+                                    factor: factor_val.id,
+                                    scale: scale_lo.value,
+                                    width: left.scalar_type.width
+                                }
+                            },
+                        false -> invalid
+                    }
+                },
                 size.value != 3 -> invalid,
                 _ -> {
                     let second: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
@@ -722,6 +758,20 @@ machine math_operand(
                         _ -> invalid
                     }
                 }
+            }
+        },
+        size.value == 1 && tag.value == 1u8 && reader.offset < bytes.length -> {
+            let neg: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+            let val_lo: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, bytes);
+            let val_hi: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, bytes);
+            transition neg.status == |err|::CODEC_OK && neg.value == 0u8 && val_lo.status == |err|::CODEC_OK && val_hi.status == |err|::CODEC_OK
+                    && val_hi.value == 0u64 && reader.offset == bytes.length {
+                true -> MathOperand {
+                        value: Term::Constant { bits: val_lo.value },
+                        carrier: |scalar|::unsigned_type(64),
+                        ..
+                    },
+                false -> invalid
             }
         },
         size.value == 1 && tag.value == 7 && reader.offset < bytes.length -> {
@@ -910,6 +960,12 @@ public machine same(
         Term::Affine { id, width, scale, offset } ->
             match b {
                 Term::Affine { id as other, width as w, scale as k, offset as c } -> id != 0 && id == other && width == w && scale == k && offset == c,
+                _ -> false
+            },
+        Term::ScaledSum { addend, factor, scale, width } ->
+            match b {
+                Term::ScaledSum { addend as oa, factor as of, scale as ok, width as ow } ->
+                    addend != 0 && factor != 0 && addend == oa && factor == of && scale == ok && width == ow,
                 _ -> false
             },
         Term::Additive { left, right, subtract } ->

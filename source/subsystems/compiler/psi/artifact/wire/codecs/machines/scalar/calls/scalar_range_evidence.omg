@@ -996,6 +996,7 @@ public machine term_range(
             },
         |conditions|::Term::Constant { bits } -> literal_range(bits, ty),
         |conditions|::Term::Value { id } -> |operand_ranges|::of_value(caller, table, arguments, params, prior, id),
+        |conditions|::Term::ScaledSum { .. } -> |ranges|::ScalarInterval { .. },
         |conditions|::Term::Affine { id, width, scale, offset } -> {
             let original: |scalar|::ScalarType = |scalar|::unsigned_type(width);
             let source: |ranges|::ScalarInterval = |operand_ranges|::of_value(caller, table, arguments, params, prior, id);
