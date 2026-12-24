@@ -728,7 +728,7 @@ machine index_generic_parameters(
                                 };
                             },
                             _ -> {}
-                        };
+                        }
                     },
                     false -> {}
                 };
@@ -3358,56 +3358,65 @@ machine direct_call_group(
             Candidate { .. },
         _ ->
             match tables.expressions.nodes[index - 1] {
-                |exprs|::ExpressionNode::Name { members, extra } -> {
-                    let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
-                    let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
-                    let start: u64 = name.source_span.span.start;
-                    let end: u64 = name.source_span.span.end;
-                    match application.member.arena_index == 0 && !|exprs|::has_application(application) && start < end && end <= source.length {
-                        false -> Candidate { .. },
-                        true -> {
-                            // A static call retains the full path in the callee. A
-                            // module or trait receiver has already had first choice.
-                            let qualified: bool8 = members.count > 1;
-                            let id: u32 = |declarations|::identifier_name(source, @tables.expressions.path_text, name, !qualified, resolved);
-                            // Lexical lookup walks newest first. Every member
-                            // points back to the first declaration of its group.
-                            let selected: Candidate = candidate(resolved, scope, name.source_span.source_id, id);
-                            let member: u32 = selected.symbol;
-                            transition {
-                                qualified && (member == 0 || (member as u64) > MAX_SYMBOLS || resolved.symbol_kind[(member - 1) as u64] != |rside|::KIND_MACHINE) ->
-                                    Candidate { .. },
-                                // Select a proof declaration even when the written
-                                // application is invalid. Stage 03 checks its arguments.
-                                member == SYMBOL_NONE && id != 0 && scope > 0 && scope <= resolved.symbol_count && (scope as u64) <= MAX_SYMBOLS ->
-                                    Candidate {
-                                        symbol: proof_target(resolved, scope, id, name.source_span.span),
-                                        ..
-                                    },
-                                call.machine_arguments.count != 0 ->
-                                    match |rside|::overloaded(resolved, member) || has_plain_call_types(resolved, member) || has_non_plain_call_args(
-                                            resolved,
-                                            member
-                                        ) {
-                                        true -> selected,
-                                        false -> Candidate { .. }
-                                    },
-                                qualified && !|rside|::overloaded(resolved, member) && index <= MAX_EXPR_SYMS -> {
-                                    resolved.expr_syms[index - 1] = member;
-                                    selected
-                                },
-                                member > 0 && (member as u64) <= MAX_SYMBOLS ->
-                                    Candidate {
-                                        symbol: resolved.machine_overloads[(member - 1) as u64].group,
-                                        public_only: selected.public_only
-                                    },
-                                _ -> Candidate { .. }
-                            }
-                        }
-                    }
-                },
+                |exprs|::ExpressionNode::Name { members, extra } -> direct_call_group_name(source, tables, call, scope, index, members, extra, resolved),
                 _ -> Candidate { .. }
             }
+    }
+
+    machine direct_call_group_name(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        call: |exprs|::TableCallExpression,
+        scope: u32,
+        index: u64,
+        members: |rel|::PageHandleSpan,
+        extra: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) -> Candidate
+        requires index > 0 {
+        let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
+        let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
+        let start: u64 = name.source_span.span.start;
+        let end: u64 = name.source_span.span.end;
+        match application.member.arena_index == 0 && !|exprs|::has_application(application) && start < end && end <= source.length {
+            false -> Candidate { .. },
+            true -> {
+                // A static call retains the full path in the callee. A
+                // module or trait receiver has already had first choice.
+                let qualified: bool8 = members.count > 1;
+                let id: u32 = |declarations|::identifier_name(source, @tables.expressions.path_text, name, !qualified, resolved);
+                // Lexical lookup walks newest first. Every member
+                // points back to the first declaration of its group.
+                let selected: Candidate = candidate(resolved, scope, name.source_span.source_id, id);
+                let member: u32 = selected.symbol;
+                transition {
+                    qualified && (member == 0 || (member as u64) > MAX_SYMBOLS || resolved.symbol_kind[(member - 1) as u64] != |rside|::KIND_MACHINE) ->
+                        Candidate { .. },
+                    // Select a proof declaration even when the written
+                    // application is invalid. Stage 03 checks its arguments.
+                    member == SYMBOL_NONE && id != 0 && scope > 0 && scope <= resolved.symbol_count && (scope as u64) <= MAX_SYMBOLS ->
+                        Candidate {
+                            symbol: proof_target(resolved, scope, id, name.source_span.span),
+                            ..
+                        },
+                    call.machine_arguments.count != 0 ->
+                        match |rside|::overloaded(resolved, member) || has_plain_call_types(resolved, member) || has_non_plain_call_args(resolved, member) {
+                            true -> selected,
+                            false -> Candidate { .. }
+                        },
+                    qualified && !|rside|::overloaded(resolved, member) && index <= MAX_EXPR_SYMS -> {
+                        resolved.expr_syms[index - 1] = member;
+                        selected
+                    },
+                    member > 0 && (member as u64) <= MAX_SYMBOLS ->
+                        Candidate {
+                            symbol: resolved.machine_overloads[(member - 1) as u64].group,
+                            public_only: selected.public_only
+                        },
+                    _ -> Candidate { .. }
+                }
+            }
+        }
     }
 
     // As in resolve_free_call_target_symbol, keep the selected declaration
@@ -4907,7 +4916,7 @@ machine drain_worklist(
                     false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                     true -> {
                         let node: |types|::TypeReferenceNode = tables.type_references.nodes[slot];
-                        match node {
+                        transition node {
                             |types|::TypeReferenceNode::Unit -> {},
                             |types|::TypeReferenceNode::Callable { signature } -> {
                                 let at: u64 = signature.arena_index as u64;
@@ -5119,7 +5128,7 @@ machine drain_worklist(
                                     false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                                 }
                             }
-                        };
+                        }
                     }
                 }
             }
@@ -5206,8 +5215,9 @@ machine drain_worklist(
                 transition (stack.postcondition_owner == 0u32 || stack.deferred_guarantee) && slot < tables.expressions.count && slot < tables.expressions.nodes.length
                         && slot < MAX_EXPR_SYMS {
                     false -> push_work(stack, WORK_EXPR, handle, scope_symbol, resolved),
-                    true ->
-                        match tables.expressions.nodes[slot] {
+                    true -> {
+                        let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+                        transition node {
                             |exprs|::ExpressionNode::Integer { slot as int_slot } ->
                                 match (int_slot as u64) < tables.expressions.integer_expressions.length && tables.expressions.integer_expressions[int_slot as u64].value.has_landing {
                                     true -> {
@@ -5222,6 +5232,7 @@ machine drain_worklist(
                             |exprs|::ExpressionNode::SavedSubject { .. } -> {},
                             _ -> push_work(stack, WORK_EXPR, handle, scope_symbol, resolved)
                         }
+                    }
                 }
             }
         }
@@ -5243,7 +5254,8 @@ machine drain_worklist(
                 transition slot < tables.expressions.count && slot < MAX_EXPR_SYMS {
                     false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                     true -> {
-                        match tables.expressions.nodes[slot] {
+                        let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+                        transition node {
                             |exprs|::ExpressionNode::Integer { slot as int_slot } ->
                                 match (int_slot as u64) < tables.expressions.integer_expressions.length && tables.expressions.integer_expressions[int_slot as u64].value.has_landing {
                                     true -> {
@@ -5543,7 +5555,7 @@ machine drain_worklist(
                                 );
                                 push_expr_fast(source, tables, expression.value, scope_symbol, stack, resolved);
                             }
-                        };
+                        }
                     }
                 }
             }
@@ -5567,7 +5579,7 @@ machine drain_worklist(
                     false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                     true -> {
                         let stmt: |flow|::StatementNode = tables.statements.statements[slot];
-                        match stmt {
+                        transition stmt {
                             |flow|::StatementNode::LocalData { slot as local_slot } if (local_slot as u64) < tables.statements.local_data.length -> {
                                 let value: @|flow|::TableLocalData = @tables.statements.local_data[local_slot as u64];
                                 // LIFO order: bind local AFTER initializer and type resolve (non-recursive let).
@@ -5609,7 +5621,7 @@ machine drain_worklist(
                                 push_expr_fast(source, tables, value.call, scope_symbol, stack, resolved);
                             },
                             _ -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
-                        };
+                        }
                     }
                 }
             }
@@ -5629,7 +5641,7 @@ machine drain_worklist(
                 transition slot < (tables.statements.count as u64) && slot < tables.statements.statements.length {
                     true -> {
                         let stmt: |flow|::StatementNode = tables.statements.statements[slot];
-                        match stmt {
+                        transition stmt {
                             |flow|::StatementNode::LocalData { slot as local_slot } if (local_slot as u64) < tables.statements.local_data.length -> {
                                 let value: @|flow|::TableLocalData = @tables.statements.local_data[local_slot as u64];
                                 // A record-pattern marker precedes one runtime local per projection.
@@ -5648,7 +5660,7 @@ machine drain_worklist(
                                 };
                             },
                             _ -> {}
-                        };
+                        }
                     },
                     false -> {}
                 }

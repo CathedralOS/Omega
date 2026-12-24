@@ -666,8 +666,14 @@ public machine fix_weighted_in(
         term: WeightedTerm
     ) -> |po|::OptI64 {
         let shifted: i128 = (minimum as i128) + (term.offset as i128);
-        let product: i128 = shifted *| (term.coefficient as i128);
-        compact_offset(product +| (original as i128))
+        let coeff: i128 = term.coefficient as i128;
+        transition {
+            shifted >= -18446744073709551615i128 && shifted <= 18446744073709551615i128 -> compact_offset(shifted * coeff + (original as i128)),
+            coeff == 0i128 -> compact_offset(original as i128),
+            coeff == 1i128 -> compact_offset(shifted + (original as i128)),
+            coeff == -1i128 -> compact_offset((0i128 - shifted) + (original as i128)),
+            _ -> |po|::OptI64 { ok: false, value: 0 }
+        }
     }
 }
 

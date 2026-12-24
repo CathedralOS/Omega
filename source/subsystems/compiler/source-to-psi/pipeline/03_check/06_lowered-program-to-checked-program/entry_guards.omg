@@ -1022,26 +1022,29 @@ public machine admits(
                 guard.carrier == |types|::TYPE_U64 && index != 0 && receiver != 0 && collection != 0 && count > 0 && instruction(program, index).type_id == |types|::TYPE_U64
                     && ((!edge.greater && (edge.less || edge.equal)) || |collection_bounds|::fits_window(program, caller_machine_idx, offset, collection, count))
             },
-            |ir|::ScalarGuard::DifferenceBound { value, lower, upper } if value.field != 0 ->
+            |ir|::ScalarGuard::DifferenceBound { value, lower, upper } if value.field != 0 -> {
+                let upper_id: u32 = actual(program, call, upper);
+                let upper_length: |checks|::Interval = match upper_id == 0u32 {
+                    true -> |checks|::Interval { .. },
+                    false -> |flow|::collection_length_at(workspace, (upper_id as u64) - 1u64)
+                };
                 guard.carrier == |types|::TYPE_U64 && value.local == lower.local && lower.field != 0 && !value.is_length && !lower.is_length && upper.is_length
                     && upper.field == 0 && |record_limits|::proves(
                     program,
                     facts,
                     verdict,
-                    match actual(program, call, upper) {
-                        0u32 -> |checks|::Interval { .. },
-                        upper_id -> |flow|::collection_length_at(workspace, (upper_id as u64) - 1u64)
-                    },
+                    upper_length,
                     caller_machine_idx,
                     actual(program, call, value),
                     value.field,
                     lower.field,
-                    actual(program, call, upper),
+                    upper_id,
                     true,
                     branches,
                     positive,
                     negative
-                ),
+                )
+            },
             |ir|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
                 let v_arg: u32 = actual(program, call, value);
                 let l_arg: u32 = actual(program, call, lower);
@@ -1109,17 +1112,20 @@ public machine admits(
                     positive,
                     negative
                 ),
-            |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } ->
+            |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } -> {
+                let right_length: |checks|::Interval = match right.is_length {
+                    false -> |checks|::Interval { .. },
+                    true -> {
+                        let right_id: u32 = actual(program, call, right);
+                        match right_id == 0u32 {
+                            true -> |checks|::Interval { .. },
+                            false -> |flow|::collection_length_at(workspace, (right_id as u64) - 1u64)
+                        }
+                    }
+                };
                 linear_relation_call_holds(
                     program,
-                    match right.is_length {
-                        false -> |checks|::Interval { .. },
-                        true ->
-                            match actual(program, call, right) {
-                                0u32 -> |checks|::Interval { .. },
-                                right_id -> |flow|::collection_length_at(workspace, (right_id as u64) - 1u64)
-                            }
-                    },
+                    right_length,
                     facts,
                     history,
                     verdict,
@@ -1133,7 +1139,8 @@ public machine admits(
                     branches,
                     positive,
                     negative
-                ),
+                )
+            },
             |ir|::ScalarGuard::NotEqual { subject, value } -> {
                 let passed: u32 = actual(program, call, subject);
                 let id: u64 = passed as u64;
@@ -2134,7 +2141,7 @@ machine shifted_difference_bound(
             false -> {
                 let count: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, |bounds|::unique_immutable_init(program, remaining));
                 let offset: |checks|::Interval = |bounds|::operand(program, facts, verdict, start).range;
-                match count.local != 0 && offset.known && offset.minimum >= 0 && offset.minimum <= offset.maximum && count.delta <= 0i128 -| offset.maximum {
+                match count.local != 0 && offset.known && offset.minimum >= 0 && offset.minimum <= offset.maximum && offset.maximum >= 0i128 && count.delta <= 0i128 - offset.maximum {
                     true -> |bounds|::Operand { local: count.local, .. },
                     false -> |bounds|::Operand { .. }
                 }

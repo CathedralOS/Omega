@@ -645,7 +645,7 @@ machine walk(
                 slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length || slot >= resolved.expr_syms.length ->
                     false,
                 _ -> {
-                    let next: u64 = visit_integer(tables, resolved, context, @tables.expressions.nodes[slot], resolved.expr_syms[slot], typed, work, top);
+                    let next: u64 = visit_integer(tables, resolved, context, tables.expressions.nodes[slot], resolved.expr_syms[slot], typed, work, top);
                     transition {
                         next == top || next > work.length -> false,
                         _ -> {
@@ -665,7 +665,7 @@ machine visit_integer(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     context: IntegerContext,
-    node: @|exprs|::ExpressionNode,
+    node: |exprs|::ExpressionNode,
     symbol: u32,
     typed: @mutable |side|::TypedSyntaxSideTable,
     work: @mutable [u32],

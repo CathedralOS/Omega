@@ -38,7 +38,7 @@ const WORK_ARRAY_ELEMENTS: u8 = 14;
 const WORK_PATTERN_EXPAND: u8 = 15;
 const WORK_PATTERN_FINISH: u8 = 16;
 
-data ExprWorkItem [copy] {
+public data ExprWorkItem [copy] {
     kind: u8;
     handle: |rel|::PageHandle;
     expected_type: u32;
@@ -56,12 +56,12 @@ data ExprWorkItem [copy] {
     position: u32;
 }
 
-data ExprWorkStack {
+public data ExprWorkStack {
     items: [ExprWorkItem; EXPR_WORKLIST_CAP];
     len: u64;
 }
 
-data LocalTypeContext {
+public data LocalTypeContext {
     machine_symbol: u32;
     machine_result: u32;
     in_const_declaration: bool8;

@@ -7078,68 +7078,85 @@ machine retain_element_predicate(
                         summary.conjunct_start as u64,
                         summary.conjunct_count as u64
                     ),
-                Target::Machine { machine_index, postcondition } if machine_index < (program.machine_count as u64) && machine_index < program.machines.length -> {
-                    // Unwrap shared borrow `@arg` passed to `values: @[T; N]`.
-                    let unwrapped_slot: u64 = match tables.expressions.nodes[arg_slot] {
-                        |exprs|::ExpressionNode::Borrow { expression } ->
-                            match expression.access == 0u8 && expression.target.generation == generation && expression.target.arena_index > 0u32
-                                    && (expression.target.arena_index as u64) <= arg_slot {
-                                true -> (expression.target.arena_index - 1u32) as u64,
-                                false -> arg_slot
-                            },
-                        _ -> arg_slot
-                    };
-                    let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
-                    match postcondition {
-                        false -> {
-                            mutable prefix: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound { owner: machine_index, .. };
-                            let resolved_ok: bool8 = resolve_param_or_member_prefix(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                unwrapped_slot,
-                                machine_row,
-                                program,
-                                @mutable prefix
-                            );
-                            transition resolved_ok {
-                                true -> emit_requires_elem_conjuncts(program, prefix, summary.conjunct_start as u64, summary.conjunct_count as u64),
-                                false -> false
-                            }
-                        },
-                        true -> {
-                            mutable template: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { owner: machine_index, .. };
-                            let resolved_ok: bool8 = extract_ensures_field_path(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                unwrapped_slot,
-                                machine_row,
-                                program,
-                                false,
-                                @mutable template
-                            );
-                            let emitted: bool8 = resolved_ok && emit_ensures_elem_conjuncts(
-                                program,
-                                template,
-                                machine_row.sym_id,
-                                summary.conjunct_start as u64,
-                                summary.conjunct_count as u64
-                            );
-                            match emitted && machine_index < program.guarantees.length {
-                                true -> {
-                                    program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
-                                },
-                                false -> {}
-                            };
-                            emitted
-                        }
-                    }
-                },
+                Target::Machine { machine_index, postcondition } if machine_index < (program.machine_count as u64) && machine_index < program.machines.length ->
+                    apply_machine_elem(tables, resolved, typed, prepared, generation, arg_slot, summary, machine_index, postcondition, program),
                 _ -> false
             }
+    }
+
+    machine apply_machine_elem(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        generation: u32,
+        arg_slot: u64,
+        summary: |ir|::PredicateSummary,
+        machine_index: u64,
+        postcondition: bool8,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8
+        requires arg_slot < tables.expressions.nodes.length
+            && arg_slot < resolved.expr_syms.length
+            && machine_index < (program.machine_count as u64)
+            && machine_index < program.machines.length {
+        // Unwrap shared borrow `@arg` passed to `values: @[T; N]`.
+        let unwrapped_slot: u64 = match tables.expressions.nodes[arg_slot] {
+            |exprs|::ExpressionNode::Borrow { expression } ->
+                match expression.access == 0u8 && expression.target.generation == generation && expression.target.arena_index > 0u32 && (expression.target.arena_index as u64) <= arg_slot {
+                    true -> (expression.target.arena_index - 1u32) as u64,
+                    false -> arg_slot
+                },
+            _ -> arg_slot
+        };
+        let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
+        match postcondition {
+            false -> {
+                mutable prefix: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound { owner: machine_index, .. };
+                let resolved_ok: bool8 = resolve_param_or_member_prefix(
+                    tables,
+                    resolved,
+                    typed,
+                    prepared,
+                    unwrapped_slot,
+                    machine_row,
+                    program,
+                    @mutable prefix
+                );
+                transition resolved_ok {
+                    true -> emit_requires_elem_conjuncts(program, prefix, summary.conjunct_start as u64, summary.conjunct_count as u64),
+                    false -> false
+                }
+            },
+            true -> {
+                mutable template: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { owner: machine_index, .. };
+                let resolved_ok: bool8 = extract_ensures_field_path(
+                    tables,
+                    resolved,
+                    typed,
+                    prepared,
+                    unwrapped_slot,
+                    machine_row,
+                    program,
+                    false,
+                    @mutable template
+                );
+                let emitted: bool8 = resolved_ok && emit_ensures_elem_conjuncts(
+                    program,
+                    template,
+                    machine_row.sym_id,
+                    summary.conjunct_start as u64,
+                    summary.conjunct_count as u64
+                );
+                match emitted && machine_index < program.guarantees.length {
+                    true -> {
+                        program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                    },
+                    false -> {}
+                };
+                emitted
+            }
+        }
     }
 
     machine resolve_param_or_member_prefix(
@@ -7156,21 +7173,28 @@ machine retain_element_predicate(
             true -> false,
             false ->
                 match tables.expressions.nodes[slot] {
-                    |exprs|::ExpressionNode::Name { .. } -> {
-                        let local_id: u32 = |ir|::find_local_by_sym(program, machine_row.param_start, machine_row.param_count, resolved.expr_syms[slot]);
-                        match local_id != 0u32 {
-                            true -> {
-                                prefix.param_local = local_id;
-                                prefix.depth = 0u64;
-                                true
-                            },
-                            false -> false
-                        }
-                    },
+                    |exprs|::ExpressionNode::Name { .. } -> resolve_param_name_prefix(resolved.expr_syms[slot], machine_row, program, prefix),
                     |exprs|::ExpressionNode::Member { .. } ->
                         |data_bounds|::param_projection(tables, resolved, typed, prepared, slot, machine_row, program, prefix),
                     _ -> false
                 }
+        }
+    }
+
+    machine resolve_param_name_prefix(
+        sym_id: u32,
+        machine_row: |ir|::LoweredMachine,
+        program: @|ir|::LoweredProgram,
+        prefix: @mutable |ir|::ParameterFieldBound
+    ) -> bool8 {
+        let local_id: u32 = |ir|::find_local_by_sym(program, machine_row.param_start, machine_row.param_count, sym_id);
+        match local_id != 0u32 {
+            true -> {
+                prefix.param_local = local_id;
+                prefix.depth = 0u64;
+                true
+            },
+            false -> false
         }
     }
 
