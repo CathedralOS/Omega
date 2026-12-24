@@ -264,8 +264,8 @@ public data Prefix [copy] {
 // a tiny fraction of symbols. Keys store one-based symbol IDs (`slot + 1u64`)
 // so zero keys remain empty. Each table tracks `entry_buckets` for `O(count)`
 // clearing without faulting unused pages, and sets `overflowed` on saturation.
-public const MAX_SPARSE_MACHINE_ORIGINS: u64 = 32768u64;
-public const MACHINE_ORIGIN_BUCKETS: u64 = 65536u64;
+public const MAX_SPARSE_MACHINE_ORIGINS: u64 = 131072u64;
+public const MACHINE_ORIGIN_BUCKETS: u64 = 262144u64;
 public const MAX_SPARSE_PREFIXES: u64 = 8192u64;
 public const PREFIX_BUCKETS: u64 = 16384u64;
 public const MAX_SPARSE_CORE_VOCAB: u64 = 8192u64;
@@ -274,9 +274,9 @@ public const CORE_VOCAB_BUCKETS: u64 = 16384u64;
 public data SparseOriginTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; MACHINE_ORIGIN_BUCKETS];
+    buckets: [u32; MACHINE_ORIGIN_BUCKETS];
     keys: [u32; MAX_SPARSE_MACHINE_ORIGINS];
-    entry_buckets: [u16; MAX_SPARSE_MACHINE_ORIGINS];
+    entry_buckets: [u32; MAX_SPARSE_MACHINE_ORIGINS];
     values: [Origin; MAX_SPARSE_MACHINE_ORIGINS];
 }
 
@@ -684,6 +684,121 @@ public machine pub_clear_sparse_index(
     }
 }
 
+machine pub_probe_find_u32(
+    buckets: @[u32],
+    keys: @[u32],
+    count: u64,
+    key: u32,
+    pos: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining {
+    transition {
+        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> 0u64,
+        _ -> {
+            let raw: u64 = buckets[pos] as u64;
+            transition {
+                raw == 0u64 -> 0u64,
+                raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key -> raw,
+                _ -> pub_probe_find_u32(buckets, keys, count, key, pub_sparse_next(pos, buckets.length), remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine pub_sparse_find_u32(
+    buckets: @[u32],
+    keys: @[u32],
+    count: u64,
+    slot: u64
+) -> u64 {
+    transition slot >= MAX_SYMBOLS || count > keys.length || buckets.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let key: u32 = (slot + 1u64) as u32;
+            let start: u64 = pub_sparse_hash(key, buckets.length);
+            pub_probe_find_u32(buckets, keys, count, key, start, buckets.length)
+        }
+    }
+}
+
+machine pub_probe_insert_u32(
+    buckets: @mutable [u32],
+    keys: @mutable [u32],
+    entry_buckets: @mutable [u32],
+    count: u64,
+    key: u32,
+    pos: u64,
+    remaining: u64
+) -> SparseIndexInsert
+    terminates by remaining {
+    transition {
+        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> SparseIndexInsert { .. },
+        _ -> {
+            let raw: u64 = buckets[pos] as u64;
+            transition {
+                raw == 0u64 -> {
+                    transition count < keys.length && count < entry_buckets.length && count < 4294967295u64 && pos <= 4294967295u64 {
+                        true -> {
+                            keys[count] = key;
+                            entry_buckets[count] = pos as u32;
+                            buckets[pos] = (count + 1u64) as u32;
+                            SparseIndexInsert { entry_index: count, inserted: true, ok: true }
+                        },
+                        false -> SparseIndexInsert { .. }
+                    }
+                },
+                raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key ->
+                    SparseIndexInsert { entry_index: raw - 1u64, inserted: false, ok: true },
+                _ -> pub_probe_insert_u32(buckets, keys, entry_buckets, count, key, pub_sparse_next(pos, buckets.length), remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine pub_sparse_insert_u32(
+    buckets: @mutable [u32],
+    keys: @mutable [u32],
+    entry_buckets: @mutable [u32],
+    count: u64,
+    slot: u64
+) -> SparseIndexInsert {
+    transition slot >= MAX_SYMBOLS || count > keys.length || buckets.length == 0u64 {
+        true -> SparseIndexInsert { .. },
+        false -> {
+            let key: u32 = (slot + 1u64) as u32;
+            let start: u64 = pub_sparse_hash(key, buckets.length);
+            pub_probe_insert_u32(buckets, keys, entry_buckets, count, key, start, buckets.length)
+        }
+    }
+}
+
+public machine pub_clear_sparse_index_u32(
+    buckets: @mutable [u32],
+    keys: @mutable [u32],
+    entry_buckets: @mutable [u32],
+    entry: u64,
+    limit: u64
+)
+    requires entry <= limit
+    terminates by limit - entry {
+    transition entry < limit && entry < keys.length && entry < entry_buckets.length {
+        true -> {
+            let bucket: u64 = entry_buckets[entry] as u64;
+            match bucket < buckets.length {
+                true -> {
+                    buckets[bucket] = 0u32;
+                },
+                false -> {}
+            };
+            entry_buckets[entry] = 0u32;
+            keys[entry] = 0u32;
+            pub_clear_sparse_index_u32(buckets, keys, entry_buckets, entry + 1u64, limit)
+        },
+        false -> {}
+    }
+}
+
 public machine clear_publication_sparse_tables(
     facts: @mutable Publication
 ) {
@@ -694,7 +809,7 @@ public machine clear_publication_sparse_tables(
                 true -> facts.machine_origin.count,
                 false -> MAX_SPARSE_MACHINE_ORIGINS
             };
-            pub_clear_sparse_index(
+            pub_clear_sparse_index_u32(
                 @mutable facts.machine_origin.buckets[..],
                 @mutable facts.machine_origin.keys[..],
                 @mutable facts.machine_origin.entry_buckets[..],
@@ -747,7 +862,7 @@ public machine machine_origin_at(
     facts: @Publication,
     slot: u64
 ) -> Origin {
-    let raw: u64 = pub_sparse_find(@facts.machine_origin.buckets[..], @facts.machine_origin.keys[..], facts.machine_origin.count, slot);
+    let raw: u64 = pub_sparse_find_u32(@facts.machine_origin.buckets[..], @facts.machine_origin.keys[..], facts.machine_origin.count, slot);
     match raw > 0u64 && raw - 1u64 < facts.machine_origin.values.length {
         true -> facts.machine_origin.values[raw - 1u64],
         false -> Origin { .. }
@@ -762,7 +877,7 @@ public machine set_machine_origin(
     transition value.source_id == 0u64 && value.span.start == 0u64 && value.span.end == 0u64 {
         true -> true,
         false -> {
-            let res: SparseIndexInsert = pub_sparse_insert(
+            let res: SparseIndexInsert = pub_sparse_insert_u32(
                 @mutable facts.machine_origin.buckets[..],
                 @mutable facts.machine_origin.keys[..],
                 @mutable facts.machine_origin.entry_buckets[..],
