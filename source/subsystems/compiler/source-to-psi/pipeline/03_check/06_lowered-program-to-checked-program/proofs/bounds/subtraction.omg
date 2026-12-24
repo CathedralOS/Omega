@@ -45,7 +45,7 @@ machine order(
                 edge.less && |argument_order|::guarded(program, branches, history, dominators, inst.arg_b, false, inst.arg_a, false, false) -> at_least(edge),
                 subtracts_remainder(program, inst, left, rhs) -> |bounds|::Order { greater: true, .. },
                 |guards|::proves_arithmetic_relation(block_idx, program, history, machine_idx, inst, program.guard_count) -> at_least(edge),
-                edge.less && sub_chain_at_most_upper(program, verdict, inst.type_id, rhs, inst.arg_a, |bounds|::unique_immutable_init(program, inst.arg_a), |bounds|::stable_local(program, inst.arg_a), 6u64) ->
+                edge.less && sub_chain_at_most_upper(program, verdict, inst.type_id as u32, rhs, inst.arg_a, |bounds|::unique_immutable_init(program, inst.arg_a), |bounds|::stable_local(program, inst.arg_a), 6u64) ->
                     at_least(edge),
                 left.delta != 0i128 || right.delta != 0i128 -> edge,
                 _ -> {
@@ -65,7 +65,7 @@ machine order(
                         workspace,
                         verdict,
                         machine_idx,
-                        inst.type_id,
+                        inst.type_id as u32,
                         inst.arg_b,
                         inst.arg_a,
                         lhs,
@@ -95,7 +95,7 @@ machine order(
                             @dominators.negative
                         )) {
                         true -> at_least(edge),
-                        false -> |scalar_facts|::difference_order(program, facts, machine_idx, inst.type_id, a.local, a.length, b.local, b.length, edge)
+                        false -> |scalar_facts|::difference_order(program, facts, machine_idx, inst.type_id as u32, a.local, a.length, b.local, b.length, edge)
                     }
                 }
             }

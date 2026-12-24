@@ -67,8 +67,20 @@ machine check_boundary_crash(
                                 true -> {
                                     let crash_bits: u8 = |lowered_types|::boundary_crash_at(facts, member_slot);
                                     let caller: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, machine_idx);
-                                    match ((crash_bits & |lowered_types|::BOUNDARY_CRASH_TRAP) != 0u8 && !caller.trap.unconditional && !|crash_conditions|::covered_call(program, facts, verdict, machine_idx, facts.boundary_applications[app_slot].symbol, call, |lpir|::CRASH_TRAP, block_idx, program.boundary_crash_count, false)) {
-    true -> |cverdict|::record_refusal(
+                                    match ((crash_bits & |lowered_types|::BOUNDARY_CRASH_TRAP) != 0u8 && !caller.trap.unconditional && !|crash_conditions|::covered_call(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            machine_idx,
+                                            facts.boundary_applications[app_slot].symbol,
+                                            call,
+                                            |lpir|::CRASH_TRAP,
+                                            block_idx,
+                                            program.boundary_crash_count,
+                                            false
+                                        )) {
+                                        true ->
+                                            |cverdict|::record_refusal(
                                                 verdict,
                                                 |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
                                                 machine_idx,
@@ -76,23 +88,39 @@ machine check_boundary_crash(
                                                 inst_id,
                                                 |lpir|::CRASH_TRAP
                                             ),
-    false -> match ((crash_bits & |lowered_types|::BOUNDARY_CRASH_ABORT) != 0u8 && !caller.abort.unconditional && !|crash_conditions|::covered_call(program, facts, verdict, machine_idx, facts.boundary_applications[app_slot].symbol, call, |lpir|::CRASH_ABORT, block_idx, program.boundary_crash_count, false)) {
-    true -> |cverdict|::record_refusal(
-                                                verdict,
-                                                |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
-                                                machine_idx,
-                                                block_idx,
-                                                inst_id,
-                                                |lpir|::CRASH_ABORT
-                                            ),
-    false -> match ((crash_bits & |lowered_types|::BOUNDARY_CRASH_GUARANTEED) != 0u8 || call.type_id == |lowered_types|::TYPE_NEVER || is_empty_record_type(program, facts, call.type_id)) {
-    true -> {
-                                            workspace.normal_path = false;
-                                        },
-    false -> {}
-}
-}
-};
+                                        false ->
+                                            match ((crash_bits & |lowered_types|::BOUNDARY_CRASH_ABORT) != 0u8 && !caller.abort.unconditional
+                                                    && !|crash_conditions|::covered_call(
+                                                    program,
+                                                    facts,
+                                                    verdict,
+                                                    machine_idx,
+                                                    facts.boundary_applications[app_slot].symbol,
+                                                    call,
+                                                    |lpir|::CRASH_ABORT,
+                                                    block_idx,
+                                                    program.boundary_crash_count,
+                                                    false
+                                                )) {
+                                                true ->
+                                                    |cverdict|::record_refusal(
+                                                        verdict,
+                                                        |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                                        machine_idx,
+                                                        block_idx,
+                                                        inst_id,
+                                                        |lpir|::CRASH_ABORT
+                                                    ),
+                                                false ->
+                                                    match ((crash_bits & |lowered_types|::BOUNDARY_CRASH_GUARANTEED) != 0u8 || call.type_id == |lowered_types|::TYPE_NEVER
+                                                            || is_empty_record_type(program, facts, call.type_id as u32)) {
+                                                        true -> {
+                                                            workspace.normal_path = false;
+                                                        },
+                                                        false -> {}
+                                                    }
+                                            }
+                                    };
                                 }
                             }
                         }
@@ -133,7 +161,7 @@ machine first_order_arguments(
             let source: u64 = value -| 1;
             transition {
                 value == 0 || source >= program.insts.length -> false,
-                |instruction_shapes|::resolve_indirect_signature(facts, program.insts[source].type_id) != |lowered_types|::TYPE_NONE -> false,
+                |instruction_shapes|::resolve_indirect_signature(facts, program.insts[source].type_id as u32) != |lowered_types|::TYPE_NONE -> false,
                 _ -> first_order_arguments(program, facts, call, remaining - 1)
             }
         }

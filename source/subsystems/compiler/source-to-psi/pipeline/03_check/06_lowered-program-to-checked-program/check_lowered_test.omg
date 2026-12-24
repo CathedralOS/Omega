@@ -32,6 +32,18 @@ public trait LiteralWindowQualificationTests {
         crashes? Trap;
 }
 
+machine test_type_u16(
+    value: u32
+) -> u16
+    crashes? Trap {
+    match value <= 65535u32 {
+        true -> value as u16,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_refused_lowering_clears_the_previous_verdict()
     satisfies CheckLoweredTests::run
     crashes? Trap {
@@ -106,8 +118,8 @@ public machine test_literal_qualification_checks_the_decoded_bytes()
         |lowered_types|::FixedArrayLength::Literal { value: 1 }
     );
     program.machines[0].return_type = array;
-    program.insts[0].type_id = array;
-    program.insts[1].type_id = array;
+    program.insts[0].type_id = test_type_u16(array);
+    program.insts[1].type_id = test_type_u16(array);
     program.literal_bytes[0] = 65;
     _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 2u64, 1);
     |checker|::check_lowered_program(@program, @mutable verdict);
@@ -516,17 +528,17 @@ public machine test_check_multiblock_cfg_positive_and_negative()
     // A materialized guard still permits either incoming value.
     let flag: u32 = |fixture_types|::intern_boolean(@mutable prog_ok.types.pool, 8);
     prog_ok.locals[0].type_id = flag;
-    prog_ok.insts[0].type_id = flag;
+    prog_ok.insts[0].type_id = test_type_u16(flag);
     |checker|::check_lowered_program(@prog_ok, @mutable verdict);
     require_ok(verdict.admitted && |cverdict|::range_known_at(@verdict, 3) && |cverdict|::value_range_at(@verdict, 3).minimum == 11 && |cverdict|::value_range_at(
         @verdict,
         3
     ).maximum == 22);
     // Every arrival must carry a bounded value in the parameter's own type.
-    prog_ok.insts[1].type_id = |lowered_types|::TYPE_U8;
+    prog_ok.insts[1].type_id = test_type_u16(|lowered_types|::TYPE_U8);
     |checker|::check_lowered_program(@prog_ok, @mutable verdict);
     require_ok(!|cverdict|::range_known_at(@verdict, 3));
-    prog_ok.insts[1].type_id = |lowered_types|::TYPE_U64;
+    prog_ok.insts[1].type_id = test_type_u16(|lowered_types|::TYPE_U64);
     prog_ok.blocks[2].term_val_a = |lpir|::VALUE_NONE;
     |checker|::check_lowered_program(@prog_ok, @mutable verdict);
     require_ok(!|cverdict|::range_known_at(@verdict, 3));
@@ -1130,7 +1142,7 @@ public machine test_reference_field_write_preserves_binding_and_loan_checks()
         implicit_discard: false,
         selection: 0,
         op: |lpir|::OP_STORE_LOCAL,
-        type_id: exclusive,
+        type_id: test_type_u16(exclusive),
         arg_a: binding,
         arg_b: receiver,
         imm_u64: 0
@@ -1142,18 +1154,18 @@ public machine test_reference_field_write_preserves_binding_and_loan_checks()
     program.insts[2] = write;
     program.locals[0].type_id = shared;
     program.locals[0].is_mutable = true;
-    program.insts[0].type_id = shared;
+    program.insts[0].type_id = test_type_u16(shared);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
 
     program.locals[0].type_id = exclusive;
     program.locals[0].is_mutable = false;
-    program.insts[0].type_id = exclusive;
+    program.insts[0].type_id = test_type_u16(exclusive);
     let child: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_FIELD_READ, record, receiver, 16, 0);
     _ = |lpir|::append_inst(@mutable program, block, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, child, value, 8);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
-    program.insts[3].type_id = shared;
+    program.insts[3].type_id = test_type_u16(shared);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
 
@@ -1161,7 +1173,7 @@ public machine test_reference_field_write_preserves_binding_and_loan_checks()
         implicit_discard: false,
         selection: 0,
         op: |lpir|::OP_BORROW,
-        type_id: shared,
+        type_id: test_type_u16(shared),
         arg_a: receiver,
         arg_b: |lowered_types|::REF_ACCESS_SHARED,
         imm_u64: 0
@@ -1214,7 +1226,7 @@ public machine test_length_guard_is_retained_at_the_index_read()
         @verdict,
         4
     ) == 0);
-    program.insts[3].type_id = |fixture_types|::intern_boolean(@mutable program.types.pool, 8);
+    program.insts[3].type_id = test_type_u16(|fixture_types|::intern_boolean(@mutable program.types.pool, 8));
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && |cverdict|::index_minimum_length_at(@verdict, 5) == 4);
     program.insts[3].op = |lpir|::OP_GE;
@@ -1223,11 +1235,11 @@ public machine test_length_guard_is_retained_at_the_index_read()
     require_ok(verdict.refusal.inst_index == read && |cverdict|::index_minimum_length_at(@verdict, 5) == 0);
     require_ok(verdict.refusal.evidence in |cverdict|::RefusalEvidence::Unknown);
 
-    program.insts[3].type_id = |lowered_types|::TYPE_BOOL;
+    program.insts[3].type_id = test_type_u16(|lowered_types|::TYPE_BOOL);
     // A suffix permits its start at the end, unlike the index above.
     // Return the guard itself to keep the projection in its defining block.
     program.insts[5].op = |lpir|::OP_COLLECTION_WINDOW;
-    program.insts[5].type_id = view;
+    program.insts[5].type_id = test_type_u16(view);
     program.machines[0].return_type = |lowered_types|::TYPE_BOOL;
     |lpir|::set_block_terminator(@mutable program, enough, |lpir|::TERM_RETURN, guard, 0, 0, 0);
     |lpir|::set_block_terminator(@mutable program, short, |lpir|::TERM_RETURN, guard, 0, 0, 0);
@@ -1337,19 +1349,19 @@ public machine test_indexed_record_retains_the_parent_place()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS && verdict.refusal.inst_index == element);
     program.insts[2].imm_u64 = 1;
-    program.insts[3].type_id = shared;
+    program.insts[3].type_id = test_type_u16(shared);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE && verdict.refusal.inst_index == element);
-    program.insts[3].type_id = record;
+    program.insts[3].type_id = test_type_u16(record);
     program.locals[0].is_mutable = false;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE && verdict.refusal.related_id == binding);
     program.locals[0].type_id = shared;
-    program.insts[0].type_id = shared;
+    program.insts[0].type_id = test_type_u16(shared);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
     program.locals[0].type_id = exclusive;
-    program.insts[0].type_id = exclusive;
+    program.insts[0].type_id = test_type_u16(exclusive);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
     program.insts[6].arg_a = element;
@@ -1419,7 +1431,7 @@ public machine test_reference_index_write_preserves_bounds()
         0
     );
     program.locals[0].type_id = reference;
-    program.insts[0].type_id = reference;
+    program.insts[0].type_id = test_type_u16(reference);
     program.insts[1].imm_u64 = 4294967296;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
@@ -1442,13 +1454,13 @@ public machine test_reference_index_write_preserves_bounds()
         0
     );
     program.locals[0].type_id = open_array;
-    program.insts[0].type_id = open_array;
+    program.insts[0].type_id = test_type_u16(open_array);
     program.insts[1].imm_u64 = 0;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     require_ok(verdict.refusal.evidence in |cverdict|::RefusalEvidence::Unknown);
     program.locals[0].type_id = exclusive;
-    program.insts[0].type_id = exclusive;
+    program.insts[0].type_id = test_type_u16(exclusive);
     program.insts[1].imm_u64 = 3;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -1458,7 +1470,7 @@ public machine test_reference_index_write_preserves_bounds()
     require_exact_index(verdict.refusal, 9, 3);
     program.insts[1].imm_u64 = 1;
     program.locals[0].type_id = shared;
-    program.insts[0].type_id = shared;
+    program.insts[0].type_id = test_type_u16(shared);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
     require_ok(verdict.refusal.evidence in |cverdict|::RefusalEvidence::Unknown);
@@ -1717,11 +1729,11 @@ public machine test_exclusive_alias_holds_parent_loan_and_array_extent()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     program.insts[4].imm_u64 = 2;
-    program.insts[3].type_id = slice;
+    program.insts[3].type_id = test_type_u16(slice);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 
-    program.insts[3].type_id = array;
+    program.insts[3].type_id = test_type_u16(array);
     program.insts[3].arg_a = parent;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
@@ -1805,7 +1817,7 @@ public machine test_only_disjoint_integer_ranges_exclude_an_equality_crash()
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && verdict.checked_block_count == 3 && guard == 5);
-    program.insts[4].type_id = |fixture_types|::intern_boolean(@mutable program.types.pool, 8);
+    program.insts[4].type_id = test_type_u16(|fixture_types|::intern_boolean(@mutable program.types.pool, 8));
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && verdict.checked_block_count == 3);
     program.insts[1].imm_u64 = 3;
@@ -1879,10 +1891,10 @@ public machine test_checked_singleton_equality_excludes_only_the_unreachable_cra
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
     program.locals[0].is_mutable = false;
-    program.insts[3].type_id = |lowered_types|::TYPE_U32;
+    program.insts[3].type_id = test_type_u16(|lowered_types|::TYPE_U32);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
-    program.insts[3].type_id = |lowered_types|::TYPE_U64;
+    program.insts[3].type_id = test_type_u16(|lowered_types|::TYPE_U64);
 
     // Excluding an exit from the crash obligations still checks every instruction.
     _ = |lpir|::append_inst(@mutable program, rejected, |lpir|::OP_EQ, |lowered_types|::TYPE_BOOL, 0, expected, 0);
@@ -2070,7 +2082,7 @@ public machine test_boundary_target_keeps_its_exact_signature()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
     program.insts[2].imm_u64 = 1;
-    program.insts[2].type_id = |lowered_types|::TYPE_BOOL;
+    program.insts[2].type_id = test_type_u16(|lowered_types|::TYPE_BOOL);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
 }
@@ -2200,7 +2212,7 @@ public machine test_sized_boolean_literal_preserves_the_compared_carrier()
     let inverted: |bounds|::Branch = |bounds|::read(@program, @program.types, @verdict, program.blocks[0], 0);
     require_ok(inverted.op == |lpir|::OP_LT && inverted.positive == (no as u64) && inverted.negative == (yes as u64));
     // A different operand width cannot justify stripping the outer comparison.
-    program.insts[3].type_id = |fixture_types|::intern_boolean(@mutable program.types.pool, 4294967304u64);
+    program.insts[3].type_id = test_type_u16(|fixture_types|::intern_boolean(@mutable program.types.pool, 4294967304u64));
     let mixed: |bounds|::Branch = |bounds|::read(@program, @program.types, @verdict, program.blocks[0], 0);
     require_ok(mixed.op != |lpir|::OP_LT);
 }
@@ -2296,10 +2308,10 @@ public machine test_literal_bytes_belong_to_the_module_and_match_the_destination
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
-    program.insts[0].type_id = writable;
+    program.insts[0].type_id = test_type_u16(writable);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
-    program.insts[0].type_id = shared;
+    program.insts[0].type_id = test_type_u16(shared);
     program.insts[2].arg_b = 1;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
@@ -2490,7 +2502,7 @@ public machine test_affine_local_binding_consumes_one_live_resident()
     program.insts[3].arg_b = actual;
     program.insts[1] = |lpir|::LoweredInst {
         op: |lpir|::OP_BORROW,
-        type_id: shared,
+        type_id: test_type_u16(shared),
         arg_a: prior,
         arg_b: |lowered_types|::REF_ACCESS_SHARED,
         ..
@@ -2502,7 +2514,7 @@ public machine test_affine_local_binding_consumes_one_live_resident()
     // cannot restore the moved source in the successor.
     program.insts[1] = |lpir|::LoweredInst {
         op: |lpir|::OP_CONST_UINT,
-        type_id: |lowered_types|::TYPE_U64,
+        type_id: test_type_u16(|lowered_types|::TYPE_U64),
         imm_u64: 1,
         ..
     };
@@ -2584,8 +2596,13 @@ public machine test_affine_call_moves_consume_the_actual_and_its_local()
     program.types.sym_types[52] = record;
     program.field_count = 1;
     program.locals[0].type_id = outer;
-    program.insts[0].type_id = outer;
-    program.insts[1] = |lpir|::LoweredInst { op: |lpir|::OP_FIELD_READ, type_id: record, arg_a: actual, .. };
+    program.insts[0].type_id = test_type_u16(outer);
+    program.insts[1] = |lpir|::LoweredInst {
+        op: |lpir|::OP_FIELD_READ,
+        type_id: test_type_u16(record),
+        arg_a: actual,
+        ..
+    };
     program.args[0] = 2;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && |cverdict|::moved_into_argument_at(@verdict, 1) == 1);
@@ -2635,15 +2652,15 @@ public machine test_payload_evidence_requires_the_selected_edge_and_subject()
         0
     );
     program.locals[0].type_id = reference;
-    program.insts[0].type_id = reference;
-    read.type_id = |lowered_types|::TYPE_U64;
+    program.insts[0].type_id = test_type_u16(reference);
+    read.type_id = test_type_u16(|lowered_types|::TYPE_U64);
     require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @positive, @empty, read, true) == 52);
     require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @positive, @empty, read, false) == 0);
-    read.type_id = reference;
+    read.type_id = test_type_u16(reference);
     require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @positive, @empty, read, true) == 0);
     read.type_id = 0;
     program.locals[0].type_id = ty;
-    program.insts[0].type_id = ty;
+    program.insts[0].type_id = test_type_u16(ty);
     read.imm_u64 = 53;
     require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @positive, @empty, read, false) == 0);
     read.imm_u64 = 52;
@@ -2716,7 +2733,7 @@ public machine test_projected_payload_requires_the_tested_value_and_a_stable_roo
     );
     program.locals[0].type_id = reference;
     program.locals[0].is_param = true;
-    program.insts[0].type_id = reference;
+    program.insts[0].type_id = test_type_u16(reference);
     mutable history: |projections|::History;
     |projections|::record(@mutable history, 0, |lpir|::OP_LOAD_LOCAL);
     |projections|::record(@mutable history, 1, |lpir|::OP_FIELD_READ);
@@ -2893,7 +2910,7 @@ public machine test_write_only_places_cannot_supply_values_or_hide_indexed_debt(
     // A writable view cannot shed the same requirement by changing the owner.
     program.insts[5] = |lpir|::LoweredInst {
         op: |lpir|::OP_BORROW,
-        type_id: writable,
+        type_id: test_type_u16(writable),
         arg_a: collection,
         arg_b: 2,
         ..
@@ -2907,7 +2924,7 @@ public machine test_write_only_places_cannot_supply_values_or_hide_indexed_debt(
     // Using the projected element as a value is an observation, even through a dereference.
     program.insts[5] = |lpir|::LoweredInst {
         op: |lpir|::OP_FIELD_READ,
-        type_id: |lowered_types|::TYPE_U64,
+        type_id: test_type_u16(|lowered_types|::TYPE_U64),
         arg_a: element,
         ..
     };
@@ -2999,16 +3016,26 @@ public machine test_sibling_call_loans_end_together_only_on_first_use()
     program.fields[2].type_id = |lowered_types|::TYPE_U32;
 
     // Consuming the first temporary before the call prevents closing the group.
-    program.insts[3] = |lpir|::LoweredInst { op: |lpir|::OP_DEREF, type_id: element, arg_a: left, .. };
+    program.insts[3] = |lpir|::LoweredInst {
+        op: |lpir|::OP_DEREF,
+        type_id: test_type_u16(element),
+        arg_a: left,
+        ..
+    };
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT && verdict.refusal.inst_index == observe);
     program.insts[3] = |lpir|::LoweredInst {
         op: |lpir|::OP_CONST_UINT,
-        type_id: |lowered_types|::TYPE_U32,
+        type_id: test_type_u16(|lowered_types|::TYPE_U32),
         imm_u64: 3,
         ..
     };
-    program.insts[7] = |lpir|::LoweredInst { op: |lpir|::OP_DEREF, type_id: element, arg_a: left, .. };
+    program.insts[7] = |lpir|::LoweredInst {
+        op: |lpir|::OP_DEREF,
+        type_id: test_type_u16(element),
+        arg_a: left,
+        ..
+    };
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE && verdict.refusal.inst_index == observe);
 }
@@ -3071,7 +3098,7 @@ public machine test_shared_call_temporary_expires_without_closing_sibling_loans(
     let escaping: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_MACHINE, first, 1, shared);
     program.types.sym_types[1] = escaping;
     program.types.boundary_applications[0].signature = escaping;
-    program.insts[4].type_id = shared;
+    program.insts[4].type_id = test_type_u16(shared);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
 
@@ -3096,7 +3123,7 @@ public machine test_shared_call_temporary_expires_without_closing_sibling_loans(
     program.machine_count = 2;
     program.insts[4] = |lpir|::LoweredInst {
         op: |lpir|::OP_CALL,
-        type_id: |lowered_types|::TYPE_UNIT,
+        type_id: test_type_u16(|lowered_types|::TYPE_UNIT),
         arg_a: 2,
         imm_u64: 1,
         ..
@@ -3117,7 +3144,7 @@ public machine test_shared_call_temporary_expires_without_closing_sibling_loans(
         |lowered_types|::REF_ACCESS_MUTABLE,
         0
     );
-    program.insts[2].type_id = exclusive;
+    program.insts[2].type_id = test_type_u16(exclusive);
     program.insts[2].arg_b = |lowered_types|::REF_ACCESS_MUTABLE;
     program.insts[3] = literal;
     program.locals[1].type_id = exclusive;
@@ -3137,7 +3164,12 @@ public machine test_shared_call_temporary_expires_without_closing_sibling_loans(
     program.locals[2].type_id = bytes;
     program.literal_bytes[0] = 97;
     program.literal_count = 1;
-    program.insts[3] = |lpir|::LoweredInst { op: |lpir|::OP_CONST_BYTES, type_id: bytes, arg_b: 1, .. };
+    program.insts[3] = |lpir|::LoweredInst {
+        op: |lpir|::OP_CONST_BYTES,
+        type_id: test_type_u16(bytes),
+        arg_b: 1,
+        ..
+    };
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted);
     program.insts[3].arg_b = 2;
@@ -3158,7 +3190,7 @@ public machine test_shared_call_temporary_expires_without_closing_sibling_loans(
     // An earlier aggregate use can keep the very same loan live.
     program.insts[3] = |lpir|::LoweredInst {
         op: |lpir|::OP_STRUCT_INIT,
-        type_id: record,
+        type_id: test_type_u16(record),
         arg_a: 0,
         arg_b: 1,
         ..
@@ -4460,7 +4492,7 @@ public machine test_divisibility_is_rechecked_on_field_writes()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == store);
     program.insts[1].imm_u64 = 12;
-    program.insts[1].type_id = |lowered_types|::TYPE_U32;
+    program.insts[1].type_id = test_type_u16(|lowered_types|::TYPE_U32);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == store);
 }
@@ -4738,17 +4770,17 @@ public machine test_deref_store_through_immutable_write_ref_local_and_refusals()
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin 1: rebinding `let dst: @write i32` to another reference is refused.
-    program.insts[6].type_id = write_i32;
+    program.insts[6].type_id = test_type_u16(write_i32);
     program.insts[6].arg_b = w_ref;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
 
     // Negative twin 2: deref store through `@shared i32` is strictly refused.
     program.locals[1].type_id = shared_i32;
-    program.insts[3].type_id = shared_i32;
+    program.insts[3].type_id = test_type_u16(shared_i32);
     program.insts[3].arg_b = |lowered_types|::REF_ACCESS_SHARED;
-    program.insts[4].type_id = shared_i32;
-    program.insts[6].type_id = |lowered_types|::TYPE_I32;
+    program.insts[4].type_id = test_type_u16(shared_i32);
+    program.insts[6].type_id = test_type_u16(|lowered_types|::TYPE_I32);
     program.insts[6].arg_b = val_c;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
@@ -5350,7 +5382,7 @@ public machine test_disjoint_receiver_field_restoration_and_mutable_local_field_
 
     // Negative twin A: reading from the corrupted `counter` itself must NOT trust Counter's invariant.
     require_ok(ld_source == 4u32);
-    program.insts[3].type_id = mut_counter_ty;
+    program.insts[3].type_id = test_type_u16(mut_counter_ty);
     program.insts[3].arg_a = p_counter;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
@@ -5667,7 +5699,7 @@ public machine test_deref_projection_bounds_and_store_invalidation()
     require_ok(_st_tmp == 7u32);
     prog_deref.insts[6] = |lpir|::LoweredInst {
         op: |lpir|::OP_STORE_LOCAL,
-        type_id: |lowered_types|::TYPE_U64,
+        type_id: test_type_u16(|lowered_types|::TYPE_U64),
         arg_a: p_ref,
         arg_b: ld_big,
         ..
@@ -5827,7 +5859,7 @@ public machine test_layout_queries_atomic_indirect_call_and_authored_assembly_fa
     );
     |lpir|::set_atomic_domain(@mutable program, 2u64, 1u32);
     program.insts[1].imm_u64 = 128;
-    program.insts[2].type_id = |lowered_types|::TYPE_U64;
+    program.insts[2].type_id = test_type_u16(|lowered_types|::TYPE_U64);
     program.insts[2].arg_a = |lpir|::ATOMIC_OP_FETCH_OR;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
@@ -5837,7 +5869,7 @@ public machine test_layout_queries_atomic_indirect_call_and_authored_assembly_fa
     require_ok(|checker|::is_admitted(@verdict));
     |lpir|::set_atomic_domain(@mutable program, 2u64, 0u32);
     program.insts[1].imm_u64 = 1;
-    program.insts[2].type_id = |lowered_types|::TYPE_UNIT;
+    program.insts[2].type_id = test_type_u16(|lowered_types|::TYPE_UNIT);
     program.insts[2].arg_a = |lpir|::ATOMIC_OP_STORE;
 
     // Negative twin B1: OP_AUTHORED_ASSEMBLY with empty graph handle (arg_a == 0) refuses INVALID_SSA_USE.
@@ -5895,7 +5927,7 @@ public machine test_layout_queries_atomic_indirect_call_and_authored_assembly_fa
 
     // Negative twin C2: wrong return type on OP_INDIRECT_CALL refuses INVALID_CALL_TARGET.
     program.insts[2].arg_a = ld_fn;
-    program.insts[2].type_id = |lowered_types|::TYPE_BOOL;
+    program.insts[2].type_id = test_type_u16(|lowered_types|::TYPE_BOOL);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
 }
@@ -6108,19 +6140,19 @@ public machine test_mutable_window_borrowed_case_test_and_nested_zero_structural
 
     // Negative twin 1: mutable window over a shared `@[u64]` slice must refuse fail-closed.
     program.locals[0].type_id = shared_slice;
-    program.insts[0].type_id = shared_slice;
+    program.insts[0].type_id = test_type_u16(shared_slice);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 
     // Negative twin 2: `OP_ESTABLISH_ZEROED_STRUCTURAL` on a reference `@u64` must refuse fail-closed.
     program.locals[0].type_id = mut_slice;
-    program.insts[0].type_id = mut_slice;
-    program.insts[6].type_id = ref_u64;
+    program.insts[0].type_id = test_type_u16(mut_slice);
+    program.insts[6].type_id = test_type_u16(ref_u64);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 
     // Negative twin 3: `OP_CASE_TEST` on `@Choice` with unrelated variant `Other::B` must refuse fail-closed.
-    program.insts[6].type_id = nested_arr;
+    program.insts[6].type_id = test_type_u16(nested_arr);
     program.insts[7].imm_u64 = 12u64;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
@@ -6467,11 +6499,11 @@ public machine test_build_prelude_checked_program_admits_valid_and_refuses_misma
     program.args[0] = name_bytes;
 
     // Negative twin 2: writing BuildTarget into BuildPlan.product (field 0) must refuse.
-    program.insts[4].type_id = target_ty;
+    program.insts[4].type_id = test_type_u16(target_ty);
     program.insts[4].arg_b = win_val;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
-    program.insts[4].type_id = product_ty;
+    program.insts[4].type_id = test_type_u16(product_ty);
     program.insts[4].arg_b = app_val;
 
     // Negative twin 3: calling Build::artifact_only with wrong arity (1 instead of 2) must refuse.
@@ -7157,11 +7189,11 @@ public machine test_constructor_establishes_only_its_own_payload_equality()
     require_ok(verdict.admitted);
 
     // Keep the two values equal. The second field still requires a u64.
-    program.insts[1].type_id = |lowered_types|::TYPE_U32;
+    program.insts[1].type_id = test_type_u16(|lowered_types|::TYPE_U32);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE && verdict.refusal.inst_index == constructed);
 
-    program.insts[1].type_id = |lowered_types|::TYPE_U64;
+    program.insts[1].type_id = test_type_u16(|lowered_types|::TYPE_U64);
     program.insts[1].imm_u64 = 16;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == constructed);
@@ -9723,16 +9755,16 @@ public machine test_disjoint_param_field_write_preserves_and_invalidates_bounds(
     program.insts[4].imm_u64 = 3u64;
     program.types.sym_types[19] = slice_ty;
     program.fields[0].type_id = slice_ty;
-    program.insts[1].type_id = slice_ty;
-    program.insts[6].type_id = slice_ty;
+    program.insts[1].type_id = test_type_u16(slice_ty);
+    program.insts[6].type_id = test_type_u16(slice_ty);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict));
 
     // Negative twin 3: sum/case records fail closed.
     program.types.sym_types[19] = array_ty;
     program.fields[0].type_id = array_ty;
-    program.insts[1].type_id = array_ty;
-    program.insts[6].type_id = array_ty;
+    program.insts[1].type_id = test_type_u16(array_ty);
+    program.insts[6].type_id = test_type_u16(array_ty);
     |lpir|::set_record_at(@mutable program, 9, |lpir|::SourceRecord::Cases { first: 0u32, count: 1u32 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict));
@@ -9937,12 +9969,12 @@ public machine test_policy_integer_index_read_twins()
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin 1: wrong carrier width (i64 vs i32) fails closed.
-    program.insts[2].type_id = |lowered_types|::TYPE_I64;
+    program.insts[2].type_id = test_type_u16(|lowered_types|::TYPE_I64);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 
     // Negative twin 2: mismatched policy tag (Saturating vs Wrapping) fails closed.
-    program.insts[2].type_id = sat_i32;
+    program.insts[2].type_id = test_type_u16(sat_i32);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
@@ -10109,7 +10141,7 @@ public machine test_byte_field_subslice_qualification_twins()
     _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 2u64, 4u8);
     _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 3u64, 4u8);
     program.locals[0].type_id = mut_rec;
-    program.insts[0].type_id = mut_rec;
+    program.insts[0].type_id = test_type_u16(mut_rec);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && |cverdict|::literal_domain_at(@verdict, 6) == 0u32);
 }
@@ -10449,13 +10481,13 @@ public machine test_policy_case_payload_requires_the_declared_integer_carrier()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted);
 
-    program.insts[0].type_id = |lowered_types|::TYPE_I64;
+    program.insts[0].type_id = test_type_u16(|lowered_types|::TYPE_I64);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE && verdict.refusal.inst_index == constructed);
-    program.insts[0].type_id = |lowered_types|::TYPE_U32;
+    program.insts[0].type_id = test_type_u16(|lowered_types|::TYPE_U32);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE && verdict.refusal.inst_index == constructed);
-    program.insts[0].type_id = saturating;
+    program.insts[0].type_id = test_type_u16(saturating);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE && verdict.refusal.inst_index == constructed);
 }
@@ -10532,13 +10564,13 @@ public machine test_policy_integer_field_projection_twins()
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin 1: wrong carrier width (i64 vs i32) on OP_FIELD_READ fails closed.
-    program.insts[1].type_id = |lowered_types|::TYPE_I64;
+    program.insts[1].type_id = test_type_u16(|lowered_types|::TYPE_I64);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 
     // Negative twin 2: mismatched policy tag (Saturating vs Wrapping) on OP_FIELD_WRITE fails closed.
-    program.insts[1].type_id = |lowered_types|::TYPE_I32;
-    program.insts[3].type_id = sat_i32;
+    program.insts[1].type_id = test_type_u16(|lowered_types|::TYPE_I32);
+    program.insts[3].type_id = test_type_u16(sat_i32);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
@@ -11718,17 +11750,22 @@ public machine test_nested_field_loans_compare_the_full_place()
     program.locals[0].is_mutable = true;
     // Two reads of root.2, followed by root.2.0 and root.2.1.0.
     program.inst_count = 7;
-    program.insts[0] = |lpir|::LoweredInst { op: |lpir|::OP_LOAD_LOCAL, type_id: record, arg_a: 1, .. };
+    program.insts[0] = |lpir|::LoweredInst {
+        op: |lpir|::OP_LOAD_LOCAL,
+        type_id: test_type_u16(record),
+        arg_a: 1,
+        ..
+    };
     program.insts[1] = |lpir|::LoweredInst {
         op: |lpir|::OP_FIELD_READ,
-        type_id: record,
+        type_id: test_type_u16(record),
         arg_a: 1,
         arg_b: 2,
         ..
     };
     program.insts[2] = |lpir|::LoweredInst {
         op: |lpir|::OP_FIELD_READ,
-        type_id: record,
+        type_id: test_type_u16(record),
         arg_a: 2,
         arg_b: 0,
         ..
@@ -11736,21 +11773,21 @@ public machine test_nested_field_loans_compare_the_full_place()
     program.insts[3] = program.insts[0];
     program.insts[4] = |lpir|::LoweredInst {
         op: |lpir|::OP_FIELD_READ,
-        type_id: record,
+        type_id: test_type_u16(record),
         arg_a: 4,
         arg_b: 2,
         ..
     };
     program.insts[5] = |lpir|::LoweredInst {
         op: |lpir|::OP_FIELD_READ,
-        type_id: record,
+        type_id: test_type_u16(record),
         arg_a: 5,
         arg_b: 1,
         ..
     };
     program.insts[6] = |lpir|::LoweredInst {
         op: |lpir|::OP_FIELD_READ,
-        type_id: |lowered_types|::TYPE_U64,
+        type_id: test_type_u16(|lowered_types|::TYPE_U64),
         arg_a: 6,
         arg_b: 0,
         ..
@@ -11779,38 +11816,38 @@ public machine test_nested_field_loans_compare_the_full_place()
     // root.2[i].0 and root.2[j].1 are disjoint even if i and j coincide.
     let array: u32 = |fixture_types|::intern_array(@mutable program.types.pool, record, |lowered_types|::FixedArrayLength::Literal { value: 4 });
     program.inst_count = 10;
-    program.insts[1].type_id = array;
-    program.insts[4].type_id = array;
+    program.insts[1].type_id = test_type_u16(array);
+    program.insts[4].type_id = test_type_u16(array);
     program.insts[2] = |lpir|::LoweredInst {
         op: |lpir|::OP_CONST_UINT,
-        type_id: |lowered_types|::TYPE_U64,
+        type_id: test_type_u16(|lowered_types|::TYPE_U64),
         ..
     };
     program.insts[5] = program.insts[2];
     program.insts[6] = |lpir|::LoweredInst {
         op: |lpir|::OP_INDEX_READ,
-        type_id: record,
+        type_id: test_type_u16(record),
         arg_a: 2,
         arg_b: 3,
         ..
     };
     program.insts[7] = |lpir|::LoweredInst {
         op: |lpir|::OP_INDEX_READ,
-        type_id: record,
+        type_id: test_type_u16(record),
         arg_a: 5,
         arg_b: 6,
         ..
     };
     program.insts[8] = |lpir|::LoweredInst {
         op: |lpir|::OP_FIELD_READ,
-        type_id: |lowered_types|::TYPE_U64,
+        type_id: test_type_u16(|lowered_types|::TYPE_U64),
         arg_a: 7,
         arg_b: 0,
         ..
     };
     program.insts[9] = |lpir|::LoweredInst {
         op: |lpir|::OP_FIELD_READ,
-        type_id: |lowered_types|::TYPE_U64,
+        type_id: test_type_u16(|lowered_types|::TYPE_U64),
         arg_a: 8,
         arg_b: 1,
         ..

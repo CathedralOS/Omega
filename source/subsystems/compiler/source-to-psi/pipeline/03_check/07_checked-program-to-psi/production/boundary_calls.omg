@@ -550,7 +550,7 @@ public machine declare_process_exit(
         _ -> {
             let row: |types|::BoundaryApplication = typed.boundary_applications[application - 1];
             let unit_shape: |machine_results|::Shape = |machine_results|::Shape {
-                source: inst.type_id,
+                source: inst.type_id as u32,
                 carrier: |scalar|::unit_result_type(),
                 ..
             };
@@ -615,8 +615,8 @@ public machine emit(
         true -> |types|::type_data_c(@typed.pool, signature),
         false -> |types|::TYPE_NONE
     };
-    let ret_ok: bool8 = inst.type_id == sig_ret || (|types|::is_erased_data_type(typed, inst.type_id) && |types|::is_erased_data_type(typed, sig_ret)
-        && |types|::types_compatible(@typed.pool, inst.type_id, sig_ret));
+    let ret_ok: bool8 = inst.type_id == sig_ret || (|types|::is_erased_data_type(typed, inst.type_id as u32) && |types|::is_erased_data_type(typed, sig_ret)
+        && |types|::types_compatible(@typed.pool, inst.type_id as u32, sig_ret));
     transition {
         application == 0 || application > typed.boundary_applications.length || signature == |types|::TYPE_NONE -> |args|::Emitted { .. },
         !ret_ok || inst.imm_u64 != (|types|::type_data_b(@typed.pool, signature) as u64) -> |args|::Emitted { .. },
@@ -685,7 +685,7 @@ public machine emit(
                         multiplicity: shape.multiplicity,
                         ..
                     },
-                inst.type_id == |types|::TYPE_UNIT || |storage|::is_uninhabited(typed, program, inst.type_id) || |types|::is_erased_data_type(typed, inst.type_id) ->
+                inst.type_id == |types|::TYPE_UNIT || |storage|::is_uninhabited(typed, program, inst.type_id as u32) || |types|::is_erased_data_type(typed, inst.type_id as u32) ->
                     |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
                 _ -> |codec|::boundary_call_result_scalar(result.scalar_type)
             };

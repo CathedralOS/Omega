@@ -53,10 +53,10 @@ machine emit_selected_element(
             let place: u64 = |projection|::projected_root(@workspace.input, destination, @mutable path);
             let base: |lowered_ir|::LoweredInst = program.insts[root];
             let borrowed: bool8 = (destination.access == |declaration|::ACCESS_MUTABLE_BORROW || destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW)
-                && |typed_table|::type_kind(@typed.pool, base.type_id) == |typed_table|::TY_KIND_REFERENCE && (|typed_table|::type_data_b(
+                && |typed_table|::type_kind(@typed.pool, base.type_id as u32) == |typed_table|::TY_KIND_REFERENCE && (|typed_table|::type_data_b(
                 @typed.pool,
-                base.type_id
-            ) == |typed_table|::REF_ACCESS_MUTABLE || |typed_table|::type_data_b(@typed.pool, base.type_id) == |typed_table|::REF_ACCESS_WRITE_ONLY);
+                base.type_id as u32
+            ) == |typed_table|::REF_ACCESS_MUTABLE || |typed_table|::type_data_b(@typed.pool, base.type_id as u32) == |typed_table|::REF_ACCESS_WRITE_ONLY);
             let inst: |lowered_ir|::LoweredInst = program.insts[slot];
             let segment: u64 = workspace.input.path_seg_count;
             transition {
@@ -68,13 +68,13 @@ machine emit_selected_element(
                     }
                 },
                 |place_uses|::observes_place(program, slot) -> |place_updates|::observe_projection(slot, place, destination.access, @path, state, workspace),
-                !(|projection|::nominal(@typed.pool, inst.type_id) || |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_ARRAY) -> {
+                !(|projection|::nominal(@typed.pool, inst.type_id as u32) || |typed_table|::type_kind(@typed.pool, inst.type_id as u32) == |typed_table|::TY_KIND_ARRAY) -> {
                     transition destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW {
                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                         false -> {
                             let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
                                 id: state.next_value_id,
-                                scalar_type: |storage|::scalar_type_for_type_id(typed, inst.type_id)
+                                scalar_type: |storage|::scalar_type_for_type_id(typed, inst.type_id as u32)
                             };
                             transition {
                                 path.count > 16 || !|projection|::append_path(@path, @mutable workspace.input, path.count, false) ->
@@ -116,7 +116,7 @@ machine emit_selected_element(
                 workspace.needs_value[slot] ->
                     match destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW {
                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
-                        false -> |place_uses|::capture_field(inst.type_id, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace)
+                        false -> |place_uses|::capture_field(inst.type_id as u32, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace)
                     },
                 segment >= workspace.input.path_segs.length -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 _ -> {
@@ -150,8 +150,11 @@ machine emit_array_access(
     transition {
         a == 0 || a > slot || b == 0 || b > slot -> invalid,
         _ -> {
-            let collection: u32 = |typed_table|::reference_carrier(@typed.pool, program.insts[a - 1].type_id);
-            let structural_element: bool8 = |projection|::nominal(@typed.pool, inst.type_id) || |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_ARRAY;
+            let collection: u32 = |typed_table|::reference_carrier(@typed.pool, program.insts[a - 1].type_id as u32);
+            let structural_element: bool8 = |projection|::nominal(@typed.pool, inst.type_id as u32) || |typed_table|::type_kind(
+                @typed.pool,
+                inst.type_id as u32
+            ) == |typed_table|::TY_KIND_ARRAY;
             let index: |lowered_ir|::LoweredInst = program.insts[b - 1];
             let extent: u64 = match |typed_table|::array_length(@typed.pool, collection) {
                 |typed_table|::FixedArrayLength::Literal { value } -> value,
@@ -169,7 +172,7 @@ machine emit_array_access(
                 extent == 0 || inst.type_id == |typed_table|::TYPE_NONE || |typed_table|::type_kind(@typed.pool, collection) != |typed_table|::TY_KIND_ARRAY ->
                     invalid,
                 |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, collection)) != inst.type_id -> invalid,
-                !structural_element && !|storage|::scalar_field(typed, inst.type_id) -> invalid,
+                !structural_element && !|storage|::scalar_field(typed, inst.type_id as u32) -> invalid,
                 selector == 0 || !|value_bindings|::is_local_integer(ty) || (fixed && index.imm_u64 >= extent) -> invalid,
                 index.op == |lowered_ir|::OP_CONST_INTEGER128 && (index.arg_a != 0 || index.arg_b != 0) -> invalid,
                 !fixed && !|canonical_publish|::canonical_push_runtime_index_seal_with_facts(@mutable workspace.input, state.machine_id, state.next_obligation_id, selector, ty, extent, fact) ->

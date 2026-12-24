@@ -67,7 +67,7 @@ machine emit_replacement(
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
     let scalar: bool8 = (inst.op == |lowered_ir|::OP_INDEX_WRITE || inst.op == |lowered_ir|::OP_FIELD_WRITE) && !|projection|::owned_call_type(
         @typed.pool,
-        inst.type_id
+        inst.type_id as u32
     );
     let replacement: u64 = match scalar {
         true -> |place_uses|::element_value(typed, program, workspace, slot, inst),

@@ -87,7 +87,7 @@ public machine append(
                 // The private callee drops this formal only after all actuals agree.
                 rows.formals in Formals::Parameters && |callbacks|::signature(typed, ty) != 0 ->
                     append(typed, program, values, carriers, places, moves, input, rows, index + 1),
-                !|types|::accepts_call_argument(typed, ty, program.insts[slot].type_id) -> false,
+                !|types|::accepts_call_argument(typed, ty, program.insts[slot].type_id as u32) -> false,
                 declare && (!|codec|::has_room(input, order, input.boundary_param_order.length) || order >= input.boundary_param_order.length) -> false,
                 primitive && (!|scalar|::same_type(carrier, carriers[slot]) || !scalar_argument(carrier, values[slot], declare, input)) -> false,
                 !primitive && !structural_argument(typed, ty, places[slot], rows, declare, slot < |checked_verdict|::MAX_CHECKED_VALUES && (|checked_verdict|::moved_into_argument_in(moves, slot) as u64) == source +| 1, input) ->

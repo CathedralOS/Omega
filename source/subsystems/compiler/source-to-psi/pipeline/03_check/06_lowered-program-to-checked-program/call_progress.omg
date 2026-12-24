@@ -377,7 +377,7 @@ machine producer(
                 program.locals[local - 1].is_param -> id,
                 program.locals[local - 1].is_mutable -> 0,
                 _ -> {
-                    let source: u64 = initializer(program, stores[local - 1] as u64, id, value.type_id);
+                    let source: u64 = initializer(program, stores[local - 1] as u64, id, value.type_id as u32);
                     transition {
                         source == 0 || source >= id || program.insts[source - 1].type_id != value.type_id -> 0,
                         _ -> producer(program, stores, source)

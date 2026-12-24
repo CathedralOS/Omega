@@ -66,14 +66,14 @@ machine projection_depth(
         |bounds|::loaded_local(program, value) == root && root != 0 -> count,
         _ -> {
             let row: |lpir|::LoweredInst = program.insts[value - 1];
-            let kind: u8 = |lowered_types|::type_kind(@program.types.pool, row.type_id);
+            let kind: u8 = |lowered_types|::type_kind(@program.types.pool, row.type_id as u32);
             let parent: u64 = row.arg_a as u64;
             transition {
                 row.imm_u64 != 0 || parent == 0 || parent >= (value as u64) || parent > program.insts.length -> 0,
                 count > 0 && kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE && kind != |lowered_types|::TY_KIND_ARRAY ->
                     0,
                 row.op == |lpir|::OP_INDEX_READ -> {
-                    let array: u32 = program.insts[parent - 1].type_id;
+                    let array: u32 = program.insts[parent - 1].type_id as u32;
                     transition |lowered_types|::type_kind(@program.types.pool, array) == |lowered_types|::TY_KIND_ARRAY && |lowered_types|::type_data_a(
                             @program.types.pool,
                             array
@@ -898,7 +898,7 @@ machine selected_reference(
             _ -> {
                 let comparison: |lpir|::LoweredInst = program.insts[value - 1];
                 transition {
-                    !|lowered_types|::is_boolean_type(@facts.pool, comparison.type_id) -> 0,
+                    !|lowered_types|::is_boolean_type(@facts.pool, comparison.type_id as u32) -> 0,
                     comparison.op != |lpir|::OP_EQ && comparison.op != |lpir|::OP_NE -> boolean_operand(program, facts, call, callee, value),
                     _ -> {
                         let left: u32 = boolean_operand(program, facts, call, callee, comparison.arg_a as u64);
@@ -926,7 +926,7 @@ machine selected_reference(
             _ -> {
                 let definition: |lpir|::LoweredInst = program.insts[value - 1];
                 transition {
-                    !|lowered_types|::is_boolean_type(@facts.pool, definition.type_id) -> 0,
+                    !|lowered_types|::is_boolean_type(@facts.pool, definition.type_id as u32) -> 0,
                     definition.op == |lpir|::OP_CONST_BOOL ->
                         match definition.imm_u64 == 0 {
                             true -> 1,
@@ -960,7 +960,7 @@ machine expose_reference_arguments(
     workspace: @|check_workspace|::MachineCheckWorkspace
 ) {
     transition {
-        |lowered_types|::type_kind(@facts.pool, call.type_id) != |lowered_types|::TY_KIND_REFERENCE || !|instruction_shapes|::reference_allows_write(facts, call.type_id) -> {},
+        |lowered_types|::type_kind(@facts.pool, call.type_id as u32) != |lowered_types|::TY_KIND_REFERENCE || !|instruction_shapes|::reference_allows_write(facts, call.type_id as u32) -> {},
         _ -> {
             let selected: u32 = selected_reference(program, facts, call, callee, callee.entry_block, |lpir|::MAX_LOWERED_BLOCKS);
             invalidate(program, facts, call, selected, states, workspace, call.imm_u64)
@@ -988,9 +988,9 @@ machine expose_reference_arguments(
                             true -> value.arg_a as u64,
                             false -> actual
                         };
-                        match |lowered_types|::type_kind(@facts.pool, value.type_id) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(
+                        match |lowered_types|::type_kind(@facts.pool, value.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(
                                 facts,
-                                value.type_id
+                                value.type_id as u32
                             ) && source > 0 && |check_workspace|::inst_slot_in_window(workspace, source - 1) {
                             true -> {
                                 let root: u64 = |check_workspace|::val_origin_local_at(workspace, source - 1) as u64;
@@ -1267,7 +1267,7 @@ machine peel_single_call_arg(
         argument.op == |lpir|::OP_BORROW || argument.op == |lpir|::OP_COLLECTION_WINDOW -> {
             let window: bool8 = argument.op == |lpir|::OP_COLLECTION_WINDOW;
             let access: u32 = match window {
-                true -> |lowered_types|::type_data_b(@facts.pool, argument.type_id),
+                true -> |lowered_types|::type_data_b(@facts.pool, argument.type_id as u32),
                 false -> argument.arg_b
             };
             let has_loan: bool8 = active > 0 && active <= workspace.loans.length && workspace.loans[active - 1].instruction == arg_id;
@@ -1281,7 +1281,7 @@ machine peel_single_call_arg(
                     let safe: bool8 = access == |lowered_types|::REF_ACCESS_SHARED || referent_is_value_storage(
                         program,
                         facts,
-                        |lowered_types|::type_data_a(@facts.pool, argument.type_id)
+                        |lowered_types|::type_data_a(@facts.pool, argument.type_id as u32)
                     );
                     let base_id: u32 = argument.arg_a;
                     let base_idx: u64 = base_id as u64;
@@ -1297,7 +1297,7 @@ machine peel_single_call_arg(
                 }
             }
         },
-        |value_storage|::reference_free(program, facts, argument.type_id) || |instruction_shapes|::literal_argument(program, facts, block_idx, arg_id, argument, argument.type_id) || (argument.op == |lpir|::OP_CASE_INIT && argument.arg_b == 0) ->
+        |value_storage|::reference_free(program, facts, argument.type_id as u32) || |instruction_shapes|::literal_argument(program, facts, block_idx, arg_id, argument, argument.type_id as u32) || (argument.op == |lpir|::OP_CASE_INIT && argument.arg_b == 0) ->
             PeelCallStep { ok: true, next_active: active, safe: true },
         _ -> PeelCallStep { ok: false, next_active: active, safe: false }
     }
@@ -1485,7 +1485,7 @@ machine finish_call_temporaries(
                         argument.op == |lpir|::OP_BORROW || argument.op == |lpir|::OP_COLLECTION_WINDOW -> {
                             let window: bool8 = argument.op == |lpir|::OP_COLLECTION_WINDOW;
                             let access: u32 = match window {
-                                true -> |lowered_types|::type_data_b(@facts.pool, argument.type_id),
+                                true -> |lowered_types|::type_data_b(@facts.pool, argument.type_id as u32),
                                 false -> argument.arg_b
                             };
                             let has_loan: bool8 = active > 0 && active <= workspace.loans.length && workspace.loans[active - 1].instruction == id;
@@ -1493,7 +1493,7 @@ machine finish_call_temporaries(
                                 |lowered_types|::type_kind(@facts.pool, formal) != |lowered_types|::TY_KIND_REFERENCE -> none,
                                 access != |lowered_types|::type_data_b(@facts.pool, formal) || access > |lowered_types|::REF_ACCESS_MUTABLE -> none,
                                 !window && formal != argument.type_id -> none,
-                                window && !|lowered_types|::types_compatible(@facts.pool, formal, argument.type_id) -> none,
+                                window && !|lowered_types|::types_compatible(@facts.pool, formal, argument.type_id as u32) -> none,
                                 !has_loan && window && access == |lowered_types|::REF_ACCESS_SHARED && |check_workspace|::val_origin_local_at(workspace, slot) == |lpir|::LOCAL_NONE ->
                                     finish_call_temporaries(
                                         program,
@@ -1568,7 +1568,7 @@ machine finish_call_temporaries(
                                 }
                             }
                         },
-                        !call_arg_type_compatible(@facts.pool, formal, argument.type_id) -> none,
+                        !call_arg_type_compatible(@facts.pool, formal, argument.type_id as u32) -> none,
                         |value_storage|::reference_free(program, facts, formal) || |instruction_shapes|::literal_argument(program, facts, block_idx, id, argument, formal) || (argument.op == |lpir|::OP_CASE_INIT && argument.arg_b == 0) ->
                             finish_call_temporaries(
                                 program,
@@ -1709,7 +1709,7 @@ machine finish_call_borrows(
     let count: u64 = workspace.loan_count;
     transition {
         count == 0 || count > workspace.loans.length || call.imm_u64 == 0 -> {},
-        call.type_id != |lowered_types|::TYPE_UNIT && !|value_storage|::reference_free(program, facts, call.type_id) -> {},
+        call.type_id != |lowered_types|::TYPE_UNIT && !|value_storage|::reference_free(program, facts, call.type_id as u32) -> {},
         _ -> {
             mutable peeled_values: [u32; 32];
             mutable peeled_locals: [u32; 32];
@@ -1839,11 +1839,11 @@ machine record_projection(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
 )
     requires slot < |lpir|::MAX_LOWERED_INSTS && parent < |lpir|::MAX_LOWERED_INSTS {
-    let writable: bool8 = |lowered_types|::type_kind(@facts.pool, inst.type_id) != |lowered_types|::TY_KIND_REFERENCE || |instruction_shapes|::reference_allows_write(
+    let writable: bool8 = |lowered_types|::type_kind(@facts.pool, inst.type_id as u32) != |lowered_types|::TY_KIND_REFERENCE || |instruction_shapes|::reference_allows_write(
         facts,
-        inst.type_id
+        inst.type_id as u32
     );
-    let receiver: u32 = program.insts[parent].type_id;
+    let receiver: u32 = program.insts[parent].type_id as u32;
     // Lowering uses the same projection for a place and an observation.
     // Only a further place projection, write or write-only reborrow may consume it.
     |check_workspace|::set_val_write_only(
@@ -1938,7 +1938,7 @@ machine is_erased_record_field(
 ) -> bool8 {
     let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, receiver);
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
-    let eligible: bool8 = inst.imm_u64 == 0u64 && |lowered_types|::is_erased_data_type(facts, inst.type_id) && (kind == |lowered_types|::TY_KIND_DATA
+    let eligible: bool8 = inst.imm_u64 == 0u64 && |lowered_types|::is_erased_data_type(facts, inst.type_id as u32) && (kind == |lowered_types|::TY_KIND_DATA
         || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE);
     transition eligible {
         false -> false,
@@ -1993,7 +1993,7 @@ machine arg_is_mutable_ref_carrier(
             transition arg_id == 0u64 || arg_id >(program.inst_count as u64) || arg_id > program.insts.length {
                 true -> true,
                 false -> {
-                    let arg_ty: u32 = program.insts[arg_id - 1u64].type_id;
+                    let arg_ty: u32 = program.insts[arg_id - 1u64].type_id as u32;
                     !write_target_is_callee_local_value(program, facts, program.args[arg_pos], 8u64) && |lowered_types|::type_kind(@facts.pool, arg_ty) == |lowered_types|::TY_KIND_REFERENCE
                         && |instruction_shapes|::reference_allows_write(facts, arg_ty) && !referent_is_value_storage(
                         program,
@@ -2059,7 +2059,7 @@ machine store_local_preserves_stored_refs(
                 facts,
                 local_ty
             ) && row.type_id == |lowered_types|::type_data_a(@facts.pool, local_ty);
-            !is_deref_write || |value_storage|::reference_free(program, facts, row.type_id)
+            !is_deref_write || |value_storage|::reference_free(program, facts, row.type_id as u32)
         }
     }
 }
@@ -2084,9 +2084,9 @@ machine write_target_is_callee_local_value(
                         program.locals[lslot].type_id
                     ) != |lowered_types|::TY_KIND_REFERENCE
                 },
-                (row.op == |lpir|::OP_FIELD_READ || row.op == |lpir|::OP_INDEX_READ) && |lowered_types|::type_kind(@facts.pool, row.type_id) != |lowered_types|::TY_KIND_REFERENCE ->
+                (row.op == |lpir|::OP_FIELD_READ || row.op == |lpir|::OP_INDEX_READ) && |lowered_types|::type_kind(@facts.pool, row.type_id as u32) != |lowered_types|::TY_KIND_REFERENCE ->
                     write_target_is_callee_local_value(program, facts, row.arg_a, depth - 1u64),
-                (row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_COLLECTION_WINDOW) && row.arg_a > 0u32 && (row.arg_a as u64) <= program.insts.length && |lowered_types|::type_kind(@facts.pool, program.insts[(row.arg_a as u64) - 1u64].type_id) != |lowered_types|::TY_KIND_REFERENCE ->
+                (row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_COLLECTION_WINDOW) && row.arg_a > 0u32 && (row.arg_a as u64) <= program.insts.length && |lowered_types|::type_kind(@facts.pool, program.insts[(row.arg_a as u64) - 1u64].type_id as u32) != |lowered_types|::TY_KIND_REFERENCE ->
                     write_target_is_callee_local_value(program, facts, row.arg_a, depth - 1u64),
                 _ -> false
             }
@@ -2107,13 +2107,13 @@ machine inst_preserves_stored_references(
         row.op == |lpir|::OP_FIELD_WRITE -> {
             let rhs: u64 = row.arg_b as u64;
             let ok: bool8 = write_target_is_callee_local_value(program, facts, row.arg_a, 8u64) || (rhs > 0u64 && rhs <= (program.inst_count as u64)
-                && rhs <= program.insts.length && |value_storage|::reference_free(program, facts, program.insts[rhs - 1u64].type_id));
+                && rhs <= program.insts.length && |value_storage|::reference_free(program, facts, program.insts[rhs - 1u64].type_id as u32));
             StoredRefScan { ok: ok, tail: tail }
         },
         row.op == |lpir|::OP_INDEX_WRITE -> {
             let rhs: u64 = row.imm_u64;
             let ok: bool8 = write_target_is_callee_local_value(program, facts, row.arg_a, 8u64) || (rhs > 0u64 && rhs <= (program.inst_count as u64)
-                && rhs <= program.insts.length && |value_storage|::reference_free(program, facts, program.insts[rhs - 1u64].type_id));
+                && rhs <= program.insts.length && |value_storage|::reference_free(program, facts, program.insts[rhs - 1u64].type_id as u32));
             StoredRefScan { ok: ok, tail: tail }
         },
         row.op == |lpir|::OP_STORE_LOCAL -> StoredRefScan {

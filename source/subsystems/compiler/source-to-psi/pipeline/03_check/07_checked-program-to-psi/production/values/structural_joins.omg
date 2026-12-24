@@ -112,7 +112,7 @@ public machine argument(
             let dest: |ir|::LoweredBlock = program.blocks[target -1];
             let at: u64 = dest.inst_start as u64;
             let instruction: |ir|::LoweredInst = program.insts[source - 1];
-            let exclusive: bool8 = exclusive_integer(typed, instruction.type_id);
+            let exclusive: bool8 = exclusive_integer(typed, instruction.type_id as u32);
             let key: u64 = (instruction.type_id as u64) -| 1;
             transition {
                 dest.inst_count == 0 || at >= program.insts.length || program.insts[at].op != |ir|::OP_BLOCK_PARAM -> false,
@@ -184,7 +184,7 @@ public machine finish(
                 transition {
                     row.inst_count == 0 || at >= program.insts.length || at >= places.length || program.insts[at].op != |ir|::OP_BLOCK_PARAM || places[at].id == 0 ->
                         visit(program, first, count, output, layout, places, input, offset + 1),
-                    !arrivals(program, first, first +| count, current +| 1, program.insts[at].type_id, false) -> false,
+                    !arrivals(program, first, first +| count, current +| 1, program.insts[at].type_id as u32, false) -> false,
                     !attach(input, output +| (|boolean_edges|::block_id(layout, offset + 1) -| 1), places[at]) -> false,
                     _ -> visit(program, first, count, output, layout, places, input, offset + 1)
                 }

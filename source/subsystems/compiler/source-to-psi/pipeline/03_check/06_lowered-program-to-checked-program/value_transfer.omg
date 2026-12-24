@@ -127,7 +127,7 @@ machine check_arg_list(
                 let callee_slot: u64 = (inst.arg_a as u64) -| 1u64;
                 match inst.arg_a != 0u32 && callee_slot < program.insts.length {
                     true -> {
-                        let sig: u32 = |instruction_shapes|::resolve_indirect_signature(facts, program.insts[callee_slot].type_id);
+                        let sig: u32 = |instruction_shapes|::resolve_indirect_signature(facts, program.insts[callee_slot].type_id as u32);
                         let p_idx: u64 = (|lowered_types|::type_data_a(@facts.pool, sig) as u64) +| offset;
                         match sig != |lowered_types|::TYPE_NONE && offset < (|lowered_types|::type_data_b(@facts.pool, sig) as u64) && p_idx < (facts.pool.args_count as u64)
                                 && p_idx < facts.pool.args.length {
@@ -175,8 +175,8 @@ machine check_arg_list(
                         let argument: |lpir|::LoweredInst = program.insts[slot];
                         match (argument.op == |lpir|::OP_LOAD_LOCAL || argument.op == |lpir|::OP_PARAM) && |lowered_types|::type_kind(
                                 @facts.pool,
-                                argument.type_id
-                            ) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(facts, argument.type_id) {
+                                argument.type_id as u32
+                            ) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(facts, argument.type_id as u32) {
                             true -> {
                                 let place: |borrow_checks|::Projection = |borrow_checks|::Projection { root: argument.arg_a, field: false, offset: 0, .. };
                                 let query: |borrow_checks|::LoanQuery = match shared {
@@ -224,8 +224,8 @@ machine transfer_value(
 )
     requires slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES && block_local < |check_workspace|::MAX_MACHINE_BLOCKS {
     let source: |lpir|::LoweredInst = program.insts[slot];
-    let kind: u8 = |lowered_types|::type_kind(@facts.pool, source.type_id);
-    let owner: u64 = |lowered_types|::type_data_a(@facts.pool, source.type_id) as u64;
+    let kind: u8 = |lowered_types|::type_kind(@facts.pool, source.type_id as u32);
+    let owner: u64 = |lowered_types|::type_data_a(@facts.pool, source.type_id as u32) as u64;
     let op: u8 = source.op;
     let field: bool8 = op == |lpir|::OP_FIELD_READ && |check_workspace|::val_origin_has_field_at(workspace, slot);
     let root: u32 = match field {
@@ -234,8 +234,8 @@ machine transfer_value(
     };
     let resident: u64 = (root as u64) -| 1;
     let record: u64 = owner -| 1;
-    let skip_transfer: bool8 = (kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE) || owner == 0
-        || record >= |lpir|::MAX_RECORD_SYMBOLS || !|lpir|::is_affine_record(program, record);
+    let skip_transfer: bool8 = (kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE) || owner == 0 || record >= |lpir|::MAX_RECORD_SYMBOLS
+        || !|lpir|::is_affine_record(program, record);
     let transfer_kind: AffineTransferKind = match skip_transfer {
         true -> AffineTransferKind::Skip,
         false ->
@@ -270,7 +270,7 @@ machine transfer_value(
             transition {
                 root == 0 || resident >= |lpir|::MAX_LOWERED_LOCALS || |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 || |cverdict|::moved_into_local_at(verdict, slot) != 0u32 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
-                position == 0 && !local_store(program, slot, inst_id, source.type_id, resident, block_idx) ->
+                position == 0 && !local_store(program, slot, inst_id, source.type_id as u32, resident, block_idx) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
                 !|check_workspace|::state_init_at(states, resident) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, root),
@@ -364,7 +364,7 @@ machine transfer_value(
             field.arg_a == 0 || parent >= program.insts.length || local >= program.locals.length -> false,
             _ -> {
                 let load: |lpir|::LoweredInst = program.insts[parent];
-                let kind: u8 = |lowered_types|::type_kind(@facts.pool, load.type_id);
+                let kind: u8 = |lowered_types|::type_kind(@facts.pool, load.type_id as u32);
                 (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root && load.type_id == program.locals[local].type_id
                     && (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE)
             }

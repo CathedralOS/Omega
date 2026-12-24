@@ -399,17 +399,18 @@ public data OperationOrigin [copy] {
 }
 
 public data LoweredInst [copy] {
+    imm_u64: u64;
     // The two boundary calls share the request. Their requirement symbols
     // distinguish preparation from commit. Ordinary instructions carry zero.
     selection: u32;
+    arg_a: u32;
+    arg_b: u32;
+    // `MAX_TYPES` is 65,535 so every valid type ID fits in `u16` with zero padding.
+    type_id: u16;
     op: u8;
     // A call statement without an explicit discard. Only a normal
     // continuation can leave an unused result.
     implicit_discard: bool8;
-    type_id: u32;
-    arg_a: u32;
-    arg_b: u32;
-    imm_u64: u64;
 }
 
 // Exact word operations require an instruction-local safety proof before
@@ -3868,7 +3869,7 @@ public machine append_inst(
     imm_u64: u64
 ) -> u32 {
     let slot: u64 = program.inst_count as u64;
-    transition slot < MAX_LOWERED_INSTS {
+    transition slot < MAX_LOWERED_INSTS && type_id <= 65535u32 {
         false -> {
             record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
             VALUE_NONE
@@ -3879,13 +3880,13 @@ public machine append_inst(
             program.origin_initializers[slot] = LOCAL_NONE;
             set_origin_suspension(program, slot, false);
             program.insts[slot] = LoweredInst {
+                imm_u64: imm_u64,
                 selection: 0,
-                implicit_discard: false,
-                op: op,
-                type_id: type_id,
                 arg_a: arg_a,
                 arg_b: arg_b,
-                imm_u64: imm_u64
+                type_id: type_id as u16,
+                op: op,
+                implicit_discard: false
             };
             program.inst_count = (slot + 1u64) as u32;
             match block_id > 0u32 {

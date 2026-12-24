@@ -838,9 +838,9 @@ machine proves_result_lower_bound(
             true -> false,
             false -> {
                 let row: |lpir|::LoweredInst = program.insts[idx - 1u64];
-                let unsigned_ty: bool8 = |lowered_types|::type_kind(@facts.pool, row.type_id) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(
+                let unsigned_ty: bool8 = |lowered_types|::type_kind(@facts.pool, row.type_id as u32) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(
                     @facts.pool,
-                    row.type_id
+                    row.type_id as u32
                 ) == 0u32;
                 let non_wrapping: bool8 = row.imm_u64 == 2u64 || ((row.imm_u64 == 0u64 || row.imm_u64 == 3u64) && (idx - 1u64) < verdict.exact_arithmetic_proved.length
                     && verdict.exact_arithmetic_proved[idx - 1u64]);
@@ -944,7 +944,7 @@ machine proves_result(
                             // Boolean and float comparisons already have checked
                             // intervals. Only integer operands can supply a
                             // fallback from the carrier width.
-                            let val_ty: u32 = program.insts[value - 1].type_id;
+                            let val_ty: u32 = program.insts[value - 1].type_id as u32;
                             let range: |cverdict|::Interval = match |lowered_types|::is_boolean_type(@facts.pool, val_ty) || |scalar_facts|::is_float_type(val_ty) {
                                 true -> |cverdict|::value_range_at(verdict, value - 1),
                                 false -> |branch_bounds|::operand(program, facts, verdict, value_id).range

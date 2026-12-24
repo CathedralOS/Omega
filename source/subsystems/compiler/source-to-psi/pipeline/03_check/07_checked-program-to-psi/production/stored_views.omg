@@ -72,8 +72,8 @@ public machine qualified_literal(
                 inst.op != |ir|::OP_CAST || id == 0 || id > slot || inst.arg_b != 0 -> false,
                 domain == 0 || domain >(resolved.symbol_count as u64) || domain > resolved.symbol_kind.length || domain > |types|::MAX_SYMBOLS || domain > typed.sym_types.length ->
                     false,
-                typed.sym_types[domain - 1] != |types|::reference_carrier(@typed.pool, inst.type_id) -> false,
-                resolved.symbol_kind[domain - 1] != |symbols|::KIND_DOMAIN || !literal_owner(resolved, resolved.symbol_parent[domain - 1], @typed.pool, inst.type_id) ->
+                typed.sym_types[domain - 1] != |types|::reference_carrier(@typed.pool, inst.type_id as u32) -> false,
+                resolved.symbol_kind[domain - 1] != |symbols|::KIND_DOMAIN || !literal_owner(resolved, resolved.symbol_parent[domain - 1], @typed.pool, inst.type_id as u32) ->
                     false,
                 _ -> {
                     let source: |ir|::LoweredInst = program.insts[id - 1];
@@ -83,7 +83,7 @@ public machine qualified_literal(
                     let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(bits);
                     transition {
                         bits == 0 || !required.some -> false,
-                        source.op == |ir|::OP_CONST_BYTES && source.imm_u64 == 0 && source.type_id == inst.type_id && |types|::accepts_byte_literal(@typed.pool, inst.type_id, source.arg_b as u64) && end <= program.literal_count && end <= program.literal_bytes.length ->
+                        source.op == |ir|::OP_CONST_BYTES && source.imm_u64 == 0 && source.type_id == inst.type_id && |types|::accepts_byte_literal(@typed.pool, inst.type_id as u32, source.arg_b as u64) && end <= program.literal_count && end <= program.literal_bytes.length ->
                             |predicates|::bp_set_holds_for(required.set, @program.literal_bytes[start..end]),
                         _ -> qualified_byte_field(typed, program, slot, id, false, required.set, 16u32)
                     }
@@ -159,9 +159,9 @@ public machine qualified_literal(
                                 let recv: |ir|::LoweredInst = program.insts[recv_id - 1u64];
                                 let recv_is_shared: bool8 = (recv.op == |ir|::OP_PARAM || recv.op == |ir|::OP_LOAD_LOCAL) && |types|::type_kind(
                                     @typed.pool,
-                                    recv.type_id
-                                ) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, recv.type_id) == |types|::REF_ACCESS_SHARED;
-                                let rec_ty: u32 = |types|::type_data_a(@typed.pool, recv.type_id);
+                                    recv.type_id as u32
+                                ) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, recv.type_id as u32) == |types|::REF_ACCESS_SHARED;
+                                let rec_ty: u32 = |types|::type_data_a(@typed.pool, recv.type_id as u32);
                                 let rec_kind: u8 = |types|::type_kind(@typed.pool, rec_ty);
                                 let owner: u64 = |types|::type_data_a(@typed.pool, rec_ty) as u64;
                                 transition !recv_is_shared || (rec_kind != |types|::TY_KIND_DATA && rec_kind != |types|::TY_KIND_GENERIC_INSTANCE)
@@ -212,7 +212,7 @@ public machine qualified_literal(
                     row.op == |ir|::OP_BORROW && row.arg_b == |types|::REF_ACCESS_SHARED && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
                         qualified_byte_field(typed, program, current - 1u64, row.arg_a as u64, windowed, required, remaining - 1u32),
                     row.op == |ir|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 == 0u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current -> {
-                        let inner: u32 = |types|::reference_carrier(@typed.pool, row.type_id);
+                        let inner: u32 = |types|::reference_carrier(@typed.pool, row.type_id as u32);
                         let inner_kind: u8 = |types|::type_kind(@typed.pool, inner);
                         match (inner_kind == |types|::TY_KIND_SLICE || inner_kind == |types|::TY_KIND_ARRAY) && |types|::type_data_a(@typed.pool, inner) == |types|::TYPE_U8 {
                             true -> qualified_byte_field(typed, program, current - 1u64, row.arg_a as u64, windowed, required, remaining - 1u32),

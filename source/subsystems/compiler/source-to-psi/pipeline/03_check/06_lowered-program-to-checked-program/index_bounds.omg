@@ -197,7 +197,7 @@ machine count_local(
                 op.type_id != |lowered_types|::TYPE_U64 || op.imm_u64 != 0 || op.arg_b != 0 || op.selection != 0 || source == 0 || source >= id ->
                     |lpir|::LOCAL_NONE,
                 _ -> {
-                    let ty: u32 = program.insts[source - 1].type_id;
+                    let ty: u32 = program.insts[source - 1].type_id as u32;
                     let width: u32 = |lowered_types|::type_data_b(@facts.pool, ty);
                     transition |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(@facts.pool, ty) == 0
                             && width > 0 && width <= 64 {
@@ -343,7 +343,7 @@ machine midpoint_below(
         false -> {
             let add_slot: u64 = (resolved_idx - 1u32) as u64;
             let add_inst: |lpir|::LoweredInst = program.insts[add_slot];
-            let carrier: u32 = add_inst.type_id;
+            let carrier: u32 = add_inst.type_id as u32;
             let width: u32 = |lowered_types|::type_data_b(@facts.pool, carrier);
             transition add_inst.op != |lpir|::OP_ADD || add_inst.imm_u64 != 0u64 || !verdict.exact_arithmetic_proved[add_slot] || |lowered_types|::type_kind(
                     @facts.pool,
@@ -872,7 +872,7 @@ machine index_proved_below_length(
             source == 0 || target == 0 || source > program.insts.length || target > program.insts.length -> false,
             same_collection_source(program, facts, workspace, measured, indexed) -> true,
             _ -> {
-                let view: u32 = program.insts[source - 1].type_id;
+                let view: u32 = program.insts[source - 1].type_id as u32;
                 let local: u32 = |branch_bounds|::stable_collection_local(program, facts, measured);
                 local != |lpir|::LOCAL_NONE && program.insts[target -1].type_id == view && |collection_bounds|::valid_view(facts, view, view)
                     && local == |branch_bounds|::stable_collection_local(program, facts, indexed)
@@ -1047,7 +1047,7 @@ machine selected_element_range(
                     array_init_element_range(program, block, workspace, verdict, read.arg_a),
                 _ -> {
                     let constructor: |lpir|::LoweredInst = program.insts[origin - 1];
-                    let extent: |cverdict|::Interval = declared_length(facts, array.type_id);
+                    let extent: |cverdict|::Interval = declared_length(facts, array.type_id as u32);
                     let start: u64 = constructor.arg_a as u64;
                     let count: u64 = constructor.arg_b as u64;
                     transition {
@@ -1055,7 +1055,7 @@ machine selected_element_range(
                             unknown,
                         position.minimum >= (count as i128) || start + count > program.args.length || start + count > program.arg_count -> unknown,
                         _ -> {
-                            selected_argument(program, verdict, position.minimum, start, origin, read.type_id)
+                            selected_argument(program, verdict, position.minimum, start, origin, read.type_id as u32)
                         }
                     }
                 }
@@ -1329,7 +1329,7 @@ machine guarded_index_below_length(
         a == 0 || a > program.insts.length || b == 0 || b > program.insts.length -> false,
         program.insts[b - 1].type_id != |lowered_types|::TYPE_U64 -> false,
         _ -> {
-            let ty: u32 = program.insts[a - 1].type_id;
+            let ty: u32 = program.insts[a - 1].type_id as u32;
             let capacity: |cverdict|::Interval = declared_length(facts, ty);
             let slice: u32 = |lowered_types|::type_data_a(@facts.pool, ty);
             let access: u32 = |lowered_types|::type_data_b(@facts.pool, ty);
@@ -1955,22 +1955,24 @@ machine check_index_bounds(
                             let first: bool8 = |cverdict|::is_ok(verdict);
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, machine_idx, block_idx, inst_id, index_val);
                             match (!first || length.minimum != length.maximum || length.minimum < 0 || length.minimum > 18446744073709551615i128) {
-    true -> {},
-    false -> match (!index.known || index.minimum < index.maximum) {
-    true -> {
-                                    verdict.refusal.evidence = |cverdict|::RefusalEvidence::IndexExtent { length: length.minimum as u64 };
-                                },
-    false -> match (index.minimum == index.maximum && index.minimum >= length.minimum && index.minimum <= 18446744073709551615i128) {
-    true -> {
-                                    verdict.refusal.evidence = |cverdict|::RefusalEvidence::ExactIndex {
-                                        index: index.minimum as u64,
-                                        length: length.minimum as u64
-                                    };
-                                },
-    false -> {}
-}
-}
-};
+                                true -> {},
+                                false ->
+                                    match (!index.known || index.minimum < index.maximum) {
+                                        true -> {
+                                            verdict.refusal.evidence = |cverdict|::RefusalEvidence::IndexExtent { length: length.minimum as u64 };
+                                        },
+                                        false ->
+                                            match (index.minimum == index.maximum && index.minimum >= length.minimum && index.minimum <= 18446744073709551615i128) {
+                                                true -> {
+                                                    verdict.refusal.evidence = |cverdict|::RefusalEvidence::ExactIndex {
+                                                        index: index.minimum as u64,
+                                                        length: length.minimum as u64
+                                                    };
+                                                },
+                                                false -> {}
+                                            }
+                                    }
+                            };
                         },
                         site == 0 || site > |cverdict|::MAX_CHECKED_VALUES ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, index_val),
@@ -2010,9 +2012,9 @@ machine unsigned_nonincreasing_minuend(
         true -> 0u32,
         false -> {
             let inst: |lpir|::LoweredInst = program.insts[slot];
-            let unsigned_int: bool8 = |lowered_types|::type_kind(@facts.pool, inst.type_id) == |lowered_types|::TY_KIND_INT && !|scalar_facts|::int_type_is_signed(
+            let unsigned_int: bool8 = |lowered_types|::type_kind(@facts.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_INT && !|scalar_facts|::int_type_is_signed(
                 facts,
-                inst.type_id
+                inst.type_id as u32
             );
             let monotone_sub: bool8 = inst.op == |lpir|::OP_SUB && unsigned_int && (inst.imm_u64 == 2u64 || inst.imm_u64 == 3u64 || (inst.imm_u64 == 0u64
                 && verdict.exact_arithmetic_proved[slot]));

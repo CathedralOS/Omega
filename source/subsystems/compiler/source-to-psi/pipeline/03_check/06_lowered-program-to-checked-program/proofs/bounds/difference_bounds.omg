@@ -562,7 +562,7 @@ machine match_sub_edge(
         true -> DifferenceBound { .. },
         false -> {
             let sub: |ir|::LoweredInst = program.insts[sub_idx - 1u64];
-            transition |bounds|::unwrap_integer_carrier(facts, sub.type_id) != carrier_ty {
+            transition |bounds|::unwrap_integer_carrier(facts, sub.type_id as u32) != carrier_ty {
                 true -> DifferenceBound { .. },
                 false -> {
                     let u_op: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, sub.arg_a);
@@ -632,7 +632,7 @@ machine match_sum_edge(
         true -> DifferenceBound { .. },
         false -> {
             let sum: |ir|::LoweredInst = program.insts[sum_idx - 1u64];
-            transition sum.op != |ir|::OP_ADD || sum.imm_u64 != 0u64 || |bounds|::unwrap_integer_carrier(facts, sum.type_id) != carrier_ty {
+            transition sum.op != |ir|::OP_ADD || sum.imm_u64 != 0u64 || |bounds|::unwrap_integer_carrier(facts, sum.type_id as u32) != carrier_ty {
                 true -> DifferenceBound { .. },
                 false -> {
                     let u_op: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, upper_id);
@@ -1060,7 +1060,7 @@ machine call_upper_difference_bound(
         true -> DifferenceBound { .. },
         false -> {
             let call_inst: |ir|::LoweredInst = program.insts[call_id - 1u64];
-            let cid: u64 = match call_inst.op == |ir|::OP_CALL && |bounds|::unwrap_integer_carrier(facts, call_inst.type_id) == carrier_ty {
+            let cid: u64 = match call_inst.op == |ir|::OP_CALL && |bounds|::unwrap_integer_carrier(facts, call_inst.type_id as u32) == carrier_ty {
                 true -> |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64,
                 false -> 0u64
             };
@@ -1239,7 +1239,7 @@ machine match_call_sub_arg(
             let x_op: Addend = addend(program, facts, verdict, sub.arg_b);
             let u_is_len: bool8 = is_length_expr(program, sub.arg_a);
             transition {
-                |bounds|::unwrap_integer_carrier(facts, sub.type_id) != carrier_ty -> DifferenceBound { .. },
+                |bounds|::unwrap_integer_carrier(facts, sub.type_id as u32) != carrier_ty -> DifferenceBound { .. },
                 u_op.float_kind != |bounds|::FLOAT_NONE || x_op.value.float_kind != |bounds|::FLOAT_NONE -> DifferenceBound { .. },
                 u_op.delta != 0i128 -> DifferenceBound { .. },
                 want_upper_local != 0u32 && (u_op.local != want_upper_local || (want_upper_length && !u_is_len)) -> DifferenceBound { .. },
@@ -1570,7 +1570,7 @@ machine join_upper_difference_bound(
         true -> DifferenceBound { .. },
         false -> {
             let join_inst: |ir|::LoweredInst = program.insts[idx - 1u64];
-            transition join_inst.op != |ir|::OP_BLOCK_PARAM || |bounds|::unwrap_integer_carrier(facts, join_inst.type_id) != carrier_ty {
+            transition join_inst.op != |ir|::OP_BLOCK_PARAM || |bounds|::unwrap_integer_carrier(facts, join_inst.type_id as u32) != carrier_ty {
                 true -> DifferenceBound { .. },
                 false -> {
                     let machine_row: |ir|::LoweredMachine = program.machines[m_idx - 1u64];

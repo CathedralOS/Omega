@@ -73,7 +73,7 @@ public machine retain(
             let app: |types|::BoundaryApplication = typed.boundary_applications[application - 1];
             let caller: u32 = program.machines[machine_id - 1].sym_id;
             let member: u64 = app.symbol as u64;
-            let record: u32 = |types|::type_data_a(@typed.pool, inst.type_id);
+            let record: u32 = |types|::type_data_a(@typed.pool, inst.type_id as u32);
             transition {
                 inst.arg_a != row.commit || !|types|::valid_description(typed, row) || !row.names_present -> absent,
                 resolved.selection_protocol == 0 || member == 0 || member > resolved.symbol_name.length || member >(resolved.symbol_count as u64) -> absent,

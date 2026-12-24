@@ -25,7 +25,7 @@ public machine case_identity(
     transition {
         inst.arg_a == 0 || subject >= program.insts.length || program.insts[subject].op == |ir|::OP_FIELD_WRITE -> 0,
         _ -> {
-            let ty: u32 = |types|::reference_carrier(@typed.pool, program.insts[subject].type_id);
+            let ty: u32 = |types|::reference_carrier(@typed.pool, program.insts[subject].type_id as u32);
             let key: u64 = (ty as u64) -| 1;
             transition {
                 !|projection|::nominal(@typed.pool, ty) || key >= map.ids.length -> 0,
@@ -124,7 +124,7 @@ machine append_fields(
                     let symbol: u64 = program.fields[source].symbol as u64;
                     transition {
                         key == 0 || id == 0 || id > slot || id > program.insts.length || id > values.length || id > places.length -> false,
-                        !|storage|::matches_field_value(typed, program.insts[slot].type_id, program.fields[source].symbol, program.insts[id - 1].type_id) ->
+                        !|storage|::matches_field_value(typed, program.insts[slot].type_id as u32, program.fields[source].symbol, program.insts[id - 1].type_id as u32) ->
                             false,
                         !matches_domain(typed, symbol, program.insts[id - 1]) -> false,
                         !append_value(input, key, values[id - 1], |projection|::whole(places[id - 1]), target) -> false,

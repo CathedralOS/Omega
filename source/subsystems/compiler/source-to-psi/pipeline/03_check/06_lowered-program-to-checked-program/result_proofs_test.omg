@@ -55,6 +55,18 @@ machine require_ok(
     }
 }
 
+machine test_type_u16(
+    value: u32
+) -> u16
+    crashes? Trap {
+    match value <= 65535u32 {
+        true -> value as u16,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_forwarded_binary_result_preserves_argument_order_and_policy()
     satisfies ResultProofTests::run
     crashes? Trap {
@@ -1513,7 +1525,7 @@ public machine test_escaping_outer_return_keeps_call_borrowed_loan_active()
     crashes? Trap {
     mutable program: |ir|::LoweredProgram;
     let mut_inner: u32 = build_call_borrowed_return_program(@mutable program);
-    program.insts[3].type_id = mut_inner;
+    program.insts[3].type_id = test_type_u16(mut_inner);
     program.machines[2].return_type = mut_inner;
     |ir|::set_block_terminator(@mutable program, 3, |ir|::TERM_RETURN, 9, 0, 0, 0);
     mutable verdict: |checks|::CheckedProgramVerdict;
@@ -1528,7 +1540,7 @@ public machine test_reused_peeled_call_result_is_refused()
     _ = build_call_borrowed_return_program(@mutable program);
     program.insts[4] = |ir|::LoweredInst {
         op: |ir|::OP_CALL,
-        type_id: |types|::TYPE_UNIT,
+        type_id: |types|::TYPE_UNIT as u16,
         arg_a: 3,
         arg_b: 1,
         imm_u64: 1,

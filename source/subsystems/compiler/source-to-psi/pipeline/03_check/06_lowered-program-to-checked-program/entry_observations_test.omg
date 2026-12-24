@@ -26,6 +26,19 @@ machine expect(
 // The first element is 7. The second is 1, so the array-wide range
 // cannot establish the requirement. A write through the borrow must
 // invalidate the first element even though the array local is unchanged.
+
+machine test_type_u16(
+    value: u32
+) -> u16
+    crashes? Trap {
+    match value <= 65535u32 {
+        true -> value as u16,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_selected_element_after_exclusive_call()
     satisfies EntryObservationTests::run
     crashes? Trap {
@@ -133,7 +146,7 @@ machine exercise(
             |checker|::check_lowered_program(@program, @mutable verdict);
             expect(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_CALL_TARGET);
             program.insts[10].arg_a = 1;
-            program.insts[5] = |ir|::LoweredInst { op: |ir|::OP_CONST_UINT, type_id: word, .. };
+            program.insts[5] = |ir|::LoweredInst { op: |ir|::OP_CONST_UINT, type_id: word as u16, .. };
             |checker|::check_lowered_program(@program, @mutable verdict);
             expect(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
         }
@@ -341,7 +354,7 @@ public machine test_byte_words_need_the_whole_view_and_matching_access()
     |ir|::set_local_entry_range(@mutable program, (1) as u64, |ir|::EntryRange::Bounded { minimum: 8, maximum: 64 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     expect(verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    program.insts[3].type_id = |types|::TYPE_U32;
+    program.insts[3].type_id = |types|::TYPE_U32 as u16;
     program.insts[2].imm_u64 = 4;
     |checker|::check_lowered_program(@program, @mutable verdict);
     expect(|checker|::is_admitted(@verdict));
@@ -444,10 +457,10 @@ public machine test_cpu_supports_and_scalar_bit_checking_twins()
     program.insts[0].arg_b = 5u32;
 
     // Negative twin 2: non-boolean result carrier on OP_CPU_SUPPORTS fails closed.
-    program.insts[0].type_id = |types|::TYPE_U64;
+    program.insts[0].type_id = |types|::TYPE_U64 as u16;
     |checker|::check_lowered_program(@program, @mutable verdict);
     expect(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
-    program.insts[0].type_id = bool8_ty;
+    program.insts[0].type_id = test_type_u16(bool8_ty);
 
     // Negative twin 3: unknown scalar bit op kind (3) fails closed.
     program.insts[2].arg_a = 3u32;

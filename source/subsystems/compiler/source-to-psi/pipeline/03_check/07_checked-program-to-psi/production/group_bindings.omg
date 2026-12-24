@@ -39,10 +39,10 @@ machine tests_field(
             let read: |ir|::LoweredInst = program.insts[field - 1];
             let base: u64 = read.arg_a as u64;
             transition {
-                read.op != |ir|::OP_FIELD_READ || read.type_id != |types|::type_data_a(@typed.pool, loan.type_id) -> false,
+                read.op != |ir|::OP_FIELD_READ || read.type_id != |types|::type_data_a(@typed.pool, loan.type_id as u32) -> false,
                 base == 0 || base >= field || base > program.insts.length -> false,
                 _ -> {
-                    let receiver: u32 = |types|::reference_carrier(@typed.pool, program.insts[base - 1].type_id);
+                    let receiver: u32 = |types|::reference_carrier(@typed.pool, program.insts[base - 1].type_id as u32);
                     let kind: u8 = |types|::type_kind(@typed.pool, receiver);
                     (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && |types|::type_data_a(@typed.pool, receiver) == resolved.build_plan
                         && field_type(resolved, program, resolved.build_plan, read.arg_b, |types|::ROLE_TESTS) == read.type_id
@@ -146,7 +146,7 @@ public machine retain(
                 inst.arg_a == row.prepare -> {
                     let author: |syntax|::Origin = |queries|::author_of(resolved, program.machines[machine_id - 1].sym_id);
                     let loan: |ir|::LoweredInst = program.insts[producer];
-                    let tests: u32 = |types|::type_data_a(@typed.pool, |types|::type_data_a(@typed.pool, loan.type_id));
+                    let tests: u32 = |types|::type_data_a(@typed.pool, |types|::type_data_a(@typed.pool, loan.type_id as u32));
                     let valid: bool8 = match row.receiver {
                         |types|::SelectionReceiver::Tests { shared } -> loan.type_id == shared,
                         _ -> false

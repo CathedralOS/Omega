@@ -41,7 +41,7 @@ machine unwrap_addr_cast(
     value: u32
 ) -> u32 {
     let row: |ir|::LoweredInst = inst_of(program, value);
-    let src_ty: u32 = inst_of(program, row.arg_a).type_id;
+    let src_ty: u32 = inst_of(program, row.arg_a).type_id as u32;
     let is_addr_u64: bool8 = row.op == |ir|::OP_CAST && (row.type_id == |types|::TYPE_ADDRESS || row.type_id == |types|::TYPE_U64) && (src_ty == |types|::TYPE_ADDRESS
         || src_ty == |types|::TYPE_U64);
     match is_addr_u64 {
@@ -929,7 +929,7 @@ machine instantiate_atom(
         atom.kind == |ir|::EMBED_ATOM_NONE -> val_poly_const(1i128),
         atom.kind == |ir|::EMBED_ATOM_SIZE_OF -> {
             let q_ty: u32 = match {
-                mode == 2u8 -> substitute_generic_record_type(facts, init_inst.type_id, atom.type_id),
+                mode == 2u8 -> substitute_generic_record_type(facts, init_inst.type_id as u32, atom.type_id),
                 mode == 3u8 -> substitute_generic_record_type(facts, arg_base, atom.type_id),
                 _ -> atom.type_id
             };
@@ -937,7 +937,7 @@ machine instantiate_atom(
         },
         atom.kind == |ir|::EMBED_ATOM_ALIGN_OF -> {
             let q_ty: u32 = match {
-                mode == 2u8 -> substitute_generic_record_type(facts, init_inst.type_id, atom.type_id),
+                mode == 2u8 -> substitute_generic_record_type(facts, init_inst.type_id as u32, atom.type_id),
                 mode == 3u8 -> substitute_generic_record_type(facts, arg_base, atom.type_id),
                 _ -> atom.type_id
             };
@@ -3771,9 +3771,9 @@ public machine proves_record_init(
     block_local_slot: u64,
     init_inst: |ir|::LoweredInst
 ) -> bool8 {
-    let kind: u8 = |types|::type_kind(@facts.pool, init_inst.type_id);
+    let kind: u8 = |types|::type_kind(@facts.pool, init_inst.type_id as u32);
     let record_sym: u32 = match kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE {
-        true -> |types|::type_data_a(@facts.pool, init_inst.type_id),
+        true -> |types|::type_data_a(@facts.pool, init_inst.type_id as u32),
         false -> 0u32
     };
     let limit: u64 = match program.embed_equation_count <= |ir|::MAX_EMBED_EQUATIONS {

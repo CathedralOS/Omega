@@ -26,10 +26,10 @@ machine lend_integer(
     let loan: |lowered_ir|::LoweredInst = program.insts[slot];
     let source: u64 = loan.arg_a as u64;
     let access: u8 = |storage|::borrow_access(loan.arg_b);
-    let ty: u32 = |typed_table|::type_data_a(@typed.pool, loan.type_id);
+    let ty: u32 = |typed_table|::type_data_a(@typed.pool, loan.type_id as u32);
     transition {
         source == 0 || source <= block || source > slot || loan.imm_u64 != 0 -> invalid,
-        access == 0 || |typed_table|::type_data_b(@typed.pool, loan.type_id) != loan.arg_b -> invalid,
+        access == 0 || |typed_table|::type_data_b(@typed.pool, loan.type_id as u32) != loan.arg_b -> invalid,
         _ -> {
             let base: |lowered_ir|::LoweredInst = program.insts[source - 1];
             let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
@@ -150,7 +150,7 @@ machine read_scalar_home(
 ) -> |block_state|::MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS && local < |lowered_ir|::MAX_LOWERED_LOCALS {
     let home: |projection|::Place = workspace.local_places[local];
-    let ty: u32 = program.insts[slot].type_id;
+    let ty: u32 = program.insts[slot].type_id as u32;
     let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
     let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: carrier };
     transition {

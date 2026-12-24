@@ -105,7 +105,7 @@ machine argument_bound(
             true,
         |records|::proves(program, facts, verdict, match length && limit > 0u32 { true -> |flow|::collection_length_at(workspace, (limit as u64) - 1u64), false -> |checks|::Interval { .. } }, caller, value, field, 0, limit, length, @workspace.branches[..], @workspace.dominators[block_local].positive, @workspace.dominators[block_local].negative) ->
             true,
-        |types|::type_kind(@facts.pool, load.type_id) != |types|::TY_KIND_DATA -> false,
+        |types|::type_kind(@facts.pool, load.type_id as u32) != |types|::TY_KIND_DATA -> false,
         _ -> {
             let param: u32 = match length {
                 true -> |bounds|::stable_collection_local(program, facts, limit),
@@ -121,7 +121,7 @@ machine argument_bound(
             };
             goal.prefix_offsets[0] = field - 1;
             // A missing argument binding must never be treated as a constant zero.
-            param != 0 && proves_record(program, facts, workspace, verdict, goal, block_idx, block_local, value, load.type_id)
+            param != 0 && proves_record(program, facts, workspace, verdict, goal, block_idx, block_local, value, load.type_id as u32)
         }
     }
 }
@@ -145,7 +145,7 @@ machine projected_record_value(
     item: Value,
     inst: |ir|::LoweredInst
 ) -> Value {
-    let base_ty: u32 = |records|::instruction(program, inst.arg_a).type_id;
+    let base_ty: u32 = |records|::instruction(program, inst.arg_a).type_id as u32;
     match goal.result_peer == 0u32 && inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.arg_b != 4294967295u32 && |types|::type_kind(
             @facts.pool,
             base_ty
@@ -346,7 +346,7 @@ machine reaching(
                         pending,
                         count,
                         load,
-                        |records|::instruction(program, load).type_id,
+                        |records|::instruction(program, load).type_id as u32,
                         item_field,
                         workspace.pred_offsets[def_slot - 1],
                         workspace.pred_offsets[def_slot]
@@ -368,7 +368,7 @@ machine reaching(
                         id: write.arg_b,
                         effect: 0,
                         record: match whole {
-                            true -> write.type_id,
+                            true -> write.type_id as u32,
                             false -> 0
                         },
                         field: match whole {
@@ -572,7 +572,7 @@ machine identity_source_value(
                                 block_local: item.block_local
                             },
                         true -> {
-                            let arg_ty: u32 = |records|::instruction(program, arg).type_id;
+                            let arg_ty: u32 = |records|::instruction(program, arg).type_id as u32;
                             match |types|::type_kind(@facts.pool, arg_ty) == |types|::TY_KIND_DATA {
                                 true ->
                                     Value {
