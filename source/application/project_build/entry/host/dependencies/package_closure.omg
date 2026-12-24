@@ -345,33 +345,24 @@ machine insert(
                 true -> |planner|::insert_sorted_digest(@mutable result.packages[..], count, key),
                 false -> count
             };
+            let index: u64 = |graph|::binary_search_package(@result.packages[..limit], @key);
             transition {
-                limit > result.packages.length || limit > result.locations.length -> false,
+                index >= limit -> false,
+                limit == count ->
+                    same_root(result.locations[index].root, root) && |views|::view_bytes_equal(@result.paths[..start], result.locations[index].text, path),
                 _ -> {
-                    let index: u64 = |graph|::binary_search_package(@result.packages[..limit], @key);
-                    transition {
-                        index >= limit -> false,
-                        limit == count ->
-                            same_root(result.locations[index].root, root) && |views|::view_bytes_equal(
-                                @result.paths[..start],
-                                result.locations[index].text,
-                                path
-                            ),
-                        _ -> {
-                            let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable result.paths[..], start, path);
-                            transition !copied.ok || copied.next_pos > result.paths.length || count >= result.locations.length || index > count {
-                                true -> false,
-                                false -> {
-                                    shift(@mutable result.locations[..], index, count);
-                                    result.locations[index] = Location {
-                                        root: root,
-                                        text: |views|::FieldSpan { offset: start, length: path.length }
-                                    };
-                                    result.extent = copied.next_pos;
-                                    result.count = limit;
-                                    true
-                                }
-                            }
+                    let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable result.paths[..], start, path);
+                    transition !copied.ok || copied.next_pos > result.paths.length || count >= result.locations.length || index > count {
+                        true -> false,
+                        false -> {
+                            shift(@mutable result.locations[..], index, count);
+                            result.locations[index] = Location {
+                                root: root,
+                                text: |views|::FieldSpan { offset: start, length: path.length }
+                            };
+                            result.extent = copied.next_pos;
+                            result.count = limit;
+                            true
                         }
                     }
                 }

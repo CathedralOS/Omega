@@ -84,7 +84,6 @@ machine visit(
                     };
                     visit(plan, ordinal + 1, position, |counts|::Group { .. }, updated, last_failure)
                 },
-                position >= plan.tests.length -> Step::Invalid,
                 _ ->
                     Step::Test {
                         requirement: plan.tests[position].requirement,
