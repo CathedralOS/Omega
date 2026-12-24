@@ -187,15 +187,9 @@ public machine aarch64_logical_immediate_encoding(
                                         true -> {
                                             rot = elem;
                                         },
-                                        _ ->
-                                            match start < size && size - start < 64u32 {
-                                                true -> {
-                                                    rot = ((elem >>(start as u64)) | (elem <<% ((size - start) as u64))) & elem_mask;
-                                                },
-                                                _ -> {
-                                                    rot = 0u64;
-                                                }
-                                            }
+                                        _ -> {
+                                            rot = ((elem >>(start as u64)) | (elem <<% ((size - start) as u64))) & elem_mask;
+                                        }
                                     };
                                 }
                             };

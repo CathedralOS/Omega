@@ -1094,13 +1094,9 @@ public machine compute_liveness_flow(
                     true -> validate_live_in_words(block_count, word_count, pred_offsets, entry_words, valid_words, blk + 1u64),
                     false -> {
                         let b_base: u64 = blk * word_count;
-                        transition b_base <= MAX_BASE && b_base + word_count <= entry_words.length {
+                        match check_block_valid_words(entry_words, valid_words, b_base, word_count, 0u64) {
                             false -> LIVE_ERR_FUNCTION_MISMATCH,
-                            true ->
-                                match check_block_valid_words(entry_words, valid_words, b_base, word_count, 0u64) {
-                                    false -> LIVE_ERR_FUNCTION_MISMATCH,
-                                    true -> validate_live_in_words(block_count, word_count, pred_offsets, entry_words, valid_words, blk + 1u64)
-                                }
+                            true -> validate_live_in_words(block_count, word_count, pred_offsets, entry_words, valid_words, blk + 1u64)
                         }
                     }
                 }

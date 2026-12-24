@@ -1402,10 +1402,9 @@ machine bind_input(
                 _ -> {
                     locals.arrays[row.place - 1] = ArrayHome { live: true, extent: extent as u32, .. };
                     locals.homes[row.place - 1].address = base;
-                    transition {
-                        !incoming -> true,
-                        base > locals.incoming.length -> false,
-                        _ -> {
+                    match incoming {
+                        false -> true,
+                        true -> {
                             locals.incoming[base - 1] = |body|::unsigned_type(64);
                             true
                         }
