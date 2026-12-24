@@ -2,4 +2,4 @@
 # *Cache*/*Memo*, plus OwnedIndex/KeyedRows uses, per non-test file. Counts
 # may only fall: derived data is computed once by its owner, not cached
 # (AGENTS.md conventions).
-# Written by `cargo xtask check-rules --update-cache-state`.
+# Written by `./target/release/xtask check-rules --update-cache-state`.

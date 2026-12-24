@@ -1,4 +1,4 @@
 # Task IDs cited by samples/cli/facts READMEs that no board holds.
-# Written by `cargo xtask check-rules --update-dangling-task-ids`.
+# Written by `./target/release/xtask check-rules --update-dangling-task-ids`.
 # Entries may only be removed: repoint a citation to its current board
 # item, or delete it when the work is done.
