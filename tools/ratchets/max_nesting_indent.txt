@@ -1447,7 +1447,6 @@
 104 source/subsystems/package-manager/lockfile/wire/lockfile_wire.omg
 56 source/subsystems/package-manager/project/bundled-build-store/bundled_store_and_prep.omg
 60 source/subsystems/package-manager/project/services-and-command-state/project_services_and_command_state.omg
-80 source/subsystems/package-manager/project/staged-handoff-and-publication/handoff_and_publication.omg
 76 source/subsystems/package-manager/review/audit/audit.omg
 84 source/subsystems/package-manager/review/audit/snapshot.omg
 76 source/subsystems/package-manager/review/build_session/order.omg

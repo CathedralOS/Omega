@@ -90,7 +90,7 @@ public machine test_settled_executions_and_staged_grants(
         has_graph: false,
         has_live_source: false
     };
-    let r1: |hp|::RememberSettledResult = |hp|::remember_settled(@mutable bufs.settled, 0u64, e0);
+    let r1: |hp|::RememberSettledResult = |hp|::remember_settled_slice(@mutable bufs.settled[..], 0u64, e0);
     require_true(r1.err == |hp|::STATUS_OK && r1.index == 0u64 && r1.new_len == 1u64);
 
     // Compatible second settlement merges registrations, handoffs, graph, and live source.
@@ -104,26 +104,26 @@ public machine test_settled_executions_and_staged_grants(
         has_graph: true,
         has_live_source: true
     };
-    let r2: |hp|::RememberSettledResult = |hp|::remember_settled(@mutable bufs.settled, 1u64, e0_merge);
+    let r2: |hp|::RememberSettledResult = |hp|::remember_settled_slice(@mutable bufs.settled[..], 1u64, e0_merge);
     require_true(r2.err == |hp|::STATUS_OK && r2.index == 0u64 && r2.new_len == 1u64);
     require_true(bufs.settled[0].registration_count == 3u64 && bufs.settled[0].handoff_mask == 5u64 && bufs.settled[0].has_graph && bufs.settled[0].has_live_source);
 
     // Capture digest drift refuses.
     mutable bad_cap: |hp|::SettledSourceEntry = e0;
     bad_cap.capture_digest = 901;
-    let r3: |hp|::RememberSettledResult = |hp|::remember_settled(@mutable bufs.settled, 1u64, bad_cap);
+    let r3: |hp|::RememberSettledResult = |hp|::remember_settled_slice(@mutable bufs.settled[..], 1u64, bad_cap);
     require_true(r3.err == |hp|::ERR_REUSED_CAPTURE_MISMATCH);
 
     // Incompatible product/observations refuses.
     mutable bad_prod: |hp|::SettledSourceEntry = e0;
     bad_prod.product_and_obs_hash = 223;
-    let r4: |hp|::RememberSettledResult = |hp|::remember_settled(@mutable bufs.settled, 1u64, bad_prod);
+    let r4: |hp|::RememberSettledResult = |hp|::remember_settled_slice(@mutable bufs.settled[..], 1u64, bad_prod);
     require_true(r4.err == |hp|::ERR_INCOMPATIBLE_BUILD_RESULT);
 
     // Registration count overflow > 1_000_000 refuses with ERR_CAPACITY instead of silently dropping.
     mutable huge_regs: |hp|::SettledSourceEntry = e0;
     huge_regs.registration_count = 1000000u64;
-    let r5: |hp|::RememberSettledResult = |hp|::remember_settled(@mutable bufs.settled, 1u64, huge_regs);
+    let r5: |hp|::RememberSettledResult = |hp|::remember_settled_slice(@mutable bufs.settled[..], 1u64, huge_regs);
     require_true(r5.err == |hp|::ERR_CAPACITY);
 
     // StagedGrants::admits
@@ -509,14 +509,14 @@ public machine test_checked_publication_and_workspace_check(
     require_true(d3.err == |hp|::ERR_NOT_REGULAR_BUILD_ENTRY);
 
     // Sorted unique insert: ascending fast path + middle insertion + duplicate rejection.
-    let s1: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id(@mutable bufs.sorted_ids, 0u64, 10u64);
+    let s1: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id_slice(@mutable bufs.sorted_ids[..], 0u64, 10u64);
     require_true(s1.err == |hp|::STATUS_OK && s1.new_len == 1u64);
-    let s2: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id(@mutable bufs.sorted_ids, 1u64, 30u64);
+    let s2: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id_slice(@mutable bufs.sorted_ids[..], 1u64, 30u64);
     require_true(s2.err == |hp|::STATUS_OK && s2.new_len == 2u64);
-    let s3: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id(@mutable bufs.sorted_ids, 2u64, 20u64);
+    let s3: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id_slice(@mutable bufs.sorted_ids[..], 2u64, 20u64);
     require_true(s3.err == |hp|::STATUS_OK && s3.new_len == 3u64);
     require_true(bufs.sorted_ids[0] == 10u64 && bufs.sorted_ids[1] == 20u64 && bufs.sorted_ids[2] == 30u64);
-    let s4: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id(@mutable bufs.sorted_ids, 3u64, 20u64);
+    let s4: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id_slice(@mutable bufs.sorted_ids[..], 3u64, 20u64);
     require_true(s4.err == |hp|::ERR_DUPLICATE_WORKSPACE_ITEM && s4.new_len == 3u64);
 }
 
