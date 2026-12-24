@@ -51,28 +51,6 @@ use diagnostics::Diagnostic;
 
 pub use source_completion_accounting::SourcePreparationFailure;
 
-/// Additive side-table counterpart of [`SourcePreparationRequest`], accepting
-/// frozen Stage 03 [`symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram`]
-/// and running Stage 04 preparation + compile-time demand settlement without
-/// constructing `TypedTrees` or `PreparedTypedTrees`.
-#[cfg(test)]
-pub struct SideTablePreparationRequest {
-    pub typed: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
-    pub specialization_requests: Vec<typed_trees_to_prepared_typed_trees::SpecializationRequest>,
-    pub compile_time_requests:
-        Vec<crate::compile_time_invocations::side_table::SideTableExecutionRequest>,
-    pub accounting: crate::compile_time_invocations::SourceCompletionAccounting,
-}
-
-/// Prepared Stage 04 side-table frontier ready for Stage 05 lowering, carrying
-/// zero `TypedTrees` or `FrozenTypedTrees`.
-#[cfg(test)]
-pub struct PreparedSideTableSource {
-    pub typed: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
-    pub prepared: prepared_source::side_table::PreparedSideTable,
-    pub accounting: crate::compile_time_invocations::SourceCompletionAccounting,
-}
-
 /// Settles explicit compile-time requests and unevaluated `const` helper-machine
 /// calls against a Stage 04 [`prepared_source::side_table::PreparedSideTable`].
 ///
@@ -195,50 +173,4 @@ pub(crate) fn settle_stage04_side_table_constants_with_providers(
         return Err(diagnostics::DiagnosticStage::Preparation.attribute(diagnostics));
     }
     Ok(())
-}
-
-#[cfg(test)]
-impl SideTablePreparationRequest {
-    pub fn prepare(self) -> Result<PreparedSideTableSource, SourcePreparationFailure> {
-        self.prepare_with_timings(&mut crate::CompileTimings::default())
-    }
-
-    pub fn prepare_with_timings(
-        self,
-        timings: &mut crate::CompileTimings,
-    ) -> Result<PreparedSideTableSource, SourcePreparationFailure> {
-        let Self {
-            typed,
-            specialization_requests,
-            compile_time_requests,
-            mut accounting,
-        } = self;
-        let prepared_result = timings.record_result(
-            artifacts::compile_timings::source::PREPARE,
-            || -> Result<prepared_source::side_table::PreparedSideTable, Vec<Diagnostic>> {
-                let mut prepared =
-                    typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_requests(
-                        &typed.ast,
-                        &typed.dense_index,
-                        &typed.resolved,
-                        &typed.typed,
-                        &specialization_requests,
-                    );
-                settle_stage04_side_table_constants(&typed, &mut prepared, &compile_time_requests)?;
-                Ok(prepared)
-            },
-        );
-        accounting.release_constant_inputs();
-        match prepared_result {
-            Ok(prepared) => Ok(PreparedSideTableSource {
-                typed,
-                prepared,
-                accounting,
-            }),
-            Err(diagnostics) => Err(SourcePreparationFailure {
-                diagnostics,
-                accounting,
-            }),
-        }
-    }
 }
