@@ -136,15 +136,15 @@ public machine source_operation_position(
                     true ->
                         match found {
                             true -> SourceOpPositionResult { status: POS_DUPLICATE, block_id: 0u32, ordinal: 0u32 },
-                            _ -> scan(rows, operation, row_index + 1u64, true, r.block_id, r.ordinal)
+                            false -> scan(rows, operation, row_index + 1u64, true, r.block_id, r.ordinal)
                         },
-                    _ -> scan(rows, operation, row_index + 1u64, found, found_block, found_ord)
+                    false -> scan(rows, operation, row_index + 1u64, found, found_block, found_ord)
                 }
             },
-            _ ->
+            false ->
                 match found {
                     true -> SourceOpPositionResult { status: POS_OK, block_id: found_block, ordinal: found_ord },
-                    _ -> SourceOpPositionResult { status: POS_MISSING, block_id: 0u32, ordinal: 0u32 }
+                    false -> SourceOpPositionResult { status: POS_MISSING, block_id: 0u32, ordinal: 0u32 }
                 }
         }
     }
@@ -176,9 +176,9 @@ public machine source_operation_position_sorted(
             true ->
                 match idx > 0u64 && rows[idx - 1u64].psi_operation > rows[idx].psi_operation {
                     true -> false,
-                    _ -> is_sorted_ops(rows, idx + 1u64)
+                    false -> is_sorted_ops(rows, idx + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -199,15 +199,15 @@ public machine source_operation_position_sorted(
                     true ->
                         match found {
                             true -> SourceOpPositionResult { status: POS_DUPLICATE, block_id: 0u32, ordinal: 0u32 },
-                            _ -> scan_cluster(rows, target_op, idx + 1u64, true, r.block_id, r.ordinal)
+                            false -> scan_cluster(rows, target_op, idx + 1u64, true, r.block_id, r.ordinal)
                         },
-                    _ -> scan_cluster(rows, target_op, idx + 1u64, found, found_block, found_ord)
+                    false -> scan_cluster(rows, target_op, idx + 1u64, found, found_block, found_ord)
                 }
             },
-            _ ->
+            false ->
                 match found {
                     true -> SourceOpPositionResult { status: POS_OK, block_id: found_block, ordinal: found_ord },
-                    _ -> SourceOpPositionResult { status: POS_MISSING, block_id: 0u32, ordinal: 0u32 }
+                    false -> SourceOpPositionResult { status: POS_MISSING, block_id: 0u32, ordinal: 0u32 }
                 }
         }
     }
@@ -237,12 +237,12 @@ public machine source_operation_position_sorted(
                                     false -> low_index
                                 }
                             },
-                            _ -> lower_bound(rows, target_op, low_index, half_span)
+                            false -> lower_bound(rows, target_op, low_index, half_span)
                         }
                     }
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 }
@@ -301,18 +301,18 @@ public machine verify_resident_backing(
                     true ->
                         match seen {
                             true -> BG_ERR_RESIDENT_NOT_UNIQUE,
-                            _ -> scan(plans, carrier, schema, commitment, plan_index + 1u64, true, plan_index)
+                            false -> scan(plans, carrier, schema, commitment, plan_index + 1u64, true, plan_index)
                         },
-                    _ -> scan(plans, carrier, schema, commitment, plan_index + 1u64, seen, found_index)
+                    false -> scan(plans, carrier, schema, commitment, plan_index + 1u64, seen, found_index)
                 },
-            _ ->
+            false ->
                 match !seen {
                     true -> BG_ERR_RESIDENT_NOT_UNIQUE,
-                    _ -> {
+                    false -> {
                         let p: ResidentPlanRow = plans[found_index];
                         match p.schema_id == schema && p.placement_commitment == commitment {
                             true -> BG_OK,
-                            _ -> BG_ERR_RESIDENT_MISMATCH
+                            false -> BG_ERR_RESIDENT_MISMATCH
                         }
                     }
                 }
@@ -337,16 +337,16 @@ public machine verify_resident_backing_sorted(
                     let next_index: u64 = start + 1u64;
                     transition next_index < sorted_plans.length && sorted_plans[next_index].carrier == resident_carrier {
                         true -> BG_ERR_RESIDENT_NOT_UNIQUE,
-                        _ -> {
+                        false -> {
                             let plan: ResidentPlanRow = sorted_plans[start];
                             match plan.schema_id == resident_schema && plan.placement_commitment == resident_commitment {
                                 true -> BG_OK,
-                                _ -> BG_ERR_RESIDENT_MISMATCH
+                                false -> BG_ERR_RESIDENT_MISMATCH
                             }
                         }
                     }
                 },
-                _ -> BG_ERR_RESIDENT_NOT_UNIQUE
+                false -> BG_ERR_RESIDENT_NOT_UNIQUE
             }
         }
     }
@@ -361,9 +361,9 @@ public machine verify_resident_backing_sorted(
             true ->
                 match idx > 0u64 && plans[idx - 1u64].carrier > plans[idx].carrier {
                     true -> false,
-                    _ -> is_sorted_plans(plans, idx + 1u64)
+                    false -> is_sorted_plans(plans, idx + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -392,12 +392,12 @@ public machine verify_resident_backing_sorted(
                                     false -> low_index
                                 }
                             },
-                            _ -> lower_bound(plans, target_carrier, low_index, half_span)
+                            false -> lower_bound(plans, target_carrier, low_index, half_span)
                         }
                     }
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 }
@@ -409,7 +409,7 @@ public machine verify_ram_backing_geometry(
 ) -> u8 {
     match !check.projection_exact || check.projection_indirect || check.has_window || check.has_captured_at {
         true -> BG_ERR_PROJECTION_INEXACT,
-        _ -> find_and_check(check, slots, 0u64, false, 0u64)
+        false -> find_and_check(check, slots, 0u64, false, 0u64)
     }
 
     machine find_and_check(
@@ -428,28 +428,28 @@ public machine verify_ram_backing_geometry(
                     true ->
                         match seen {
                             true -> BG_ERR_ALLOCATION_NOT_UNIQUE,
-                            _ -> find_and_check(check, slots, slot_index + 1u64, true, slot_index)
+                            false -> find_and_check(check, slots, slot_index + 1u64, true, slot_index)
                         },
-                    _ -> find_and_check(check, slots, slot_index + 1u64, seen, found_index)
+                    false -> find_and_check(check, slots, slot_index + 1u64, seen, found_index)
                 }
             },
-            _ ->
+            false ->
                 match !seen {
                     true -> BG_ERR_ALLOCATION_NOT_UNIQUE,
-                    _ -> {
+                    false -> {
                         let alloc: LocalAllocationSlot = slots[found_index];
                         let modulus: u64 = check.required_base_modulus;
                         let align_u64: u64 = alloc.alignment as u64;
                         let size_u64: u64 = alloc.byte_size as u64;
                         match modulus == 0u64 || align_u64 == 0u64 {
                             true -> BG_ERR_GEOMETRY_MISMATCH,
-                            _ -> {
+                            false -> {
                                 let fits_bounds: bool8 = check.region_byte_offset <= size_u64 && check.region_byte_length <= size_u64 - check.region_byte_offset;
                                 match check.tip_schema_id == check.required_schema_id && check.region_byte_length == check.required_source_byte_length
                                         && (align_u64 % modulus) == 0u64 && (check.region_byte_offset % modulus) == check.required_base_residue
                                         && fits_bounds {
                                     true -> BG_OK,
-                                    _ -> BG_ERR_GEOMETRY_MISMATCH
+                                    false -> BG_ERR_GEOMETRY_MISMATCH
                                 }
                             }
                         }
@@ -469,7 +469,7 @@ public machine verify_incoming_origin_closure(
 ) -> u8 {
     match start_machine == entry_machine {
         true -> BG_ERR_ENTRY_UNCLOSED,
-        _ -> run_dfs(entry_machine, start_machine, start_origin_id, edges)
+        false -> run_dfs(entry_machine, start_machine, start_origin_id, edges)
     }
 
     machine run_dfs(
@@ -503,9 +503,9 @@ public machine verify_incoming_origin_closure(
             true ->
                 match stack_m[frame_index] == m && stack_o[frame_index] == o {
                     true -> true,
-                    _ -> on_stack(stack_m, stack_o, top, m, o, frame_index + 1u64)
+                    false -> on_stack(stack_m, stack_o, top, m, o, frame_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -530,36 +530,36 @@ public machine verify_incoming_origin_closure(
             true ->
                 match steps >= 256u64 {
                     true -> BG_ERR_CYCLIC_ORIGIN,
-                    _ -> {
+                    false -> {
                         let f: u64 = top - 1u64;
                         let cur_m: u32 = stack_m[f];
                         let cur_o: u32 = stack_o[f];
                         let e_idx: u64 = stack_edge[f];
                         match cur_m == entry_machine {
                             true -> BG_ERR_ENTRY_UNCLOSED,
-                            _ ->
+                            false ->
                                 match e_idx >= edges.length {
                                     true ->
                                         match !stack_had_in[f] {
                                             true -> BG_ERR_NO_INCOMING_CALLERS,
-                                            _ -> dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, f, steps + 1u64)
+                                            false -> dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, f, steps + 1u64)
                                         },
-                                    _ -> {
+                                    false -> {
                                         stack_edge[f] = e_idx + 1u64;
                                         let edge: IncomingOriginEdge = edges[e_idx];
                                         match edge.callee == cur_m && edge.callee_origin_id == cur_o {
                                             false -> dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, top, steps + 1u64),
-                                            _ -> {
+                                            true -> {
                                                 stack_had_in[f] = true;
                                                 match edge.caller_is_backing_local {
                                                     true -> dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, top, steps + 1u64),
-                                                    _ ->
+                                                    false ->
                                                         match on_stack(@stack_m[..], @stack_o[..], top, edge.caller, edge.caller_origin_id, 0u64) {
                                                             true -> BG_ERR_CYCLIC_ORIGIN,
-                                                            _ ->
+                                                            false ->
                                                                 match top >= MAX_BG_WORK {
                                                                     true -> BG_ERR_CYCLIC_ORIGIN,
-                                                                    _ -> {
+                                                                    false -> {
                                                                         stack_m[top] = edge.caller;
                                                                         stack_o[top] = edge.caller_origin_id;
                                                                         stack_edge[top] = 0u64;
@@ -585,7 +585,7 @@ public machine verify_incoming_origin_closure(
                         }
                     }
                 },
-            _ -> BG_OK
+            false -> BG_OK
         }
     }
 }

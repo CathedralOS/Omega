@@ -34,10 +34,10 @@ machine u64_in_slice_loop(
         true -> {
             transition arr[i] == val {
                 true -> true,
-                _ -> u64_in_slice_loop(arr, len, val, i + 1u64)
+                false -> u64_in_slice_loop(arr, len, val, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -54,17 +54,17 @@ public machine check_nominees_loop(
             let nominated: bool8 = nom_pos < nominees.length && nominees[nom_pos] == leaf_pos;
             let next_nom: u64 = match nominated {
                 true -> nom_pos + 1u64,
-                _ -> nom_pos
+                false -> nom_pos
             };
             transition nominated != leaf_matches[leaf_pos] {
                 true -> SCOPED_ERR_NOMINEES_DIFFER,
-                _ -> check_nominees_loop(nominees, next_nom, leaf_matches, leaf_pos + 1u64)
+                false -> check_nominees_loop(nominees, next_nom, leaf_matches, leaf_pos + 1u64)
             }
         },
-        _ ->
+        false ->
             match nom_pos < nominees.length {
                 true -> SCOPED_ERR_NOMINEES_EXTRA,
-                _ -> SCOPED_OK
+                false -> SCOPED_OK
             }
     }
 }
@@ -93,7 +93,7 @@ machine collect_unbound_boundaries_loop(
             let b: |sch|::BoundaryDeclInput = boundaries[bi];
             let reached: bool8 = match reached_sorted {
                 true -> |sch|::binary_search_u64_loop(reached_boundary_ids, 0u64, reached_boundary_ids.length, b.id),
-                _ -> u64_in_slice_loop(reached_boundary_ids, reached_boundary_ids.length, b.id, 0u64)
+                false -> u64_in_slice_loop(reached_boundary_ids, reached_boundary_ids.length, b.id, 0u64)
             };
             transition !reached {
                 true ->
@@ -107,13 +107,13 @@ machine collect_unbound_boundaries_loop(
                         out_unbound,
                         out_count
                     ),
-                _ -> {
+                false -> {
                     transition b.id == 0u64 || b.identity_id == 0u64 {
                         true -> SCOPED_ERR_EMPTY_BOUNDARY_ID,
-                        _ -> {
+                        false -> {
                             let authored: bool8 = match authored_sorted {
                                 true -> |sch|::binary_search_u64_loop(authored_req_ids, 0u64, authored_req_ids.length, b.identity_id),
-                                _ -> u64_in_slice_loop(authored_req_ids, authored_req_ids.length, b.identity_id, 0u64)
+                                false -> u64_in_slice_loop(authored_req_ids, authored_req_ids.length, b.identity_id, 0u64)
                             };
                             transition authored {
                                 true ->
@@ -127,11 +127,11 @@ machine collect_unbound_boundaries_loop(
                                         out_unbound,
                                         out_count
                                     ),
-                                _ -> {
+                                false -> {
                                     let st: u8 = |sch|::append_unique_u64_buffered(out_unbound, out_count, b.identity_id);
                                     transition st != |sch|::SCH_OK {
                                         true -> SCOPED_ERR_CAPACITY,
-                                        _ ->
+                                        false ->
                                             collect_unbound_boundaries_loop(
                                                 boundaries,
                                                 reached_boundary_ids,
@@ -150,7 +150,7 @@ machine collect_unbound_boundaries_loop(
                 }
             }
         },
-        _ -> SCOPED_OK
+        false -> SCOPED_OK
     }
 }
 
@@ -169,7 +169,7 @@ machine compute_leaf_matches_loop(
             out_matches[i] = matched;
             compute_leaf_matches_loop(leaves, sorted_unbound, unbound_len, i + 1u64, out_matches)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -198,7 +198,7 @@ machine validate_nominated_leaves_loop(
             let idx: u64 = nominees[ni];
             transition idx >= leaves.length {
                 true -> SCOPED_ERR_NOMINEES_EXTRA,
-                _ -> {
+                false -> {
                     let bres: |bnd|::LookupResult = |bnd|::bound_calling_declaration(
                         leaves[idx],
                         boundaries,
@@ -217,7 +217,7 @@ machine validate_nominated_leaves_loop(
                     );
                     transition bres.status != |bnd|::DB_OK {
                         true -> SCOPED_ERR_CUSTODY_FAILED,
-                        _ ->
+                        false ->
                             validate_nominated_leaves_loop(
                                 nominees,
                                 leaves,
@@ -240,7 +240,7 @@ machine validate_nominated_leaves_loop(
                 }
             }
         },
-        _ -> SCOPED_OK
+        false -> SCOPED_OK
     }
 }
 
@@ -283,7 +283,7 @@ public machine verify_direct_provider_selection(
                 reach_tag: 0u64,
                 selected_direct_count: 0u64
             },
-        _ -> {
+        false -> {
             let reached_sorted: bool8 = reached_boundary_ids.length > 8u64 && |sch|::u64_nondecreasing_loop(
                 reached_boundary_ids,
                 reached_boundary_ids.length,
@@ -311,7 +311,7 @@ public machine verify_direct_provider_selection(
                         reach_tag: 0u64,
                         selected_direct_count: 0u64
                     },
-                _ -> {
+                false -> {
                     |sch|::sort_and_dedup_u64(@mutable scratch.unbound_reqs[..], @mutable unbound_count);
                     transition leaves.length > scratch.leaf_matches.length || unbound_count > scratch.unbound_reqs.length {
                         true ->
@@ -323,7 +323,7 @@ public machine verify_direct_provider_selection(
                                 reach_tag: 0u64,
                                 selected_direct_count: 0u64
                             },
-                        _ -> {
+                        false -> {
                             compute_leaf_matches_loop(leaves, @scratch.unbound_reqs[..], unbound_count, 0u64, @mutable scratch.leaf_matches[..]);
                             let n_st: u8 = check_nominees_prefix(nominees, @scratch.leaf_matches[..], leaves.length);
                             transition n_st != SCOPED_OK {
@@ -336,7 +336,7 @@ public machine verify_direct_provider_selection(
                                         reach_tag: 0u64,
                                         selected_direct_count: 0u64
                                     },
-                                _ -> {
+                                false -> {
                                     let v_st: u8 = validate_nominated_leaves_loop(
                                         nominees,
                                         leaves,
@@ -365,7 +365,7 @@ public machine verify_direct_provider_selection(
                                                 reach_tag: 0u64,
                                                 selected_direct_count: 0u64
                                             },
-                                        _ ->
+                                        false ->
                                             VerifiedDirectProviderReceipt {
                                                 status: SCOPED_OK,
                                                 module_tag: module_tag,
@@ -399,17 +399,17 @@ machine check_nominees_prefix_loop(
             let nominated: bool8 = nom_pos < nominees.length && nominees[nom_pos] == leaf_pos;
             let next_nom: u64 = match nominated {
                 true -> nom_pos + 1u64,
-                _ -> nom_pos
+                false -> nom_pos
             };
             transition nominated != leaf_matches[leaf_pos] {
                 true -> SCOPED_ERR_NOMINEES_DIFFER,
-                _ -> check_nominees_prefix_loop(nominees, next_nom, leaf_matches, leaf_count, leaf_pos + 1u64)
+                false -> check_nominees_prefix_loop(nominees, next_nom, leaf_matches, leaf_count, leaf_pos + 1u64)
             }
         },
-        _ ->
+        false ->
             match nom_pos < nominees.length {
                 true -> SCOPED_ERR_NOMINEES_EXTRA,
-                _ -> SCOPED_OK
+                false -> SCOPED_OK
             }
     }
 }
@@ -434,6 +434,6 @@ public machine into_selection(
         && receipt.source_tag == source_tag && receipt.leaves_tag == leaves_tag && receipt.reach_tag == reach_tag;
     match ok {
         true -> SCOPED_OK,
-        _ -> SCOPED_ERR_ATTACHMENT_MISMATCH
+        false -> SCOPED_ERR_ATTACHMENT_MISMATCH
     }
 }

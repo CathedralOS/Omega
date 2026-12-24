@@ -31,7 +31,7 @@ public machine validate_allocation_roots(
     match roots.selected_matches && roots.homes_matches && roots.manifest_matches && roots.register_env_matches && roots.physical_model_matches
             && roots.target_matches {
         true -> ALLOC_OK,
-        _ -> ALLOC_ROOT_MISMATCH
+        false -> ALLOC_ROOT_MISMATCH
     }
 }
 
@@ -46,16 +46,16 @@ public machine validate_preservation_replay(
     let root_status: u8 = validate_allocation_roots(roots);
     match root_status != ALLOC_OK {
         true -> root_status,
-        _ ->
+        false ->
             match policy != POLICY_ALLOCATED_SELECTED_WRITES_INTERSECT_ABI_V1 {
                 true -> ALLOC_UNSUPPORTED_POLICY,
-                _ ->
+                false ->
                     match !usage_matches {
                         true -> ALLOC_USAGE_MISMATCH,
-                        _ ->
+                        false ->
                             match !abi_matches || !callee_saved_matches || !functions_match {
                                 true -> ALLOC_NON_CANONICAL_REQUIREMENTS,
-                                _ -> ALLOC_OK
+                                false -> ALLOC_OK
                             }
                     }
             }
@@ -68,10 +68,10 @@ public machine validate_keyed_homes_roster(
 ) -> u8 {
     match sorted_home_machines.length != expected_function_count {
         true -> ALLOC_ROSTER_MISMATCH,
-        _ ->
+        false ->
             match sorted_home_machines.length <= 1u64 {
                 true -> ALLOC_OK,
-                _ -> scan(sorted_home_machines, 1u64)
+                false -> scan(sorted_home_machines, 1u64)
             }
     }
 
@@ -85,9 +85,9 @@ public machine validate_keyed_homes_roster(
             true ->
                 match ms[machine_index - 1u64] >= ms[machine_index] {
                     true -> ALLOC_ROSTER_MISMATCH,
-                    _ -> scan(ms, machine_index + 1u64)
+                    false -> scan(ms, machine_index + 1u64)
                 },
-            _ -> ALLOC_OK
+            false -> ALLOC_OK
         }
     }
 }
@@ -99,7 +99,7 @@ public machine lookup_keyed_home(
     let direct_index: u64 = machine_id as u64;
     transition direct_index < sorted_home_machines.length && sorted_home_machines[direct_index] == machine_id {
         true -> HomeLookupResult { found: true, index: direct_index },
-        _ -> bsearch(sorted_home_machines, machine_id, 0u64, sorted_home_machines.length)
+        false -> bsearch(sorted_home_machines, machine_id, 0u64, sorted_home_machines.length)
     }
 
     machine bsearch(
@@ -121,7 +121,7 @@ public machine lookup_keyed_home(
                         let cur: u32 = ms[mid];
                         match cur == target {
                             true -> HomeLookupResult { found: true, index: mid },
-                            _ ->
+                            false ->
                                 match cur < target {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
@@ -131,13 +131,13 @@ public machine lookup_keyed_home(
                                             false -> HomeLookupResult { found: false, index: low_index }
                                         }
                                     },
-                                    _ -> bsearch(ms, target, low_index, half_span)
+                                    false -> bsearch(ms, target, low_index, half_span)
                                 }
                         }
                     }
                 }
             },
-            _ -> HomeLookupResult { found: false, index: low_index }
+            false -> HomeLookupResult { found: false, index: low_index }
         }
     }
 }

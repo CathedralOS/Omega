@@ -102,9 +102,6 @@
 8 source/subsystems/compiler/psi-to-code/targets/x86_64-encoding/packed_integer/sse.omg
 6 source/subsystems/compiler/psi-to-code/targets/x86_64-encoding/packed_integer/vex_decode.omg
 9 source/subsystems/compiler/psi-to-code/targets/x86_64-encoding/packed_integer/vex_encode.omg
-1 source/subsystems/compiler/psi-to-code/verification/native-bindings/provenance.omg
-1 source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/catalog.omg
-3 source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/selection.omg
 3 source/subsystems/compiler/psi/artifact/callable-encoding/machine_declarations.omg
 1 source/subsystems/compiler/psi/artifact/declaration-encoding/wire.omg
 1 source/subsystems/compiler/psi/artifact/optimization-selections/optimization_selections.omg

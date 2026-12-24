@@ -28,7 +28,7 @@ public machine terminal_identity_eq(
 ) -> bool8 {
     transition a.vocabulary_marker != b.vocabulary_marker {
         true -> false,
-        _ -> cmp(a.program_fingerprint, b.program_fingerprint, 0u64)
+        false -> cmp(a.program_fingerprint, b.program_fingerprint, 0u64)
     }
 
     machine cmp(
@@ -42,10 +42,10 @@ public machine terminal_identity_eq(
             true -> {
                 transition left_bytes[byte_index] == right_bytes[byte_index] {
                     true -> cmp(left_bytes, right_bytes, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -56,7 +56,7 @@ public machine operations_for_artifact(
 ) -> u8 {
     match terminal_identity_eq(admitted_terminal, receiving_terminal) {
         true -> ADMIT_OK,
-        _ -> ADMIT_ERR_ANOTHER_ARTIFACT
+        false -> ADMIT_ERR_ANOTHER_ARTIFACT
     }
 }
 
@@ -67,7 +67,7 @@ public machine operations_are_sorted(
     requires count <= ops.length {
     transition count <= 1u64 {
         true -> true,
-        _ -> check(ops, count, 1u64)
+        false -> check(ops, count, 1u64)
     }
 
     machine check(
@@ -82,9 +82,9 @@ public machine operations_are_sorted(
             true ->
                 match ops[operation_index].boundary_id <= ops[operation_index - 1u64].boundary_id {
                     true -> false,
-                    _ -> check(ops, count, operation_index + 1u64)
+                    false -> check(ops, count, operation_index + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -103,10 +103,10 @@ machine find_slot_linear(
         true -> {
             transition ops[operation_index].boundary_id == boundary_id {
                 true -> operation_index,
-                _ -> find_slot_linear(ops, operation_count, boundary_id, operation_index + 1u64)
+                false -> find_slot_linear(ops, operation_count, boundary_id, operation_index + 1u64)
             }
         },
-        _ -> operation_count
+        false -> operation_count
     }
 }
 
@@ -140,7 +140,7 @@ machine find_slot_sorted(
                         let current_boundary: u64 = ops[mid].boundary_id;
                         match current_boundary == target_boundary {
                             true -> mid,
-                            _ ->
+                            false ->
                                 match current_boundary < target_boundary {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
@@ -150,13 +150,13 @@ machine find_slot_sorted(
                                             false -> operation_count
                                         }
                                     },
-                                    _ -> bsearch(ops, operation_count, target_boundary, low_index, half_span)
+                                    false -> bsearch(ops, operation_count, target_boundary, low_index, half_span)
                                 }
                         }
                     }
                 }
             },
-            _ -> operation_count
+            false -> operation_count
         }
     }
 }
@@ -194,12 +194,12 @@ public machine reconcile_numeric_meaning(
         true ->
             match has_selected && |cat|::exec_id_is_numeric(selected_id) && |cat|::exec_id_eq(meaning_id, selected_id) {
                 true -> ADMIT_OK,
-                _ -> ADMIT_ERR_MEANING_CONFLICT
+                false -> ADMIT_ERR_MEANING_CONFLICT
             },
-        _ ->
+        false ->
             match has_selected && |cat|::exec_id_is_numeric(selected_id) {
                 true -> ADMIT_ERR_MEANING_CONFLICT,
-                _ -> ADMIT_OK
+                false -> ADMIT_OK
             }
     }
 }
@@ -215,13 +215,13 @@ public machine record_admitted_operation(
     let operation_count: u64 = $count;
     transition operation_count > ops.length {
         true -> ADMIT_ERR_CAPACITY_EXCEEDED,
-        _ -> {
+        false -> {
             transition realizes_boundary(@ops[0..operation_count], operation_count, boundary_id) {
                 true -> ADMIT_ERR_COMPETING_EXECUTIONS,
-                _ -> {
+                false -> {
                     transition operation_count >= ops.length {
                         true -> ADMIT_ERR_CAPACITY_EXCEEDED,
-                        _ -> {
+                        false -> {
                             ops[operation_count] = AdmittedOperation { boundary_id: boundary_id, realization: realization };
                             $count = operation_count + 1u64;
                             ADMIT_OK
@@ -245,35 +245,35 @@ public machine record_admitted_operation_sorted(
     let operation_count: u64 = $count;
     transition operation_count > ops.length {
         true -> ADMIT_ERR_CAPACITY_EXCEEDED,
-        _ -> {
+        false -> {
             let currently_sorted: bool8 = $is_sorted && operations_are_sorted(@ops[0..operation_count], operation_count);
             let duplicate: bool8 = match currently_sorted {
                 true ->
                     match operation_count == 0u64 {
                         true -> false,
-                        _ -> {
+                        false -> {
                             let last_boundary: u64 = ops[operation_count - 1u64].boundary_id;
                             match boundary_id == last_boundary {
                                 true -> true,
-                                _ ->
+                                false ->
                                     match boundary_id > last_boundary {
                                         true -> false,
-                                        _ -> find_slot_sorted(@ops[0..operation_count], operation_count, boundary_id) < operation_count
+                                        false -> find_slot_sorted(@ops[0..operation_count], operation_count, boundary_id) < operation_count
                                     }
                             }
                         }
                     },
-                _ -> find_slot_linear(@ops[0..operation_count], operation_count, boundary_id, 0u64) < operation_count
+                false -> find_slot_linear(@ops[0..operation_count], operation_count, boundary_id, 0u64) < operation_count
             };
             transition duplicate {
                 true -> ADMIT_ERR_COMPETING_EXECUTIONS,
-                _ -> {
+                false -> {
                     transition operation_count >= ops.length {
                         true -> ADMIT_ERR_CAPACITY_EXCEEDED,
-                        _ -> {
+                        false -> {
                             let next_sorted: bool8 = match currently_sorted && operation_count > 0u64 {
                                 true -> boundary_id > ops[operation_count - 1u64].boundary_id,
-                                _ -> currently_sorted
+                                false -> currently_sorted
                             };
                             $is_sorted = next_sorted;
                             ops[operation_count] = AdmittedOperation { boundary_id: boundary_id, realization: realization };
@@ -298,23 +298,23 @@ public machine merge_direct_numeric_operation(
     let operation_count: u64 = $count;
     transition operation_count > ops.length {
         true -> ADMIT_ERR_CAPACITY_EXCEEDED,
-        _ -> {
+        false -> {
             let slot_index: u64 = find_slot_linear(@ops[0..operation_count], operation_count, boundary_id, 0u64);
             transition slot_index < operation_count {
                 true -> {
                     let existing: |cat|::NearestIeeeFloatArithmeticRealization = ops[slot_index].realization;
                     transition !|cat|::realization_op_eq(existing, realization) {
                         true -> ADMIT_ERR_PROVIDER_DISAGREES,
-                        _ -> {
+                        false -> {
                             ops[slot_index] = AdmittedOperation { boundary_id: boundary_id, realization: realization };
                             ADMIT_OK
                         }
                     }
                 },
-                _ -> {
+                false -> {
                     transition operation_count >= ops.length {
                         true -> ADMIT_ERR_CAPACITY_EXCEEDED,
-                        _ -> {
+                        false -> {
                             ops[operation_count] = AdmittedOperation { boundary_id: boundary_id, realization: realization };
                             $count = operation_count + 1u64;
                             ADMIT_OK
@@ -337,11 +337,11 @@ public machine merge_direct_numeric_operation_sorted(
     let operation_count: u64 = $count;
     transition operation_count > ops.length {
         true -> ADMIT_ERR_CAPACITY_EXCEEDED,
-        _ -> {
+        false -> {
             let currently_sorted: bool8 = $is_sorted && operations_are_sorted(@ops[0..operation_count], operation_count);
             let slot_index: u64 = match currently_sorted {
                 true -> find_slot_sorted(@ops[0..operation_count], operation_count, boundary_id),
-                _ -> find_slot_linear(@ops[0..operation_count], operation_count, boundary_id, 0u64)
+                false -> find_slot_linear(@ops[0..operation_count], operation_count, boundary_id, 0u64)
             };
             transition slot_index < operation_count {
                 true -> {
@@ -349,19 +349,19 @@ public machine merge_direct_numeric_operation_sorted(
                     let existing: |cat|::NearestIeeeFloatArithmeticRealization = ops[slot_index].realization;
                     transition !|cat|::realization_op_eq(existing, realization) {
                         true -> ADMIT_ERR_PROVIDER_DISAGREES,
-                        _ -> {
+                        false -> {
                             ops[slot_index] = AdmittedOperation { boundary_id: boundary_id, realization: realization };
                             ADMIT_OK
                         }
                     }
                 },
-                _ -> {
+                false -> {
                     transition operation_count >= ops.length {
                         true -> ADMIT_ERR_CAPACITY_EXCEEDED,
-                        _ -> {
+                        false -> {
                             let next_sorted: bool8 = match currently_sorted && operation_count > 0u64 {
                                 true -> boundary_id > ops[operation_count - 1u64].boundary_id,
-                                _ -> currently_sorted
+                                false -> currently_sorted
                             };
                             $is_sorted = next_sorted;
                             ops[operation_count] = AdmittedOperation { boundary_id: boundary_id, realization: realization };
