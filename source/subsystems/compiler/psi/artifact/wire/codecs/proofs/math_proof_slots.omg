@@ -112,7 +112,7 @@ machine mp_fnv1a(
             let next_hash: u64 = (hash ^ (data [byte_index] as u64)) *% 1099511628211u64;
             mp_fnv1a(data, byte_index + 1u64, next_hash)
         },
-        _ -> hash
+        false -> hash
     }
 }
 
@@ -128,7 +128,7 @@ machine mp_clear_u64_slice(
             buf[idx] = 0u64;
             mp_clear_u64_slice(buf, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -144,7 +144,7 @@ public machine mp_interner_reset_slice(
         true -> {
             row_offsets[0u64] = 0u64;
         },
-        _ -> {}
+        false -> {}
     };
     mp_clear_u64_slice(buckets, 0u64)
 }
@@ -167,19 +167,23 @@ machine mp_bytes_eq_slice(
                     byte_index + 24u64
                 ) == |byte_obs|::load_u64_le(b, byte_index + 24u64) {
                 true -> mp_bytes_eq_slice(a, b, byte_index + 32u64),
-                _ -> false
+                false -> false
             },
         a.length >= 8u64 && byte_index <= a.length - 8u64 ->
             match |byte_obs|::load_u64_le(a, byte_index) == |byte_obs|::load_u64_le(b, byte_index) {
                 true -> mp_bytes_eq_slice(a, b, byte_index + 8u64),
-                _ -> false
+                false -> false
             },
-        byte_index < a.length ->
-            match a[byte_index] == b[byte_index] {
-                true -> mp_bytes_eq_slice(a, b, byte_index + 1u64),
-                _ -> false
-            },
-        _ -> true
+        _ -> {
+            transition byte_index < a.length {
+                true ->
+                    match a[byte_index] == b[byte_index] {
+                        true -> mp_bytes_eq_slice(a, b, byte_index + 1u64),
+                        false -> false
+                    },
+                false -> true
+            }
+        }
     }
 }
 
@@ -203,11 +207,15 @@ machine mp_copy_bytes_slice(
             |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
             mp_copy_bytes_slice(destination, source, byte_index + 8u64)
         },
-        byte_index < source.length -> {
-            destination[byte_index] = source[byte_index];
-            mp_copy_bytes_slice(destination, source, byte_index + 1u64)
-        },
-        _ -> {}
+        _ -> {
+            transition byte_index < source.length {
+                true -> {
+                    destination[byte_index] = source[byte_index];
+                    mp_copy_bytes_slice(destination, source, byte_index + 1u64)
+                },
+                false -> {}
+            }
+        }
     }
 }
 
@@ -228,7 +236,7 @@ machine mp_probe_chain_slice(
     terminates by count - steps {
     transition link == 0u64 || steps >= count {
         true -> 0u64,
-        _ -> {
+        false -> {
             let row_index: u64 = link - 1u64;
             transition row_index < count && row_index < row_hashes.length && row_index < previous.length && row_index + 1u64 < row_offsets.length {
                 true -> {
@@ -238,14 +246,14 @@ machine mp_probe_chain_slice(
                             let end: u64 = row_offsets[row_index + 1u64];
                             match start <= end && end <= row_bytes_len && end <= row_bytes.length && (end - start) == row.length {
                                 true -> mp_bytes_eq_slice(@row_bytes[start..end], row, 0u64),
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     };
                     transition hit {
                         true -> link,
-                        _ ->
+                        false ->
                             mp_probe_chain_slice(
                                 row_bytes,
                                 row_bytes_len,
@@ -260,7 +268,7 @@ machine mp_probe_chain_slice(
                             )
                     }
                 },
-                _ -> 0u64
+                false -> 0u64
             }
         }
     }
@@ -282,7 +290,7 @@ public machine mp_intern_term_row_slice(
     transition buckets.length == 0u64 || state.row_bytes_len > row_bytes.length || state.count > row_hashes.length || state.count > previous.length
             || row_offsets.length == 0u64 || state.count >= row_offsets.length {
         true -> MP_NONE,
-        _ -> {
+        false -> {
             let hash: u64 = mp_fnv1a(row, 0u64, 14695981039346656037u64);
             let bucket: u64 = hash % buckets.length;
             let found: u64 = mp_probe_chain_slice(
@@ -302,10 +310,10 @@ public machine mp_intern_term_row_slice(
                     let idx: u64 = found - 1u64;
                     transition idx < 4294967295u64 {
                         true -> idx as u32,
-                        _ -> MP_NONE
+                        false -> MP_NONE
                     }
                 },
-                _ -> {
+                false -> {
                     let row_index: u64 = state.count;
                     let start: u64 = state.row_bytes_len;
                     transition row_index < row_hashes.length && row_index < previous.length && row_index + 1u64 < row_offsets.length && row_index < 4294967295u64
@@ -321,7 +329,7 @@ public machine mp_intern_term_row_slice(
                             state.count = row_index + 1u64;
                             row_index as u32
                         },
-                        _ -> MP_NONE
+                        false -> MP_NONE
                     }
                 }
             }
@@ -349,16 +357,16 @@ machine mp_u64_lb(
                             let rem: u64 = span - half;
                             transition rem > 0u64 && mid + 1u64 <= arr.length && rem - 1u64 <= arr.length - (mid + 1u64) {
                                 true -> mp_u64_lb(arr, mid + 1u64, rem - 1u64, key),
-                                _ -> lo
+                                false -> lo
                             }
                         },
-                        _ -> mp_u64_lb(arr, lo, half, key)
+                        false -> mp_u64_lb(arr, lo, half, key)
                     }
                 },
-                _ -> lo
+                false -> lo
             }
         },
-        _ -> lo
+        false -> lo
     }
 }
 
@@ -375,7 +383,7 @@ machine mp_u64_shift(
             arr[idx] = arr[idx - 1u64];
             mp_u64_shift(arr, pos, idx - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -416,26 +424,26 @@ machine mp_u64_insert_unique(
                                 true -> {
                                     transition arr[pos] == key {
                                         true -> 1u8,
-                                        _ -> {
+                                        false -> {
                                             transition len < arr.length {
                                                 true -> {
                                                     mp_u64_shift(arr, pos, len);
                                                     arr[pos] = key;
                                                     0u8
                                                 },
-                                                _ -> 2u8
+                                                false -> 2u8
                                             }
                                         }
                                     }
                                 },
-                                _ -> {
+                                false -> {
                                     transition len < arr.length && pos <= len {
                                         true -> {
                                             mp_u64_shift(arr, pos, len);
                                             arr[pos] = key;
                                             0u8
                                         },
-                                        _ -> 2u8
+                                        false -> 2u8
                                     }
                                 }
                             }
@@ -466,16 +474,16 @@ machine mp_u32_lb(
                             let rem: u64 = span - half;
                             transition rem > 0u64 && mid + 1u64 <= arr.length && rem - 1u64 <= arr.length - (mid + 1u64) {
                                 true -> mp_u32_lb(arr, mid + 1u64, rem - 1u64, key),
-                                _ -> lo
+                                false -> lo
                             }
                         },
-                        _ -> mp_u32_lb(arr, lo, half, key)
+                        false -> mp_u32_lb(arr, lo, half, key)
                     }
                 },
-                _ -> lo
+                false -> lo
             }
         },
-        _ -> lo
+        false -> lo
     }
 }
 
@@ -492,7 +500,7 @@ machine mp_u32_shift(
             arr[idx] = arr[idx - 1u64];
             mp_u32_shift(arr, pos, idx - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -532,26 +540,26 @@ machine mp_u32_insert_unique(
                                 true -> {
                                     transition arr[pos] == key {
                                         true -> 1u8,
-                                        _ -> {
+                                        false -> {
                                             transition len < arr.length {
                                                 true -> {
                                                     mp_u32_shift(arr, pos, len);
                                                     arr[pos] = key;
                                                     0u8
                                                 },
-                                                _ -> 2u8
+                                                false -> 2u8
                                             }
                                         }
                                     }
                                 },
-                                _ -> {
+                                false -> {
                                     transition len < arr.length && pos <= len {
                                         true -> {
                                             mp_u32_shift(arr, pos, len);
                                             arr[pos] = key;
                                             0u8
                                         },
-                                        _ -> 2u8
+                                        false -> 2u8
                                     }
                                 }
                             }
@@ -577,21 +585,21 @@ machine mp_validate_id_tail(
             let v: u64 = entries[i];
             transition v == 0u64 {
                 true -> MP_ERR_IDENTITY_TABLE,
-                _ -> {
+                false -> {
                     let res: u8 = mp_u64_insert_unique(scratch_sorted, sorted_len, v);
                     transition res == 0u8 && sorted_len < scratch_sorted.length {
                         true -> mp_validate_id_tail(entries, scratch_sorted, i + 1u64, sorted_len + 1u64),
-                        _ -> {
+                        false -> {
                             transition res == 1u8 {
                                 true -> MP_ERR_IDENTITY_TABLE,
-                                _ -> MP_ERR_OVERFLOW
+                                false -> MP_ERR_OVERFLOW
                             }
                         }
                     }
                 }
             }
         },
-        _ -> MP_OK
+        false -> MP_OK
     }
 }
 
@@ -602,10 +610,10 @@ public machine mp_validate_identity_table_slice(
     reaches none {
     transition entries.length == 0u64 {
         true -> MP_ERR_IDENTITY_TABLE,
-        _ -> {
+        false -> {
             transition entries[0u64] != 0u64 {
                 true -> MP_ERR_IDENTITY_TABLE,
-                _ -> mp_validate_id_tail(entries, scratch_sorted, 1u64, 0u64)
+                false -> mp_validate_id_tail(entries, scratch_sorted, 1u64, 0u64)
             }
         }
     }
@@ -621,42 +629,42 @@ machine mp_slot_key_cmp(
         true -> {
             transition a.k0 < b.k0 {
                 true -> -1i8,
-                _ -> 1i8
+                false -> 1i8
             }
         },
-        _ -> {
+        false -> {
             transition a.k1 != b.k1 {
                 true -> {
                     transition a.k1 < b.k1 {
                         true -> -1i8,
-                        _ -> 1i8
+                        false -> 1i8
                     }
                 },
-                _ -> {
+                false -> {
                     transition a.k2 != b.k2 {
                         true -> {
                             transition a.k2 < b.k2 {
                                 true -> -1i8,
-                                _ -> 1i8
+                                false -> 1i8
                             }
                         },
-                        _ -> {
+                        false -> {
                             transition a.k3 != b.k3 {
                                 true -> {
                                     transition a.k3 < b.k3 {
                                         true -> -1i8,
-                                        _ -> 1i8
+                                        false -> 1i8
                                     }
                                 },
-                                _ -> {
+                                false -> {
                                     transition a.k4 != b.k4 {
                                         true -> {
                                             transition a.k4 < b.k4 {
                                                 true -> -1i8,
-                                                _ -> 1i8
+                                                false -> 1i8
                                             }
                                         },
-                                        _ -> 0i8
+                                        false -> 0i8
                                     }
                                 }
                             }
@@ -688,16 +696,16 @@ machine mp_slots_lb(
                             let rem: u64 = span - half;
                             transition rem > 0u64 && mid + 1u64 <= arr.length && rem - 1u64 <= arr.length - (mid + 1u64) {
                                 true -> mp_slots_lb(arr, mid + 1u64, rem - 1u64, key),
-                                _ -> lo
+                                false -> lo
                             }
                         },
-                        _ -> mp_slots_lb(arr, lo, half, key)
+                        false -> mp_slots_lb(arr, lo, half, key)
                     }
                 },
-                _ -> lo
+                false -> lo
             }
         },
-        _ -> lo
+        false -> lo
     }
 }
 
@@ -714,7 +722,7 @@ machine mp_slots_shift(
             arr[idx] = arr[idx - 1u64];
             mp_slots_shift(arr, pos, idx - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -754,26 +762,26 @@ machine mp_slots_insert_unique(
                                 true -> {
                                     transition mp_slot_key_cmp(arr[pos], slot) == 0i8 {
                                         true -> 1u8,
-                                        _ -> {
+                                        false -> {
                                             transition len < arr.length {
                                                 true -> {
                                                     mp_slots_shift(arr, pos, len);
                                                     arr[pos] = slot;
                                                     0u8
                                                 },
-                                                _ -> 2u8
+                                                false -> 2u8
                                             }
                                         }
                                     }
                                 },
-                                _ -> {
+                                false -> {
                                     transition len < arr.length && pos <= len {
                                         true -> {
                                             mp_slots_shift(arr, pos, len);
                                             arr[pos] = slot;
                                             0u8
                                         },
-                                        _ -> 2u8
+                                        false -> 2u8
                                     }
                                 }
                             }
@@ -808,32 +816,32 @@ machine mp_check_carriers_slice(
                             let text: u64 = identities[tid];
                             transition text == 0u64 {
                                 true -> MP_ERR_SOURCE_CARRIER,
-                                _ -> {
+                                false -> {
                                     let r2: u8 = mp_u64_insert_unique(texts_buf, texts_len, text);
                                     transition r2 == 0u8 && texts_len < texts_buf.length {
                                         true -> mp_check_carriers_slice(identities, carriers, ids_buf, texts_buf, i + 1u64, ids_len + 1u64, texts_len + 1u64),
-                                        _ -> {
+                                        false -> {
                                             transition r2 == 1u8 {
                                                 true -> MP_ERR_SOURCE_CARRIER,
-                                                _ -> MP_ERR_OVERFLOW
+                                                false -> MP_ERR_OVERFLOW
                                             }
                                         }
                                     }
                                 }
                             }
                         },
-                        _ -> MP_ERR_SOURCE_CARRIER
+                        false -> MP_ERR_SOURCE_CARRIER
                     }
                 },
-                _ -> {
+                false -> {
                     transition r1 == 1u8 {
                         true -> MP_ERR_KERNEL_CARRIER,
-                        _ -> MP_ERR_OVERFLOW
+                        false -> MP_ERR_OVERFLOW
                     }
                 }
             }
         },
-        _ -> MP_OK
+        false -> MP_OK
     }
 }
 
@@ -852,11 +860,11 @@ machine mp_count_block_target_slice(
         true -> {
             let next_hits: u64 = match blocks[i].block_id == target_id && hits < 2u64 {
                 true -> hits + 1u64,
-                _ -> hits
+                false -> hits
             };
             mp_count_block_target_slice(blocks, b_end, target_id, i + 1u64, next_hits)
         },
-        _ -> hits
+        false -> hits
     }
 }
 
@@ -874,10 +882,10 @@ machine mp_find_block_sig_slice(
         true -> {
             transition blocks[i].block_id == target_id {
                 true -> blocks[i].block_formals_sig,
-                _ -> mp_find_block_sig_slice(blocks, i + 1u64, b_end, target_id)
+                false -> mp_find_block_sig_slice(blocks, i + 1u64, b_end, target_id)
             }
         },
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -918,13 +926,13 @@ machine mp_collect_ops_slice(
                     let ins: u8 = mp_slots_insert_unique(out, out_len, rec);
                     transition ins == 0u8 && out_len < out.length {
                         true -> mp_collect_ops_slice(ops, owner, blk, out, out_len + 1u64, i + 1u64, end),
-                        _ -> MpCollectResult { ok: false, overflow: ins == 2u8, len: out_len }
+                        false -> MpCollectResult { ok: false, overflow: ins == 2u8, len: out_len }
                     }
                 },
-                _ -> mp_collect_ops_slice(ops, owner, blk, out, out_len, i + 1u64, end)
+                false -> mp_collect_ops_slice(ops, owner, blk, out, out_len, i + 1u64, end)
             }
         },
-        _ -> MpCollectResult { ok: true, overflow: false, len: out_len }
+        false -> MpCollectResult { ok: true, overflow: false, len: out_len }
     }
 }
 
@@ -949,7 +957,7 @@ machine mp_collect_edge_slot_slice(
     let hits: u64 = mp_count_block_target_slice(blocks, b_end, target_id, b_start, 0u64);
     transition hits != 1u64 {
         true -> MpCollectResult { ok: false, overflow: false, len: out_len },
-        _ -> {
+        false -> {
             transition has_math {
                 true -> {
                     let dst_sig: u64 = mp_find_block_sig_slice(blocks, b_start, b_end, target_id);
@@ -972,10 +980,10 @@ machine mp_collect_edge_slot_slice(
                     let ins: u8 = mp_slots_insert_unique(out, out_len, rec);
                     transition ins == 0u8 && out_len < out.length {
                         true -> MpCollectResult { ok: true, overflow: false, len: out_len + 1u64 },
-                        _ -> MpCollectResult { ok: false, overflow: ins == 2u8, len: out_len }
+                        false -> MpCollectResult { ok: false, overflow: ins == 2u8, len: out_len }
                     }
                 },
-                _ -> MpCollectResult { ok: true, overflow: false, len: out_len }
+                false -> MpCollectResult { ok: true, overflow: false, len: out_len }
             }
         }
     }
@@ -1004,7 +1012,7 @@ machine mp_collect_blocks_slice(
             let r_bid: u8 = mp_u64_insert_unique(bid_buf, bid_len, blk.block_id);
             transition r_bid != 0u8 || bid_len >= bid_buf.length {
                 true -> MpCollectResult { ok: false, overflow: r_bid == 2u8, len: out_len },
-                _ -> {
+                false -> {
                     let op_s: u64 = blk.ops_start as u64;
                     let op_e: u64 = op_s + (blk.ops_len as u64);
                     transition op_s <= op_e && op_e <= ops.length {
@@ -1012,7 +1020,7 @@ machine mp_collect_blocks_slice(
                             let res1: MpCollectResult = mp_collect_ops_slice(ops, owner, blk, out, out_len, op_s, op_e);
                             transition !res1.ok {
                                 true -> res1,
-                                _ -> {
+                                false -> {
                                     transition blk.term_kind == MP_TERM_JUMP {
                                         true -> {
                                             let res2: MpCollectResult = mp_collect_edge_slot_slice(
@@ -1031,7 +1039,7 @@ machine mp_collect_blocks_slice(
                                             );
                                             transition !res2.ok {
                                                 true -> res2,
-                                                _ ->
+                                                false ->
                                                     mp_collect_blocks_slice(
                                                         blocks,
                                                         ops,
@@ -1046,7 +1054,7 @@ machine mp_collect_blocks_slice(
                                                     )
                                             }
                                         },
-                                        _ -> {
+                                        false -> {
                                             transition blk.term_kind == MP_TERM_CONDITIONAL {
                                                 true -> {
                                                     let res2: MpCollectResult = mp_collect_edge_slot_slice(
@@ -1065,7 +1073,7 @@ machine mp_collect_blocks_slice(
                                                     );
                                                     transition !res2.ok {
                                                         true -> res2,
-                                                        _ -> {
+                                                        false -> {
                                                             let res3: MpCollectResult = mp_collect_edge_slot_slice(
                                                                 blocks,
                                                                 owner,
@@ -1082,7 +1090,7 @@ machine mp_collect_blocks_slice(
                                                             );
                                                             transition !res3.ok {
                                                                 true -> res3,
-                                                                _ ->
+                                                                false ->
                                                                     mp_collect_blocks_slice(
                                                                         blocks,
                                                                         ops,
@@ -1099,7 +1107,7 @@ machine mp_collect_blocks_slice(
                                                         }
                                                     }
                                                 },
-                                                _ ->
+                                                false ->
                                                     mp_collect_blocks_slice(
                                                         blocks,
                                                         ops,
@@ -1118,12 +1126,12 @@ machine mp_collect_blocks_slice(
                                 }
                             }
                         },
-                        _ -> MpCollectResult { ok: false, overflow: false, len: out_len }
+                        false -> MpCollectResult { ok: false, overflow: false, len: out_len }
                     }
                 }
             }
         },
-        _ -> MpCollectResult { ok: true, overflow: false, len: out_len }
+        false -> MpCollectResult { ok: true, overflow: false, len: out_len }
     }
 }
 
@@ -1148,7 +1156,7 @@ machine mp_collect_machines_slice(
             let r_mid: u8 = mp_u64_insert_unique(mid_buf, mid_len, owner.machine_id);
             transition r_mid != 0u8 || mid_len >= mid_buf.length {
                 true -> MpCollectResult { ok: false, overflow: r_mid == 2u8, len: out_len },
-                _ -> {
+                false -> {
                     let b_s: u64 = owner.blocks_start as u64;
                     let b_e: u64 = b_s + (owner.blocks_len as u64);
                     transition b_s <= b_e && b_e <= blocks.length {
@@ -1156,15 +1164,15 @@ machine mp_collect_machines_slice(
                             let next_res: MpCollectResult = mp_collect_blocks_slice(blocks, ops, owner, b_s, b_e, bid_buf, 0u64, out, out_len, b_s);
                             transition !next_res.ok {
                                 true -> next_res,
-                                _ -> mp_collect_machines_slice(machines, blocks, ops, mid_buf, mid_len + 1u64, bid_buf, out, next_res.len, i + 1u64)
+                                false -> mp_collect_machines_slice(machines, blocks, ops, mid_buf, mid_len + 1u64, bid_buf, out, next_res.len, i + 1u64)
                             }
                         },
-                        _ -> MpCollectResult { ok: false, overflow: false, len: out_len }
+                        false -> MpCollectResult { ok: false, overflow: false, len: out_len }
                     }
                 }
             }
         },
-        _ -> MpCollectResult { ok: true, overflow: false, len: out_len }
+        false -> MpCollectResult { ok: true, overflow: false, len: out_len }
     }
 }
 
@@ -1181,7 +1189,7 @@ machine mp_clear_matched_slice(
             matched[i] = false;
             mp_clear_matched_slice(matched, i + 1u64, limit)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1215,16 +1223,16 @@ machine mp_bind_all_slots_slice(
                     let b: MpSlotRecord = expected_slots[pos];
                     transition mp_slot_key_cmp(b, a) != 0i8 || matched[pos] || !mp_bind_slot_pair(a, b) {
                         true -> MP_ERR_SOURCE_CARRIER,
-                        _ -> {
+                        false -> {
                             matched[pos] = true;
                             mp_bind_all_slots_slice(actual_slots, expected_slots, matched, i + 1u64, n)
                         }
                     }
                 },
-                _ -> MP_ERR_SOURCE_CARRIER
+                false -> MP_ERR_SOURCE_CARRIER
             }
         },
-        _ -> MP_OK
+        false -> MP_OK
     }
 }
 
@@ -1250,11 +1258,11 @@ public machine mp_collect_and_bind_modules_slice(
     let c1: u8 = mp_check_carriers_slice(actual_identities, actual_carriers, u32_buf, u64_buf, 0u64, 0u64, 0u64);
     transition c1 != MP_OK {
         true -> MpBindModulesResult { status: c1, actual_len: 0u64, expected_len: 0u64 },
-        _ -> {
+        false -> {
             let c2: u8 = mp_check_carriers_slice(expected_identities, expected_carriers, u32_buf, u64_buf, 0u64, 0u64, 0u64);
             transition c2 != MP_OK {
                 true -> MpBindModulesResult { status: c2, actual_len: 0u64, expected_len: 0u64 },
-                _ -> {
+                false -> {
                     let a_res: MpCollectResult = mp_collect_machines_slice(
                         actual_machines,
                         actual_blocks,
@@ -1271,12 +1279,12 @@ public machine mp_collect_and_bind_modules_slice(
                             MpBindModulesResult {
                                 status: match a_res.overflow {
                                     true -> MP_ERR_OVERFLOW,
-                                    _ -> MP_ERR_SOURCE_CARRIER
+                                    false -> MP_ERR_SOURCE_CARRIER
                                 },
                                 actual_len: a_res.len,
                                 expected_len: 0u64
                             },
-                        _ -> {
+                        false -> {
                             let e_res: MpCollectResult = mp_collect_machines_slice(
                                 expected_machines,
                                 expected_blocks,
@@ -1293,26 +1301,26 @@ public machine mp_collect_and_bind_modules_slice(
                                     MpBindModulesResult {
                                         status: match e_res.overflow {
                                             true -> MP_ERR_OVERFLOW,
-                                            _ -> MP_ERR_SOURCE_CARRIER
+                                            false -> MP_ERR_SOURCE_CARRIER
                                         },
                                         actual_len: a_res.len,
                                         expected_len: e_res.len
                                     },
-                                _ -> {
+                                false -> {
                                     transition a_res.len != e_res.len {
                                         true -> MpBindModulesResult {
                                                 status: MP_ERR_SOURCE_CARRIER,
                                                 actual_len: a_res.len,
                                                 expected_len: e_res.len
                                             },
-                                        _ -> {
+                                        false -> {
                                             transition matched.length < a_res.len {
                                                 true -> MpBindModulesResult {
                                                         status: MP_ERR_OVERFLOW,
                                                         actual_len: a_res.len,
                                                         expected_len: e_res.len
                                                     },
-                                                _ -> {
+                                                false -> {
                                                     mp_clear_matched_slice(matched, 0u64, a_res.len);
                                                     let st: u8 = mp_bind_all_slots_slice(actual_slots, expected_slots, matched, 0u64, a_res.len);
                                                     MpBindModulesResult { status: st, actual_len: a_res.len, expected_len: e_res.len }

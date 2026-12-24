@@ -80,7 +80,8 @@ machine publish_provenance(
                         @mutable metadata.provenance
                     )
                 },
-                _ -> true
+                |prefix|::CallableEntry::None -> true,
+                |prefix|::CallableEntry::Boundary { id as _ } -> true
             }
         }
     }

@@ -199,9 +199,9 @@ machine find_carrier_index_slice(
             true ->
                 match carriers[carrier_index].type_identity == type_identity {
                     true -> carrier_index,
-                    _ -> scan_carriers(carriers, type_identity, carrier_index + 1u64)
+                    false -> scan_carriers(carriers, type_identity, carrier_index + 1u64)
                 },
-            _ -> carriers.length
+            false -> carriers.length
         }
     }
 }
@@ -233,13 +233,13 @@ machine has_parameter_slice(
                         let is_less: bool8 = row.machine_id < target_machine_id || (row.machine_id == target_machine_id && row.proof_position < target_proof_pos);
                         match is_less {
                             true -> partition_parameters(parameters, mid_index + 1u64, high, target_machine_id, target_proof_pos),
-                            _ -> partition_parameters(parameters, low, mid_index, target_machine_id, target_proof_pos)
+                            false -> partition_parameters(parameters, low, mid_index, target_machine_id, target_proof_pos)
                         }
                     },
-                    _ -> low
+                    false -> low
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -250,11 +250,11 @@ machine citation_key_ge(
 ) -> bool8 {
     let prev_site: u64 = match prev.is_operation_site {
         true -> prev.site_op_id,
-        _ -> 0u64
+        false -> 0u64
     };
     let curr_site: u64 = match curr.is_operation_site {
         true -> curr.site_op_id,
-        _ -> 0u64
+        false -> 0u64
     };
     prev.machine_id > curr.machine_id || (prev.machine_id == curr.machine_id && (prev_site > curr_site || (prev_site == curr_site && prev.proof_position >= curr.proof_position)))
 }
@@ -267,7 +267,7 @@ public machine validate_recorded_roles(
     requires derivation_count <= derivations.length, expected_goals.length >= 3 {
     transition derivation_count != 3 {
         true -> STATUS_RECORDED_ROLE_MISMATCH,
-        _ -> verify_derivation_role(derivations, expected_goals, 0)
+        false -> verify_derivation_role(derivations, expected_goals, 0)
     }
 
     machine verify_derivation_role(
@@ -282,10 +282,10 @@ public machine validate_recorded_roles(
                 let derivation: DerivationHeader = derivations[role_index];
                 match derivation.identity == role_index + 1 && derivation.proof_system_marker == PROOF_SYSTEM_CURRENT && derivation.conclusion_digest == expected_goals[role_index] {
                     true -> verify_derivation_role(derivations, expected_goals, role_index + 1),
-                    _ -> STATUS_RECORDED_ROLE_MISMATCH
+                    false -> STATUS_RECORDED_ROLE_MISMATCH
                 }
             },
-            _ -> STATUS_OK
+            false -> STATUS_OK
         }
     }
 }
@@ -1631,9 +1631,11 @@ public machine validate_instantiation_supply_flat(
                                                                                                     match {
                                                                                                         source_carrier_index >= carriers.length ->
                                                                                                             STATUS_MISSING_CARRIER,
-                                                                                                        carriers[source_carrier_index].carrier_key != carriers[expected_carrier_index].carrier_key ->
-                                                                                                            STATUS_CARRIER_KEY_MISMATCH,
-                                                                                                        _ -> STATUS_OK
+                                                                                                        _ ->
+                                                                                                            match carriers[source_carrier_index].carrier_key != carriers[expected_carrier_index].carrier_key {
+                                                                                                                true -> STATUS_CARRIER_KEY_MISMATCH,
+                                                                                                                false -> STATUS_OK
+                                                                                                            }
                                                                                                     }
                                                                                                 }
                                                                                             }

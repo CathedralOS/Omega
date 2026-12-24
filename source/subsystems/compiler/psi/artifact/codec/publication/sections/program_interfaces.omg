@@ -157,8 +157,12 @@ machine valid_program_slice(
         program.base >= program.selected || program.selected > program.end || program.end > limit -> false,
         index >= entry_count || index >= entries.length -> false,
         entries[index].machine_id == 0 || entries[index].machine_id > program.base -> false,
-        index > 0 && (entries[index - 1].policy.selected == 0 || entries[index - 1].policy.end > program.base) -> false,
-        _ -> true
+        _ -> {
+            transition index > 0 && (entries[index - 1].policy.selected == 0 || entries[index - 1].policy.end > program.base) {
+                true -> false,
+                false -> true
+            }
+        }
     }
 }
 

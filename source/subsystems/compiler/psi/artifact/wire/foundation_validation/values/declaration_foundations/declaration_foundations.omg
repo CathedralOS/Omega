@@ -780,7 +780,7 @@ public machine validate_services(
     let code: u32 = validate_root_services(services, service_parents, visits, root_concrete);
     transition code == OK {
         true -> validate_install_deps_loop(services, install_deps, dep_upper_bounds, boundaries, fixed_reaches, pub_ceilings, 0u64),
-        _ -> code
+        false -> code
     }
 }
 
@@ -960,8 +960,12 @@ public machine validate_service_owner(
     transition {
         !present -> OK,
         kind != BOUNDARY_KIND_TRAIT -> ERR_BOUNDARY_NON_TRAIT_OWNER,
-        !has_service(services, owner, 0) -> ERR_UNKNOWN_SERVICE,
-        _ -> OK
+        _ -> {
+            transition !has_service(services, owner, 0) {
+                true -> ERR_UNKNOWN_SERVICE,
+                false -> OK
+            }
+        }
     }
 }
 

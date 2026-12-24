@@ -379,8 +379,12 @@ machine encode_one_structural_param(
                             let add_count: |wire|::ReadU32Result = |wire|::read_u32(struct_reader, semantic);
                             transition {
                                 add_count.status != |codec|::CODEC_OK -> PROFILE_ERR_MALFORMED_MODULE,
-                                add_count.value != 0u32 -> PROFILE_ERR_INVALID_SCHEMA,
-                                _ -> PROFILE_OK
+                                _ -> {
+                                    transition add_count.value != 0u32 {
+                                        true -> PROFILE_ERR_INVALID_SCHEMA,
+                                        false -> PROFILE_OK
+                                    }
+                                }
                             }
                         }
                     }

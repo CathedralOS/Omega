@@ -93,12 +93,12 @@ machine collect_sorted_machine_service_idents(
                 let s_slot: u64 = |machine_graph|::find_service_by_id_top(input, sid, 0u64);
                 transition s_slot < input.service_count {
                     false -> false,
-                    _ -> {
+                    true -> {
                         let ident: u32 = scratch.service_id_idx[s_slot];
                         let islot: |prefix|::IdentitySlot = identity_slot(scratch, ident);
                         transition ident != 0u32 && islot.start < islot.end && islot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
                             false -> false,
-                            _ -> {
+                            true -> {
                                 let pos: u64 = find_ident_insert_pos_fast(scratch, @out_ids[..], offset, islot.start, islot.end);
                                 transition pos <= offset && pos < out_ids.length {
                                     false -> false,
@@ -242,11 +242,15 @@ machine copy_bytes(
                 |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
                 copy_words_loop(destination, source, offset + 4u64)
             },
-            offset < source.length -> {
-                destination[offset] = source[offset];
-                copy_words_loop(destination, source, offset + 1u64)
-            },
-            _ -> {}
+            _ -> {
+                transition offset < source.length {
+                    true -> {
+                        destination[offset] = source[offset];
+                        copy_words_loop(destination, source, offset + 1u64)
+                    },
+                    false -> {}
+                }
+            }
         }
     }
 }

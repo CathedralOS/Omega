@@ -87,7 +87,7 @@ public machine cp_table_push_string(
             tbl.str_pool_len = s_idx + 1u64;
             s_idx
         },
-        _ -> CP_MAX_STRINGS
+        false -> CP_MAX_STRINGS
     }
 
     machine copy_bytes(
@@ -116,11 +116,15 @@ public machine cp_table_push_string(
                     |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
                     copy_words_loop(destination, source, offset + 4u64)
                 },
-                offset < source.length -> {
-                    destination[offset] = source[offset];
-                    copy_words_loop(destination, source, offset + 1u64)
-                },
-                _ -> {}
+                _ -> {
+                    transition offset < source.length {
+                        true -> {
+                            destination[offset] = source[offset];
+                            copy_words_loop(destination, source, offset + 1u64)
+                        },
+                        false -> {}
+                    }
+                }
             }
         }
     }
@@ -157,7 +161,7 @@ machine write_cp_strings(
             let s0: u8 = |w|::write_len(writer, buf, len);
             match s0 != |err|::CODEC_OK {
                 true -> s0,
-                _ -> step(writer, buf, tbl, base, len, 0u64)
+                false -> step(writer, buf, tbl, base, len, 0u64)
             }
         }
     }
@@ -177,10 +181,10 @@ machine write_cp_strings(
                 let st: u8 = write_cp_string(writer, buf, tbl, base + i);
                 match st != |err|::CODEC_OK {
                     true -> st,
-                    _ -> step(writer, buf, tbl, base, len, i + 1u64)
+                    false -> step(writer, buf, tbl, base, len, i + 1u64)
                 }
             },
-            _ -> |err|::CODEC_OK
+            false -> |err|::CODEC_OK
         }
     }
 }
@@ -195,11 +199,11 @@ public machine encode_capacity_scalar_slice(
 ) -> u8 {
     match row_len == 0u64 || tbl.row_len > CP_MAX_ROWS || row_offset > tbl.row_len || row_len > tbl.row_len - row_offset {
         true -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-        _ -> {
+        false -> {
             let s0: u8 = |w|::write_len(writer, buf, row_len);
             match s0 != |err|::CODEC_OK {
                 true -> s0,
-                _ -> write_rows(writer, buf, tbl, row_offset, row_len, 0u64)
+                false -> write_rows(writer, buf, tbl, row_offset, row_len, 0u64)
             }
         }
     }
@@ -222,28 +226,28 @@ public machine encode_capacity_scalar_slice(
                         let s1: u8 = |w|::write_u8(writer, buf, 1u8);
                         match s1 != |err|::CODEC_OK {
                             true -> s1,
-                            _ -> write_cp_strings(writer, buf, tbl, row.str_start, row.str_len)
+                            false -> write_cp_strings(writer, buf, tbl, row.str_start, row.str_len)
                         }
                     },
                     2u8 -> {
                         let s1: u8 = |w|::write_u8(writer, buf, 2u8);
                         match s1 != |err|::CODEC_OK {
                             true -> s1,
-                            _ -> write_cp_strings(writer, buf, tbl, row.str_start, row.str_len)
+                            false -> write_cp_strings(writer, buf, tbl, row.str_start, row.str_len)
                         }
                     },
                     3u8 -> {
                         let s1: u8 = |w|::write_u8(writer, buf, 3u8);
                         match s1 != |err|::CODEC_OK {
                             true -> s1,
-                            _ -> write_cp_string(writer, buf, tbl, row.str_start)
+                            false -> write_cp_string(writer, buf, tbl, row.str_start)
                         }
                     },
                     4u8 -> {
                         let s1: u8 = |w|::write_u8(writer, buf, 4u8);
                         match s1 != |err|::CODEC_OK {
                             true -> s1,
-                            _ -> |w|::write_u32(writer, buf, row.left)
+                            false -> |w|::write_u32(writer, buf, row.left)
                         }
                     },
                     5u8 -> write_binary_row(writer, buf, 5u8, row.left, row.right),
@@ -253,10 +257,10 @@ public machine encode_capacity_scalar_slice(
                 };
                 match st != |err|::CODEC_OK {
                     true -> st,
-                    _ -> write_rows(writer, buf, tbl, base, len, i + 1u64)
+                    false -> write_rows(writer, buf, tbl, base, len, i + 1u64)
                 }
             },
-            _ -> |err|::CODEC_OK
+            false -> |err|::CODEC_OK
         }
     }
 
@@ -270,11 +274,11 @@ public machine encode_capacity_scalar_slice(
         let s1: u8 = |w|::write_u8(writer, buf, tag);
         match s1 != |err|::CODEC_OK {
             true -> s1,
-            _ -> {
+            false -> {
                 let s2: u8 = |w|::write_u32(writer, buf, left);
                 match s2 != |err|::CODEC_OK {
                     true -> s2,
-                    _ -> |w|::write_u32(writer, buf, right)
+                    false -> |w|::write_u32(writer, buf, right)
                 }
             }
         }
@@ -293,14 +297,14 @@ machine read_cp_string_into(
     let sp: |w|::ReadSpanResult = |w|::read_string_span(reader, bytes);
     match sp.status != |err|::CODEC_OK {
         true -> |w|::ReadU64Result { status: sp.status, value: 0u64 },
-        _ ->
+        false ->
             match sp.start <= bytes.length && sp.len <= bytes.length - sp.start {
                 false -> |w|::ReadU64Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u64 },
                 true -> {
                     let idx: u64 = cp_table_push_string(tbl, @bytes[sp.start..sp.start + sp.len]);
                     match idx >= CP_MAX_STRINGS {
                         true -> |w|::ReadU64Result { status: |err|::CODEC_ERR_COLLECTION_TOO_LONG, value: 0u64 },
-                        _ -> |w|::ReadU64Result { status: |err|::CODEC_OK, value: idx }
+                        false -> |w|::ReadU64Result { status: |err|::CODEC_OK, value: idx }
                     }
                 }
             }
@@ -315,7 +319,7 @@ machine read_cp_strings_into(
     let cnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 4u64);
     match cnt.status != |err|::CODEC_OK {
         true -> |w|::ReadSpanResult { status: cnt.status, start: 0u64, len: 0u64 },
-        _ -> {
+        false -> {
             let n: u64 = cnt.value;
             let base: u64 = tbl.str_pool_len;
             match base <= CP_MAX_STRINGS && n <= CP_MAX_STRINGS - base {
@@ -328,7 +332,7 @@ machine read_cp_strings_into(
                     let st: u8 = step(reader, bytes, tbl, n, 0u64);
                     match st != |err|::CODEC_OK {
                         true -> |w|::ReadSpanResult { status: st, start: 0u64, len: 0u64 },
-                        _ -> |w|::ReadSpanResult { status: |err|::CODEC_OK, start: base, len: n }
+                        false -> |w|::ReadSpanResult { status: |err|::CODEC_OK, start: base, len: n }
                     }
                 }
             }
@@ -349,10 +353,10 @@ machine read_cp_strings_into(
                 let res: |w|::ReadU64Result = read_cp_string_into(reader, bytes, tbl);
                 match res.status != |err|::CODEC_OK {
                     true -> res.status,
-                    _ -> step(reader, bytes, tbl, n, i + 1u64)
+                    false -> step(reader, bytes, tbl, n, i + 1u64)
                 }
             },
-            _ -> |err|::CODEC_OK
+            false -> |err|::CODEC_OK
         }
     }
 }
@@ -369,7 +373,7 @@ public machine decode_capacity_scalar_into(
     let cnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1u64);
     match cnt.status != |err|::CODEC_OK {
         true -> |w|::ReadSpanResult { status: cnt.status, start: 0u64, len: 0u64 },
-        _ -> {
+        false -> {
             let n: u64 = cnt.value;
             match n == 0u64 {
                 true -> |w|::ReadSpanResult {
@@ -377,7 +381,7 @@ public machine decode_capacity_scalar_into(
                         start: 0u64,
                         len: 0u64
                     },
-                _ -> {
+                false -> {
                     let base: u64 = tbl.row_len;
                     match base <= CP_MAX_ROWS && n <= CP_MAX_ROWS - base {
                         false -> |w|::ReadSpanResult {
@@ -391,14 +395,14 @@ public machine decode_capacity_scalar_into(
                             let st: u8 = read_rows(reader, bytes, tbl, base, n, 0u64, @mutable stack[..], @mutable state);
                             match st != |err|::CODEC_OK {
                                 true -> |w|::ReadSpanResult { status: st, start: 0u64, len: 0u64 },
-                                _ ->
+                                false ->
                                     match state.len != 1u64 {
                                         true -> |w|::ReadSpanResult {
                                                 status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
                                                 start: 0u64,
                                                 len: 0u64
                                             },
-                                        _ -> {
+                                        false -> {
                                             tbl.row_len = base + n;
                                             |w|::ReadSpanResult { status: |err|::CODEC_OK, start: base, len: n }
                                         }
@@ -428,7 +432,7 @@ public machine decode_capacity_scalar_into(
                 let tag_res: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
                 match tag_res.status != |err|::CODEC_OK {
                     true -> tag_res.status,
-                    _ -> {
+                    false -> {
                         let row_u32: u32 = row_i as u32;
                         let st: u8 = match tag_res.value {
                             1u8 -> decode_strings_row(reader, bytes, tbl, base + row_i, 1u8),
@@ -442,11 +446,11 @@ public machine decode_capacity_scalar_into(
                         };
                         match st != |err|::CODEC_OK {
                             true -> st,
-                            _ -> {
+                            false -> {
                                 let sl: u64 = state.len;
                                 match sl >= CP_MAX_ROWS {
                                     true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
-                                    _ -> {
+                                    false -> {
                                         stack[sl] = row_u32;
                                         state.len = sl + 1u64;
                                         read_rows(reader, bytes, tbl, base, n, row_i + 1u64, stack, state)
@@ -457,7 +461,7 @@ public machine decode_capacity_scalar_into(
                     }
                 }
             },
-            _ -> |err|::CODEC_OK
+            false -> |err|::CODEC_OK
         }
     }
 
@@ -472,7 +476,7 @@ public machine decode_capacity_scalar_into(
         let res: |w|::ReadSpanResult = read_cp_strings_into(reader, bytes, tbl);
         match res.status != |err|::CODEC_OK {
             true -> res.status,
-            _ -> {
+            false -> {
                 tbl.rows[slot] = CapacityRowWire {
                     tag: tag,
                     str_start: res.start,
@@ -495,7 +499,7 @@ public machine decode_capacity_scalar_into(
         let res: |w|::ReadU64Result = read_cp_string_into(reader, bytes, tbl);
         match res.status != |err|::CODEC_OK {
             true -> res.status,
-            _ -> {
+            false -> {
                 tbl.rows[slot] = CapacityRowWire {
                     tag: 3u8,
                     str_start: res.value,
@@ -521,17 +525,17 @@ public machine decode_capacity_scalar_into(
         let h_res: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
         match h_res.status != |err|::CODEC_OK {
             true -> h_res.status,
-            _ ->
+            false ->
                 match h_res.value >= row_u32 {
                     true -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
-                    _ -> {
+                    false -> {
                         let sl: u64 = state.len;
                         match sl < 1u64 || sl > CP_MAX_ROWS {
                             true -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-                            _ ->
+                            false ->
                                 match stack[sl - 1u64] != h_res.value {
                                     true -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-                                    _ -> {
+                                    false -> {
                                         state.len = sl - 1u64;
                                         tbl.rows[slot] = CapacityRowWire {
                                             tag: 4u8,
@@ -563,24 +567,24 @@ public machine decode_capacity_scalar_into(
         let l_res: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
         match l_res.status != |err|::CODEC_OK {
             true -> l_res.status,
-            _ ->
+            false ->
                 match l_res.value >= row_u32 {
                     true -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
-                    _ -> {
+                    false -> {
                         let r_res: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
                         match r_res.status != |err|::CODEC_OK {
                             true -> r_res.status,
-                            _ ->
+                            false ->
                                 match r_res.value >= row_u32 {
                                     true -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
-                                    _ -> {
+                                    false -> {
                                         let sl: u64 = state.len;
                                         match sl < 2u64 || sl > CP_MAX_ROWS {
                                             true -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-                                            _ ->
+                                            false ->
                                                 match stack[sl - 2u64] != l_res.value || stack[sl - 1u64] != r_res.value {
                                                     true -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-                                                    _ -> {
+                                                    false -> {
                                                         state.len = sl - 2u64;
                                                         tbl.rows[slot] = CapacityRowWire {
                                                             tag: tag,
@@ -611,15 +615,15 @@ public machine encode_content_projection_expression(
         1u8 ->
             match expr.interval_len > CP_MAX_INTERVALS {
                 true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
-                _ -> {
+                false -> {
                     let s0: u8 = |w|::write_u8(writer, buf, 1u8);
                     match s0 != |err|::CODEC_OK {
                         true -> s0,
-                        _ -> {
+                        false -> {
                             let s1: u8 = |w|::write_len(writer, buf, expr.interval_len);
                             match s1 != |err|::CODEC_OK {
                                 true -> s1,
-                                _ -> write_intervals(writer, buf, expr, 0u64)
+                                false -> write_intervals(writer, buf, expr, 0u64)
                             }
                         }
                     }
@@ -629,7 +633,7 @@ public machine encode_content_projection_expression(
             let s0: u8 = |w|::write_u8(writer, buf, 2u8);
             match s0 != |err|::CODEC_OK {
                 true -> s0,
-                _ -> encode_capacity_scalar_slice(writer, buf, @expr.table, expr.counted_row_offset, expr.counted_row_len)
+                false -> encode_capacity_scalar_slice(writer, buf, @expr.table, expr.counted_row_offset, expr.counted_row_len)
             }
         },
         _ -> |err|::CODEC_ERR_INVALID_TAG
@@ -649,16 +653,16 @@ public machine encode_content_projection_expression(
                 let s1: u8 = encode_capacity_scalar_slice(writer, buf, @expr.table, iv.start_row_offset, iv.start_row_len);
                 match s1 != |err|::CODEC_OK {
                     true -> s1,
-                    _ -> {
+                    false -> {
                         let s2: u8 = encode_capacity_scalar_slice(writer, buf, @expr.table, iv.end_row_offset, iv.end_row_len);
                         match s2 != |err|::CODEC_OK {
                             true -> s2,
-                            _ -> write_intervals(writer, buf, expr, i + 1u64)
+                            false -> write_intervals(writer, buf, expr, i + 1u64)
                         }
                     }
                 }
             },
-            _ -> |err|::CODEC_OK
+            false -> |err|::CODEC_OK
         }
     }
 }
@@ -675,22 +679,22 @@ public machine decode_content_projection_expression(
     let tag_res: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
     match tag_res.status != |err|::CODEC_OK {
         true -> tag_res.status,
-        _ ->
+        false ->
             match tag_res.value {
                 1u8 -> {
                     out.tag = 1u8;
                     let cnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 2u64);
                     match cnt.status != |err|::CODEC_OK {
                         true -> cnt.status,
-                        _ -> {
+                        false -> {
                             let n: u64 = cnt.value;
                             match n > CP_MAX_INTERVALS {
                                 true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
-                                _ -> {
+                                false -> {
                                     let st: u8 = read_intervals(reader, bytes, out, n, 0u64);
                                     match st != |err|::CODEC_OK {
                                         true -> st,
-                                        _ -> {
+                                        false -> {
                                             out.interval_len = n;
                                             |err|::CODEC_OK
                                         }
@@ -705,7 +709,7 @@ public machine decode_content_projection_expression(
                     let res: |w|::ReadSpanResult = decode_capacity_scalar_into(reader, bytes, @mutable out.table);
                     match res.status != |err|::CODEC_OK {
                         true -> res.status,
-                        _ -> {
+                        false -> {
                             out.counted_row_offset = res.start;
                             out.counted_row_len = res.len;
                             |err|::CODEC_OK
@@ -730,11 +734,11 @@ public machine decode_content_projection_expression(
                 let r1: |w|::ReadSpanResult = decode_capacity_scalar_into(reader, bytes, @mutable out.table);
                 match r1.status != |err|::CODEC_OK {
                     true -> r1.status,
-                    _ -> {
+                    false -> {
                         let r2: |w|::ReadSpanResult = decode_capacity_scalar_into(reader, bytes, @mutable out.table);
                         match r2.status != |err|::CODEC_OK {
                             true -> r2.status,
-                            _ -> {
+                            false -> {
                                 out.intervals[i] = IntervalBoundsWire {
                                     start_row_offset: r1.start,
                                     start_row_len: r1.len,
@@ -747,7 +751,7 @@ public machine decode_content_projection_expression(
                     }
                 }
             },
-            _ -> |err|::CODEC_OK
+            false -> |err|::CODEC_OK
         }
     }
 }

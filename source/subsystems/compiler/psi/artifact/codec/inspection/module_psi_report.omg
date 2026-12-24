@@ -100,7 +100,7 @@ public machine inspect_non_scalar_selected(
             let len: u64 = summary.sections.semantic_len;
             match summary.matched_seal_count == summary.seal_count && has_reportable_declarations(@summary.counts) && start <= bytes.length && len <= bytes.length - start {
                 true -> format_summary(@bytes[start..start + len], @identities[..], @summary, @tables, selected, out),
-                _ -> ReportWriteResult { ok: false, written: 0 }
+                false -> ReportWriteResult { ok: false, written: 0 }
             }
         },
         _ -> ReportWriteResult { ok: false, written: 0 }
@@ -257,11 +257,15 @@ machine copy_bytes(
                 |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
                 copy_words_loop(destination, source, offset + 4u64)
             },
-            offset < source.length -> {
-                destination[offset] = source[offset];
-                copy_words_loop(destination, source, offset + 1u64)
-            },
-            _ -> {}
+            _ -> {
+                transition offset < source.length {
+                    true -> {
+                        destination[offset] = source[offset];
+                        copy_words_loop(destination, source, offset + 1u64)
+                    },
+                    false -> {}
+                }
+            }
         }
     }
 }
@@ -1466,14 +1470,17 @@ machine write_domain_content_projection(
             };
             let pred_s: u8 = match {
                 has_pred.status != |codec|::CODEC_OK -> has_pred.status,
-                has_pred.value -> {
-                    let subj_s: u8 = |wire|::read_id(@mutable reader, row_bytes).status;
-                    match subj_s == |codec|::CODEC_OK {
-                        true -> |tables|::read(@mutable reader, row_bytes, |tables|::Mode::Framed).status,
-                        false -> subj_s
+                _ ->
+                    match has_pred.value {
+                        true -> {
+                            let subj_s: u8 = |wire|::read_id(@mutable reader, row_bytes).status;
+                            match subj_s == |codec|::CODEC_OK {
+                                true -> |tables|::read(@mutable reader, row_bytes, |tables|::Mode::Framed).status,
+                                false -> subj_s
+                            }
+                        },
+                        false -> |codec|::CODEC_OK
                     }
-                },
-                _ -> |codec|::CODEC_OK
             };
             let mask_s: u8 = match pred_s == |codec|::CODEC_OK {
                 true -> |wire|::read_u8(@mutable reader, row_bytes).status,
@@ -2911,8 +2918,12 @@ machine skip_checked_machine_declaration(
                             let round: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                             transition {
                                 round.status != |codec|::CODEC_OK -> round.status,
-                                round.value < 1u8 || round.value > 7u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-                                _ -> |codec|::CODEC_OK
+                                _ -> {
+                                    transition round.value < 1u8 || round.value > 7u8 {
+                                        true -> |codec|::CODEC_ERR_INVALID_TAG,
+                                        false -> |codec|::CODEC_OK
+                                    }
+                                }
                             }
                         }
                     }
@@ -3163,8 +3174,11 @@ machine skip_lifetime_dependencies(
                     };
                     let path_s: u8 = match {
                         acc_s != |codec|::CODEC_OK -> acc_s,
-                        dep_tag.value == 1u8 -> skip_structural_path(reader, bytes, path_mode),
-                        _ -> |codec|::CODEC_OK
+                        _ ->
+                            match dep_tag.value == 1u8 {
+                                true -> skip_structural_path(reader, bytes, path_mode),
+                                false -> |codec|::CODEC_OK
+                            }
                     };
                     match path_s != |codec|::CODEC_OK {
                         true -> path_s,
@@ -3675,8 +3689,11 @@ machine skip_reach_machine_binding(
     let has_nom: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     let nom_s: u8 = match {
         has_nom.status != |codec|::CODEC_OK -> has_nom.status,
-        has_nom.value -> |wire|::read_string_span(reader, bytes).status,
-        _ -> |codec|::CODEC_OK
+        _ ->
+            match has_nom.value {
+                true -> |wire|::read_string_span(reader, bytes).status,
+                false -> |codec|::CODEC_OK
+            }
     };
     let k_s: u8 = match nom_s == |codec|::CODEC_OK {
         true -> skip_reach_kinds(reader, bytes),
@@ -3716,8 +3733,12 @@ machine skip_reach_machine_binding(
             let has_sc: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
             transition {
                 has_sc.status != |codec|::CODEC_OK -> has_sc.status,
-                has_sc.value -> skip_fixed_bytes(reader, bytes, 36u64),
-                _ -> |codec|::CODEC_OK
+                _ -> {
+                    transition has_sc.value {
+                        true -> skip_fixed_bytes(reader, bytes, 36u64),
+                        false -> |codec|::CODEC_OK
+                    }
+                }
             }
         }
     }
@@ -3735,8 +3756,12 @@ machine skip_reach_telescope_parameter(
             let atom: |wire|::ReadSpanResult = |wire|::read_string_span(reader, bytes);
             transition {
                 atom.status != |codec|::CODEC_OK -> atom.status,
-                atom.len == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                _ -> |codec|::CODEC_OK
+                _ -> {
+                    transition atom.len == 0u64 {
+                        true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        false -> |codec|::CODEC_OK
+                    }
+                }
             }
         },
         tag.value == 3u8 || tag.value == 4u8 -> skip_reach_machine_binding(reader, bytes, tag.value == 3u8),
@@ -3803,8 +3828,12 @@ machine skip_optional_reach_template_header(
     let flag: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     transition {
         flag.status != |codec|::CODEC_OK -> flag.status,
-        flag.value -> skip_reach_template_header(reader, bytes),
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition flag.value {
+                true -> skip_reach_template_header(reader, bytes),
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }
 
@@ -3820,8 +3849,12 @@ machine skip_invocation_site(
             transition {
                 sid.status != |codec|::CODEC_OK -> sid.status,
                 tag.value > 3u8 || sid.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                tag.value == 3u8 -> |wire|::read_u32(reader, bytes).status,
-                _ -> |codec|::CODEC_OK
+                _ -> {
+                    transition tag.value == 3u8 {
+                        true -> |wire|::read_u32(reader, bytes).status,
+                        false -> |codec|::CODEC_OK
+                    }
+                }
             }
         }
     }
@@ -4121,8 +4154,11 @@ machine scan_contract_report_offsets(
             };
             let decl_s: u8 = match {
                 has_decl.status != |codec|::CODEC_OK -> has_decl.status,
-                has_decl.value -> skip_checked_machine_declaration(@mutable reader, bytes),
-                _ -> |codec|::CODEC_OK
+                _ ->
+                    match has_decl.value {
+                        true -> skip_checked_machine_declaration(@mutable reader, bytes),
+                        false -> |codec|::CODEC_OK
+                    }
             };
             // 3. selected_application
             let has_app: |wire|::ReadBoolResult = match decl_s == |codec|::CODEC_OK {
@@ -4131,14 +4167,17 @@ machine scan_contract_report_offsets(
             };
             let app_s: u8 = match {
                 has_app.status != |codec|::CODEC_OK -> has_app.status,
-                has_app.value -> {
-                    let p_s: u8 = skip_fixed_bytes(@mutable reader, bytes, 60u64);
-                    match p_s == |codec|::CODEC_OK {
-                        true -> |wire|::read_id(@mutable reader, bytes).status,
-                        false -> p_s
+                _ ->
+                    match has_app.value {
+                        true -> {
+                            let p_s: u8 = skip_fixed_bytes(@mutable reader, bytes, 60u64);
+                            match p_s == |codec|::CODEC_OK {
+                                true -> |wire|::read_id(@mutable reader, bytes).status,
+                                false -> p_s
+                            }
+                        },
+                        false -> |codec|::CODEC_OK
                     }
-                },
-                _ -> |codec|::CODEC_OK
             };
             match app_s != |codec|::CODEC_OK {
                 true -> fail,
@@ -7306,8 +7345,12 @@ machine skip_optional_u32_flag_wire(
     let flag: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     transition {
         flag.status != |codec|::CODEC_OK -> flag.status,
-        flag.value -> |wire|::read_u32(reader, bytes).status,
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition flag.value {
+                true -> |wire|::read_u32(reader, bytes).status,
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }
 
@@ -7318,8 +7361,12 @@ machine skip_optional_id_flag_wire(
     let flag: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     transition {
         flag.status != |codec|::CODEC_OK -> flag.status,
-        flag.value -> |wire|::read_id(reader, bytes).status,
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition flag.value {
+                true -> |wire|::read_id(reader, bytes).status,
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }
 

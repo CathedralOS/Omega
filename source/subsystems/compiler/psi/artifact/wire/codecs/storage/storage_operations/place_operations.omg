@@ -89,7 +89,9 @@ machine write_tail(
                 true -> |wire|::write_id(writer, bytes, obligation)
             }
         },
-        _ -> |codec|::CODEC_OK
+        PlaceAction::PrimitiveScalarRead -> |codec|::CODEC_OK,
+        PlaceAction::ReleaseReference -> |codec|::CODEC_OK,
+        PlaceAction::StructuralLeafCopy -> |codec|::CODEC_OK
     }
 }
 

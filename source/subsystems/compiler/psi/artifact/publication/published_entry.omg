@@ -123,9 +123,9 @@ public machine digest_is_nonzero(
             true ->
                 match digest_bytes[byte_index] != 0u8 {
                     true -> true,
-                    _ -> scan_nonzero_digest_bytes(digest_bytes, byte_index + 1u64)
+                    false -> scan_nonzero_digest_bytes(digest_bytes, byte_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -157,7 +157,7 @@ public machine pub_push_bytes(
             entry.pool_len = pool_length + bytes.length;
             |machine_provenance|::TextSpan { start: pool_length as u32, len: bytes.length as u32 }
         },
-        _ -> |machine_provenance|::text_span_empty()
+        false -> |machine_provenance|::text_span_empty()
     }
 
     machine copy_pool_bytes(
@@ -173,7 +173,7 @@ public machine pub_push_bytes(
                 entry.pool[base + byte_index] = bytes[byte_index];
                 copy_pool_bytes(entry, base, bytes, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -189,7 +189,7 @@ public machine pub_push_entry_custody(
             entry.entry_custody_count = custody + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -204,7 +204,7 @@ public machine pub_push_calling_custody(
             entry.calling_custody_count = custody + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -219,7 +219,7 @@ public machine pub_push_calling_location(
             entry.calling_location_count = custody + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -234,7 +234,7 @@ public machine pub_push_reloc(
             entry.reloc_count = custody + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -249,7 +249,7 @@ public machine pub_push_export(
             entry.exported_data_count = custody + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -283,7 +283,7 @@ machine compare_pool_spans(
                 valid: true,
                 ord: compare_span_bytes(pool, left_start, left_length, right_start, right_length, 0u64)
             },
-        _ -> PoolSpanCmp { valid: false, ord: 0i8 }
+        false -> PoolSpanCmp { valid: false, ord: 0i8 }
     }
 
     machine compare_span_bytes(
@@ -307,20 +307,20 @@ machine compare_pool_spans(
                 let right_byte: u8 = pool[right_start + byte_index];
                 match left_byte < right_byte {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match left_byte > right_byte {
                             true -> 1i8,
-                            _ -> compare_span_bytes(pool, left_start, left_length, right_start, right_length, byte_index + 1u64)
+                            false -> compare_span_bytes(pool, left_start, left_length, right_start, right_length, byte_index + 1u64)
                         }
                 }
             },
-            _ ->
+            false ->
                 match left_length < right_length {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match left_length > right_length {
                             true -> 1i8,
-                            _ -> 0i8
+                            false -> 0i8
                         }
                 }
         }
@@ -336,7 +336,7 @@ machine compare_export_keys(
     let custody_tag: PoolSpanCmp = compare_pool_spans(pool, pool_len, left_export.target, right_export.target);
     match !custody_tag.valid || custody_tag.ord != 0i8 {
         true -> custody_tag,
-        _ -> compare_pool_spans(pool, pool_len, left_export.declaration_path, right_export.declaration_path)
+        false -> compare_pool_spans(pool, pool_len, left_export.declaration_path, right_export.declaration_path)
     }
 }
 
@@ -354,12 +354,12 @@ public machine pub_canonicalize(
     let entry_count: u64 = entry.entry_custody_count;
     match entry_count > 1u64 && entry_count <= PUB_MAX_OWNERS {
         true -> sort_owner_rows(@mutable entry.entry_custody[..], entry_count),
-        _ -> {}
+        false -> {}
     };
     let calling_count: u64 = entry.calling_custody_count;
     match entry.calling_custody_ok && calling_count > 1u64 && calling_count <= PUB_MAX_OWNERS {
         true -> sort_owner_rows(@mutable entry.calling_custody[..], calling_count),
-        _ -> {}
+        false -> {}
     };
     let location_count: u64 = entry.calling_location_count;
     match location_count > 1u64 && location_count <= PUB_MAX_LOCATIONS {
@@ -367,7 +367,7 @@ public machine pub_canonicalize(
             sort_locations_stable(@mutable entry.calling_locations[..], location_count);
             entry.calling_location_count = deduplicate_locations(entry, location_count, 1u64, 1u64);
         },
-        _ -> {}
+        false -> {}
     };
     let export_count: u64 = entry.exported_data_count;
     match export_count <= PUB_MAX_EXPORTS {
@@ -375,10 +375,10 @@ public machine pub_canonicalize(
             sort_all_export_relocations(entry, export_count, 0u64);
             match export_count > 1u64 {
                 true -> sort_exports(@mutable entry.exported_data[..], @entry.pool[..], entry.pool_len, export_count),
-                _ -> {}
+                false -> {}
             };
         },
-        _ -> {}
+        false -> {}
     };
 
     machine sort_owner_rows(
@@ -392,7 +392,7 @@ public machine pub_canonicalize(
                 build_owner_heap(rows, row_count, last_parent);
                 drain_owner_heap(rows, row_count);
             },
-            _ -> {}
+            false -> {}
         }
 
         machine build_owner_heap(
@@ -405,7 +405,7 @@ public machine pub_canonicalize(
             sift_owner_down(heap, heap_size, parent_index);
             transition parent_index == 0u64 {
                 true -> {},
-                _ -> build_owner_heap(heap, heap_size, parent_index - 1u64)
+                false -> build_owner_heap(heap, heap_size, parent_index - 1u64)
             }
         }
 
@@ -417,7 +417,7 @@ public machine pub_canonicalize(
             terminates by remaining_size {
             transition remaining_size <= 1u64 {
                 true -> {},
-                _ -> {
+                false -> {
                     let swap_index: u64 = remaining_size - 1u64;
                     let largest_row: DeclarationOwnerRow = heap[0u64];
                     heap[0u64] = heap[swap_index];
@@ -520,7 +520,7 @@ public machine pub_canonicalize(
             sift_location_order_down(rows, order, heap_size, parent_index);
             transition parent_index == 0u64 {
                 true -> {},
-                _ -> build_location_order_heap(rows, order, heap_size, parent_index - 1u64)
+                false -> build_location_order_heap(rows, order, heap_size, parent_index - 1u64)
             }
         }
 
@@ -533,7 +533,7 @@ public machine pub_canonicalize(
             terminates by remaining_size {
             transition remaining_size <= 1u64 {
                 true -> {},
-                _ -> {
+                false -> {
                     let swap_index: u64 = remaining_size - 1u64;
                     let largest_slot: u64 = order[0u64];
                     order[0u64] = order[swap_index];
@@ -672,10 +672,10 @@ public machine pub_canonicalize(
                         entry.calling_locations[write_index] = current_row;
                         deduplicate_locations(entry, row_count, read_index + 1u64, write_index + 1u64)
                     },
-                    _ -> deduplicate_locations(entry, row_count, read_index + 1u64, write_index)
+                    false -> deduplicate_locations(entry, row_count, read_index + 1u64, write_index)
                 }
             },
-            _ -> write_index
+            false -> write_index
         }
     }
 
@@ -692,11 +692,11 @@ public machine pub_canonicalize(
                 let relocation_count: u64 = entry.exported_data[export_index].reloc_len as u64;
                 match relocation_count > 1u64 && relocation_start <= PUB_MAX_RELOCS && relocation_count <= PUB_MAX_RELOCS - relocation_start {
                     true -> sort_relocation_slice(@mutable entry.relocs[relocation_start..relocation_start + relocation_count], relocation_count),
-                    _ -> {}
+                    false -> {}
                 };
                 sort_all_export_relocations(entry, export_count, export_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -711,7 +711,7 @@ public machine pub_canonicalize(
                 build_relocation_heap(relocs, relocation_count, last_parent);
                 drain_relocation_heap(relocs, relocation_count);
             },
-            _ -> {}
+            false -> {}
         }
 
         machine build_relocation_heap(
@@ -724,7 +724,7 @@ public machine pub_canonicalize(
             sift_relocation_down(heap, heap_size, parent_index);
             transition parent_index == 0u64 {
                 true -> {},
-                _ -> build_relocation_heap(heap, heap_size, parent_index - 1u64)
+                false -> build_relocation_heap(heap, heap_size, parent_index - 1u64)
             }
         }
 
@@ -736,7 +736,7 @@ public machine pub_canonicalize(
             terminates by remaining_size {
             transition remaining_size <= 1u64 {
                 true -> {},
-                _ -> {
+                false -> {
                     let swap_index: u64 = remaining_size - 1u64;
                     let largest_reloc: ExportedDataRelocation = heap[0u64];
                     heap[0u64] = heap[swap_index];
@@ -797,7 +797,7 @@ public machine pub_canonicalize(
                 build_export_heap(exports, pool, pool_len, export_count, last_parent);
                 drain_export_heap(exports, pool, pool_len, export_count);
             },
-            _ -> {}
+            false -> {}
         }
 
         machine export_key_less(
@@ -822,7 +822,7 @@ public machine pub_canonicalize(
             sift_export_down(heap, pool_bytes, pool_limit, heap_size, parent_index);
             transition parent_index == 0u64 {
                 true -> {},
-                _ -> build_export_heap(heap, pool_bytes, pool_limit, heap_size, parent_index - 1u64)
+                false -> build_export_heap(heap, pool_bytes, pool_limit, heap_size, parent_index - 1u64)
             }
         }
 
@@ -836,7 +836,7 @@ public machine pub_canonicalize(
             terminates by remaining_size {
             transition remaining_size <= 1u64 {
                 true -> {},
-                _ -> {
+                false -> {
                     let swap_index: u64 = remaining_size - 1u64;
                     let largest_export: ExportedDataObject = heap[0u64];
                     heap[0u64] = heap[swap_index];
@@ -966,16 +966,16 @@ machine find_owner_row(
                                 let next_span: u64 = tail_span - 1u64;
                                 match next_low <= rows.length && next_span <= rows.length - next_low {
                                     true -> lower_bound_owner_row(rows, declaration, next_low, next_span),
-                                    _ -> low_index
+                                    false -> low_index
                                 }
                             },
-                            _ -> lower_bound_owner_row(rows, declaration, low_index, half_span)
+                            false -> lower_bound_owner_row(rows, declaration, low_index, half_span)
                         }
                     },
-                    _ -> low_index
+                    false -> low_index
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 }
@@ -987,7 +987,7 @@ public machine pub_entry_schema_custody(
     let entry_count: u64 = entry.entry_custody_count;
     match entry_count <= PUB_MAX_OWNERS {
         true -> find_owner_row(@entry.entry_custody[..], entry_count, declaration),
-        _ -> CustodyLookup {
+        false -> CustodyLookup {
                 found: false,
                 is_ok: false,
                 custody: custody_simple(CUSTODY_MISSING),
@@ -1003,7 +1003,7 @@ public machine pub_calling_schema_custody(
     let calling_count: u64 = entry.calling_custody_count;
     match entry.calling_custody_ok && calling_count <= PUB_MAX_OWNERS {
         true -> find_owner_row(@entry.calling_custody[..], calling_count, declaration),
-        _ -> CustodyLookup {
+        false -> CustodyLookup {
                 found: false,
                 is_ok: false,
                 custody: custody_simple(CUSTODY_MISSING),
@@ -1082,16 +1082,16 @@ public machine pub_calling_relationship_location(
                                 let next_span: u64 = tail_span - 1u64;
                                 match next_low <= PUB_MAX_LOCATIONS && next_span <= PUB_MAX_LOCATIONS - next_low {
                                     true -> lower_bound_location_row(entry, declaration, next_low, next_span),
-                                    _ -> low_index
+                                    false -> low_index
                                 }
                             },
-                            _ -> lower_bound_location_row(entry, declaration, low_index, half_span)
+                            false -> lower_bound_location_row(entry, declaration, low_index, half_span)
                         }
                     },
-                    _ -> low_index
+                    false -> low_index
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 }
@@ -1114,13 +1114,13 @@ public machine pub_validate_declarations(
             let entry_ok: bool8 = entry_count == expected_entry_decls.length && owners_match_slice(@entry.entry_custody[..], expected_entry_decls, 0u64);
             let calling_ok: bool8 = match entry.calling_custody_ok {
                 true -> calling_count == expected_calling_decls.length && owners_match_slice(@entry.calling_custody[..], expected_calling_decls, 0u64),
-                _ -> true
+                false -> true
             };
             let locs_ok: bool8 = locations_sorted_and_known(entry, location_count, expected_calling_decls, 0u64, 0u64);
             let exp_ok: bool8 = exports_valid(entry, export_count, entry.pool_len, entry.reloc_count, known_machines, 0u64);
             entry_ok && calling_ok && locs_ok && exp_ok
         },
-        _ -> false
+        false -> false
     }
 
     machine owners_match_slice(
@@ -1134,9 +1134,9 @@ public machine pub_validate_declarations(
             true ->
                 match rows[row_index].declaration == expected[row_index] {
                     true -> owners_match_slice(rows, expected, row_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1158,24 +1158,24 @@ public machine pub_validate_declarations(
                         let current_value: u64 = sorted[middle_index];
                         match current_value == target {
                             true -> true,
-                            _ ->
+                            false ->
                                 match current_value < target {
                                     true -> {
                                         let next_low: u64 = middle_index + 1u64;
                                         let next_span: u64 = tail_span - 1u64;
                                         match next_low <= sorted.length && next_span <= sorted.length - next_low {
                                             true -> slice_contains_u64(sorted, target, next_low, next_span),
-                                            _ -> false
+                                            false -> false
                                         }
                                     },
-                                    _ -> slice_contains_u64(sorted, target, low_index, half_span)
+                                    false -> slice_contains_u64(sorted, target, low_index, half_span)
                                 }
                         }
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -1191,9 +1191,9 @@ public machine pub_validate_declarations(
             true ->
                 match expected_calling[calling_index] < target {
                     true -> advance_expected_calling(expected_calling, target, calling_index + 1u64),
-                    _ -> calling_index
+                    false -> calling_index
                 },
-            _ -> calling_index
+            false -> calling_index
         }
     }
 
@@ -1211,20 +1211,20 @@ public machine pub_validate_declarations(
                 let declaration: u32 = entry.calling_locations[location_index].declaration;
                 let ordered: bool8 = match location_index > 0u64 {
                     true -> entry.calling_locations[location_index - 1u64].declaration < declaration,
-                    _ -> true
+                    false -> true
                 };
                 match ordered {
                     true -> {
                         let next_cursor: u64 = advance_expected_calling(expected_calling, declaration, calling_cursor);
                         match next_cursor < expected_calling.length && expected_calling[next_cursor] == declaration {
                             true -> locations_sorted_and_known(entry, location_count, expected_calling, location_index + 1u64, next_cursor + 1u64),
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1245,9 +1245,9 @@ public machine pub_validate_declarations(
             true ->
                 match pool[base + byte_index] == 0u8 {
                     true -> eight_zero_bytes(pool, base, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1286,13 +1286,13 @@ public machine pub_validate_declarations(
                                     relocation_index + 1u64,
                                     relocation.offset + 8u64
                                 ),
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1314,7 +1314,7 @@ public machine pub_validate_declarations(
                         let key_comparison: PoolSpanCmp = compare_export_keys(@entry.pool[..], pool_len, entry.exported_data[export_index - 1u64], object_row);
                         key_comparison.valid && key_comparison.ord < 0i8
                     },
-                    _ -> true
+                    false -> true
                 };
                 let bytes_start: u64 = object_row.bytes.start as u64;
                 let bytes_length: u64 = object_row.bytes.len as u64;
@@ -1327,12 +1327,12 @@ public machine pub_validate_declarations(
                     true ->
                         match check_relocations(entry, bytes_start, bytes_length, relocation_start, relocation_length, known_machines, 0u64, 0u64) {
                             true -> exports_valid(entry, export_count, pool_len, reloc_count, known_machines, export_index + 1u64),
-                            _ -> false
+                            false -> false
                         },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -1347,7 +1347,7 @@ public machine pub_write(
     let status_step_0: |record_limits|::RecordStatus = |machine_provenance|::prov_write(@entry.provenance, writer, output);
     match status_step_0.code != |record_limits|::REC_OK {
         true -> status_step_0,
-        _ -> write_declarations(entry, writer, output)
+        false -> write_declarations(entry, writer, output)
     }
 }
 
@@ -1682,7 +1682,7 @@ public machine pub_read(
     let st_rec: |record_limits|::RecordStatus = |record_reader|::rr_enter_record(reader);
     match st_rec.code != |record_limits|::REC_OK {
         true -> st_rec,
-        _ -> {
+        false -> {
             let status_step_0: |record_limits|::RecordStatus = |machine_provenance|::prov_read(reader, bytes, @mutable output.provenance);
             let status: |record_limits|::RecordStatus = match status_step_0.code == |record_limits|::REC_OK {
                 true -> read_declarations(reader, bytes, output),

@@ -144,8 +144,12 @@ public machine authored_field_status(
         !field.has_storage -> ERR_OK,
         field.is_erased_relevance -> ERR_AUTHORED_INVALID_FIELD,
         field.has_byte_offset && field.byte_offset > record_byte_size -> ERR_AUTHORED_INVALID_FIELD,
-        field.has_element_stride && field.element_stride == 0 -> ERR_AUTHORED_INVALID_FIELD,
-        _ -> ERR_OK
+        _ -> {
+            transition field.has_element_stride && field.element_stride == 0 {
+                true -> ERR_AUTHORED_INVALID_FIELD,
+                false -> ERR_OK
+            }
+        }
     }
 }
 
@@ -679,7 +683,7 @@ public machine validate_catalog_type_shape(
                 let auth_err: u32 = match is_authored && f.has_storage && f.has_bit_range && storage_status == ERR_OK {
                     false -> storage_status,
                     _ if f.bit_end > record_bits -> ERR_AUTHORED_EXTENT_OVERFLOW,
-                    _ -> {
+                    true -> {
                         let destination: u64 = dest_count[0u64];
                         match destination < scratch_bits.length {
                             true -> {

@@ -145,7 +145,7 @@ machine written(
 ) -> WireCursor {
     transition result.ok {
         true -> WireCursor { code: OK, offset: result.next_pos },
-        _ -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: result.next_pos }
+        false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: result.next_pos }
     }
 }
 
@@ -181,7 +181,7 @@ public machine read_u8(
     let result: |cursor|::ReadU8Result = |cursor|::cursor_byte(buf, @mutable position);
     transition result.ok {
         true -> ReadU8 { code: OK, offset: position.offset, value: result.value },
-        _ -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
+        false -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
     }
 }
 
@@ -193,7 +193,7 @@ public machine read_u32_le(
     let result: |cursor|::ReadU32Result = |cursor|::cursor_u32(buf, @mutable position);
     transition result.ok {
         true -> ReadU32 { code: OK, offset: position.offset, value: result.value },
-        _ -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
+        false -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
     }
 }
 
@@ -205,7 +205,7 @@ public machine read_u64_le(
     let result: |cursor|::ReadU64Result = |cursor|::cursor_u64(buf, @mutable position);
     transition result.ok {
         true -> ReadU64 { code: OK, offset: position.offset, value: result.value },
-        _ -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
+        false -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
     }
 }
 
@@ -239,8 +239,11 @@ public machine encode_operation_prefix(
         |decl_wire|::write_bool(@mutable writer, buf, pref.has_static_reach_binding) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
         pref.has_static_reach_binding && |decl_wire|::write_u32(@mutable writer, buf, pref.static_reach_binding) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
         |decl_wire|::write_optional_id(@mutable writer, buf, pref.has_required_contract, pref.required_contract) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
-        |decl_wire|::write_u8(@mutable writer, buf, pref.result_tag) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
-        _ -> OK
+        _ ->
+            match |decl_wire|::write_u8(@mutable writer, buf, pref.result_tag) != |codec|::CODEC_OK {
+                true -> ERR_BUFFER_TOO_SMALL,
+                false -> OK
+            }
     };
     WireCursor { code: code, offset: writer.offset }
 }
@@ -369,11 +372,11 @@ public machine encode_block_header(
 ) -> WireCursor {
     transition hdr.block_id == 0 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
-        _ -> {
+        false -> {
             let id: WireCursor = write_u64_le(buf, offset, hdr.block_id);
             transition id.code == OK {
                 true -> write_u32_le(buf, id.offset, hdr.param_count),
-                _ -> id
+                false -> id
             }
         }
     }
@@ -396,7 +399,7 @@ public machine decode_block_header(
                         offset: count.offset,
                         value: BlockHeader { block_id: id.value, param_count: count.value }
                     },
-                _ -> DecodeBlockHeader { code: count.code, offset: offset, value: fallback }
+                false -> DecodeBlockHeader { code: count.code, offset: offset, value: fallback }
             }
         }
     }

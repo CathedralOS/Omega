@@ -472,7 +472,12 @@ machine validate_strict_edges_cut_all_cycles(
                                     row.id,
                                     when_false.target
                                 ),
-                            _ -> true
+                            |scalar|::ScalarExit::Return { .. } -> true,
+                            |scalar|::ScalarExit::ReturnUnit { .. } -> true,
+                            |scalar|::ScalarExit::ReturnStructural { .. } -> true,
+                            |scalar|::ScalarExit::StructuralCase { .. } -> true,
+                            |scalar|::ScalarExit::Crash { .. } -> true,
+                            |scalar|::ScalarExit::ExternalCompletion { .. } -> true
                         }
                 };
                 transition ok {
@@ -610,7 +615,12 @@ machine validate_strict_edges_cut_all_cycles(
                                         dec_edge_indegree(input, spec, indegree, when_true.edge, row.id, when_true.target);
                                         dec_edge_indegree(input, spec, indegree, when_false.edge, row.id, when_false.target);
                                     },
-                                    _ -> {}
+                                    |scalar|::ScalarExit::Return { .. } -> {},
+                                    |scalar|::ScalarExit::ReturnUnit { .. } -> {},
+                                    |scalar|::ScalarExit::ReturnStructural { .. } -> {},
+                                    |scalar|::ScalarExit::StructuralCase { .. } -> {},
+                                    |scalar|::ScalarExit::Crash { .. } -> {},
+                                    |scalar|::ScalarExit::ExternalCompletion { .. } -> {}
                                 }
                         };
                         peel_kahn(input, spec, indegree, peeled, remaining - 1u64)

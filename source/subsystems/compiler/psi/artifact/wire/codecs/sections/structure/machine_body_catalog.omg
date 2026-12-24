@@ -2918,8 +2918,12 @@ machine decode_establish_access_reference(
             let has_resident: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
             transition {
                 has_resident.status != |codec|::CODEC_OK -> has_resident.status,
-                has_resident.value -> skip_fixed_ids(reader, bytes, 4u64),
-                _ -> |codec|::CODEC_OK
+                _ -> {
+                    transition has_resident.value {
+                        true -> skip_fixed_ids(reader, bytes, 4u64),
+                        false -> |codec|::CODEC_OK
+                    }
+                }
             }
         }
     }
@@ -3139,8 +3143,12 @@ machine decode_read_segment_selector(
             let register_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
             transition {
                 register_tag.status != |codec|::CODEC_OK -> register_tag.status,
-                register_tag.value > 5u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-                _ -> |codec|::CODEC_OK
+                _ -> {
+                    transition register_tag.value > 5u8 {
+                        true -> |codec|::CODEC_ERR_INVALID_TAG,
+                        false -> |codec|::CODEC_OK
+                    }
+                }
             }
         }
     }
@@ -3553,8 +3561,12 @@ machine decode_terminator_privilege_exit(
                             let has_registers: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
                             transition {
                                 has_registers.status != |codec|::CODEC_OK -> has_registers.status,
-                                has_registers.value -> skip_structural_argument(reader, bytes, keys, sites),
-                                _ -> |codec|::CODEC_OK
+                                _ -> {
+                                    transition has_registers.value {
+                                        true -> skip_structural_argument(reader, bytes, keys, sites),
+                                        false -> |codec|::CODEC_OK
+                                    }
+                                }
                             }
                         }
                     }
@@ -3842,8 +3854,11 @@ machine skip_argument_substitution_rows(
                     let has_path: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
                     let path_status: u8 = match {
                         has_path.status != |codec|::CODEC_OK -> has_path.status,
-                        has_path.value -> skip_structural_path(reader, bytes, keys, sites),
-                        _ -> |codec|::CODEC_OK
+                        _ ->
+                            match has_path.value {
+                                true -> skip_structural_path(reader, bytes, keys, sites),
+                                false -> |codec|::CODEC_OK
+                            }
                     };
                     match path_status != |codec|::CODEC_OK {
                         true -> path_status,
@@ -4134,8 +4149,12 @@ machine skip_content_term(
                     let members_status: u8 = skip_separated_content_members(reader, bytes, member_count.value);
                     transition {
                         members_status != |codec|::CODEC_OK -> members_status,
-                        member_count.value < 2u64 -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
-                        _ -> |codec|::CODEC_OK
+                        _ -> {
+                            transition member_count.value < 2u64 {
+                                true -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
+                                false -> |codec|::CODEC_OK
+                            }
+                        }
                     }
                 }
             }
@@ -4745,8 +4764,12 @@ machine validate_mathematical_proof_evidence(
                             };
                             transition {
                                 expected_status != |codec|::CODEC_OK -> expected_status,
-                                |wire|::reader_remaining(@evidence_reader, evidence_bytes) != 0u64 -> |codec|::CODEC_ERR_TRAILING_BYTES,
-                                _ -> |codec|::CODEC_OK
+                                _ -> {
+                                    transition |wire|::reader_remaining(@evidence_reader, evidence_bytes) != 0u64 {
+                                        true -> |codec|::CODEC_ERR_TRAILING_BYTES,
+                                        false -> |codec|::CODEC_OK
+                                    }
+                                }
                             }
                         }
                     }
@@ -4891,8 +4914,12 @@ machine skip_math_handle(
     let handle_result: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
     transition {
         handle_result.status != |codec|::CODEC_OK -> handle_result.status,
-        (handle_result.value as u64) >= handle_bound -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition (handle_result.value as u64) >= handle_bound {
+                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }
 
@@ -4960,8 +4987,11 @@ machine skip_math_signature_rows(
                     let has_body: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
                     let body_status: u8 = match {
                         has_body.status != |codec|::CODEC_OK -> has_body.status,
-                        has_body.value -> skip_math_handle(reader, bytes, node_count),
-                        _ -> |codec|::CODEC_OK
+                        _ ->
+                            match has_body.value {
+                                true -> skip_math_handle(reader, bytes, node_count),
+                                false -> |codec|::CODEC_OK
+                            }
                     };
                     match body_status != |codec|::CODEC_OK {
                         true -> body_status,
@@ -5041,8 +5071,12 @@ machine skip_optional_u32_flag(
     let present: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     transition {
         present.status != |codec|::CODEC_OK -> present.status,
-        present.value -> |wire|::read_u32(reader, bytes).status,
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition present.value {
+                true -> |wire|::read_u32(reader, bytes).status,
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }
 
@@ -5053,8 +5087,12 @@ machine skip_optional_id_flag(
     let present: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     transition {
         present.status != |codec|::CODEC_OK -> present.status,
-        present.value -> |wire|::read_id(reader, bytes).status,
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition present.value {
+                true -> |wire|::read_id(reader, bytes).status,
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }
 
@@ -5065,8 +5103,12 @@ machine skip_optional_string_flag(
     let present: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     transition {
         present.status != |codec|::CODEC_OK -> present.status,
-        present.value -> |wire|::read_string_span(reader, bytes).status,
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition present.value {
+                true -> |wire|::read_string_span(reader, bytes).status,
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }
 
@@ -5845,14 +5887,17 @@ machine sync_observe_boundary(
                 false -> sync_write_byte(state, out, 48u8)
             };
         },
-        mode == SYNC_SCAN_CONTROL -> {
-            match is_exit {
-                true -> sync_write_slice(state, out, ",x:"),
-                false -> sync_write_slice(state, out, ",b:")
-            };
-            sync_write_u64(state, out, boundary_id);
-        },
-        _ -> {}
+        _ ->
+            match mode == SYNC_SCAN_CONTROL {
+                true -> {
+                    match is_exit {
+                        true -> sync_write_slice(state, out, ",x:"),
+                        false -> sync_write_slice(state, out, ",b:")
+                    };
+                    sync_write_u64(state, out, boundary_id);
+                },
+                false -> {}
+            }
     };
     match mode != SYNC_SCAN_CONTROL {
         true -> sync_observe_row(state, out, mode, 38u8),
@@ -6181,7 +6226,9 @@ machine sync_successor_ids(
                     sync_write_slice(state, out, ":");
                     sync_write_u64(state, out, target.value);
                 },
-                _ -> {}
+                SyncTerminatorPass::Layout -> {},
+                SyncTerminatorPass::CheckCleanup -> {},
+                SyncTerminatorPass::NestedCall -> {}
             };
             target.status
         }
@@ -6348,7 +6395,7 @@ machine sync_scan_terminator(
                         }
                     }
                 },
-                _ -> |codec|::CODEC_OK
+                _ -> |codec|::CODEC_ERR_INVALID_TAG
             }
         }
     }

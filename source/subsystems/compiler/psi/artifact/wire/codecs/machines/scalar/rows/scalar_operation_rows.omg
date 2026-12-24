@@ -84,13 +84,13 @@ public machine read_operations(
                     };
                     let result: |scalar|::ScalarValue = match unit || storage {
                         true -> |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
-                        _ -> |row_fields|::value_decl(true, qualifications, bytes, pos)
+                        false -> |row_fields|::value_decl(true, qualifications, bytes, pos)
                     };
                     let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
                     let next_site: u64 = body.site_count;
                     let site: |scalar|::CallSite = match next_site < sites.length {
                         true -> sites[next_site],
-                        _ -> |scalar|::CallSite { .. }
+                        false -> |scalar|::CallSite { .. }
                     };
                     // A boundary has one wire opcode for all three result
                     // shapes. Reuse the same place and value handling as a
@@ -193,7 +193,7 @@ public machine admit_operation(
                     let coverage: u64 = |scalar|::crash_cause_count(op.constant);
                     body.call_obligation_count = body.call_obligation_count +| op.requirements.count +| loans +| coverage;
                 },
-                _ -> {}
+                false -> {}
             };
             true
         }
@@ -662,7 +662,7 @@ machine operands(
             let signed: bool8 = op.result.scalar_type.signed;
             let expected_high: u64 = match signed && low.value > 9223372036854775807u64 {
                 true -> 18446744073709551615u64,
-                _ -> 0
+                false -> 0
             };
             literal.ok && low.ok && high.ok && high.value == expected_high && ((signed && literal.value == 1) || (!signed && literal.value == 2))
         },

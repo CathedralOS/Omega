@@ -198,7 +198,7 @@ public machine push_bytes_slice(
             $pool_len = pool_start + bytes.length;
             TextSpan { start: pool_start as u32, len: bytes.length as u32 }
         },
-        _ -> text_span_empty()
+        false -> text_span_empty()
     }
 
     machine copy_b(
@@ -214,7 +214,7 @@ public machine push_bytes_slice(
                 pool[base + byte_index] = bytes[byte_index];
                 copy_b(pool, base, bytes, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -231,7 +231,7 @@ machine pool_eq(
     let right_len: u64 = right_span.len as u64;
     match left_len == right_len && left_start <= pool_a.length && left_len <= pool_a.length - left_start && right_start <= pool_b.length && left_len <= pool_b.length - right_start {
         true -> scan(pool_a, left_start, pool_b, right_start, left_len, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine scan(
@@ -254,10 +254,10 @@ machine pool_eq(
                 let right_byte: u8 = right_pool[right_start + byte_index];
                 match left_byte == right_byte {
                     true -> scan(left_pool, left_start, right_pool, right_start, span_len, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -268,10 +268,10 @@ machine custody_eq(
 ) -> bool8 {
     match a.kind != b.kind {
         true -> false,
-        _ ->
+        false ->
             match a.kind == |ds|::CUSTODY_PACKAGE {
                 true -> |prov|::package_key_eq(a.package, b.package),
-                _ -> true
+                false -> true
             }
     }
 }
@@ -292,10 +292,10 @@ machine is_zero32(
                 let current_byte: u8 = digest[byte_index];
                 match current_byte == 0u8 {
                     true -> scan(digest, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -318,7 +318,7 @@ public machine product_schema_custody_build_slice(
     $out_count = 0u64;
     match schema_req_count <= schema_reqs.length && decl_count <= decls.length && out_rows.length <= row_texts_scratch.length {
         true -> build_rows(schema_reqs, module_pool, decls, packet_pool, schema_req_count, decl_count, 0u64, row_texts_scratch, out_rows, out_count),
-        _ -> SQ_ERR_CAPACITY
+        false -> SQ_ERR_CAPACITY
     }
 
     machine find_existing_name(
@@ -335,9 +335,9 @@ public machine product_schema_custody_build_slice(
             true ->
                 match pool_eq(module_pool, row_texts[row_index], module_pool, req_text) {
                     true -> row_index,
-                    _ -> find_existing_name(module_pool, row_texts, row_count, req_text, row_index + 1u64)
+                    false -> find_existing_name(module_pool, row_texts, row_count, req_text, row_index + 1u64)
                 },
-            _ -> row_count
+            false -> row_count
         }
     }
 
@@ -369,13 +369,13 @@ public machine product_schema_custody_build_slice(
                             let mid: u64 = lo + half;
                             match rows[mid].identity < identity {
                                 true -> bsearch_insert(rows, row_count, identity, mid + 1u64, tail - 1u64),
-                                _ -> bsearch_insert(rows, row_count, identity, lo, half)
+                                false -> bsearch_insert(rows, row_count, identity, lo, half)
                             }
                         },
-                        _ -> lo
+                        false -> lo
                     }
                 },
-                _ -> lo
+                false -> lo
             }
         }
     }
@@ -395,7 +395,7 @@ public machine product_schema_custody_build_slice(
                 row_texts[cursor] = row_texts[prev];
                 shift_rows_right(row_texts, out_rows, insert_at, prev)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -440,7 +440,7 @@ public machine product_schema_custody_build_slice(
                                     out_count
                                 )
                             },
-                            _ ->
+                            false ->
                                 match current_count < out_rows.length {
                                     true -> {
                                         mutable row: SchemaDeclarationRow = SchemaDeclarationRow {
@@ -459,7 +459,7 @@ public machine product_schema_custody_build_slice(
                                                 row_texts[current_count] = req.identity_text;
                                                 $out_count = current_count + 1u64;
                                             },
-                                            _ -> {
+                                            false -> {
                                                 let insert_at: u64 = find_identity_insert_pos(@out_rows[..], current_count, row.identity);
                                                 shift_rows_right(row_texts, out_rows, insert_at, current_count);
                                                 out_rows[insert_at] = row;
@@ -480,14 +480,14 @@ public machine product_schema_custody_build_slice(
                                             out_count
                                         )
                                     },
-                                    _ -> SQ_ERR_CAPACITY
+                                    false -> SQ_ERR_CAPACITY
                                 }
                         }
                     },
-                    _ -> SQ_ERR_CAPACITY
+                    false -> SQ_ERR_CAPACITY
                 }
             },
-            _ -> SQ_OK
+            false -> SQ_OK
         }
     }
 
@@ -513,19 +513,19 @@ public machine product_schema_custody_build_slice(
                                     true -> {
                                         row.conflicting = true;
                                     },
-                                    _ -> {}
+                                    false -> {}
                                 };
                             },
-                            _ -> {
+                            false -> {
                                 row.has_owner = true;
                                 row.owner = decl_row.custody;
                             }
                         },
-                    _ -> {}
+                    false -> {}
                 };
                 match_decls(module_pool, decls, packet_pool, req_text, declaration_count, declaration_index + 1u64, row)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -543,23 +543,23 @@ public machine product_schema_custody_lookup_slice(
                 status: SQ_ERR_ARTIFACT_MISMATCH,
                 custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
             },
-        _ ->
+        false ->
             match row_count == 0u64 || row_count > rows.length {
                 true -> SchemaCustodyResult {
                         status: SQ_ERR_CUSTODY_REFUSED,
                         custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
                     },
-                _ -> {
+                false -> {
                     let first_row: SchemaDeclarationRow = rows[0u64];
                     match schema_identity < first_row.identity {
                         true -> SchemaCustodyResult {
                                 status: SQ_ERR_CUSTODY_REFUSED,
                                 custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
                             },
-                        _ ->
+                        false ->
                             match schema_identity == first_row.identity {
                                 true -> evaluate_row(first_row, want_entry),
-                                _ -> {
+                                false -> {
                                     let last_idx: u64 = row_count - 1u64;
                                     let last_row: SchemaDeclarationRow = rows[last_idx];
                                     match schema_identity > last_row.identity {
@@ -567,17 +567,17 @@ public machine product_schema_custody_lookup_slice(
                                                 status: SQ_ERR_CUSTODY_REFUSED,
                                                 custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
                                             },
-                                        _ ->
+                                        false ->
                                             match schema_identity == last_row.identity {
                                                 true -> evaluate_row(last_row, want_entry),
-                                                _ ->
+                                                false ->
                                                     match last_idx <= 1u64 {
                                                         true ->
                                                             SchemaCustodyResult {
                                                                 status: SQ_ERR_CUSTODY_REFUSED,
                                                                 custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
                                                             },
-                                                        _ -> bsearch(rows, row_count, schema_identity, want_entry, 1u64, last_idx - 1u64)
+                                                        false -> bsearch(rows, row_count, schema_identity, want_entry, 1u64, last_idx - 1u64)
                                                     }
                                             }
                                     }
@@ -594,7 +594,7 @@ public machine product_schema_custody_lookup_slice(
     ) -> SchemaCustodyResult {
         let ok_kind: bool8 = match want_entry {
             true -> row.entry,
-            _ -> row.calling_policy
+            false -> row.calling_policy
         };
         match ok_kind {
             false -> SchemaCustodyResult {
@@ -607,10 +607,10 @@ public machine product_schema_custody_lookup_slice(
                             status: SQ_ERR_CONFLICTING_CUSTODY,
                             custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
                         },
-                    _ ->
+                    false ->
                         match row.has_owner {
                             true -> SchemaCustodyResult { status: SQ_OK, custody: row.owner },
-                            _ -> SchemaCustodyResult {
+                            false -> SchemaCustodyResult {
                                     status: SQ_ERR_CUSTODY_REFUSED,
                                     custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
                                 }
@@ -636,7 +636,7 @@ public machine product_schema_custody_lookup_slice(
                     status: SQ_ERR_CUSTODY_REFUSED,
                     custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
                 },
-            _ -> {
+            false -> {
                 let half: u64 = span / 2u64;
                 transition half < span && half < row_count - lo {
                     false -> SchemaCustodyResult {
@@ -684,9 +684,9 @@ machine find_decl_idx_slice(
         true ->
             match decls[declaration_index].id == id {
                 true -> declaration_index,
-                _ -> find_decl_idx_slice(decls, declaration_count, id, declaration_index + 1u64)
+                false -> find_decl_idx_slice(decls, declaration_count, id, declaration_index + 1u64)
             },
-        _ -> declaration_count
+        false -> declaration_count
     }
 }
 
@@ -703,9 +703,9 @@ machine find_question_idx_slice(
         true ->
             match questions[question_index].id == id {
                 true -> question_index,
-                _ -> find_question_idx_slice(questions, question_count, id, question_index + 1u64)
+                false -> find_question_idx_slice(questions, question_count, id, question_index + 1u64)
             },
-        _ -> question_count
+        false -> question_count
     }
 }
 
@@ -763,11 +763,11 @@ public machine validate_selection_questions_slice(
             let st_d: u8 = check_decls(decls, packet_pool, decl_count, 0u64);
             match st_d != SQ_OK {
                 true -> st_d,
-                _ -> {
+                false -> {
                     let st_q: u8 = check_questions(decls, questions, decl_count, question_count, 0u64);
                     match st_q != SQ_OK {
                         true -> st_q,
-                        _ -> {
+                        false -> {
                             let st_orig: u8 = collect_origins(
                                 machines,
                                 machine_count,
@@ -789,7 +789,7 @@ public machine validate_selection_questions_slice(
                             );
                             match st_orig != SQ_OK {
                                 true -> st_orig,
-                                _ -> {
+                                false -> {
                                     let origin_count: u64 = counts.origin_count;
                                     let borigin_count: u64 = counts.borigin_count;
                                     match origin_count <= origin_machine.length && borigin_count <= borigin_boundary.length && counts.folded_count <= folded_machine.length {
@@ -809,7 +809,7 @@ public machine validate_selection_questions_slice(
                                             );
                                             match st_mo != SQ_OK {
                                                 true -> st_mo,
-                                                _ -> {
+                                                false -> {
                                                     let st_bo: u8 = check_boundary_origins(
                                                         boundaries,
                                                         boundary_count,
@@ -820,7 +820,7 @@ public machine validate_selection_questions_slice(
                                                     );
                                                     match st_bo != SQ_OK {
                                                         true -> st_bo,
-                                                        _ -> {
+                                                        false -> {
                                                             let st_j: u8 = check_joins(
                                                                 calls,
                                                                 call_count,
@@ -853,14 +853,14 @@ public machine validate_selection_questions_slice(
                                                             );
                                                             match st_j != SQ_OK {
                                                                 true -> st_j,
-                                                                _ ->
+                                                                false ->
                                                                     match !all_covered(covered_calls, call_count, 0u64) || !all_covered(
                                                                             covered_descs,
                                                                             desc_count,
                                                                             0u64
                                                                         ) {
                                                                         true -> SQ_ERR_UNCOVERED_EMITTED,
-                                                                        _ -> {
+                                                                        false -> {
                                                                             let joined_count: u64 = counts.joined_q_count;
                                                                             match joined_count <= joined_questions.length {
                                                                                 true ->
@@ -873,7 +873,7 @@ public machine validate_selection_questions_slice(
                                                                                         joined_count,
                                                                                         0u64
                                                                                     ),
-                                                                                _ -> SQ_ERR_CAPACITY
+                                                                                false -> SQ_ERR_CAPACITY
                                                                             }
                                                                         }
                                                                     }
@@ -883,7 +883,7 @@ public machine validate_selection_questions_slice(
                                                 }
                                             }
                                         },
-                                        _ -> SQ_ERR_CAPACITY
+                                        false -> SQ_ERR_CAPACITY
                                     }
                                 }
                             }
@@ -892,7 +892,7 @@ public machine validate_selection_questions_slice(
                 }
             }
         },
-        _ -> SQ_ERR_CAPACITY
+        false -> SQ_ERR_CAPACITY
     }
 
     machine clear_bool_slice(
@@ -907,7 +907,7 @@ public machine validate_selection_questions_slice(
                 flags[slot_index] = false;
                 clear_bool_slice(flags, count, slot_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -929,9 +929,9 @@ public machine validate_selection_questions_slice(
                         decls[candidate_index].identity
                     )) {
                     true -> true,
-                    _ -> has_dup_decl(decls, packet_pool, declaration_count, first_index, candidate_index + 1u64)
+                    false -> has_dup_decl(decls, packet_pool, declaration_count, first_index, candidate_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -948,18 +948,18 @@ public machine validate_selection_questions_slice(
                 let d: SelectionDeclaration = decls[declaration_index];
                 match d.id == 0u64 || d.identity.len == 0u32 || (d.has_callable_identity && d.callable_identity.len == 0u32) {
                     true -> SQ_ERR_EMPTY_IDENTITY,
-                    _ ->
+                    false ->
                         match d.purpose > PURPOSE_PRODUCT {
                             true -> SQ_ERR_PURPOSE_MISMATCH,
-                            _ ->
+                            false ->
                                 match has_dup_decl(decls, packet_pool, declaration_count, declaration_index, declaration_index + 1u64) {
                                     true -> SQ_ERR_DUP_DECL,
-                                    _ -> check_decls(decls, packet_pool, declaration_count, declaration_index + 1u64)
+                                    false -> check_decls(decls, packet_pool, declaration_count, declaration_index + 1u64)
                                 }
                         }
                 }
             },
-            _ -> SQ_OK
+            false -> SQ_OK
         }
     }
 
@@ -975,9 +975,9 @@ public machine validate_selection_questions_slice(
             true ->
                 match questions[first_index].id == questions[candidate_index].id {
                     true -> true,
-                    _ -> has_dup_question_id(questions, question_count, first_index, candidate_index + 1u64)
+                    false -> has_dup_question_id(questions, question_count, first_index, candidate_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -995,17 +995,17 @@ public machine validate_selection_questions_slice(
                 let q: SelectionQuestion = questions[question_index];
                 match has_dup_question_id(questions, question_count, question_index, question_index + 1u64) {
                     true -> SQ_ERR_DUP_SITE,
-                    _ ->
+                    false ->
                         match q.purpose > PURPOSE_PRODUCT {
                             true -> SQ_ERR_PURPOSE_MISMATCH,
-                            _ ->
+                            false ->
                                 match q.form > FORM_PUBLISHED || q.role > ROLE_TYPE {
                                     true -> SQ_ERR_BAD_REF,
-                                    _ -> {
+                                    false -> {
                                         let own_index: u64 = find_decl_idx_slice(decls, declaration_count, q.lexical_owner, 0u64);
                                         match own_index >= declaration_count {
                                             true -> SQ_ERR_ABSENT_DECL,
-                                            _ -> {
+                                            false -> {
                                                 let ref_ok: bool8 = match q.ref_kind {
                                                     0u8 -> find_decl_idx_slice(decls, declaration_count, q.ref_decl, 0u64) < declaration_count,
                                                     1u8 -> q.ref_text.len > 0u32 && (q.role == ROLE_CONTRACT || q.role == ROLE_EXECUTABLE),
@@ -1016,12 +1016,12 @@ public machine validate_selection_questions_slice(
                                                 };
                                                 match !ref_ok {
                                                     true -> SQ_ERR_BAD_REF,
-                                                    _ -> {
+                                                    false -> {
                                                         let node_bad: bool8 = q.node_kind > NODE_TYPE_REF || (q.node_kind != NODE_AUTHORED && (q.node_index == 0u32
                                                             || q.node_generation == 0u32));
                                                         match node_bad {
                                                             true -> SQ_ERR_BAD_NODE,
-                                                            _ ->
+                                                            false ->
                                                                 match q.role == ROLE_PRODUCT_DESIGNATION {
                                                                     true -> {
                                                                         let z_in: bool8 = is_zero32(@q.input_selection);
@@ -1029,7 +1029,7 @@ public machine validate_selection_questions_slice(
                                                                         let site_match: bool8 = q.has_designation_site == (q.form == FORM_PUBLISHED);
                                                                         match q.purpose != PURPOSE_PRODUCT || z_in || z_st || !site_match {
                                                                             true -> SQ_ERR_BAD_PRODUCT_DESIGNATION,
-                                                                            _ ->
+                                                                            false ->
                                                                                 check_questions(
                                                                                     decls,
                                                                                     questions,
@@ -1039,10 +1039,10 @@ public machine validate_selection_questions_slice(
                                                                                 )
                                                                         }
                                                                     },
-                                                                    _ ->
+                                                                    false ->
                                                                         match decls[own_index].purpose != q.purpose {
                                                                             true -> SQ_ERR_PURPOSE_MISMATCH,
-                                                                            _ ->
+                                                                            false ->
                                                                                 check_questions(
                                                                                     decls,
                                                                                     questions,
@@ -1062,7 +1062,7 @@ public machine validate_selection_questions_slice(
                         }
                 }
             },
-            _ -> SQ_OK
+            false -> SQ_OK
         }
     }
 
@@ -1079,9 +1079,9 @@ public machine validate_selection_questions_slice(
             true ->
                 match machines[machine_index].id == id {
                     true -> machine_index,
-                    _ -> find_machine_idx(machines, machine_count, id, machine_index + 1u64)
+                    false -> find_machine_idx(machines, machine_count, id, machine_index + 1u64)
                 },
-            _ -> machine_count
+            false -> machine_count
         }
     }
 
@@ -1098,9 +1098,9 @@ public machine validate_selection_questions_slice(
             true ->
                 match boundaries[boundary_index].id == id {
                     true -> boundary_index,
-                    _ -> find_boundary_idx(boundaries, boundary_count, id, boundary_index + 1u64)
+                    false -> find_boundary_idx(boundaries, boundary_count, id, boundary_index + 1u64)
                 },
-            _ -> boundary_count
+            false -> boundary_count
         }
     }
 
@@ -1118,9 +1118,9 @@ public machine validate_selection_questions_slice(
             true ->
                 match origin_machine[origin_index] == machine && origin_decl[origin_index] == decl {
                     true -> true,
-                    _ -> has_origin_step(origin_machine, origin_decl, origin_count, machine, decl, origin_index + 1u64)
+                    false -> has_origin_step(origin_machine, origin_decl, origin_count, machine, decl, origin_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -1143,9 +1143,9 @@ public machine validate_selection_questions_slice(
             true ->
                 match origin_machine[origin_index] == machine && origin_decl[origin_index] == decl && origin_head[origin_index] == head {
                     true -> true,
-                    _ -> has_origin_head_step(origin_machine, origin_decl, origin_head, origin_count, machine, decl, head, origin_index + 1u64)
+                    false -> has_origin_head_step(origin_machine, origin_decl, origin_head, origin_count, machine, decl, head, origin_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -1173,7 +1173,7 @@ public machine validate_selection_questions_slice(
                         let prev_head: u64 = origin_head[origin_index];
                         match seen >= 1u64 || prev_head == new_head || (prev_head != entry && new_head != entry) {
                             true -> true,
-                            _ ->
+                            false ->
                                 count_origin_dups_step(
                                     origin_machine,
                                     origin_decl,
@@ -1188,7 +1188,7 @@ public machine validate_selection_questions_slice(
                                 )
                         }
                     },
-                    _ ->
+                    false ->
                         count_origin_dups_step(
                             origin_machine,
                             origin_decl,
@@ -1202,7 +1202,7 @@ public machine validate_selection_questions_slice(
                             seen
                         )
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -1219,9 +1219,9 @@ public machine validate_selection_questions_slice(
             true ->
                 match borigin_boundary[borigin_index] == boundary {
                     true -> borigin_decl[borigin_index],
-                    _ -> find_borigin_decl_step(borigin_boundary, borigin_decl, borigin_count, boundary, borigin_index + 1u64)
+                    false -> find_borigin_decl_step(borigin_boundary, borigin_decl, borigin_count, boundary, borigin_index + 1u64)
                 },
-            _ -> 0u64
+            false -> 0u64
         }
     }
 
@@ -1264,7 +1264,7 @@ public machine validate_selection_questions_slice(
                         let mi: u64 = find_machine_idx(machines, mc, jn.machine, 0u64);
                         match di >= dc || mi >= mc || jn.block_or_head == 0u64 {
                             true -> SQ_ERR_BAD_ORIGIN,
-                            _ -> {
+                            false -> {
                                 let oc: u64 = counts.origin_count;
                                 match count_origin_dups_step(
                                         origin_machine,
@@ -1279,7 +1279,7 @@ public machine validate_selection_questions_slice(
                                         0u64
                                     ) {
                                     true -> SQ_ERR_DUP_ORIGIN,
-                                    _ ->
+                                    false ->
                                         match oc < origin_machine.length {
                                             true -> {
                                                 origin_machine[oc] = jn.
@@ -1309,27 +1309,27 @@ public machine validate_selection_questions_slice(
                                                     join_index + 1u64
                                                 )
                                             },
-                                            _ -> SQ_ERR_CAPACITY
+                                            false -> SQ_ERR_CAPACITY
                                         }
                                 }
                             }
                         }
                     },
-                    _ ->
+                    false ->
                         match jn.kind == JOIN_BOUNDARY {
                             true -> {
                                 let di: u64 = find_decl_idx_slice(decls, dc, jn.declaration, 0u64);
                                 let bi: u64 = find_boundary_idx(boundaries, bc, jn.target_id, 0u64);
                                 match di >= dc || bi >= bc {
                                     true -> SQ_ERR_BAD_ORIGIN,
-                                    _ ->
+                                    false ->
                                         match !pool_eq(module_pool, boundaries[bi].semantic_declaration, packet_pool, decls[di].identity) {
                                             true -> SQ_ERR_BAD_ORIGIN,
-                                            _ -> {
+                                            false -> {
                                                 let boc: u64 = counts.borigin_count;
                                                 match find_borigin_decl_step(borigin_boundary, borigin_decl, boc, jn.target_id, 0u64) != 0u64 {
                                                     true -> SQ_ERR_DUP_ORIGIN,
-                                                    _ ->
+                                                    false ->
                                                         match boc < borigin_boundary.length {
                                                             true -> {
                                                                 borigin_boundary[boc] = jn.target_id;
@@ -1355,19 +1355,19 @@ public machine validate_selection_questions_slice(
                                                                     join_index + 1u64
                                                                 )
                                                             },
-                                                            _ -> SQ_ERR_CAPACITY
+                                                            false -> SQ_ERR_CAPACITY
                                                         }
                                                 }
                                             }
                                         }
                                 }
                             },
-                            _ ->
+                            false ->
                                 match jn.kind == JOIN_STRUCTURE {
                                     true ->
                                         match find_decl_idx_slice(decls, dc, jn.declaration, 0u64) >= dc {
                                             true -> SQ_ERR_BAD_ORIGIN,
-                                            _ ->
+                                            false ->
                                                 collect_origins(
                                                     machines,
                                                     mc,
@@ -1388,7 +1388,7 @@ public machine validate_selection_questions_slice(
                                                     join_index + 1u64
                                                 )
                                         },
-                                    _ ->
+                                    false ->
                                         collect_origins(
                                             machines,
                                             mc,
@@ -1412,7 +1412,7 @@ public machine validate_selection_questions_slice(
                         }
                 }
             },
-            _ -> SQ_OK
+            false -> SQ_OK
         }
     }
 
@@ -1441,7 +1441,7 @@ public machine validate_selection_questions_slice(
                         let di: u64 = find_decl_idx_slice(decls, dc, origin_decl[origin_index], 0u64);
                         match di < dc && pool_eq(module_pool, mi.semantic_declaration, packet_pool, decls[di].identity) {
                             true -> true,
-                            _ ->
+                            false ->
                                 machine_has_entry_origin_step(
                                     module_pool,
                                     decls,
@@ -1456,7 +1456,7 @@ public machine validate_selection_questions_slice(
                                 )
                         }
                     },
-                    _ ->
+                    false ->
                         machine_has_entry_origin_step(
                             module_pool,
                             decls,
@@ -1471,7 +1471,7 @@ public machine validate_selection_questions_slice(
                         )
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -1523,9 +1523,9 @@ public machine validate_selection_questions_slice(
                             origin_count,
                             machine_index + 1u64
                         ),
-                    _ -> SQ_ERR_MISSING_ORIGIN
+                    false -> SQ_ERR_MISSING_ORIGIN
                 },
-            _ -> SQ_OK
+            false -> SQ_OK
         }
     }
 
@@ -1547,10 +1547,10 @@ public machine validate_selection_questions_slice(
                 let b: EmittedBoundaryInfo = boundaries[boundary_index];
                 match !b.is_generated_accessor && find_borigin_decl_step(borigin_boundary, borigin_decl, borigin_count, b.id, 0u64) == 0u64 {
                     true -> SQ_ERR_MISSING_ORIGIN,
-                    _ -> check_boundary_origins(boundaries, boundary_count, borigin_boundary, borigin_decl, borigin_count, boundary_index + 1u64)
+                    false -> check_boundary_origins(boundaries, boundary_count, borigin_boundary, borigin_decl, borigin_count, boundary_index + 1u64)
                 }
             },
-            _ -> SQ_OK
+            false -> SQ_OK
         }
     }
 
@@ -1571,10 +1571,10 @@ public machine validate_selection_questions_slice(
                 let c: EmittedCallInfo = calls[call_index];
                 match c.machine == machine && c.site_kind == site_kind && c.site_id == site_id && c.site_ordinal == site_ordinal {
                     true -> call_index,
-                    _ -> find_call_idx(calls, call_count, machine, site_kind, site_id, site_ordinal, call_index + 1u64)
+                    false -> find_call_idx(calls, call_count, machine, site_kind, site_id, site_ordinal, call_index + 1u64)
                 }
             },
-            _ -> call_count
+            false -> call_count
         }
     }
 
@@ -1593,10 +1593,10 @@ public machine validate_selection_questions_slice(
                 let d: EmittedDescriptorInfo = descs[descriptor_index];
                 match d.machine == machine && d.operation == op {
                     true -> descriptor_index,
-                    _ -> find_desc_idx(descs, descriptor_count, machine, op, descriptor_index + 1u64)
+                    false -> find_desc_idx(descs, descriptor_count, machine, op, descriptor_index + 1u64)
                 }
             },
-            _ -> descriptor_count
+            false -> descriptor_count
         }
     }
 
@@ -1615,10 +1615,10 @@ public machine validate_selection_questions_slice(
                 let e: EmittedEdgeInfo = edges[edge_index];
                 match e.machine == machine && e.edge == edge && e.head == head {
                     true -> true,
-                    _ -> has_edge(edges, edge_count, machine, edge, head, edge_index + 1u64)
+                    false -> has_edge(edges, edge_count, machine, edge, head, edge_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -1636,9 +1636,9 @@ public machine validate_selection_questions_slice(
             true ->
                 match folded_machine[folded_index] == machine && folded_edge[folded_index] == edge {
                     true -> true,
-                    _ -> has_folded_edge_step(folded_machine, folded_edge, folded_count, machine, edge, folded_index + 1u64)
+                    false -> has_folded_edge_step(folded_machine, folded_edge, folded_count, machine, edge, folded_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -1654,7 +1654,7 @@ public machine validate_selection_questions_slice(
                 counts.joined_q_count = c + 1u64;
                 true
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -1714,7 +1714,7 @@ public machine validate_selection_questions_slice(
                         let ci: u64 = find_call_idx(calls, cc, jn.machine, jn.site_kind, jn.site_id, jn.site_ordinal, 0u64);
                         match qi >= qc || ci >= cc {
                             true -> SQ_ERR_BAD_JOIN,
-                            _ -> {
+                            false -> {
                                 let q: SelectionQuestion = questions[qi];
                                 let c: EmittedCallInfo = calls[ci];
                                 let caller_ok: bool8 = q.form == FORM_PUBLISHED && q.lexical_owner == jn.declaration && (jn.site_kind == SITE_CLEANUP
@@ -1742,10 +1742,10 @@ public machine validate_selection_questions_slice(
                                 };
                                 match !caller_ok || !tgt_ok || !sel_ok {
                                     true -> SQ_ERR_BAD_JOIN,
-                                    _ ->
+                                    false ->
                                         match covered_calls[ci] {
                                             true -> SQ_ERR_DUP_COVERAGE,
-                                            _ -> {
+                                            false -> {
                                                 covered_calls[ci] = true;
                                                 let fc_saved: u64 = counts.folded_count;
                                                 match push_joined_q(counts, joined_questions, jn.question) && counts.folded_count == fc_saved {
@@ -1780,7 +1780,7 @@ public machine validate_selection_questions_slice(
                                                             folded_edge,
                                                             join_index + 1u64
                                                         ),
-                                                    _ -> SQ_ERR_CAPACITY
+                                                    false -> SQ_ERR_CAPACITY
                                                 }
                                             }
                                         }
@@ -1788,14 +1788,14 @@ public machine validate_selection_questions_slice(
                             }
                         }
                     },
-                    _ ->
+                    false ->
                         match jn.kind == JOIN_DESCRIPTOR {
                             true -> {
                                 let qi: u64 = find_question_idx_slice(questions, qc, jn.question, 0u64);
                                 let di: u64 = find_desc_idx(descs, desc_c, jn.machine, jn.site_id, 0u64);
                                 match qi >= qc || di >= desc_c {
                                     true -> SQ_ERR_BAD_JOIN,
-                                    _ -> {
+                                    false -> {
                                         let q: SelectionQuestion = questions[qi];
                                         let ds_i: EmittedDescriptorInfo = descs[di];
                                         let ok: bool8 = q.form == FORM_PUBLISHED && q.ref_kind == REF_DECLARATION && q.ref_decl == jn.declaration
@@ -1809,10 +1809,10 @@ public machine validate_selection_questions_slice(
                                         ) && has_origin_step(origin_machine, origin_decl, origin_count, ds_i.target_machine, jn.declaration, 0u64);
                                         match !ok {
                                             true -> SQ_ERR_BAD_JOIN,
-                                            _ ->
+                                            false ->
                                                 match covered_descs[di] {
                                                     true -> SQ_ERR_DUP_COVERAGE,
-                                                    _ -> {
+                                                    false -> {
                                                         covered_descs[di] = true;
                                                         let fc_saved: u64 = counts.folded_count;
                                                         match push_joined_q(counts, joined_questions, jn.question) && counts.folded_count == fc_saved {
@@ -1847,7 +1847,7 @@ public machine validate_selection_questions_slice(
                                                                     folded_edge,
                                                                     join_index + 1u64
                                                                 ),
-                                                            _ -> SQ_ERR_CAPACITY
+                                                            false -> SQ_ERR_CAPACITY
                                                         }
                                                     }
                                                 }
@@ -1855,13 +1855,13 @@ public machine validate_selection_questions_slice(
                                     }
                                 }
                             },
-                            _ ->
+                            false ->
                                 match jn.kind == JOIN_FOLDED_CALL {
                                     true -> {
                                         let qi: u64 = find_question_idx_slice(questions, qc, jn.question, 0u64);
                                         match qi >= qc {
                                             true -> SQ_ERR_BAD_JOIN,
-                                            _ -> {
+                                            false -> {
                                                 let q: SelectionQuestion = questions[qi];
                                                 let sel_ok: bool8 = (q.ref_kind == REF_DECLARATION && q.ref_decl == jn.original_target) || q.ref_kind == REF_LOCAL_BINDING;
                                                 let ok: bool8 = q.form == FORM_PUBLISHED && q.lexical_owner == jn.declaration && sel_ok && has_origin_step(
@@ -1883,11 +1883,11 @@ public machine validate_selection_questions_slice(
                                                 ) && has_edge(edges, ec, jn.machine, jn.site_id, jn.block_or_head, 0u64);
                                                 match !ok {
                                                     true -> SQ_ERR_BAD_JOIN,
-                                                    _ -> {
+                                                    false -> {
                                                         let fc: u64 = counts.folded_count;
                                                         match has_folded_edge_step(folded_machine, folded_edge, fc, jn.machine, jn.site_id, 0u64) {
                                                             true -> SQ_ERR_DUP_COVERAGE,
-                                                            _ ->
+                                                            false ->
                                                                 match fc < folded_machine.length {
                                                                     true -> {
                                                                         folded_machine[fc] = jn.
@@ -1928,10 +1928,10 @@ public machine validate_selection_questions_slice(
                                                                                     folded_edge,
                                                                                     join_index + 1u64
                                                                                 ),
-                                                                            _ -> SQ_ERR_CAPACITY
+                                                                            false -> SQ_ERR_CAPACITY
                                                                         }
                                                                     },
-                                                                    _ -> SQ_ERR_CAPACITY
+                                                                    false -> SQ_ERR_CAPACITY
                                                                 }
                                                         }
                                                     }
@@ -1939,7 +1939,7 @@ public machine validate_selection_questions_slice(
                                             }
                                         }
                                     },
-                                    _ ->
+                                    false ->
                                         match jn.kind == JOIN_MACHINE || jn.kind == JOIN_BOUNDARY || jn.kind == JOIN_STRUCTURE {
                                             true ->
                                                 check_joins(
@@ -1972,13 +1972,13 @@ public machine validate_selection_questions_slice(
                                                     folded_edge,
                                                     join_index + 1u64
                                                 ),
-                                            _ -> SQ_ERR_BAD_JOIN
+                                            false -> SQ_ERR_BAD_JOIN
                                         }
                                 }
                         }
                 }
             },
-            _ -> SQ_OK
+            false -> SQ_OK
         }
     }
 
@@ -1993,9 +1993,9 @@ public machine validate_selection_questions_slice(
             true ->
                 match flags[flag_index] {
                     true -> all_covered(flags, flag_count, flag_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -2011,9 +2011,9 @@ public machine validate_selection_questions_slice(
             true ->
                 match joined_questions[joined_index] == qid {
                     true -> true,
-                    _ -> is_joined_step(joined_questions, joined_count, qid, joined_index + 1u64)
+                    false -> is_joined_step(joined_questions, joined_count, qid, joined_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -2033,12 +2033,12 @@ public machine validate_selection_questions_slice(
                 let q: SelectionQuestion = questions[question_index];
                 match q.form != FORM_PUBLISHED {
                     true -> check_published_questions(calls, cc, questions, question_count, joined_questions, joined_count, question_index + 1u64),
-                    _ ->
+                    false ->
                         match q.role == ROLE_PRODUCT_DESIGNATION {
                             true ->
                                 match !q.has_designation_site {
                                     true -> SQ_ERR_BAD_PRODUCT_DESIGNATION,
-                                    _ -> {
+                                    false -> {
                                         let ci: u64 = find_call_idx(calls, cc, q.designation_machine, SITE_INVOCATION, q.designation_operation, 0u32, 0u64);
                                         match ci < cc && calls[ci].target_kind == CALL_TARGET_BOUNDARY && calls[ci].target_id == q.designation_boundary {
                                             true ->
@@ -2051,20 +2051,21 @@ public machine validate_selection_questions_slice(
                                                     joined_count,
                                                     question_index + 1u64
                                                 ),
-                                            _ -> SQ_ERR_BAD_PRODUCT_DESIGNATION
+                                            false -> SQ_ERR_BAD_PRODUCT_DESIGNATION
                                         }
                                     }
                                 },
-                            _ ->
+                            false ->
                                 match (q.ref_kind == REF_DECLARATION || q.ref_kind == REF_RUNTIME_CONTRACT) && (q.role == ROLE_EXECUTABLE || q.role == ROLE_MACHINE_VALUE)
                                         && !is_joined_step(joined_questions, joined_count, q.id, 0u64) {
                                     true -> SQ_ERR_UNJOINED_QUESTION,
-                                    _ -> check_published_questions(calls, cc, questions, question_count, joined_questions, joined_count, question_index + 1u64)
+                                    false ->
+                                        check_published_questions(calls, cc, questions, question_count, joined_questions, joined_count, question_index + 1u64)
                                 }
                         }
                 }
             },
-            _ -> SQ_OK
+            false -> SQ_OK
         }
     }
 }
@@ -2149,7 +2150,7 @@ public machine admit_selection_questions_with_consent_slice(
     );
     match vst != SQ_OK {
         true -> vst,
-        _ ->
+        false ->
             match decl_count <= decls.length && question_count <= questions.length {
                 true ->
                     check_all(
@@ -2173,7 +2174,7 @@ public machine admit_selection_questions_with_consent_slice(
                         allowed_supplied_count,
                         0u64
                     ),
-                _ -> SQ_ERR_CAPACITY
+                false -> SQ_ERR_CAPACITY
             }
     }
 
@@ -2189,9 +2190,9 @@ public machine admit_selection_questions_with_consent_slice(
             true ->
                 match arr[item_index] == qid {
                     true -> true,
-                    _ -> table_has(arr, item_count, qid, item_index + 1u64)
+                    false -> table_has(arr, item_count, qid, item_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -2224,7 +2225,7 @@ public machine admit_selection_questions_with_consent_slice(
                 let ri: u64 = find_decl_idx_slice(decls, dc, q.lexical_owner, 0u64);
                 match ri >= dc {
                     true -> SQ_ERR_ABSENT_DECL,
-                    _ -> {
+                    false -> {
                         let req: SelectionDeclaration = decls[ri];
                         let build_q: bool8 = q.purpose == PURPOSE_BUILD && q.role != ROLE_PRODUCT_DESIGNATION;
                         let deferred_in: bool8 = q.purpose == PURPOSE_PRODUCT && q.role == ROLE_PRODUCT_DESIGNATION && q.ref_kind == REF_PRODUCT_INPUT;
@@ -2246,13 +2247,13 @@ public machine admit_selection_questions_with_consent_slice(
                         ) == |ds|::SEL_OK;
                         match !self_ok {
                             true -> SQ_ERR_CUSTODY_REFUSED,
-                            _ ->
+                            false ->
                                 match q.ref_kind == REF_INTRINSIC {
                                     true -> {
                                         let tc: |ds|::DeclarationCustody = |ds|::custody_kind(|ds|::CUSTODY_TOOLCHAIN);
                                         let ok_in: bool8 = match req_consented {
                                             true -> true,
-                                            _ ->
+                                            false ->
                                                 match q.purpose == PURPOSE_BUILD {
                                                     true ->
                                                         |ds|::require_declaration_selection_slices(
@@ -2263,7 +2264,7 @@ public machine admit_selection_questions_with_consent_slice(
                                                             build_scope_packages,
                                                             build_scope_allow_words
                                                         ) == |ds|::SEL_OK,
-                                                    _ ->
+                                                    false ->
                                                         |ds|::require_declaration_selection_slices(
                                                             req.custody,
                                                             tc,
@@ -2276,7 +2277,7 @@ public machine admit_selection_questions_with_consent_slice(
                                         };
                                         match !ok_in {
                                             true -> SQ_ERR_CUSTODY_REFUSED,
-                                            _ ->
+                                            false ->
                                                 check_all(
                                                     has_invocation_scope,
                                                     decls,
@@ -2300,23 +2301,23 @@ public machine admit_selection_questions_with_consent_slice(
                                                 )
                                         }
                                     },
-                                    _ ->
+                                    false ->
                                         match q.ref_kind == REF_DECLARATION {
                                             true -> {
                                                 let oi: u64 = find_decl_idx_slice(decls, dc, q.ref_decl, 0u64);
                                                 match oi >= dc {
                                                     true -> SQ_ERR_ABSENT_DECL,
-                                                    _ -> {
+                                                    false -> {
                                                         let own: SelectionDeclaration = decls[oi];
                                                         let same_pkg: bool8 = req.custody.kind == |ds|::CUSTODY_PACKAGE && own.custody.kind == |ds|::CUSTODY_PACKAGE
                                                             && |prov|::package_key_eq(req.custody.package, own.custody.package);
                                                         let req_purpose: u8 = match same_pkg {
                                                             true -> q.purpose,
-                                                            _ -> PURPOSE_PRODUCT
+                                                            false -> PURPOSE_PRODUCT
                                                         };
                                                         match own.custody.kind == |ds|::CUSTODY_PACKAGE && own.purpose != req_purpose {
                                                             true -> SQ_ERR_WRONG_SOURCE_CONTEXT,
-                                                            _ -> {
+                                                            false -> {
                                                                 let consent_allows_lib: bool8 = has_consent && allowed_supplied_count <= allowed_supplied.length
                                                                     && table_has(allowed_supplied, allowed_supplied_count, q.id, 0u64);
                                                                 let sel_consented: bool8 = req_consented && build_q && match own.custody.kind {
@@ -2327,7 +2328,7 @@ public machine admit_selection_questions_with_consent_slice(
                                                                 };
                                                                 let ok_edge: bool8 = match sel_consented {
                                                                     true -> true,
-                                                                    _ ->
+                                                                    false ->
                                                                         match q.purpose == PURPOSE_BUILD {
                                                                             true ->
                                                                                 |ds|::require_declaration_selection_slices(
@@ -2338,7 +2339,7 @@ public machine admit_selection_questions_with_consent_slice(
                                                                                     build_scope_packages,
                                                                                     build_scope_allow_words
                                                                                 ) == |ds|::SEL_OK,
-                                                                            _ ->
+                                                                            false ->
                                                                                 |ds|::require_declaration_selection_slices(
                                                                                     req.custody,
                                                                                     own.custody,
@@ -2351,7 +2352,7 @@ public machine admit_selection_questions_with_consent_slice(
                                                                 };
                                                                 match !ok_edge {
                                                                     true -> SQ_ERR_CUSTODY_REFUSED,
-                                                                    _ ->
+                                                                    false ->
                                                                         check_all(
                                                                             has_invocation_scope,
                                                                             decls,
@@ -2379,7 +2380,7 @@ public machine admit_selection_questions_with_consent_slice(
                                                     }
                                                 }
                                             },
-                                            _ ->
+                                            false ->
                                                 check_all(
                                                     has_invocation_scope,
                                                     decls,
@@ -2407,7 +2408,7 @@ public machine admit_selection_questions_with_consent_slice(
                     }
                 }
             },
-            _ -> SQ_OK
+            false -> SQ_OK
         }
     }
 }
@@ -2425,29 +2426,29 @@ public machine lookup_boundary_origin_dense(
 ) -> u64 {
     match rows.length == 0u64 {
         true -> 0u64,
-        _ -> {
+        false -> {
             let first_id: u64 = rows[0u64].boundary_id;
             match boundary_id < first_id {
                 true -> rows.length,
-                _ ->
+                false ->
                     match boundary_id == first_id {
                         true -> 0u64,
-                        _ -> {
+                        false -> {
                             let last_idx: u64 = rows.length - 1u64;
                             let last_id: u64 = rows[last_idx].boundary_id;
                             match boundary_id > last_id {
                                 true -> rows.length,
-                                _ ->
+                                false ->
                                     match boundary_id == last_id {
                                         true -> last_idx,
-                                        _ ->
+                                        false ->
                                             match last_idx <= 1u64 {
                                                 true -> rows.length,
-                                                _ -> {
+                                                false -> {
                                                     let dense_idx: u64 = boundary_id - 1u64;
                                                     match dense_idx < rows.length && rows[dense_idx].boundary_id == boundary_id {
                                                         true -> dense_idx,
-                                                        _ -> bsearch_borigin(rows, boundary_id, 1u64, last_idx - 1u64)
+                                                        false -> bsearch_borigin(rows, boundary_id, 1u64, last_idx - 1u64)
                                                     }
                                                 }
                                             }
@@ -2481,14 +2482,14 @@ public machine lookup_boundary_origin_dense(
                                 let v: u64 = xs[mid].boundary_id;
                                 match v == target {
                                     true -> mid,
-                                    _ ->
+                                    false ->
                                         match v < target {
                                             true ->
                                                 match rem >= 1u64 {
                                                     false -> xs.length,
                                                     true -> bsearch_borigin(xs, target, mid + 1u64, rem - 1u64)
                                                 },
-                                            _ -> bsearch_borigin(xs, target, lo, half)
+                                            false -> bsearch_borigin(xs, target, lo, half)
                                         }
                                 }
                             }
@@ -2508,17 +2509,17 @@ public machine normalize_u64_ids(
 ) -> u64 {
     let limit: u64 = match count <= ids.length {
         true -> count,
-        _ -> ids.length
+        false -> ids.length
     };
     transition limit <= 1u64 {
         true -> limit,
-        _ ->
+        false ->
             match is_strictly_sorted_u64(@ids[..], limit, 1u64) {
                 true -> limit,
-                _ -> {
+                false -> {
                     transition is_sorted_u64(@ids[..], limit, 1u64) {
                         true -> dedup_sorted_u64(ids, limit, 1u64, 1u64),
-                        _ -> {
+                        false -> {
                             sort_u64_heapsort(ids, limit);
                             dedup_sorted_u64(ids, limit, 1u64, 1u64)
                         }
@@ -2538,9 +2539,9 @@ public machine normalize_u64_ids(
             true ->
                 match xs[i - 1u64] >= xs[i] {
                     true -> false,
-                    _ -> is_strictly_sorted_u64(xs, n, i + 1u64)
+                    false -> is_strictly_sorted_u64(xs, n, i + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -2555,9 +2556,9 @@ public machine normalize_u64_ids(
             true ->
                 match xs[i - 1u64] > xs[i] {
                     true -> false,
-                    _ -> is_sorted_u64(xs, n, i + 1u64)
+                    false -> is_sorted_u64(xs, n, i + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -2663,7 +2664,7 @@ public machine normalize_u64_ids(
                 let v: u64 = xs[read];
                 transition xs[write - 1u64] == v {
                     true -> dedup_sorted_u64(xs, n, read + 1u64, write),
-                    _ -> {
+                    false -> {
                         xs[write] = v;
                         dedup_sorted_u64(xs, n, read + 1u64, write + 1u64)
                     }

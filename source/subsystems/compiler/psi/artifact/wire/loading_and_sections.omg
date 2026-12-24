@@ -64,7 +64,7 @@ public machine load_account_open(
                 actual: input_bytes,
                 account: LoadAccount { limit: 0u64, used: 0u64 }
             },
-        _ ->
+        false ->
             LoadAccountOpenResult {
                 status: LOAD_OK,
                 limit: limits.work_units,
@@ -84,7 +84,7 @@ public machine load_account_charge(
                 limit: account.limit,
                 account: LoadAccount { limit: account.limit, used: account.used + units }
             },
-        _ -> LoadChargeResult {
+        false -> LoadChargeResult {
                 status: LOAD_ERR_WORK_EXHAUSTED,
                 limit: account.limit,
                 account: account
@@ -100,7 +100,7 @@ public machine load_preparation_units(
     let max_positions: u64 = U64_MAX / PREPARATION_VISITS_PER_POSITION;
     match module_positions > max_positions {
         true -> U64_MAX,
-        _ -> module_positions * PREPARATION_VISITS_PER_POSITION
+        false -> module_positions * PREPARATION_VISITS_PER_POSITION
     }
 }
 
@@ -213,7 +213,7 @@ public machine artifact_identity_digest(
             copy_bytes32_into(@mutable payload[69u64..101u64], @installation[..]);
             101u64
         },
-        _ -> {
+        false -> {
             payload[68] = 0u8;
             69u64
         }
@@ -226,7 +226,7 @@ public machine artifact_identity_digest(
             copy_bytes32_into(@mutable payload[dbg_start..dbg_end], @debug[..]);
             dbg_end
         },
-        _ -> {
+        false -> {
             payload[pos] = 0u8;
             pos + 1u64
         }
@@ -248,11 +248,11 @@ public machine artifact_manifest_build(
     let dbg_domain: [u8; 27] = "psi-terminal-debug-section\0";
     let inst_fp: [u8; 32] = match has_installation {
         true -> artifact_hash_section(enc, @inst_domain[..], installation_bytes),
-        _ -> bytes32_zero()
+        false -> bytes32_zero()
     };
     let dbg_fp: [u8; 32] = match has_debug {
         true -> artifact_hash_section(enc, @dbg_domain[..], debug_bytes),
-        _ -> bytes32_zero()
+        false -> bytes32_zero()
     };
     let id: [u8; 32] = artifact_identity_digest(enc, semantic, optimization, has_installation, inst_fp, has_debug, dbg_fp);
     TerminalArtifactManifest {
@@ -286,7 +286,7 @@ public machine artifact_manifest_with_publication(
                 manifest.has_debug,
                 manifest.debug
             ),
-        _ -> manifest.identity
+        false -> manifest.identity
     };
     mutable subject: [u8; 64];
     copy_bytes32_into(@mutable subject[0u64..32u64], @base[..]);
@@ -344,7 +344,7 @@ public machine artifact_manifest_for_semantic(
                 status: MANIFEST_ERR_OPTIMIZATION_OUTPUT,
                 manifest: artifact_manifest_empty()
             },
-        _ ->
+        false ->
             ArtifactManifestResult {
                 status: MANIFEST_OK,
                 manifest: artifact_manifest_build(enc, semantic, optimization.identity, has_installation, installation_bytes, has_debug, debug_bytes)
@@ -367,14 +367,14 @@ public machine artifact_manifest_validate_with_publication(
     let base: ArtifactManifestResult = artifact_manifest_for_semantic(enc, semantic, optimization, has_installation, installation_bytes, has_debug, debug_bytes);
     match base.status != MANIFEST_OK {
         true -> base.status,
-        _ -> {
+        false -> {
             let expected: TerminalArtifactManifest = match has_publication {
                 true -> artifact_manifest_with_publication(enc, base.manifest, publication_bytes),
-                _ -> base.manifest
+                false -> base.manifest
             };
             match artifact_manifest_eq(@expected, manifest) {
                 true -> MANIFEST_OK,
-                _ -> MANIFEST_ERR_MISMATCH
+                false -> MANIFEST_ERR_MISMATCH
             }
         }
     }
@@ -508,7 +508,7 @@ public machine opt_exec_record_validate_output(
 ) -> u8 {
     match terminal_psi_identity_eq(record.output_semantic, semantic) {
         true -> OPT_EXEC_OK,
-        _ -> OPT_EXEC_ERR_OUTPUT_MISMATCH
+        false -> OPT_EXEC_ERR_OUTPUT_MISMATCH
     }
 }
 
@@ -520,7 +520,7 @@ public machine opt_exec_record_encode(
     let sel_wire: |optsel|::PsiOptEncodeResult = |optsel|::psi_opt_sel_encode(record.selections);
     let sel_len: u64 = match sel_wire.len <= |optsel|::PSI_OPT_MAX_ENCODED_LEN {
         true -> sel_wire.len,
-        _ -> |optsel|::PSI_OPT_MAX_ENCODED_LEN
+        false -> |optsel|::PSI_OPT_MAX_ENCODED_LEN
     };
     // Magic "PSIOEXE\0"
     out_bytes[0] = 80u8;
@@ -571,7 +571,7 @@ public machine opt_exec_record_encode(
                 buf[byte_index] = 0u8;
                 zero_111(buf, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -588,7 +588,7 @@ public machine opt_exec_record_encode(
                 dst[OPT_EXEC_HEADER_LEN + byte_index] = src[byte_index];
                 copy_sel(dst, src, byte_index + 1u64, count)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -605,7 +605,7 @@ public machine opt_exec_record_decode(
                 trailing: 0u64,
                 record: opt_exec_record_empty()
             },
-        _ -> {
+        false -> {
             let magic_ok: bool8 = bytes[0] == 80u8 && bytes[1] == 83u8 && bytes[2] == 73u8 && bytes[3] == 79u8 && bytes[4] == 69u8 && bytes[5] == 88u8
                 && bytes[6] == 69u8 && bytes[7] == 0u8;
             match !magic_ok {
@@ -617,7 +617,7 @@ public machine opt_exec_record_decode(
                         trailing: 0u64,
                         record: opt_exec_record_empty()
                     },
-                _ -> {
+                false -> {
                     let marker: u16 = |cb|::u16_from_le_bytes(bytes[8], bytes[9]);
                     match marker != OPT_EXEC_FORMAT_MARKER {
                         true ->
@@ -628,7 +628,7 @@ public machine opt_exec_record_decode(
                                 trailing: 0u64,
                                 record: opt_exec_record_empty()
                             },
-                        _ -> {
+                        false -> {
                             let sel_len: u64 = |cb|::u64_from_le_bytes(bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15], bytes[16], bytes[17]);
                             let rem_after_hdr: u64 = bytes.length - OPT_EXEC_HEADER_LEN;
                             match sel_len > rem_after_hdr {
@@ -640,7 +640,7 @@ public machine opt_exec_record_decode(
                                         trailing: 0u64,
                                         record: opt_exec_record_empty()
                                     },
-                                _ -> {
+                                false -> {
                                     let sel_end: u64 = OPT_EXEC_HEADER_LEN + sel_len;
                                     let sel_dec: |optsel|::PsiOptDecodeResult = |optsel|::psi_opt_sel_decode(@bytes[OPT_EXEC_HEADER_LEN..sel_end]);
                                     match sel_dec.status != |optsel|::PSI_OPT_DEC_OK {
@@ -652,7 +652,7 @@ public machine opt_exec_record_decode(
                                                 trailing: 0u64,
                                                 record: opt_exec_record_empty()
                                             },
-                                        _ -> decode_identities(enc, @bytes[sel_end..bytes.length], sel_dec.selections)
+                                        false -> decode_identities(enc, @bytes[sel_end..bytes.length], sel_dec.selections)
                                     }
                                 }
                             }
@@ -677,7 +677,7 @@ public machine opt_exec_record_decode(
                     trailing: 0u64,
                     record: opt_exec_record_empty()
                 },
-            _ -> {
+            false -> {
                 let in_vocab: u16 = |cb|::u16_from_le_bytes(tail[0], tail[1]);
                 match in_vocab != CURRENT_VOCABULARY_MARKER {
                     true ->
@@ -688,7 +688,7 @@ public machine opt_exec_record_decode(
                             trailing: 0u64,
                             record: opt_exec_record_empty()
                         },
-                    _ -> {
+                    false -> {
                         let in_fp: [u8; 32] = read_bytes32_from(@tail[2u64..34u64]);
                         let out_vocab: u16 = |cb|::u16_from_le_bytes(tail[34], tail[35]);
                         match out_vocab != CURRENT_VOCABULARY_MARKER {
@@ -700,7 +700,7 @@ public machine opt_exec_record_decode(
                                     trailing: 0u64,
                                     record: opt_exec_record_empty()
                                 },
-                            _ -> {
+                            false -> {
                                 let out_fp: [u8; 32] = read_bytes32_from(@tail[36u64..68u64]);
                                 let trailing: u64 = tail.length - OPT_EXEC_IDENTITY_PAIR_LEN;
                                 match trailing != 0u64 {
@@ -712,7 +712,7 @@ public machine opt_exec_record_decode(
                                             trailing: trailing,
                                             record: opt_exec_record_empty()
                                         },
-                                    _ -> {
+                                    false -> {
                                         let in_id: TerminalPsiIdentity = TerminalPsiIdentity { vocabulary_marker: in_vocab, program_fingerprint: in_fp };
                                         let out_id: TerminalPsiIdentity = TerminalPsiIdentity { vocabulary_marker: out_vocab, program_fingerprint: out_fp };
                                         opt_exec_record_new(enc, selections, in_id, out_id)
@@ -789,7 +789,7 @@ public machine debug_files_strictly_increasing(
 ) -> bool8 {
     match files.length == 0u64 {
         true -> true,
-        _ -> check_from(files, 0u64, 0u32)
+        false -> check_from(files, 0u64, 0u32)
     }
 
     machine check_from(
@@ -804,10 +804,10 @@ public machine debug_files_strictly_increasing(
                 let id: u32 = files[file_index].id;
                 match id == 0u32 || (file_index > 0u64 && id <= prev_id) {
                     true -> false,
-                    _ -> check_from(files, file_index + 1u64, id)
+                    false -> check_from(files, file_index + 1u64, id)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -820,33 +820,33 @@ public machine debug_find_file_binary(
 ) -> DebugFileLookupResult {
     match files.length == 0u64 {
         true -> DebugFileLookupResult { found: false, index: 0u64 },
-        _ -> {
+        false -> {
             let first_id: u32 = files[0].id;
             match target_id < first_id {
                 true -> DebugFileLookupResult { found: false, index: 0u64 },
-                _ ->
+                false ->
                     match target_id == first_id {
                         true -> DebugFileLookupResult { found: true, index: 0u64 },
-                        _ -> {
+                        false -> {
                             let last_idx: u64 = files.length - 1u64;
                             let last_id: u32 = files[last_idx].id;
                             match target_id > last_id {
                                 true -> DebugFileLookupResult { found: false, index: 0u64 },
-                                _ ->
+                                false ->
                                     match target_id == last_id {
                                         true -> DebugFileLookupResult { found: true, index: last_idx },
-                                        _ ->
+                                        false ->
                                             match last_idx <= 1u64 {
                                                 true -> DebugFileLookupResult { found: false, index: 0u64 },
-                                                _ -> {
+                                                false -> {
                                                     let probe: u64 = (target_id - 1u32) as u64;
                                                     transition probe < files.length {
                                                         true ->
                                                             match files[probe].id == target_id {
                                                                 true -> DebugFileLookupResult { found: true, index: probe },
-                                                                _ -> bsearch(files, target_id, 1u64, last_idx - 1u64)
+                                                                false -> bsearch(files, target_id, 1u64, last_idx - 1u64)
                                                             },
-                                                        _ -> bsearch(files, target_id, 1u64, last_idx - 1u64)
+                                                        false -> bsearch(files, target_id, 1u64, last_idx - 1u64)
                                                     }
                                                 }
                                             }
@@ -877,7 +877,7 @@ public machine debug_find_file_binary(
                                 let mid_id: u32 = files[mid_index].id;
                                 match mid_id == target_id {
                                     true -> DebugFileLookupResult { found: true, index: mid_index },
-                                    _ ->
+                                    false ->
                                         match mid_id < target_id {
                                             true -> {
                                                 let next_low: u64 = mid_index + 1u64;
@@ -885,17 +885,17 @@ public machine debug_find_file_binary(
                                                 let right_span: u64 = remaining_span - consumed_span;
                                                 bsearch(files, target_id, next_low, right_span)
                                             },
-                                            _ -> bsearch(files, target_id, low_index, half_span)
+                                            false -> bsearch(files, target_id, low_index, half_span)
                                         }
                                 }
                             },
-                            _ -> DebugFileLookupResult { found: false, index: 0u64 }
+                            false -> DebugFileLookupResult { found: false, index: 0u64 }
                         }
                     },
-                    _ -> DebugFileLookupResult { found: false, index: 0u64 }
+                    false -> DebugFileLookupResult { found: false, index: 0u64 }
                 }
             },
-            _ -> DebugFileLookupResult { found: false, index: 0u64 }
+            false -> DebugFileLookupResult { found: false, index: 0u64 }
         }
     }
 }
@@ -907,11 +907,11 @@ public machine debug_validate_span(
     let lookup: DebugFileLookupResult = debug_find_file_binary(files, span.file);
     match !lookup.found || lookup.index >= files.length {
         true -> DEBUG_SPAN_ERR_UNKNOWN_FILE,
-        _ -> {
+        false -> {
             let file_len: u64 = files[lookup.index].byte_len;
             match span.start > span.end || span.end > file_len {
                 true -> DEBUG_SPAN_ERR_INVALID_RANGE,
-                _ -> DEBUG_SPAN_OK
+                false -> DEBUG_SPAN_OK
             }
         }
     }

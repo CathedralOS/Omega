@@ -313,7 +313,7 @@ machine slice_is_all_zero(
                 true -> false,
                 false -> slice_is_all_zero(digest_bytes, byte_index + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 

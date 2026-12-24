@@ -592,7 +592,12 @@ machine classify_machine_cfg(
                             |scalar|::ScalarExit::Jump { successor } -> inc_target(input, spec, indeg, successor.target),
                             |scalar|::ScalarExit::Conditional { condition as _, when_true, when_false } ->
                                 inc_target(input, spec, indeg, when_true.target) && inc_target(input, spec, indeg, when_false.target),
-                            _ -> true
+                            |scalar|::ScalarExit::Return { .. } -> true,
+                            |scalar|::ScalarExit::ReturnUnit { .. } -> true,
+                            |scalar|::ScalarExit::ReturnStructural { .. } -> true,
+                            |scalar|::ScalarExit::StructuralCase { .. } -> true,
+                            |scalar|::ScalarExit::Crash { .. } -> true,
+                            |scalar|::ScalarExit::ExternalCompletion { .. } -> true
                         }
                 };
                 transition ok {
@@ -712,7 +717,12 @@ machine classify_machine_cfg(
                                         dec_target(input, spec, indeg, when_true.target);
                                         dec_target(input, spec, indeg, when_false.target);
                                     },
-                                    _ -> {}
+                                    |scalar|::ScalarExit::Return { .. } -> {},
+                                    |scalar|::ScalarExit::ReturnUnit { .. } -> {},
+                                    |scalar|::ScalarExit::ReturnStructural { .. } -> {},
+                                    |scalar|::ScalarExit::StructuralCase { .. } -> {},
+                                    |scalar|::ScalarExit::Crash { .. } -> {},
+                                    |scalar|::ScalarExit::ExternalCompletion { .. } -> {}
                                 }
                         };
                         peel_cfg(input, spec, indeg, peeled, remaining - 1u64)

@@ -164,7 +164,7 @@ machine tl_clear_bool_slice(
             arr[i] = false;
             tl_clear_bool_slice(arr, i + 1u64, limit)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -182,7 +182,7 @@ machine tl_id_valid_slice(
     reaches none {
     transition id > 0u32 && ((id as u64) <= identities_valid.length) {
         true -> identities_valid[(id as u64) - 1u64],
-        _ -> false
+        false -> false
     }
 }
 
@@ -206,16 +206,16 @@ machine tl_u32_lb(
                             let rem: u64 = span - half;
                             transition rem > 0u64 && mid + 1u64 <= arr.length && rem - 1u64 <= arr.length - (mid + 1u64) {
                                 true -> tl_u32_lb(arr, mid + 1u64, rem - 1u64, key),
-                                _ -> lo
+                                false -> lo
                             }
                         },
-                        _ -> tl_u32_lb(arr, lo, half, key)
+                        false -> tl_u32_lb(arr, lo, half, key)
                     }
                 },
-                _ -> lo
+                false -> lo
             }
         },
-        _ -> lo
+        false -> lo
     }
 }
 
@@ -232,7 +232,7 @@ machine tl_u32_shift(
             arr[idx] = arr[idx - 1u64];
             tl_u32_shift(arr, pos, idx - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -256,16 +256,16 @@ machine tl_u64_lb(
                             let rem: u64 = span - half;
                             transition rem > 0u64 && mid + 1u64 <= arr.length && rem - 1u64 <= arr.length - (mid + 1u64) {
                                 true -> tl_u64_lb(arr, mid + 1u64, rem - 1u64, key),
-                                _ -> lo
+                                false -> lo
                             }
                         },
-                        _ -> tl_u64_lb(arr, lo, half, key)
+                        false -> tl_u64_lb(arr, lo, half, key)
                     }
                 },
-                _ -> lo
+                false -> lo
             }
         },
-        _ -> lo
+        false -> lo
     }
 }
 
@@ -282,7 +282,7 @@ machine tl_u64_shift(
             arr[idx] = arr[idx - 1u64];
             tl_u64_shift(arr, pos, idx - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -301,41 +301,41 @@ machine tl_insert_key_slice(
                     keys[0u64] = key;
                     0u8
                 },
-                _ -> 2u8
+                false -> 2u8
             }
         },
-        _ -> {
+        false -> {
             transition n < keys.length && keys[n - 1u64] < key {
                 true -> {
                     keys[n] = key;
                     0u8
                 },
-                _ -> {
+                false -> {
                     let pos: u64 = tl_u64_lb(keys, 0u64, n, key);
                     transition pos < n {
                         true -> {
                             transition keys[pos] == key {
                                 true -> 1u8,
-                                _ -> {
+                                false -> {
                                     transition n < keys.length {
                                         true -> {
                                             tl_u64_shift(keys, pos, n);
                                             keys[pos] = key;
                                             0u8
                                         },
-                                        _ -> 2u8
+                                        false -> 2u8
                                     }
                                 }
                             }
                         },
-                        _ -> {
+                        false -> {
                             transition n < keys.length && pos <= n {
                                 true -> {
                                     tl_u64_shift(keys, pos, n);
                                     keys[pos] = key;
                                     0u8
                                 },
-                                _ -> 2u8
+                                false -> 2u8
                             }
                         }
                     }
@@ -358,10 +358,10 @@ machine tl_find_type_slice(
         true -> {
             transition types[i].type_id == type_id {
                 true -> i,
-                _ -> tl_find_type_slice(types, i + 1u64, type_id)
+                false -> tl_find_type_slice(types, i + 1u64, type_id)
             }
         },
-        _ -> types.length
+        false -> types.length
     }
 }
 
@@ -382,14 +382,14 @@ machine tl_fields_match_slice(
             let sf: TlFieldDecl = fields[sem_start + i];
             let id_ok: bool8 = match check_decl_id {
                 true -> rf.declaration_identity == sf.declaration_identity,
-                _ -> true
+                false -> true
             };
             transition id_ok && rf.erased == sf.erased && rf.field_type_sig == sf.field_type_sig && rf.inline_carrier == sf.inline_carrier {
                 true -> tl_fields_match_slice(fields, rep_start, sem_start, i + 1u64, len, check_decl_id),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -417,19 +417,19 @@ machine tl_collect_live_indices_slice(
         true -> {
             transition fields[rep_start + i].erased {
                 true -> tl_collect_live_indices_slice(fields, live_rep, live_sem, rep_start, sem_start, i + 1u64, len, out_len),
-                _ -> {
+                false -> {
                     transition out_len < live_rep.length && out_len < live_sem.length {
                         true -> {
                             live_rep[out_len] = rep_start + i;
                             live_sem[out_len] = sem_start + i;
                             tl_collect_live_indices_slice(fields, live_rep, live_sem, rep_start, sem_start, i + 1u64, len, out_len + 1u64)
                         },
-                        _ -> TlCollectLiveResult { ok: false, len: out_len }
+                        false -> TlCollectLiveResult { ok: false, len: out_len }
                     }
                 }
             }
         },
-        _ -> TlCollectLiveResult { ok: true, len: out_len }
+        false -> TlCollectLiveResult { ok: true, len: out_len }
     }
 }
 
@@ -448,10 +448,10 @@ machine tl_u64_strictly_inc(
             let cur: u64 = arr[i];
             transition has_prev && cur <= prev {
                 true -> false,
-                _ -> tl_u64_strictly_inc(arr, i + 1u64, end, true, cur)
+                false -> tl_u64_strictly_inc(arr, i + 1u64, end, true, cur)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -470,10 +470,10 @@ machine tl_u32_strictly_inc(
             let cur: u32 = arr[i];
             transition has_prev && cur <= prev {
                 true -> false,
-                _ -> tl_u32_strictly_inc(arr, i + 1u64, end, true, cur)
+                false -> tl_u32_strictly_inc(arr, i + 1u64, end, true, cur)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -490,10 +490,10 @@ machine tl_u64_slice_contains(
         true -> {
             transition arr[i] == target {
                 true -> true,
-                _ -> tl_u64_slice_contains(arr, i + 1u64, end, target)
+                false -> tl_u64_slice_contains(arr, i + 1u64, end, target)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -509,10 +509,10 @@ machine tl_scope_has_numbered_slice(
         true -> {
             transition schema_fields[i].has_identity {
                 true -> true,
-                _ -> tl_scope_has_numbered_slice(schema_fields, i + 1u64, end)
+                false -> tl_scope_has_numbered_slice(schema_fields, i + 1u64, end)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -531,10 +531,10 @@ machine tl_scope_check_numbered_order_slice(
             let f: TlSchemaFieldInput = schema_fields[i];
             transition !f.has_identity || (has_prev && f.identity <= prev) {
                 true -> false,
-                _ -> tl_scope_check_numbered_order_slice(schema_fields, i + 1u64, end, true, f.identity)
+                false -> tl_scope_check_numbered_order_slice(schema_fields, i + 1u64, end, true, f.identity)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -554,10 +554,10 @@ machine tl_scope_retired_conflict_slice(
             let f: TlSchemaFieldInput = schema_fields[i];
             transition f.has_identity && tl_u64_slice_contains(retired, ret_start, ret_end, f.identity) {
                 true -> true,
-                _ -> tl_scope_retired_conflict_slice(schema_fields, retired, in_end, ret_start, ret_end, i + 1u64)
+                false -> tl_scope_retired_conflict_slice(schema_fields, retired, in_end, ret_start, ret_end, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -579,13 +579,13 @@ machine tl_find_live_field_slice(
                 true -> {
                     transition fields[f_idx].field_id == target_field {
                         true -> i,
-                        _ -> tl_find_live_field_slice(fields, live_rep, i + 1u64, live_len, target_field)
+                        false -> tl_find_live_field_slice(fields, live_rep, i + 1u64, live_len, target_field)
                     }
                 },
-                _ -> live_len
+                false -> live_len
             }
         },
-        _ -> live_len
+        false -> live_len
     }
 }
 
@@ -625,14 +625,14 @@ machine tl_validate_scope_fields_slice(
                             let src: TlFieldDecl = fields[sem_idx];
                             transition captured[pos] || (!numbered && pos != ordinal) || inp.schema_field != src.field_id || inp.key == 0u64 {
                                 true -> TlKeysResult { status: TL_ERR_FIELD_CORRESPONDENCE, keys_len: keys_len },
-                                _ -> {
+                                false -> {
                                     let ins: u8 = tl_insert_key_slice(keys, keys_len, inp.key);
                                     transition ins == 0u8 && keys_len < keys.length {
                                         true -> {
                                             transition inp.byte_size == 0u64 || inp.byte_size != src.expected_byte_size || inp.byte_alignment != src.expected_byte_align
                                                     || inp.kind != src.expected_kind || inp.layout_source != src.expected_layout_source {
                                                 true -> TlKeysResult { status: TL_ERR_FIELD_GEOMETRY, keys_len: keys_len + 1u64 },
-                                                _ -> {
+                                                false -> {
                                                     captured[pos] = true;
                                                     tl_validate_scope_fields_slice(
                                                         fields,
@@ -651,23 +651,23 @@ machine tl_validate_scope_fields_slice(
                                                 }
                                             }
                                         },
-                                        _ -> {
+                                        false -> {
                                             transition ins == 1u8 {
                                                 true -> TlKeysResult { status: TL_ERR_FIELD_CORRESPONDENCE, keys_len: keys_len },
-                                                _ -> TlKeysResult { status: TL_ERR_SPAN, keys_len: keys_len }
+                                                false -> TlKeysResult { status: TL_ERR_SPAN, keys_len: keys_len }
                                             }
                                         }
                                     }
                                 }
                             }
                         },
-                        _ -> TlKeysResult { status: TL_ERR_SPAN, keys_len: keys_len }
+                        false -> TlKeysResult { status: TL_ERR_SPAN, keys_len: keys_len }
                     }
                 },
-                _ -> TlKeysResult { status: TL_ERR_ABSENT_FIELD, keys_len: keys_len }
+                false -> TlKeysResult { status: TL_ERR_ABSENT_FIELD, keys_len: keys_len }
             }
         },
-        _ -> TlKeysResult { status: TL_OK, keys_len: keys_len }
+        false -> TlKeysResult { status: TL_OK, keys_len: keys_len }
     }
 }
 
@@ -702,7 +702,7 @@ machine tl_validate_scope_slice(
     let live_res: TlCollectLiveResult = tl_collect_live_indices_slice(fields, live_rep, live_sem, rep_start, sem_start, 0u64, fields_len, 0u64);
     transition !live_res.ok {
         true -> TlScopeResult { status: TL_ERR_SPAN, keys_len: keys_len, live_len: 0u64 },
-        _ -> {
+        false -> {
             let live_len: u64 = live_res.len;
             let in_len: u64 = in_end - in_start;
             transition in_len != live_len {
@@ -711,21 +711,21 @@ machine tl_validate_scope_slice(
                         keys_len: keys_len,
                         live_len: live_len
                     },
-                _ -> {
+                false -> {
                     transition live_len > captured.length {
                         true -> TlScopeResult { status: TL_ERR_SPAN, keys_len: keys_len, live_len: live_len },
-                        _ -> {
+                        false -> {
                             transition tl_scope_retired_conflict_slice(schema_fields, retired, in_end, ret_start, ret_end, in_start) {
                                 true -> TlScopeResult {
                                         status: TL_ERR_RETIRED_CONFLICT,
                                         keys_len: keys_len,
                                         live_len: live_len
                                     },
-                                _ -> {
+                                false -> {
                                     let numbered: bool8 = tl_scope_has_numbered_slice(schema_fields, in_start, in_end);
                                     let num_ok: bool8 = match numbered {
                                         true -> tl_scope_check_numbered_order_slice(schema_fields, in_start, in_end, false, 0u64),
-                                        _ -> true
+                                        false -> true
                                     };
                                     transition !num_ok || !tl_u64_strictly_inc(retired, ret_start, ret_end, false, 0u64) {
                                         true -> TlScopeResult {
@@ -733,7 +733,7 @@ machine tl_validate_scope_slice(
                                                 keys_len: keys_len,
                                                 live_len: live_len
                                             },
-                                        _ -> {
+                                        false -> {
                                             tl_clear_bool_slice(captured, 0u64, live_len);
                                             let f_res: TlKeysResult = tl_validate_scope_fields_slice(
                                                 fields,
@@ -784,13 +784,13 @@ machine tl_check_stored_match_live_slice(
                 true -> {
                     transition stored_fields[stored_start + i] == fields[f_idx].field_id {
                         true -> tl_check_stored_match_live_slice(fields, stored_fields, live_rep, stored_start, i + 1u64, live_len),
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -806,10 +806,10 @@ machine tl_cases_has_numbered_slice(
         true -> {
             transition tagged_cases[i].has_identity {
                 true -> true,
-                _ -> tl_cases_has_numbered_slice(tagged_cases, i + 1u64, end)
+                false -> tl_cases_has_numbered_slice(tagged_cases, i + 1u64, end)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -828,10 +828,10 @@ machine tl_cases_check_numbered_order_slice(
             let c: TlTaggedCaseInput = tagged_cases[i];
             transition !c.has_identity || (has_prev && c.identity <= prev) {
                 true -> false,
-                _ -> tl_cases_check_numbered_order_slice(tagged_cases, i + 1u64, end, true, c.identity)
+                false -> tl_cases_check_numbered_order_slice(tagged_cases, i + 1u64, end, true, c.identity)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -886,7 +886,7 @@ machine tl_check_tagged_cases_slice(
                     transition row.key == 0u64 || (!numbered && ord != pos) || retired_hit || rc.case_id != row.record_case || sc.case_id != row.schema_case
                             || rc.declaration_identity != sc.declaration_identity || rf_len != sf_len {
                         true -> TlKeysResult { status: TL_ERR_TAGGED_CASES, keys_len: keys_len },
-                        _ -> {
+                        false -> {
                             transition rf_start <= fields.length && sf_start <= fields.length && rf_len <= fields.length - rf_start && rf_len <= fields.length - sf_start {
                                 true -> {
                                     transition tl_fields_match_slice(fields, rf_start, sf_start, 0u64, rf_len, true) {
@@ -919,7 +919,7 @@ machine tl_check_tagged_cases_slice(
                                                             );
                                                             transition st.status != TL_OK {
                                                                 true -> TlKeysResult { status: st.status, keys_len: st.keys_len },
-                                                                _ ->
+                                                                false ->
                                                                     tl_check_tagged_cases_slice(
                                                                         fields,
                                                                         cases,
@@ -942,29 +942,29 @@ machine tl_check_tagged_cases_slice(
                                                                     )
                                                             }
                                                         },
-                                                        _ -> TlKeysResult { status: TL_ERR_SPAN, keys_len: keys_len + 1u64 }
+                                                        false -> TlKeysResult { status: TL_ERR_SPAN, keys_len: keys_len + 1u64 }
                                                     }
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     transition ins == 1u8 {
                                                         true -> TlKeysResult { status: TL_ERR_TAGGED_CASES, keys_len: keys_len },
-                                                        _ -> TlKeysResult { status: TL_ERR_SPAN, keys_len: keys_len }
+                                                        false -> TlKeysResult { status: TL_ERR_SPAN, keys_len: keys_len }
                                                     }
                                                 }
                                             }
                                         },
-                                        _ -> TlKeysResult { status: TL_ERR_TAGGED_CASES, keys_len: keys_len }
+                                        false -> TlKeysResult { status: TL_ERR_TAGGED_CASES, keys_len: keys_len }
                                     }
                                 },
-                                _ -> TlKeysResult { status: TL_ERR_SPAN, keys_len: keys_len }
+                                false -> TlKeysResult { status: TL_ERR_SPAN, keys_len: keys_len }
                             }
                         }
                     }
                 },
-                _ -> TlKeysResult { status: TL_ERR_TAGGED_CASES, keys_len: keys_len }
+                false -> TlKeysResult { status: TL_ERR_TAGGED_CASES, keys_len: keys_len }
             }
         },
-        _ -> TlKeysResult { status: TL_OK, keys_len: keys_len }
+        false -> TlKeysResult { status: TL_OK, keys_len: keys_len }
     }
 }
 
@@ -987,13 +987,13 @@ machine tl_check_overlay_in_stored_slice(
                 true -> {
                     transition stored_fields[pos] == member {
                         true -> tl_check_overlay_in_stored_slice(stored_fields, overlay_fields, stored_start, stored_end, ov_i + 1u64, ov_end),
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1012,10 +1012,10 @@ machine tl_check_target_inputs_order_slice(
             let cur: u32 = target_inputs[i].target_id;
             transition cur == 0u32 || (has_prev && cur <= prev) {
                 true -> false,
-                _ -> tl_check_target_inputs_order_slice(target_inputs, i + 1u64, end, true, cur)
+                false -> tl_check_target_inputs_order_slice(target_inputs, i + 1u64, end, true, cur)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1060,7 +1060,7 @@ machine tl_check_realizations_slice(
             transition re.target_id != inp.target_id || re.pointer_size != inp.pointer_size || re.pointer_alignment != inp.pointer_alignment || re.case_tag_size != inp.case_tag_size
                     || re.case_tag_alignment != inp.case_tag_alignment || re.little_endian != inp.little_endian {
                 true -> TL_ERR_TARGET_INPUT_MISMATCH,
-                _ -> {
+                false -> {
                     let sf_s: u64 = re.schema_fields_start as u64;
                     let sf_e: u64 = sf_s + (re.schema_fields_len as u64);
                     let ret_s: u64 = re.retired_start as u64;
@@ -1088,23 +1088,23 @@ machine tl_check_realizations_slice(
                             );
                             transition st_scope.status != TL_OK {
                                 true -> st_scope.status,
-                                _ -> {
+                                false -> {
                                     let carriers_ok: bool8 = re.target_id != 0u32 && re.pointer_size != 0u64 && re.pointer_alignment != 0u64 && tl_is_pow2(re.pointer_alignment)
                                         && (re.pointer_size % re.pointer_alignment == 0u64) && re.case_tag_size != 0u64 && re.case_tag_alignment != 0u64
                                         && tl_is_pow2(re.case_tag_alignment) && (re.case_tag_size % re.case_tag_alignment == 0u64);
                                     let live_len: u64 = st_scope.live_len;
                                     let record_fields_ok: bool8 = match is_sum {
                                         true -> true,
-                                        _ -> {
+                                        false -> {
                                             match (re.stored_fields_len as u64) == live_len && live_len <= stored_fields.length - st_s {
                                                 true -> tl_check_stored_match_live_slice(fields, stored_fields, live_rep, st_s, 0u64, live_len),
-                                                _ -> false
+                                                false -> false
                                             }
                                         }
                                     };
                                     transition !carriers_ok || !record_fields_ok {
                                         true -> TL_ERR_REALIZATION_SHAPE,
-                                        _ -> {
+                                        false -> {
                                             transition is_sum {
                                                 true -> {
                                                     transition re.has_tagged && re.abi_version == 5u32 && re.overlay_len == 0u32 {
@@ -1123,11 +1123,11 @@ machine tl_check_realizations_slice(
                                                                     let num_ok: bool8 = match numbered {
                                                                         true ->
                                                                             tl_cases_check_numbered_order_slice(tagged_cases, tc_s, tc_s + rc_l, false, 0u64),
-                                                                        _ -> true
+                                                                        false -> true
                                                                     };
                                                                     transition !num_ok {
                                                                         true -> TL_ERR_TAGGED_CASES,
-                                                                        _ -> {
+                                                                        false -> {
                                                                             let st_tc: TlKeysResult = tl_check_tagged_cases_slice(
                                                                                 fields,
                                                                                 cases,
@@ -1150,7 +1150,7 @@ machine tl_check_realizations_slice(
                                                                             );
                                                                             transition st_tc.status != TL_OK {
                                                                                 true -> st_tc.status,
-                                                                                _ ->
+                                                                                false ->
                                                                                     tl_check_realizations_slice(
                                                                                         fields,
                                                                                         cases,
@@ -1177,13 +1177,13 @@ machine tl_check_realizations_slice(
                                                                         }
                                                                     }
                                                                 },
-                                                                _ -> TL_ERR_TAGGED_CASES
+                                                                false -> TL_ERR_TAGGED_CASES
                                                             }
                                                         },
-                                                        _ -> TL_ERR_ABI_MISMATCH
+                                                        false -> TL_ERR_ABI_MISMATCH
                                                     }
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     transition !re.has_tagged && re.abi_version == 4u32 && re.overlay_len == 0u32 {
                                                         true ->
                                                             tl_check_realizations_slice(
@@ -1208,7 +1208,7 @@ machine tl_check_realizations_slice(
                                                                 i + 1u64,
                                                                 count
                                                             ),
-                                                        _ -> {
+                                                        false -> {
                                                             transition !re.has_tagged && re.abi_version == 6u32 {
                                                                 true -> {
                                                                     let ov_s: u64 = re.overlay_start as u64;
@@ -1250,10 +1250,10 @@ machine tl_check_realizations_slice(
                                                                                 i + 1u64,
                                                                                 count
                                                                             ),
-                                                                        _ -> TL_ERR_OVERLAY_MEMBERS
+                                                                        false -> TL_ERR_OVERLAY_MEMBERS
                                                                     }
                                                                 },
-                                                                _ -> TL_ERR_ABI_MISMATCH
+                                                                false -> TL_ERR_ABI_MISMATCH
                                                             }
                                                         }
                                                     }
@@ -1264,12 +1264,12 @@ machine tl_check_realizations_slice(
                                 }
                             }
                         },
-                        _ -> TL_ERR_SPAN
+                        false -> TL_ERR_SPAN
                     }
                 }
             }
         },
-        _ -> TL_OK
+        false -> TL_OK
     }
 }
 
@@ -1287,10 +1287,10 @@ machine tl_has_matching_app_slice(
             let a: TlApplicationSpec = apps[i];
             transition a.app_id == app_id && a.record_id == record_id {
                 true -> true,
-                _ -> tl_has_matching_app_slice(apps, i + 1u64, app_id, record_id)
+                false -> tl_has_matching_app_slice(apps, i + 1u64, app_id, record_id)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1309,13 +1309,13 @@ machine tl_check_orphans_slice(
                 true -> {
                     transition tl_has_matching_app_slice(apps, 0u64, t.target_app_id, t.type_id) {
                         true -> tl_check_orphans_slice(types, apps, i + 1u64),
-                        _ -> TL_ERR_ORPHAN_PENDING
+                        false -> TL_ERR_ORPHAN_PENDING
                     }
                 },
-                _ -> tl_check_orphans_slice(types, apps, i + 1u64)
+                false -> tl_check_orphans_slice(types, apps, i + 1u64)
             }
         },
-        _ -> TL_OK
+        false -> TL_OK
     }
 }
 
@@ -1350,24 +1350,24 @@ machine tl_check_apps_slice(
             let app: TlApplicationSpec = apps[i];
             transition has_prev && app.app_id <= prev_id {
                 true -> TL_ERR_APP_ORDER,
-                _ -> {
+                false -> {
                     let rpos: u64 = match rlen > 0u64 && records[rlen - 1u64] < app.record_id {
                         true -> rlen,
-                        _ -> tl_u32_lb(records, 0u64, rlen, app.record_id)
+                        false -> tl_u32_lb(records, 0u64, rlen, app.record_id)
                     };
                     let dup_rec: bool8 = match rpos < rlen {
                         true -> records[rpos] == app.record_id,
-                        _ -> false
+                        false -> false
                     };
                     transition app.app_id == 0u32 || !tl_id_valid_slice(identities_valid, app.policy_identity) || !tl_id_valid_slice(
                             identities_valid,
                             app.plan_identity
                         ) || dup_rec {
                         true -> TL_ERR_APP_IDENTITY,
-                        _ -> {
+                        false -> {
                             transition rlen >= records.length || rpos > rlen {
                                 true -> TL_ERR_SPAN,
-                                _ -> {
+                                false -> {
                                     tl_u32_shift(records, rpos, rlen);
                                     records[rpos] = app.record_id;
                                     let rec_idx: u64 = tl_find_type_slice(types, 0u64, app.record_id);
@@ -1378,22 +1378,22 @@ machine tl_check_apps_slice(
                                             let is_tsum: bool8 = rec.shape_kind == TL_SHAPE_TARGET_SUM && rec.cases_len > 0u32;
                                             transition (!is_trec && !is_tsum) || rec.target_app_id != app.app_id {
                                                 true -> TL_ERR_BAD_MARKER,
-                                                _ -> {
+                                                false -> {
                                                     let sem_idx: u64 = tl_find_type_slice(types, 0u64, app.schema_id);
                                                     transition sem_idx < types.length {
                                                         true -> {
                                                             let sem: TlTypeDecl = types[sem_idx];
                                                             let shape_ok: bool8 = match is_tsum {
                                                                 true -> sem.shape_kind == TL_SHAPE_SUM || sem.shape_kind == TL_SHAPE_MIXED,
-                                                                _ -> sem.shape_kind == TL_SHAPE_RECORD
+                                                                false -> sem.shape_kind == TL_SHAPE_RECORD
                                                             };
                                                             transition !shape_ok {
                                                                 true -> TL_ERR_SHAPE_MISMATCH,
-                                                                _ -> {
+                                                                false -> {
                                                                     transition rec.type_id == sem.type_id || rec.owns_linear_claim != sem.owns_linear_claim
                                                                             || rec.multiplicity != sem.multiplicity {
                                                                         true -> TL_ERR_CUSTODY_MISMATCH,
-                                                                        _ -> {
+                                                                        false -> {
                                                                             let rf_s: u64 = rec.fields_start as u64;
                                                                             let rf_l: u64 = rec.fields_len as u64;
                                                                             let sf_s: u64 = sem.fields_start as u64;
@@ -1440,7 +1440,7 @@ machine tl_check_apps_slice(
                                                                                                     );
                                                                                                     transition st_re != TL_OK {
                                                                                                         true -> st_re,
-                                                                                                        _ ->
+                                                                                                        false ->
                                                                                                             tl_check_apps_slice(
                                                                                                                 identities_valid,
                                                                                                                 types,
@@ -1466,25 +1466,25 @@ machine tl_check_apps_slice(
                                                                                                             )
                                                                                                     }
                                                                                                 },
-                                                                                                _ -> TL_ERR_TARGET_ROSTER
+                                                                                                false -> TL_ERR_TARGET_ROSTER
                                                                                             }
                                                                                         },
-                                                                                        _ -> TL_ERR_FIELD_SCHEMA
+                                                                                        false -> TL_ERR_FIELD_SCHEMA
                                                                                     }
                                                                                 },
-                                                                                _ -> TL_ERR_FIELD_SCHEMA
+                                                                                false -> TL_ERR_FIELD_SCHEMA
                                                                             }
                                                                         }
                                                                     }
                                                                 }
                                                             }
                                                         },
-                                                        _ -> TL_ERR_NO_SCHEMA
+                                                        false -> TL_ERR_NO_SCHEMA
                                                     }
                                                 }
                                             }
                                         },
-                                        _ -> TL_ERR_NO_RECORD
+                                        false -> TL_ERR_NO_RECORD
                                     }
                                 }
                             }
@@ -1493,7 +1493,7 @@ machine tl_check_apps_slice(
                 }
             }
         },
-        _ -> TL_OK
+        false -> TL_OK
     }
 }
 
@@ -1542,6 +1542,6 @@ public machine tl_validate_module_slice(
     );
     transition st != TL_OK {
         true -> st,
-        _ -> tl_check_orphans_slice(types, apps, 0u64)
+        false -> tl_check_orphans_slice(types, apps, 0u64)
     }
 }

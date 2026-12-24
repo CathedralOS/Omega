@@ -722,8 +722,11 @@ machine validate_rank_value_entry(
         kind < |places|::INT_WIRE_SIGNED || kind > |places|::INT_WIRE_UNBOUNDED_UNSIGNED -> ERR_INVALID_TAG,
         kind <= |places|::INT_WIRE_ADDRESS && !|it|::valid_closed_width(kind == |places|::INT_WIRE_ADDRESS, entry.integer_type.width_bits) ->
             ERR_INVALID_INTEGER_TYPE,
-        kind > |places|::INT_WIRE_ADDRESS && entry.integer_type.width_bits != 0u16 -> ERR_INVALID_INTEGER_TYPE,
-        _ -> OK
+        _ ->
+            match kind > |places|::INT_WIRE_ADDRESS && entry.integer_type.width_bits != 0u16 {
+                true -> ERR_INVALID_INTEGER_TYPE,
+                false -> OK
+            }
     }
 }
 

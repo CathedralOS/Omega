@@ -916,7 +916,13 @@ public machine guarded_crash_sites(
                         @input.ops[..input.op_count],
                         block.id
                     ).value != 0,
-                _ -> true
+                |scalar|::ScalarExit::Return { .. } -> true,
+                |scalar|::ScalarExit::ReturnUnit { .. } -> true,
+                |scalar|::ScalarExit::ReturnStructural { .. } -> true,
+                |scalar|::ScalarExit::Jump { .. } -> true,
+                |scalar|::ScalarExit::Conditional { .. } -> true,
+                |scalar|::ScalarExit::StructuralCase { .. } -> true,
+                |scalar|::ScalarExit::ExternalCompletion { .. } -> true
             };
             match covered {
                 true -> guarded_crash_sites(input, body, remaining - 1),
@@ -1603,7 +1609,7 @@ public machine push_root_reach_dep_sorted(
             && input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS && input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
             && input.root_reach_dep_bound_count <= CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS {
         false -> false,
-        _ -> {
+        true -> {
             let bm: PublishedBoundaryMachineSpec = input.boundary_machines[bm_slot];
             let ns: u64 = bm.name_start;
             let nl: u64 = bm.name_len;
@@ -1612,7 +1618,7 @@ public machine push_root_reach_dep_sorted(
             transition bm.service_reach_is_installation_bound && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && fc <= input.boundary_service_id_count
                     && cc <= input.boundary_service_id_count - fc && fc <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS && cc <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS - fc {
                 false -> false,
-                _ -> {
+                true -> {
                     let dep_count: u64 = input.root_reach_dep_count;
                     let first_bound: u64 = input.root_reach_dep_bound_count;
                     let slot: u64 = find_insert_slot(input, ns, nl, 0u64);
@@ -1683,7 +1689,7 @@ public machine push_root_reach_dep_sorted(
                 let cl: u64 = cur.req_name_len;
                 transition cl > 0u64 && cs <= input.name_len && cl <= input.name_len - cs {
                     false -> CANONICAL_MAX_ROOT_REACH_DEPS + 1u64,
-                    _ -> {
+                    true -> {
                         let target: @[u8] = @input.name_pool[ns..ns + nl];
                         let existing: @[u8] = @input.name_pool[cs..cs + cl];
                         transition |publication_lists|::bytes_equal(target, existing, 0u64) || |publication_lists|::bytes_less_than(target, existing, 0u64) {
@@ -1876,8 +1882,11 @@ public machine nominal_sequence_type(
                     let wrap_named: bool8 = !primitive && !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY;
                     match {
                         shared -> |identity|::append(@mutable text[..], @mutable writer, "ref("),
-                        mutable_view -> |identity|::append(@mutable text[..], @mutable writer, "ref-mut("),
-                        _ -> {}
+                        _ ->
+                            match mutable_view {
+                                true -> |identity|::append(@mutable text[..], @mutable writer, "ref-mut("),
+                                false -> {}
+                            }
                     };
                     match slice {
                         true -> |identity|::append(@mutable text[..], @mutable writer, "slice("),

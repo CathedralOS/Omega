@@ -48,42 +48,8 @@ public data CitationRange [copy] {
 public machine evidence_seal_domain_bytes(
 ) -> [u8; 36] {
     [
-        112u8,
-        115u8,
-        105u8,
-        45u8,
-        111u8,
-        98u8,
-        108u8,
-        105u8,
-        103u8,
-        97u8,
-        116u8,
-        105u8,
-        111u8,
-        110u8,
-        45u8,
-        101u8,
-        118u8,
-        105u8,
-        100u8,
-        101u8,
-        110u8,
-        99u8,
-        101u8,
-        45u8,
-        102u8,
-        105u8,
-        110u8,
-        103u8,
-        101u8,
-        114u8,
-        112u8,
-        114u8,
-        105u8,
-        110u8,
-        116u8,
-        0u8
+        112u8, 115u8, 105u8, 45u8, 111u8, 98u8, 108u8, 105u8, 103u8, 97u8, 116u8, 105u8, 111u8, 110u8, 45u8, 101u8, 118u8, 105u8, 100u8, 101u8, 110u8, 99u8,
+        101u8, 45u8, 102u8, 105u8, 110u8, 103u8, 101u8, 114u8, 112u8, 114u8, 105u8, 110u8, 116u8, 0u8
     ]
 }
 
@@ -136,9 +102,9 @@ public machine validate_identity_formation_rows(
         true ->
             match has_proof_evidence {
                 true -> VERIFY_ERR_EMPTY_WITH_PROOF_EVIDENCE,
-                _ -> VERIFY_OK
+                false -> VERIFY_OK
             },
-        _ -> check_row(rows, origins, signature_len, 0u64, false, 0u32)
+        false -> check_row(rows, origins, signature_len, 0u64, false, 0u32)
     }
 
     machine check_origins(
@@ -154,10 +120,10 @@ public machine validate_identity_formation_rows(
                 let sp: OriginSpan = origins[start + origin_offset];
                 match sp.start > sp.end {
                     true -> false,
-                    _ -> check_origins(origins, start, len, origin_offset + 1u64)
+                    false -> check_origins(origins, start, len, origin_offset + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -176,24 +142,24 @@ public machine validate_identity_formation_rows(
                 let row: IdentityFormationRow = rows[row_index];
                 match has_prev && prev_decl >= row.declaration {
                     true -> VERIFY_ERR_UNORDERED_DECLARATIONS,
-                    _ ->
+                    false ->
                         match row.origins_len != row.carriers_len {
                             true -> VERIFY_ERR_INVALID_ORIGINS,
-                            _ -> {
+                            false -> {
                                 let ostart: u64 = row.origins_start as u64;
                                 let olen: u64 = row.origins_len as u64;
                                 match ostart > origins.length || olen > origins.length - ostart {
                                     true -> VERIFY_ERR_INVALID_ORIGINS,
-                                    _ ->
+                                    false ->
                                         match !check_origins(origins, ostart, olen, 0u64) {
                                             true -> VERIFY_ERR_INVALID_ORIGINS,
-                                            _ ->
+                                            false ->
                                                 match !row.has_owner_identity || !row.has_carrier_identity {
                                                     true -> VERIFY_ERR_EMPTY_IDENTITY,
-                                                    _ ->
+                                                    false ->
                                                         match (row.declaration as u64) >= signature_len {
                                                             true -> VERIFY_ERR_DECLARATION_OUT_OF_RANGE,
-                                                            _ -> check_row(rows, origins, signature_len, row_index + 1u64, true, row.declaration)
+                                                            false -> check_row(rows, origins, signature_len, row_index + 1u64, true, row.declaration)
                                                         }
                                                 }
                                         }
@@ -202,7 +168,7 @@ public machine validate_identity_formation_rows(
                         }
                 }
             },
-            _ -> VERIFY_OK
+            false -> VERIFY_OK
         }
     }
 }
@@ -215,11 +181,11 @@ public machine verify_identity_formation_suffix(
 ) -> u8 {
     match rows.length == 0u64 {
         true -> VERIFY_OK,
-        _ -> {
+        false -> {
             let prefix: u64 = rows[0].declaration as u64;
             match prefix > signature_len || rows.length > 4294967295u64 || rows.length != signature_len - prefix {
                 true -> VERIFY_ERR_UNASSOCIATED_DECLARATIONS,
-                _ -> check_contig(rows, prefix, 0u64)
+                false -> check_contig(rows, prefix, 0u64)
             }
         }
     }
@@ -235,9 +201,9 @@ public machine verify_identity_formation_suffix(
             true ->
                 match (rows[row_index].declaration as u64) != prefix + row_index {
                     true -> VERIFY_ERR_UNASSOCIATED_DECLARATIONS,
-                    _ -> check_contig(rows, prefix, row_index + 1u64)
+                    false -> check_contig(rows, prefix, row_index + 1u64)
                 },
-            _ -> VERIFY_OK
+            false -> VERIFY_OK
         }
     }
 }
@@ -255,7 +221,7 @@ public machine validate_citation_order(
 ) -> u8 {
     match keys.length <= 1u64 {
         true -> VERIFY_OK,
-        _ -> check(keys, 1u64)
+        false -> check(keys, 1u64)
     }
 
     machine check(
@@ -268,9 +234,9 @@ public machine validate_citation_order(
             true ->
                 match citation_key_lt(keys[citation_index - 1u64], keys[citation_index]) {
                     true -> check(keys, citation_index + 1u64),
-                    _ -> VERIFY_ERR_UNORDERED_CITATIONS
+                    false -> VERIFY_ERR_UNORDERED_CITATIONS
                 },
-            _ -> VERIFY_OK
+            false -> VERIFY_OK
         }
     }
 }
@@ -286,46 +252,46 @@ public machine citation_range_for_site(
 ) -> CitationRange {
     match keys.length == 0u64 {
         true -> CitationRange { start: 0u64, end: 0u64 },
-        _ ->
+        false ->
             match target_lt_key(machine_id, site_op_id, keys[0]) {
                 true -> CitationRange { start: 0u64, end: 0u64 },
-                _ -> {
+                false -> {
                     let last_index: u64 = keys.length - 1u64;
                     match site_lt(keys[last_index], machine_id, site_op_id) {
                         true -> CitationRange { start: keys.length, end: keys.length },
-                        _ ->
+                        false ->
                             match last_index == 0u64 {
                                 true -> CitationRange { start: 0u64, end: 1u64 },
-                                _ ->
+                                false ->
                                     match site_eq(keys[0], machine_id, site_op_id) {
                                         true ->
                                             match site_eq(keys[last_index], machine_id, site_op_id) {
                                                 true -> CitationRange { start: 0u64, end: keys.length },
-                                                _ ->
+                                                false ->
                                                     match site_eq(keys[1], machine_id, site_op_id) {
                                                         false -> CitationRange { start: 0u64, end: 1u64 },
                                                         true ->
                                                             match last_index <= 2u64 {
                                                                 true -> CitationRange { start: 0u64, end: 2u64 },
-                                                                _ -> {
+                                                                false -> {
                                                                     let high_index: u64 = upper_bound(keys, machine_id, site_op_id, 2u64, last_index - 2u64);
                                                                     CitationRange { start: 0u64, end: high_index }
                                                                 }
                                                             }
                                                     }
                                             },
-                                        _ ->
+                                        false ->
                                             match last_index <= 1u64 {
                                                 true ->
                                                     match site_eq(keys[1], machine_id, site_op_id) {
                                                         true -> CitationRange { start: 1u64, end: 2u64 },
-                                                        _ -> CitationRange { start: 1u64, end: 1u64 }
+                                                        false -> CitationRange { start: 1u64, end: 1u64 }
                                                     },
-                                                _ -> {
+                                                false -> {
                                                     let low_index: u64 = lower_bound(keys, machine_id, site_op_id, 1u64, last_index - 1u64);
                                                     match site_eq(keys[last_index], machine_id, site_op_id) {
                                                         true -> CitationRange { start: low_index, end: keys.length },
-                                                        _ ->
+                                                        false ->
                                                             match low_index < last_index {
                                                                 false -> CitationRange { start: low_index, end: low_index },
                                                                 true ->
@@ -422,15 +388,15 @@ public machine citation_range_for_site(
                                         let right_span: u64 = remaining_span - consumed_span;
                                         lower_bound(keys, machine_id, site_op_id, next_low, right_span)
                                     },
-                                    _ -> lower_bound(keys, machine_id, site_op_id, low_index, half_span)
+                                    false -> lower_bound(keys, machine_id, site_op_id, low_index, half_span)
                                 },
-                            _ -> low_index
+                            false -> low_index
                         }
                     },
-                    _ -> low_index
+                    false -> low_index
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 
@@ -459,15 +425,15 @@ public machine citation_range_for_site(
                                         let right_span: u64 = remaining_span - consumed_span;
                                         upper_bound(keys, machine_id, site_op_id, next_low, right_span)
                                     },
-                                    _ -> upper_bound(keys, machine_id, site_op_id, low_index, half_span)
+                                    false -> upper_bound(keys, machine_id, site_op_id, low_index, half_span)
                                 },
-                            _ -> low_index
+                            false -> low_index
                         }
                     },
-                    _ -> low_index
+                    false -> low_index
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 }
@@ -481,35 +447,35 @@ public machine closed_callable_contains(
 ) -> bool8 {
     match sorted_callables.length == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             let first: u64 = sorted_callables[0];
             match contract_id <= first {
                 true -> contract_id == first,
-                _ -> {
+                false -> {
                     let last_index: u64 = sorted_callables.length - 1u64;
                     let last: u64 = sorted_callables[last_index];
                     match contract_id >= last {
                         true -> contract_id == last,
-                        _ ->
+                        false ->
                             match last_index <= 1u64 {
                                 true -> false,
-                                _ -> {
+                                false -> {
                                     let probe: u64 = contract_id - 1u64;
                                     let dense_one: bool8 = match probe < sorted_callables.length {
                                         true -> sorted_callables[probe] == contract_id,
-                                        _ -> false
+                                        false -> false
                                     };
                                     match dense_one {
                                         true -> true,
-                                        _ -> {
+                                        false -> {
                                             let offset: u64 = contract_id - first;
                                             let dense_base: bool8 = match offset < sorted_callables.length {
                                                 true -> sorted_callables[offset] == contract_id,
-                                                _ -> false
+                                                false -> false
                                             };
                                             match dense_base {
                                                 true -> true,
-                                                _ -> search(sorted_callables, contract_id, 1u64, last_index - 1u64)
+                                                false -> search(sorted_callables, contract_id, 1u64, last_index - 1u64)
                                             }
                                         }
                                     }
@@ -540,7 +506,7 @@ public machine closed_callable_contains(
                                 let val: u64 = arr[mid_index];
                                 match val == target {
                                     true -> true,
-                                    _ ->
+                                    false ->
                                         match val < target {
                                             true -> {
                                                 let next_low: u64 = mid_index + 1u64;
@@ -548,17 +514,17 @@ public machine closed_callable_contains(
                                                 let right_span: u64 = remaining_span - consumed_span;
                                                 search(arr, target, next_low, right_span)
                                             },
-                                            _ -> search(arr, target, low_index, half_span)
+                                            false -> search(arr, target, low_index, half_span)
                                         }
                                 }
                             },
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }

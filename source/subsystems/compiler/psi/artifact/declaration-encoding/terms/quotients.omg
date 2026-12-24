@@ -107,7 +107,7 @@ public machine quotient_append_text(
             cat.text_len = start + src.length;
             TextRange { start: start, len: src.length }
         },
-        _ -> TextRange { start: 0u64, len: 0u64 }
+        false -> TextRange { start: 0u64, len: 0u64 }
     }
 
     machine copy_loop(
@@ -123,7 +123,7 @@ public machine quotient_append_text(
                 dst[base + i] = src[i];
                 copy_loop(dst, base, src, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -152,7 +152,7 @@ machine read_text_into(
     let sp: |w|::ReadSpanResult = |w|::read_string_span(reader, bytes);
     match sp.status != |err|::CODEC_OK {
         true -> sp.status,
-        _ -> {
+        false -> {
             let start: u64 = cat.text_len;
             match sp.start <= bytes.length && sp.len <= bytes.length - sp.start && start <= QUOT_MAX_TEXT_BYTES && sp.len <= QUOT_MAX_TEXT_BYTES - start {
                 false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -177,15 +177,15 @@ machine write_relation(
     let s1: u8 = write_text_range(writer, buf, text, rel.quotient_declaration);
     match s1 != |err|::CODEC_OK {
         true -> s1,
-        _ -> {
+        false -> {
             let s2: u8 = write_text_range(writer, buf, text, rel.quotient_type);
             match s2 != |err|::CODEC_OK {
                 true -> s2,
-                _ -> {
+                false -> {
                     let s3: u8 = write_text_range(writer, buf, text, rel.carrier_type);
                     match s3 != |err|::CODEC_OK {
                         true -> s3,
-                        _ -> write_text_range(writer, buf, text, rel.relation)
+                        false -> write_text_range(writer, buf, text, rel.relation)
                     }
                 }
             }
@@ -206,19 +206,19 @@ machine read_relation(
     let s0: u8 = read_text_into(reader, bytes, cat, @mutable r0);
     match s0 != |err|::CODEC_OK {
         true -> s0,
-        _ -> {
+        false -> {
             let s1: u8 = read_text_into(reader, bytes, cat, @mutable r1);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
-                _ -> {
+                false -> {
                     let s2: u8 = read_text_into(reader, bytes, cat, @mutable r2);
                     match s2 != |err|::CODEC_OK {
                         true -> s2,
-                        _ -> {
+                        false -> {
                             let s3: u8 = read_text_into(reader, bytes, cat, @mutable r3);
                             match s3 != |err|::CODEC_OK {
                                 true -> s3,
-                                _ -> {
+                                false -> {
                                     out.quotient_declaration = r0;
                                     out.quotient_type = r1;
                                     out.carrier_type = r2;
@@ -245,18 +245,18 @@ machine write_positional(
             let s0: u8 = |w|::write_u8(writer, buf, 1u8);
             match s0 != |err|::CODEC_OK {
                 true -> s0,
-                _ -> write_relation(writer, buf, text, pos.identity)
+                false -> write_relation(writer, buf, text, pos.identity)
             }
         },
         2u8 -> {
             let s0: u8 = |w|::write_u8(writer, buf, 2u8);
             match s0 != |err|::CODEC_OK {
                 true -> s0,
-                _ -> {
+                false -> {
                     let s1: u8 = write_text_range(writer, buf, text, pos.public_type);
                     match s1 != |err|::CODEC_OK {
                         true -> s1,
-                        _ -> write_text_range(writer, buf, text, pos.representative_type)
+                        false -> write_text_range(writer, buf, text, pos.representative_type)
                     }
                 }
             }
@@ -274,7 +274,7 @@ machine read_positional(
     let tag_res: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
     match tag_res.status != |err|::CODEC_OK {
         true -> tag_res.status,
-        _ ->
+        false ->
             match tag_res.value {
                 1u8 -> {
                     mutable rel: QuotientRelationWire = QuotientRelationWire {
@@ -286,7 +286,7 @@ machine read_positional(
                     let st: u8 = read_relation(reader, bytes, cat, @mutable rel);
                     match st != |err|::CODEC_OK {
                         true -> st,
-                        _ -> {
+                        false -> {
                             out.tag = 1u8;
                             out.identity = rel;
                             out.public_type = TextRange { start: 0u64, len: 0u64 };
@@ -301,11 +301,11 @@ machine read_positional(
                     let s1: u8 = read_text_into(reader, bytes, cat, @mutable pt);
                     match s1 != |err|::CODEC_OK {
                         true -> s1,
-                        _ -> {
+                        false -> {
                             let s2: u8 = read_text_into(reader, bytes, cat, @mutable rt);
                             match s2 != |err|::CODEC_OK {
                                 true -> s2,
-                                _ -> {
+                                false -> {
                                     out.tag = 2u8;
                                     out.identity = QuotientRelationWire {
                                         quotient_declaration: TextRange { start: 0u64, len: 0u64 },
@@ -337,11 +337,11 @@ machine write_license(
             let s0: u8 = |w|::write_u8(writer, buf, 2u8);
             match s0 != |err|::CODEC_OK {
                 true -> s0,
-                _ -> {
+                false -> {
                     let s1: u8 = |w|::write_u32(writer, buf, lic.operation);
                     match s1 != |err|::CODEC_OK {
                         true -> s1,
-                        _ -> |w|::write_u32(writer, buf, lic.position)
+                        false -> |w|::write_u32(writer, buf, lic.position)
                     }
                 }
             }
@@ -350,7 +350,7 @@ machine write_license(
             let s0: u8 = |w|::write_u8(writer, buf, 3u8);
             match s0 != |err|::CODEC_OK {
                 true -> s0,
-                _ -> |w|::write_u32(writer, buf, lic.operation)
+                false -> |w|::write_u32(writer, buf, lic.operation)
             }
         },
         _ -> |err|::CODEC_ERR_INVALID_TAG
@@ -365,7 +365,7 @@ machine read_license(
     let tag_res: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
     match tag_res.status != |err|::CODEC_OK {
         true -> tag_res.status,
-        _ ->
+        false ->
             match tag_res.value {
                 1u8 -> {
                     out.tag = 1u8;
@@ -377,11 +377,11 @@ machine read_license(
                     let op_res: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
                     match op_res.status != |err|::CODEC_OK {
                         true -> op_res.status,
-                        _ -> {
+                        false -> {
                             let pos_res: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
                             match pos_res.status != |err|::CODEC_OK {
                                 true -> pos_res.status,
-                                _ -> {
+                                false -> {
                                     out.tag = 2u8;
                                     out.operation = op_res.value;
                                     out.position = pos_res.value;
@@ -395,7 +395,7 @@ machine read_license(
                     let op_res: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
                     match op_res.status != |err|::CODEC_OK {
                         true -> op_res.status,
-                        _ -> {
+                        false -> {
                             out.tag = 3u8;
                             out.operation = op_res.value;
                             out.position = 0u32;
@@ -416,27 +416,27 @@ public machine encode_quotient_catalog(
     match cat.rep_len > QUOT_MAX_REPS || cat.op_len > QUOT_MAX_OPS || cat.adapt_len > QUOT_MAX_ADAPTS || cat.pos_pool_len > QUOT_MAX_POS_POOL
             || cat.text_len > QUOT_MAX_TEXT_BYTES {
         true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
-        _ -> {
+        false -> {
             let sr0: u8 = |w|::write_len(writer, buf, cat.rep_len);
             match sr0 != |err|::CODEC_OK {
                 true -> sr0,
-                _ -> {
+                false -> {
                     let sr1: u8 = write_reps(writer, buf, cat, 0u64);
                     match sr1 != |err|::CODEC_OK {
                         true -> sr1,
-                        _ -> {
+                        false -> {
                             let so0: u8 = |w|::write_len(writer, buf, cat.op_len);
                             match so0 != |err|::CODEC_OK {
                                 true -> so0,
-                                _ -> {
+                                false -> {
                                     let so1: u8 = write_ops(writer, buf, cat, 0u64);
                                     match so1 != |err|::CODEC_OK {
                                         true -> so1,
-                                        _ -> {
+                                        false -> {
                                             let sa0: u8 = |w|::write_len(writer, buf, cat.adapt_len);
                                             match sa0 != |err|::CODEC_OK {
                                                 true -> sa0,
-                                                _ -> write_adapts(writer, buf, cat, 0u64)
+                                                false -> write_adapts(writer, buf, cat, 0u64)
                                             }
                                         }
                                     }
@@ -463,23 +463,23 @@ public machine encode_quotient_catalog(
                 let s0: u8 = |w|::write_id(writer, buf, rep.quotient);
                 match s0 != |err|::CODEC_OK {
                     true -> s0,
-                    _ -> {
+                    false -> {
                         let s1: u8 = |w|::write_id(writer, buf, rep.carrier);
                         match s1 != |err|::CODEC_OK {
                             true -> s1,
-                            _ -> {
+                            false -> {
                                 let s2: u8 = |w|::write_u32(writer, buf, rep.quotient_storage_identity);
                                 match s2 != |err|::CODEC_OK {
                                     true -> s2,
-                                    _ -> {
+                                    false -> {
                                         let s3: u8 = |w|::write_u32(writer, buf, rep.carrier_storage_identity);
                                         match s3 != |err|::CODEC_OK {
                                             true -> s3,
-                                            _ -> {
+                                            false -> {
                                                 let s4: u8 = write_relation(writer, buf, @cat.text[..cat.text_len], rep.formation);
                                                 match s4 != |err|::CODEC_OK {
                                                     true -> s4,
-                                                    _ -> write_reps(writer, buf, cat, i + 1u64)
+                                                    false -> write_reps(writer, buf, cat, i + 1u64)
                                                 }
                                             }
                                         }
@@ -490,7 +490,7 @@ public machine encode_quotient_catalog(
                     }
                 }
             },
-            _ -> |err|::CODEC_OK
+            false -> |err|::CODEC_OK
         }
     }
 
@@ -511,27 +511,27 @@ public machine encode_quotient_catalog(
                         let s0: u8 = |w|::write_id(writer, buf, op.public_machine);
                         match s0 != |err|::CODEC_OK {
                             true -> s0,
-                            _ -> {
+                            false -> {
                                 let s1: u8 = |w|::write_id(writer, buf, op.representative_machine);
                                 match s1 != |err|::CODEC_OK {
                                     true -> s1,
-                                    _ -> {
+                                    false -> {
                                         let s2: u8 = |w|::write_id(writer, buf, op.call);
                                         match s2 != |err|::CODEC_OK {
                                             true -> s2,
-                                            _ -> {
+                                            false -> {
                                                 let s3: u8 = |w|::write_len(writer, buf, op.input_len);
                                                 match s3 != |err|::CODEC_OK {
                                                     true -> s3,
-                                                    _ -> {
+                                                    false -> {
                                                         let s4: u8 = write_pos_slice(writer, buf, cat, op.input_start, op.input_len, 0u64);
                                                         match s4 != |err|::CODEC_OK {
                                                             true -> s4,
-                                                            _ -> {
+                                                            false -> {
                                                                 let s5: u8 = write_positional(writer, buf, @cat.text[..cat.text_len], op.result_relation);
                                                                 match s5 != |err|::CODEC_OK {
                                                                     true -> s5,
-                                                                    _ -> write_ops(writer, buf, cat, i + 1u64)
+                                                                    false -> write_ops(writer, buf, cat, i + 1u64)
                                                                 }
                                                             }
                                                         }
@@ -546,7 +546,7 @@ public machine encode_quotient_catalog(
                     }
                 }
             },
-            _ -> |err|::CODEC_OK
+            false -> |err|::CODEC_OK
         }
     }
 
@@ -569,10 +569,10 @@ public machine encode_quotient_catalog(
                 let st: u8 = write_positional(writer, buf, @cat.text[..cat.text_len], cat.pos_pool[base + j]);
                 match st != |err|::CODEC_OK {
                     true -> st,
-                    _ -> write_pos_slice(writer, buf, cat, base, len, j + 1u64)
+                    false -> write_pos_slice(writer, buf, cat, base, len, j + 1u64)
                 }
             },
-            _ -> |err|::CODEC_OK
+            false -> |err|::CODEC_OK
         }
     }
 
@@ -590,35 +590,35 @@ public machine encode_quotient_catalog(
                 let s0: u8 = |w|::write_id(writer, buf, ad.machine_id);
                 match s0 != |err|::CODEC_OK {
                     true -> s0,
-                    _ -> {
+                    false -> {
                         let s1: u8 = |w|::write_id(writer, buf, ad.copy_id);
                         match s1 != |err|::CODEC_OK {
                             true -> s1,
-                            _ -> {
+                            false -> {
                                 let s2: u8 = |w|::write_id(writer, buf, ad.source);
                                 match s2 != |err|::CODEC_OK {
                                     true -> s2,
-                                    _ -> {
+                                    false -> {
                                         let s3: u8 = |w|::write_id(writer, buf, ad.result);
                                         match s3 != |err|::CODEC_OK {
                                             true -> s3,
-                                            _ -> {
+                                            false -> {
                                                 let s4: u8 = |w|::write_id(writer, buf, ad.source_type);
                                                 match s4 != |err|::CODEC_OK {
                                                     true -> s4,
-                                                    _ -> {
+                                                    false -> {
                                                         let s5: u8 = |w|::write_id(writer, buf, ad.result_type);
                                                         match s5 != |err|::CODEC_OK {
                                                             true -> s5,
-                                                            _ -> {
+                                                            false -> {
                                                                 let s6: u8 = |w|::write_u32(writer, buf, ad.representation);
                                                                 match s6 != |err|::CODEC_OK {
                                                                     true -> s6,
-                                                                    _ -> {
+                                                                    false -> {
                                                                         let s7: u8 = write_license(writer, buf, ad.license);
                                                                         match s7 != |err|::CODEC_OK {
                                                                             true -> s7,
-                                                                            _ -> write_adapts(writer, buf, cat, i + 1u64)
+                                                                            false -> write_adapts(writer, buf, cat, i + 1u64)
                                                                         }
                                                                     }
                                                                 }
@@ -635,7 +635,7 @@ public machine encode_quotient_catalog(
                     }
                 }
             },
-            _ -> |err|::CODEC_OK
+            false -> |err|::CODEC_OK
         }
     }
 }
@@ -649,45 +649,45 @@ public machine decode_quotient_catalog(
     let rcnt: |w|::ReadU64Result = |w|::read_bounded_count(@mutable reader, bytes, 1u64);
     match rcnt.status != |err|::CODEC_OK {
         true -> rcnt.status,
-        _ -> {
+        false -> {
             let rn: u64 = rcnt.value;
             match rn > QUOT_MAX_REPS {
                 true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
-                _ -> {
+                false -> {
                     let sr: u8 = read_reps(@mutable reader, bytes, out, rn, 0u64);
                     match sr != |err|::CODEC_OK {
                         true -> sr,
-                        _ -> {
+                        false -> {
                             out.rep_len = rn;
                             let ocnt: |w|::ReadU64Result = |w|::read_bounded_count(@mutable reader, bytes, 1u64);
                             match ocnt.status != |err|::CODEC_OK {
                                 true -> ocnt.status,
-                                _ -> {
+                                false -> {
                                     let on: u64 = ocnt.value;
                                     match on > QUOT_MAX_OPS {
                                         true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
-                                        _ -> {
+                                        false -> {
                                             let so: u8 = read_ops(@mutable reader, bytes, out, on, 0u64);
                                             match so != |err|::CODEC_OK {
                                                 true -> so,
-                                                _ -> {
+                                                false -> {
                                                     out.op_len = on;
                                                     let acnt: |w|::ReadU64Result = |w|::read_bounded_count(@mutable reader, bytes, 1u64);
                                                     match acnt.status != |err|::CODEC_OK {
                                                         true -> acnt.status,
-                                                        _ -> {
+                                                        false -> {
                                                             let an: u64 = acnt.value;
                                                             match an > QUOT_MAX_ADAPTS {
                                                                 true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
-                                                                _ -> {
+                                                                false -> {
                                                                     let sa: u8 = read_adapts(@mutable reader, bytes, out, an, 0u64);
                                                                     match sa != |err|::CODEC_OK {
                                                                         true -> sa,
-                                                                        _ -> {
+                                                                        false -> {
                                                                             out.adapt_len = an;
                                                                             match |w|::reader_remaining(@reader, bytes) != 0u64 {
                                                                                 true -> |err|::CODEC_ERR_TRAILING_BYTES,
-                                                                                _ -> |err|::CODEC_OK
+                                                                                false -> |err|::CODEC_OK
                                                                             }
                                                                         }
                                                                     }
@@ -722,19 +722,19 @@ public machine decode_quotient_catalog(
                 let q_res: |w|::ReadU64Result = |w|::read_id(reader, bytes);
                 match q_res.status != |err|::CODEC_OK {
                     true -> q_res.status,
-                    _ -> {
+                    false -> {
                         let c_res: |w|::ReadU64Result = |w|::read_id(reader, bytes);
                         match c_res.status != |err|::CODEC_OK {
                             true -> c_res.status,
-                            _ -> {
+                            false -> {
                                 let qs_res: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
                                 match qs_res.status != |err|::CODEC_OK {
                                     true -> qs_res.status,
-                                    _ -> {
+                                    false -> {
                                         let cs_res: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
                                         match cs_res.status != |err|::CODEC_OK {
                                             true -> cs_res.status,
-                                            _ -> {
+                                            false -> {
                                                 mutable rel: QuotientRelationWire = QuotientRelationWire {
                                                     quotient_declaration: TextRange { start: 0u64, len: 0u64 },
                                                     quotient_type: TextRange { start: 0u64, len: 0u64 },
@@ -744,7 +744,7 @@ public machine decode_quotient_catalog(
                                                 let sr: u8 = read_relation(reader, bytes, out, @mutable rel);
                                                 match sr != |err|::CODEC_OK {
                                                     true -> sr,
-                                                    _ -> {
+                                                    false -> {
                                                         out.reps[i] = QuotientRepresentationWire {
                                                             quotient: q_res.value,
                                                             carrier: c_res.value,
@@ -764,7 +764,7 @@ public machine decode_quotient_catalog(
                     }
                 }
             },
-            _ -> |err|::CODEC_OK
+            false -> |err|::CODEC_OK
         }
     }
 
@@ -782,19 +782,19 @@ public machine decode_quotient_catalog(
                 let pm_res: |w|::ReadU64Result = |w|::read_id(reader, bytes);
                 match pm_res.status != |err|::CODEC_OK {
                     true -> pm_res.status,
-                    _ -> {
+                    false -> {
                         let rm_res: |w|::ReadU64Result = |w|::read_id(reader, bytes);
                         match rm_res.status != |err|::CODEC_OK {
                             true -> rm_res.status,
-                            _ -> {
+                            false -> {
                                 let call_res: |w|::ReadU64Result = |w|::read_id(reader, bytes);
                                 match call_res.status != |err|::CODEC_OK {
                                     true -> call_res.status,
-                                    _ -> {
+                                    false -> {
                                         let in_cnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1u64);
                                         match in_cnt.status != |err|::CODEC_OK {
                                             true -> in_cnt.status,
-                                            _ -> {
+                                            false -> {
                                                 let in_n: u64 = in_cnt.value;
                                                 let pool_base: u64 = out.pos_pool_len;
                                                 match pool_base <= QUOT_MAX_POS_POOL && in_n <= QUOT_MAX_POS_POOL - pool_base {
@@ -803,7 +803,7 @@ public machine decode_quotient_catalog(
                                                         let sin: u8 = read_pos_into_pool(reader, bytes, out, pool_base, in_n, 0u64);
                                                         match sin != |err|::CODEC_OK {
                                                             true -> sin,
-                                                            _ -> {
+                                                            false -> {
                                                                 out.pos_pool_len = pool_base + in_n;
                                                                 mutable res_pos: QuotientPositionalWire = QuotientPositionalWire {
                                                                     tag: 0u8,
@@ -819,7 +819,7 @@ public machine decode_quotient_catalog(
                                                                 let srp: u8 = read_positional(reader, bytes, out, @mutable res_pos);
                                                                 match srp != |err|::CODEC_OK {
                                                                     true -> srp,
-                                                                    _ -> {
+                                                                    false -> {
                                                                         out.ops[i] = QuotientOperationWire {
                                                                             public_machine: pm_res.value,
                                                                             representative_machine: rm_res.value,
@@ -844,7 +844,7 @@ public machine decode_quotient_catalog(
                     }
                 }
             },
-            _ -> |err|::CODEC_OK
+            false -> |err|::CODEC_OK
         }
     }
 
@@ -874,13 +874,13 @@ public machine decode_quotient_catalog(
                 let st: u8 = read_positional(reader, bytes, out, @mutable p);
                 match st != |err|::CODEC_OK {
                     true -> st,
-                    _ -> {
+                    false -> {
                         out.pos_pool[base + j] = p;
                         read_pos_into_pool(reader, bytes, out, base, len, j + 1u64)
                     }
                 }
             },
-            _ -> |err|::CODEC_OK
+            false -> |err|::CODEC_OK
         }
     }
 
@@ -898,31 +898,31 @@ public machine decode_quotient_catalog(
                 let m_res: |w|::ReadU64Result = |w|::read_id(reader, bytes);
                 match m_res.status != |err|::CODEC_OK {
                     true -> m_res.status,
-                    _ -> {
+                    false -> {
                         let c_res: |w|::ReadU64Result = |w|::read_id(reader, bytes);
                         match c_res.status != |err|::CODEC_OK {
                             true -> c_res.status,
-                            _ -> {
+                            false -> {
                                 let s_res: |w|::ReadU64Result = |w|::read_id(reader, bytes);
                                 match s_res.status != |err|::CODEC_OK {
                                     true -> s_res.status,
-                                    _ -> {
+                                    false -> {
                                         let r_res: |w|::ReadU64Result = |w|::read_id(reader, bytes);
                                         match r_res.status != |err|::CODEC_OK {
                                             true -> r_res.status,
-                                            _ -> {
+                                            false -> {
                                                 let st_res: |w|::ReadU64Result = |w|::read_id(reader, bytes);
                                                 match st_res.status != |err|::CODEC_OK {
                                                     true -> st_res.status,
-                                                    _ -> {
+                                                    false -> {
                                                         let rt_res: |w|::ReadU64Result = |w|::read_id(reader, bytes);
                                                         match rt_res.status != |err|::CODEC_OK {
                                                             true -> rt_res.status,
-                                                            _ -> {
+                                                            false -> {
                                                                 let rep_res: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
                                                                 match rep_res.status != |err|::CODEC_OK {
                                                                     true -> rep_res.status,
-                                                                    _ -> {
+                                                                    false -> {
                                                                         mutable lic: QuotientLicenseWire = QuotientLicenseWire {
                                                                             tag: 0u8,
                                                                             operation: 0u32,
@@ -931,7 +931,7 @@ public machine decode_quotient_catalog(
                                                                         let sl: u8 = read_license(reader, bytes, @mutable lic);
                                                                         match sl != |err|::CODEC_OK {
                                                                             true -> sl,
-                                                                            _ -> {
+                                                                            false -> {
                                                                                 out.adapts[i] = QuotientAdaptationWire {
                                                                                     machine_id: m_res.value,
                                                                                     copy_id: c_res.value,
@@ -960,7 +960,7 @@ public machine decode_quotient_catalog(
                     }
                 }
             },
-            _ -> |err|::CODEC_OK
+            false -> |err|::CODEC_OK
         }
     }
 }

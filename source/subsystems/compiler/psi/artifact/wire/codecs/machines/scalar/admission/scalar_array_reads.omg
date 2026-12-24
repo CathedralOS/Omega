@@ -355,7 +355,13 @@ machine array_exits(
                         source,
                         true
                     )),
-                _ -> true
+                |scalar|::ScalarExit::Return { .. } -> true,
+                |scalar|::ScalarExit::ReturnUnit { .. } -> true,
+                |scalar|::ScalarExit::Jump { .. } -> true,
+                |scalar|::ScalarExit::Conditional { .. } -> true,
+                |scalar|::ScalarExit::StructuralCase { .. } -> true,
+                |scalar|::ScalarExit::Crash { .. } -> true,
+                |scalar|::ScalarExit::ExternalCompletion { .. } -> true
             };
             let taken: |inputs|::Span = table.transfers[slot].taken;
             let other: |inputs|::Span = table.transfers[slot].other;

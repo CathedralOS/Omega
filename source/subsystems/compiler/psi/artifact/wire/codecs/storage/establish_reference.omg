@@ -27,8 +27,12 @@ machine validate_view(
 ) -> u8 {
     transition {
         view.has_window && view.has_scalar -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        view.byte_offset == 0 || (view.has_window && (view.window_end == 0 || view.window_obligation == 0)) -> |codec|::CODEC_ERR_ZERO_IDENTITY,
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition view.byte_offset == 0 || (view.has_window && (view.window_end == 0 || view.window_obligation == 0)) {
+                true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }
 
@@ -50,14 +54,18 @@ machine encode_view(
     transition {
         tag != |codec|::CODEC_OK -> tag,
         view.has_scalar -> |places|::encode_scalar_type_wire(writer, bytes, view.stored_scalar),
-        view.has_window -> {
-            let end: u8 = |wire|::write_id(writer, bytes, view.window_end);
-            match end == |codec|::CODEC_OK {
-                false -> end,
-                true -> |wire|::write_id(writer, bytes, view.window_obligation)
+        _ -> {
+            transition view.has_window {
+                true -> {
+                    let end: u8 = |wire|::write_id(writer, bytes, view.window_end);
+                    match end == |codec|::CODEC_OK {
+                        false -> end,
+                        true -> |wire|::write_id(writer, bytes, view.window_obligation)
+                    }
+                },
+                false -> |codec|::CODEC_OK
             }
-        },
-        _ -> |codec|::CODEC_OK
+        }
     }
 }
 

@@ -223,8 +223,11 @@ machine storage_parameter_coordinate(
                     match {
                         access == |decl_tags|::ACCESS_SHARED_BORROW -> |identity|::append(output, writer, "ref("),
                         access == |decl_tags|::ACCESS_MUTABLE_BORROW -> |identity|::append(output, writer, "ref-mut("),
-                        access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW -> |identity|::append(output, writer, "ref-write("),
-                        _ -> {}
+                        _ ->
+                            match access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW {
+                                true -> |identity|::append(output, writer, "ref-write("),
+                                false -> {}
+                            }
                     };
                     // Primitive and array storage already carry a type coordinate.
                     let named: bool8 = !ts.has_type_coordinate && ts.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR && ts.shape_tag != |stype|::TAG_FIXED_ARRAY;

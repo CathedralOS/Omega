@@ -682,8 +682,11 @@ machine decode_validated_placement(
             let has_size: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
             let size_status: u8 = match {
                 has_size.status != |codec|::CODEC_OK -> has_size.status,
-                has_size.value -> |wire|::read_u64(reader, bytes).status,
-                _ -> |codec|::CODEC_OK
+                _ ->
+                    match has_size.value {
+                        true -> |wire|::read_u64(reader, bytes).status,
+                        false -> |codec|::CODEC_OK
+                    }
             };
             match size_status != |codec|::CODEC_OK {
                 true -> PlacementSummary {
@@ -705,8 +708,11 @@ machine decode_validated_placement(
                             let has_offsets: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
                             let offsets_status: u8 = match {
                                 has_offsets.status != |codec|::CODEC_OK -> has_offsets.status,
-                                has_offsets.value -> skip_u64_list(reader, bytes),
-                                _ -> |codec|::CODEC_OK
+                                _ ->
+                                    match has_offsets.value {
+                                        true -> skip_u64_list(reader, bytes),
+                                        false -> |codec|::CODEC_OK
+                                    }
                             };
                             match offsets_status != |codec|::CODEC_OK {
                                 true ->
@@ -820,8 +826,11 @@ machine skip_layout_entries(
                     let has_member: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
                     let member_status: u8 = match {
                         has_member.status != |codec|::CODEC_OK -> has_member.status,
-                        has_member.value -> |wire|::read_u64(reader, bytes).status,
-                        _ -> |codec|::CODEC_OK
+                        _ ->
+                            match has_member.value {
+                                true -> |wire|::read_u64(reader, bytes).status,
+                                false -> |codec|::CODEC_OK
+                            }
                     };
                     match member_status != |codec|::CODEC_OK {
                         true -> member_status,
@@ -947,8 +956,12 @@ machine read_exposure_tag(
     let exposure_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         exposure_tag.status != |codec|::CODEC_OK -> exposure_tag.status,
-        exposure_tag.value > EXPOSURE_BINDING_PRIVATE -> |codec|::CODEC_ERR_INVALID_TAG,
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition exposure_tag.value > EXPOSURE_BINDING_PRIVATE {
+                true -> |codec|::CODEC_ERR_INVALID_TAG,
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }
 
@@ -1018,8 +1031,11 @@ machine read_access_lifecycle_row(
             let has_target: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
             let target_status: u8 = match {
                 has_target.status != |codec|::CODEC_OK -> has_target.status,
-                has_target.value -> skip_lifecycle_target(reader, bytes),
-                _ -> |codec|::CODEC_OK
+                _ ->
+                    match has_target.value {
+                        true -> skip_lifecycle_target(reader, bytes),
+                        false -> |codec|::CODEC_OK
+                    }
             };
             match target_status != |codec|::CODEC_OK {
                 true -> target_status,
@@ -1711,8 +1727,12 @@ public machine decode_boundary_machine(
     let status: u8 = read_boundary_machine_row(@mutable reader, bytes, row, false, 0u64);
     transition {
         status != |codec|::CODEC_OK -> status,
-        reader.offset != bytes.length -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition reader.offset != bytes.length {
+                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }
 
@@ -1744,8 +1764,11 @@ machine read_boundary_machine_row(
                     let has_numeric_intrinsic: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
                     let intrinsic_status: u8 = match {
                         has_numeric_intrinsic.status != |codec|::CODEC_OK -> has_numeric_intrinsic.status,
-                        has_numeric_intrinsic.value -> skip_numeric_intrinsic(reader, bytes),
-                        _ -> |codec|::CODEC_OK
+                        _ ->
+                            match has_numeric_intrinsic.value {
+                                true -> skip_numeric_intrinsic(reader, bytes),
+                                false -> |codec|::CODEC_OK
+                            }
                     };
                     match intrinsic_status != |codec|::CODEC_OK {
                         true -> intrinsic_status,
@@ -1882,8 +1905,11 @@ machine read_boundary_machine_signature_and_contracts(
                 let lifetimes: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
                 let status: u8 = match {
                     lifetimes.status != |codec|::CODEC_OK -> lifetimes.status,
-                    lifetimes.value -> read_result_lifetimes_list(reader, bytes, row),
-                    _ -> |codec|::CODEC_OK
+                    _ ->
+                        match lifetimes.value {
+                            true -> read_result_lifetimes_list(reader, bytes, row),
+                            false -> |codec|::CODEC_OK
+                        }
                 };
                 transition status == |codec|::CODEC_OK {
                     false -> status,
@@ -2514,8 +2540,11 @@ machine skip_lifetime_dependencies(
                     };
                     let path_status: u8 = match {
                         access_status != |codec|::CODEC_OK -> access_status,
-                        dependency_tag.value == 1u8 -> skip_structural_path(reader, bytes, path_mode),
-                        _ -> |codec|::CODEC_OK
+                        _ ->
+                            match dependency_tag.value == 1u8 {
+                                true -> skip_structural_path(reader, bytes, path_mode),
+                                false -> |codec|::CODEC_OK
+                            }
                     };
                     match path_status != |codec|::CODEC_OK {
                         true -> path_status,
@@ -3580,8 +3609,11 @@ machine skip_generic_formals(
                     let has_callback: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
                     let callback_status: u8 = match {
                         has_callback.status != |codec|::CODEC_OK -> has_callback.status,
-                        has_callback.value -> |wire|::read_id(reader, bytes).status,
-                        _ -> |codec|::CODEC_OK
+                        _ ->
+                            match has_callback.value {
+                                true -> |wire|::read_id(reader, bytes).status,
+                                false -> |codec|::CODEC_OK
+                            }
                     };
                     match callback_status != |codec|::CODEC_OK {
                         true -> callback_status,

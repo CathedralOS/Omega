@@ -35,7 +35,7 @@ public machine receipt_new(
             out.terminal_entry = terminal_entry;
             true
         },
-        _ -> false
+        false -> false
     }
 
     machine copy_name(
@@ -50,7 +50,7 @@ public machine receipt_new(
                 out.source_machine_name[byte_index] = source_bytes[byte_index];
                 copy_name(out, source_bytes, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -63,7 +63,7 @@ public machine receipt_write(
     let st0: |rlim|::RecordStatus = |rw|::rw_enter_record(w);
     match st0.code != |rlim|::REC_OK {
         true -> st0,
-        _ -> {
+        false -> {
             let nlen: u64 = rec.source_machine_name_len;
             match nlen <= RECEIPT_MAX_NAME {
                 true -> {
@@ -73,21 +73,21 @@ public machine receipt_write(
                             |rw|::rw_leave_record(w);
                             st1
                         },
-                        _ -> {
+                        false -> {
                             let st2: |rlim|::RecordStatus = |rw|::rw_write_str(w, out, @rec.source_machine_name[0u64..nlen]);
                             match st2.code != |rlim|::REC_OK {
                                 true -> {
                                     |rw|::rw_leave_record(w);
                                     st2
                                 },
-                                _ -> {
+                                false -> {
                                     let st3: |rlim|::RecordStatus = |rw|::rw_write_u32(w, out, rec.declaration);
                                     match st3.code != |rlim|::REC_OK {
                                         true -> {
                                             |rw|::rw_leave_record(w);
                                             st3
                                         },
-                                        _ -> {
+                                        false -> {
                                             // VocabularyMarker is a zero-sized unit record; write program_fingerprint directly.
                                             let st4: |rlim|::RecordStatus = |rw|::rw_extend(w, out, @rec.program_fingerprint[..]);
                                             match st4.code != |rlim|::REC_OK {
@@ -95,7 +95,7 @@ public machine receipt_write(
                                                     |rw|::rw_leave_record(w);
                                                     st4
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     let st5: |rlim|::RecordStatus = |rw|::rw_write_nonzero_u64(w, out, rec.terminal_entry);
                                                     |rw|::rw_leave_record(w);
                                                     st5
@@ -108,7 +108,7 @@ public machine receipt_write(
                         }
                     }
                 },
-                _ -> {
+                false -> {
                     |rw|::rw_leave_record(w);
                     |rlim|::status_err(|rlim|::REC_ERR_BUFFER_CAP, w.pos)
                 }
@@ -125,14 +125,14 @@ public machine receipt_read(
     let st0: |rlim|::RecordStatus = |rr|::rr_enter_record(r);
     match st0.code != |rlim|::REC_OK {
         true -> st0,
-        _ -> {
+        false -> {
             let sig_tk: |rr|::TakeResult = |rr|::rr_take(r, bytes, 32u64);
             match sig_tk.status.code != |rlim|::REC_OK {
                 true -> {
                     |rr|::rr_leave_record(r);
                     sig_tk.status
                 },
-                _ ->
+                false ->
                     match bytes.length >= 32u64 && sig_tk.start <= bytes.length - 32u64 && sig_tk.end == sig_tk.start + 32u64 {
                         true -> {
                             copy_sig(out, @bytes[sig_tk.start..sig_tk.start + 32u64], 0u64);
@@ -142,7 +142,7 @@ public machine receipt_read(
                                     |rr|::rr_leave_record(r);
                                     name_tk.status
                                 },
-                                _ ->
+                                false ->
                                     match name_tk.start <= name_tk.end && name_tk.end <= bytes.length && name_tk.end - name_tk.start <= RECEIPT_MAX_NAME {
                                         true -> {
                                             let nlen: u64 = name_tk.end - name_tk.start;
@@ -154,7 +154,7 @@ public machine receipt_read(
                                                     |rr|::rr_leave_record(r);
                                                     decl.status
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     out.declaration = decl.value;
                                                     let fp_tk: |rr|::TakeResult = |rr|::rr_take(r, bytes, 32u64);
                                                     match fp_tk.status.code != |rlim|::REC_OK {
@@ -162,7 +162,7 @@ public machine receipt_read(
                                                             |rr|::rr_leave_record(r);
                                                             fp_tk.status
                                                         },
-                                                        _ ->
+                                                        false ->
                                                             match bytes.length >= 32u64 && fp_tk.start <= bytes.length - 32u64 && fp_tk.end == fp_tk.start + 32u64 {
                                                                 true -> {
                                                                     copy_fp(out, @bytes[fp_tk.start..fp_tk.start + 32u64], 0u64);
@@ -170,13 +170,13 @@ public machine receipt_read(
                                                                     |rr|::rr_leave_record(r);
                                                                     match ent.status.code != |rlim|::REC_OK {
                                                                         true -> ent.status,
-                                                                        _ -> {
+                                                                        false -> {
                                                                             out.terminal_entry = ent.value;
                                                                             |rlim|::status_ok(r.position)
                                                                         }
                                                                     }
                                                                 },
-                                                                _ -> {
+                                                                false -> {
                                                                     |rr|::rr_leave_record(r);
                                                                     |rlim|::status_err(|rlim|::REC_ERR_TRUNCATED, r.position)
                                                                 }
@@ -185,14 +185,14 @@ public machine receipt_read(
                                                 }
                                             }
                                         },
-                                        _ -> {
+                                        false -> {
                                             |rr|::rr_leave_record(r);
                                             |rlim|::status_err(|rlim|::REC_ERR_BUFFER_CAP, r.position)
                                         }
                                     }
                             }
                         },
-                        _ -> {
+                        false -> {
                             |rr|::rr_leave_record(r);
                             |rlim|::status_err(|rlim|::REC_ERR_TRUNCATED, r.position)
                         }
@@ -213,7 +213,7 @@ public machine receipt_read(
                 out.source_signature_identity[byte_index] = source_bytes[byte_index];
                 copy_sig(out, source_bytes, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -229,7 +229,7 @@ public machine receipt_read(
                 out.program_fingerprint[byte_index] = source_bytes[byte_index];
                 copy_fp(out, source_bytes, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -247,7 +247,7 @@ public machine receipt_read(
                 out.source_machine_name[byte_index] = bytes[start + byte_index];
                 copy_name_in(out, bytes, start, byte_length, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

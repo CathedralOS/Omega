@@ -100,8 +100,12 @@ machine decode_descriptor(
                     let status: u8 = |operands|::decode_structural_argument(reader, bytes, source);
                     transition {
                         status != |codec|::CODEC_OK -> status,
-                        source.path.len == 0 || source.access != |tags|::ACCESS_SHARED_BORROW -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        _ -> |codec|::CODEC_OK
+                        _ -> {
+                            transition source.path.len == 0 || source.access != |tags|::ACCESS_SHARED_BORROW {
+                                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                false -> |codec|::CODEC_OK
+                            }
+                        }
                     }
                 }
             }
