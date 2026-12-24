@@ -125,14 +125,14 @@ public data ModuleWorkspace {
     target: |wasm|::WasmWorkspace;
     input: |ir|::AdmittedNativeInputProgram;
     plan: |ir|::AbstractOperationProgram;
-    parameters: [|scalar|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];
-    operations: [|scalar|::ScalarOperation; |canonical_publish|::CANONICAL_MAX_OPS];
 }
 
-machine inspect_with_args(
+machine inspect_with_bufs(
     artifact: @[u8],
     limits: |closed_module|::PsiLoadLimits,
     mode: |wasm|::CoreEntry,
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     inspection: @mutable |scalar_inspection|::InspectionWorkspace,
@@ -147,17 +147,7 @@ machine inspect_with_args(
         |wasm|::CoreEntry::Component { surface as _ } -> "",
         |wasm|::CoreEntry::Process { memory64 as _ } -> |profiles|::profile_target_name(profile)
     };
-    match |scalar_inspection|::inspect_program(
-            artifact,
-            limits,
-            target,
-            @mutable workspace.parameters[..],
-            @mutable workspace.operations[..],
-            arguments,
-            true,
-            ids,
-            inspection
-        ) {
+    match |scalar_inspection|::inspect_program(artifact, limits, target, parameters, operations, arguments, true, ids, inspection) {
         |scalar_inspection|::InspectionStatus::RecordRefusal { reason as _ } -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
         |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } -> |wasm|::WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE,
         |scalar_inspection|::InspectionStatus::UnsupportedShape -> |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
@@ -167,8 +157,8 @@ machine inspect_with_args(
                 profile,
                 @mutable inspection.summary,
                 imports,
-                @mutable workspace.parameters[..],
-                @mutable workspace.operations[..],
+                parameters,
+                operations,
                 arguments,
                 @mutable workspace.input
             );
@@ -189,20 +179,66 @@ machine inspect(
     workspace: @mutable ModuleWorkspace
 ) -> u8
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(|ir|::BACKEND_MAX_ARGS) {
+    match |dyn|::allocate::<|scalar|::ScalarValue>(|canonical_publish|::CANONICAL_MAX_PARAMS) {
         |dyn|::CreateOutcome::Failed -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
-        |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<u64>(move raw, |ir|::BACKEND_MAX_ARGS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept } -> {
-                    |dyn|::release::<u64>(move kept);
+        |dyn|::CreateOutcome::Ok { buffer as p_raw } ->
+            match |dyn|::resize_zeroed::<|scalar|::ScalarValue>(move p_raw, |canonical_publish|::CANONICAL_MAX_PARAMS) {
+                |dyn|::GrowOutcome::Failed { buffer as p_kept } -> {
+                    |dyn|::release::<|scalar|::ScalarValue>(move p_kept);
                     |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT
                 },
-                |dyn|::GrowOutcome::Ok { buffer as ready } -> {
-                    mutable arguments_buf: |dyn|::DynamicBuffer<u64> = move ready;
-                    let status: u8 = inspect_with_args(artifact, limits, mode, |dyn|::as_mut_slice::<u64>(@mutable arguments_buf), ids, inspection, workspace);
-                    |dyn|::release::<u64>(move arguments_buf);
-                    status
-                }
+                |dyn|::GrowOutcome::Ok { buffer as p_ready } ->
+                    match |dyn|::allocate::<|scalar|::ScalarOperation>(|canonical_publish|::CANONICAL_MAX_OPS) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|scalar|::ScalarValue>(move p_ready);
+                            |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as o_raw } ->
+                            match |dyn|::resize_zeroed::<|scalar|::ScalarOperation>(move o_raw, |canonical_publish|::CANONICAL_MAX_OPS) {
+                                |dyn|::GrowOutcome::Failed { buffer as o_kept } -> {
+                                    |dyn|::release::<|scalar|::ScalarValue>(move p_ready);
+                                    |dyn|::release::<|scalar|::ScalarOperation>(move o_kept);
+                                    |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT
+                                },
+                                |dyn|::GrowOutcome::Ok { buffer as o_ready } ->
+                                    match |dyn|::allocate::<u64>(|ir|::BACKEND_MAX_ARGS) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|scalar|::ScalarValue>(move p_ready);
+                                            |dyn|::release::<|scalar|::ScalarOperation>(move o_ready);
+                                            |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as a_raw } ->
+                                            match |dyn|::resize_zeroed::<u64>(move a_raw, |ir|::BACKEND_MAX_ARGS) {
+                                                |dyn|::GrowOutcome::Failed { buffer as a_kept } -> {
+                                                    |dyn|::release::<|scalar|::ScalarValue>(move p_ready);
+                                                    |dyn|::release::<|scalar|::ScalarOperation>(move o_ready);
+                                                    |dyn|::release::<u64>(move a_kept);
+                                                    |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT
+                                                },
+                                                |dyn|::GrowOutcome::Ok { buffer as a_ready } -> {
+                                                    mutable params_buf: |dyn|::DynamicBuffer<|scalar|::ScalarValue> = move p_ready;
+                                                    mutable ops_buf: |dyn|::DynamicBuffer<|scalar|::ScalarOperation> = move o_ready;
+                                                    mutable args_buf: |dyn|::DynamicBuffer<u64> = move a_ready;
+                                                    let status: u8 = inspect_with_bufs(
+                                                        artifact,
+                                                        limits,
+                                                        mode,
+                                                        |dyn|::as_mut_slice::<|scalar|::ScalarValue>(@mutable params_buf),
+                                                        |dyn|::as_mut_slice::<|scalar|::ScalarOperation>(@mutable ops_buf),
+                                                        |dyn|::as_mut_slice::<u64>(@mutable args_buf),
+                                                        ids,
+                                                        inspection,
+                                                        workspace
+                                                    );
+                                                    |dyn|::release::<|scalar|::ScalarValue>(move params_buf);
+                                                    |dyn|::release::<|scalar|::ScalarOperation>(move ops_buf);
+                                                    |dyn|::release::<u64>(move args_buf);
+                                                    status
+                                                }
+                                            }
+                                    }
+                            }
+                    }
             }
     }
 }

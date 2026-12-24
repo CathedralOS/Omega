@@ -5,6 +5,7 @@ use {psi_wire_block_wire}/block_wire.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {admit_native_pipeline}/admit_pipeline.omg as admission;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/integer_evidence.omg as evidence;
 use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
@@ -2209,15 +2210,39 @@ public machine test_projected_read_uses_the_program_operation_limit(
     // have consumed all but one operation in the output table.
     prepare_array(bufs, |scalar_body|::unsigned_type(64));
     require_ok(admit(bufs));
+    let rewire: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    require_ok(rewire.ok && rewire.written > 0 && rewire.written <= bufs.psiart_bytes.length);
+    mutable params: [|scalar_body|::ScalarValue; 0] = [];
+    mutable ops: [|scalar_body|::ScalarOperation; 2];
+    mutable empty_args: [u64; 0] = [];
+    require_ok(
+        match |scalar_inspection|::inspect_program(
+                @bufs.psiart_bytes[..rewire.written],
+                |closed_module|::default_load_limits(),
+                "linux_x86_64",
+                @mutable params[..],
+                @mutable ops[..],
+                @mutable empty_args[..],
+                true,
+                @mutable bufs.ids[..],
+                @mutable bufs.inspection
+            ) {
+            |scalar_inspection|::InspectionStatus::Program -> true,
+            _ -> false
+        }
+    );
     mutable locals: |places|::LocalFields;
     let capacity: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
     let start: u64 = capacity - 1;
-    let empty_args: [u64; 0] = [];
     let established: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
         @empty_args[..],
         @mutable locals,
-        bufs.bridge_workspace.operations[0],
+        ops[0],
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -2225,12 +2250,12 @@ public machine test_projected_read_uses_the_program_operation_limit(
         @mutable bufs.bridge_workspace.input_program
     );
     require_ok(established.ok && established.next_dest == start);
-    bufs.bridge_workspace.operations[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
+    ops[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
     let last: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
         @empty_args[..],
         @mutable locals,
-        bufs.bridge_workspace.operations[1],
+        ops[1],
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
@@ -2243,7 +2268,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
         @bufs.publish_input.blocks.records,
         @empty_args[..],
         @mutable locals,
-        bufs.bridge_workspace.operations[1],
+        ops[1],
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
@@ -2251,12 +2276,12 @@ public machine test_projected_read_uses_the_program_operation_limit(
         @mutable bufs.bridge_workspace.input_program
     );
     require_ok(!over.ok && over.next_dest == capacity);
-    bufs.bridge_workspace.operations[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS;
+    ops[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS;
     let invalid: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
         @empty_args[..],
         @mutable locals,
-        bufs.bridge_workspace.operations[1],
+        ops[1],
         |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
