@@ -1,3 +1,4 @@
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 // Canonical front-half `psi-to-code` driver orchestrating the linear pipeline:
 //   Stage 00 (`00_admit`: `admit_native_pipeline`)
 //     -> `representations/abstract-operations` (`AbstractOperationProgram`)
@@ -45,24 +46,64 @@ public data FrontHalfWorkspace {
 // continue with selection and rewriting for each function batch.
 public machine admit(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
-    abstract_out: @mutable |abstract_ir|::AbstractOperationProgram
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    abstract_out: @mutable |abstract_ir|::AbstractOperationProgram,
+    out_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    out_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    out_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    out_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    out_arguments: @mutable [u32],
+    out_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    out_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    out_scalar_type_bytes: @mutable [u8]
 ) -> u32 {
-    |stage00_admit|::admit_native_inputs_to_abstract_operations(input, abstract_out)
+    |stage00_admit|::admit_native_inputs_to_abstract_operations(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, abstract_out, out_functions, out_blocks, out_terminators, out_operations, out_arguments, out_bindings, out_facts, out_scalar_type_bytes)
 }
 
 public machine validate_input_for_batches(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
     abstract_batch: @mutable |abstract_ir|::AbstractBatchProgram
 ) -> u32 {
-    |stage00_admit|::validate_input_for_batches(input, abstract_batch)
+    |stage00_admit|::validate_input_for_batches(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, abstract_batch)
 }
 
 public machine run_batch_with_workspace(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
     first: u64,
     limit: u64,
     selections: |selections|::OptimizationSelections,
     abstract_batch: @mutable |abstract_ir|::AbstractBatchProgram,
+    out_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    out_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    out_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    out_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    out_arguments: @mutable [u32],
+    out_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    out_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    out_scalar_type_bytes: @mutable [u8],
     selected_out: @mutable |selected_ir|::SelectedInstructionProgram,
     workspace: @mutable FrontHalfWorkspace
 ) -> FrontHalfPipelineResult {
@@ -71,7 +112,7 @@ public machine run_batch_with_workspace(
     selected_out.function_count = 0u64;
     selected_out.block_count = 0u64;
     selected_out.instruction_count = 0u64;
-    let admit_status: u32 = |stage00_admit|::admit_batch(input, first, limit, abstract_batch);
+    let admit_status: u32 = |stage00_admit|::admit_batch(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, first, limit, abstract_batch, out_functions, out_blocks, out_terminators, out_operations, out_arguments, out_bindings, out_facts, out_scalar_type_bytes);
     match admit_status != |abstract_ir|::ADMIT_OK {
         true -> {
             abstract_batch.admitted = false;
@@ -84,14 +125,23 @@ public machine run_batch_with_workspace(
             }
         },
         false -> {
-            let callee_count: u64 = match input.function_count <= input.functions.length {
+            let callee_count: u64 = match input.function_count <= ad_fns.length {
                 true -> input.function_count,
-                false -> input.functions.length
+                false -> ad_fns.length
             };
             let select_status: u32 = |stage01_select|::select_batch_with_workspace(
                 abstract_batch,
-                @input.functions[..callee_count],
+                @out_functions[..],
+                @out_blocks[..],
+                @out_terminators[..],
+                @out_operations[..],
+                @out_bindings[..],
+                @out_arguments[..],
+                @out_facts[..],
+                @out_scalar_type_bytes[..],
+                @ad_fns[..callee_count],
                 @input.scalar_types,
+                ad_types,
                 selections,
                 selected_out,
                 @mutable workspace.selection

@@ -875,8 +875,10 @@ machine call_parameters(
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
     callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
     callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
     machine_id: u64,
     widths: @mutable [u16]
 ) -> bool8 {
@@ -885,9 +887,13 @@ machine call_parameters(
         true -> callee_types,
         false -> scalar_types
     };
+    let types_bytes: @[u8] = match row.use_input_types {
+        true -> callee_type_bytes,
+        false -> scalar_type_bytes
+    };
     let start: u64 = row.param_span.start as u64;
     let count: u64 = row.param_span.count as u64;
-    transition row.found && |abstract_ir|::scalar_type_span_valid(types_pool, row.param_span) && count == widths.length && |lowering|::scalar_call_arity(
+    transition row.found && |abstract_ir|::scalar_type_span_valid(types_pool, types_bytes, row.param_span) && count == widths.length && |lowering|::scalar_call_arity(
             count,
             0u64,
             widths.length
@@ -927,8 +933,10 @@ machine result_layout(
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
     callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
     callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
     admitted_entry: |publication|::AdmittedEntry,
     machine_id: u64,
     fields: u64
@@ -938,10 +946,14 @@ machine result_layout(
         true -> callee_types,
         false -> scalar_types
     };
+    let types_bytes: @[u8] = match row.use_input_types {
+        true -> callee_type_bytes,
+        false -> scalar_type_bytes
+    };
     let rf_start: u64 = row.result_span.start as u64;
     let rf_count: u64 = row.result_span.count as u64;
     let missing: |record|::Layout = |record|::Layout { .. };
-    transition row.found && row.result_structural_type != 0 && fields == rf_count && |abstract_ir|::scalar_type_span_valid(types_pool, row.result_span) {
+    transition row.found && row.result_structural_type != 0 && fields == rf_count && |abstract_ir|::scalar_type_span_valid(types_pool, types_bytes, row.result_span) {
         false -> missing,
         true -> {
             mutable plan: |record|::Layout = |record|::layout(@types_pool.types[rf_start..rf_start + rf_count]);
@@ -1012,8 +1024,10 @@ machine packed_return(
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
     callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
     callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
     entry: |publication|::AdmittedEntry,
     arg_values: @[u32],
     arg_count: u64,
@@ -1026,7 +1040,7 @@ machine packed_return(
     let invalid: ReturnWords = ReturnWords { low: MAX_TRACKED_VREGS, high: 0 };
     let start: u64 = span.start as u64;
     let count: u64 = span.count as u64;
-    let plan: |record|::Layout = result_layout(functions, function_count, scalar_types, callee_functions, callee_types, entry, state.machine_id, count);
+    let plan: |record|::Layout = result_layout(functions, function_count, scalar_types, scalar_type_bytes, callee_functions, callee_types, callee_type_bytes, entry, state.machine_id, count);
     transition count > 1 && plan.count == count && |abstract_ir|::contains_argument_slice(arg_values, arg_count, span) && start <= arg_values.length
             && count <= arg_values.length - start {
         false -> invalid,
@@ -1080,8 +1094,10 @@ machine select_single_operation(
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
     callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
     callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
     operations: @[|abstract_ir|::AbstractOperationEntry],
     arg_values: @[u32],
     arg_count_pool: u64,
@@ -1617,9 +1633,9 @@ machine select_single_operation(
                                                                                                     transition (!needs_layout || call_parameters(
                                                                                                             functions,
                                                                                                             function_count,
-                                                                                                            scalar_types,
+                                                                                                            scalar_types, scalar_type_bytes,
                                                                                                             callee_functions,
-                                                                                                            callee_types,
+                                                                                                            callee_types, callee_type_bytes,
                                                                                                             operation.call_target_id,
                                                                                                             @mutable out_selected.arguments.parameter_bits[first..first + arg_count]
                                                                                                         )) && check_call_args_defined(
@@ -1645,9 +1661,9 @@ machine select_single_operation(
                                                                                                                     result_layout(
                                                                                                                         functions,
                                                                                                                         function_count,
-                                                                                                                        scalar_types,
+                                                                                                                        scalar_types, scalar_type_bytes,
                                                                                                                         callee_functions,
-                                                                                                                        callee_types,
+                                                                                                                        callee_types, callee_type_bytes,
                                                                                                                         entry,
                                                                                                                         operation.call_target_id,
                                                                                                                         operation.result_field_count as u64
@@ -1759,8 +1775,10 @@ machine select_block_operations_loop(
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
     callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
     callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
     operations: @[|abstract_ir|::AbstractOperationEntry],
     arg_values: @[u32],
     arg_count_pool: u64,
@@ -1782,9 +1800,9 @@ machine select_block_operations_loop(
                 literals,
                 functions,
                 function_count,
-                scalar_types,
+                scalar_types, scalar_type_bytes,
                 callee_functions,
-                callee_types,
+                callee_types, callee_type_bytes,
                 operations,
                 arg_values,
                 arg_count_pool,
@@ -1803,9 +1821,9 @@ machine select_block_operations_loop(
                         literals,
                         functions,
                         function_count,
-                        scalar_types,
+                        scalar_types, scalar_type_bytes,
                         callee_functions,
-                        callee_types,
+                        callee_types, callee_type_bytes,
                         operations,
                         arg_values,
                         arg_count_pool,
@@ -2562,8 +2580,10 @@ machine select_function_blocks_loop(
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
     callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
     callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     terminators: @[|abstract_ir|::AbstractTerminatorEntry],
     operations: @[|abstract_ir|::AbstractOperationEntry],
@@ -2608,9 +2628,9 @@ machine select_function_blocks_loop(
                                 literals,
                                 functions,
                                 function_count,
-                                scalar_types,
+                                scalar_types, scalar_type_bytes,
                                 callee_functions,
-                                callee_types,
+                                callee_types, callee_type_bytes,
                                 operations,
                                 arg_values,
                                 arg_count,
@@ -2632,9 +2652,9 @@ machine select_function_blocks_loop(
                                     let words: ReturnWords = packed_return(
                                         functions,
                                         function_count,
-                                        scalar_types,
+                                        scalar_types, scalar_type_bytes,
                                         callee_functions,
-                                        callee_types,
+                                        callee_types, callee_type_bytes,
                                         entry,
                                         arg_values,
                                         arg_count,
@@ -2742,9 +2762,9 @@ machine select_function_blocks_loop(
                                                                         literals,
                                                                         functions,
                                                                         function_count,
-                                                                        scalar_types,
+                                                                        scalar_types, scalar_type_bytes,
                                                                         callee_functions,
-                                                                        callee_types,
+                                                                        callee_types, callee_type_bytes,
                                                                         blocks,
                                                                         terminators,
                                                                         operations,
@@ -2812,8 +2832,10 @@ machine select_functions_loop(
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
     callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
     callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     terminators: @[|abstract_ir|::AbstractTerminatorEntry],
     operations: @[|abstract_ir|::AbstractOperationEntry],
@@ -2849,7 +2871,7 @@ machine select_functions_loop(
             let index: u64 = out_selected.function_count;
             transition {
                 index >= |selected_ir|::MAX_SELECTED_FUNCTIONS -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
-                !|abstract_ir|::scalar_type_span_valid(scalar_types, fn_entry.signature.scalar_params) || param_start > scalar_types.types.length || count > scalar_types.types.length - param_start || count > |selected_ir|::MAX_SCALAR_PARAMETERS ->
+                !|abstract_ir|::scalar_type_span_valid(scalar_types, scalar_type_bytes, fn_entry.signature.scalar_params) || param_start > scalar_type_bytes.length || count > scalar_type_bytes.length - param_start || count > |selected_ir|::MAX_SCALAR_PARAMETERS ->
                     record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL, function_cursor),
                 blocks_len == 0u64 || blocks_start >= block_limit || blocks_len > block_limit - blocks_start ->
                     record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, function_cursor),
@@ -2869,9 +2891,9 @@ machine select_functions_loop(
                             match fields > 1 && result_layout(
                                     functions,
                                     function_count,
-                                    scalar_types,
+                                    scalar_types, scalar_type_bytes,
                                     callee_functions,
-                                    callee_types,
+                                    callee_types, callee_type_bytes,
                                     entry,
                                     fn_entry.row.machine_id,
                                     fields
@@ -2893,9 +2915,9 @@ machine select_functions_loop(
                                 literals,
                                 functions,
                                 function_count,
-                                scalar_types,
+                                scalar_types, scalar_type_bytes,
                                 callee_functions,
-                                callee_types,
+                                callee_types, callee_type_bytes,
                                 blocks,
                                 terminators,
                                 operations,
@@ -2929,7 +2951,7 @@ machine select_functions_loop(
                                         ..
                                     };
                                     transition select_parameter_carriers(
-                                            @scalar_types.types[param_start..param_start + count],
+                                            @scalar_type_bytes[param_start..param_start + count],
                                             @mutable out_selected.functions[index],
                                             0
                                         ) {
@@ -2941,9 +2963,9 @@ machine select_functions_loop(
                                                 literals,
                                                 functions,
                                                 function_count,
-                                                scalar_types,
+                                                scalar_types, scalar_type_bytes,
                                                 callee_functions,
-                                                callee_types,
+                                                callee_types, callee_type_bytes,
                                                 blocks,
                                                 terminators,
                                                 operations,
@@ -2987,8 +3009,10 @@ machine select_slices_with_workspace(
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
     callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
     callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     terminators: @[|abstract_ir|::AbstractTerminatorEntry],
     block_count: u64,
@@ -3039,8 +3063,8 @@ machine select_slices_with_workspace(
                                                         |dyn|::CreateOutcome::Ok { buffer as uc_ok } ->
                                                             select_with_tail_bufs(
                                                                 move uo_ok, move def_ok, move cb_ok, move uc_ok,
-                                                                target_arch, entry, literals, functions, function_count, scalar_types,
-                                                                callee_functions, callee_types, blocks, terminators, operations, operation_count,
+                                                                target_arch, entry, literals, functions, function_count, scalar_types, scalar_type_bytes,
+                                                                callee_functions, callee_types, callee_type_bytes, blocks, terminators, operations, operation_count,
                                                                 binding_rows, binding_count, arg_values, arg_count, fact_rows, fact_count,
                                                                 first, limit, block_count, workspace, out_selected
                                                             )
@@ -3079,8 +3103,10 @@ machine select_with_tail_bufs(
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
     callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
     callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     terminators: @[|abstract_ir|::AbstractTerminatorEntry],
     operations: @[|abstract_ir|::AbstractOperationEntry],
@@ -3116,8 +3142,8 @@ machine select_with_tail_bufs(
                                             select_with_fn_bufs(
                                                 move uo_ok, move def_ok, move cb_ok, move uc_ok,
                                                 move sd_ok, move su_ok, move sp_ok, move se_ok, move sl_ok,
-                                                target_arch, entry, literals, functions, function_count, scalar_types,
-                                                callee_functions, callee_types, blocks, terminators, operations, operation_count,
+                                                target_arch, entry, literals, functions, function_count, scalar_types, scalar_type_bytes,
+                                                callee_functions, callee_types, callee_type_bytes, blocks, terminators, operations, operation_count,
                                                 binding_rows, binding_count, arg_values, arg_count, fact_rows, fact_count,
                                                 first, limit, block_count, workspace, out_selected
                                             )
@@ -3144,8 +3170,10 @@ machine select_with_fn_bufs(
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
     callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
     callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     terminators: @[|abstract_ir|::AbstractTerminatorEntry],
     operations: @[|abstract_ir|::AbstractOperationEntry],
@@ -3200,8 +3228,8 @@ machine select_with_fn_bufs(
                         && b_shift_last_write.length >= MAX_TRACKED_VREGS {
                         false -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
                         true -> select_functions_loop(
-                            target_arch, entry, literals, functions, function_count, scalar_types,
-                            callee_functions, callee_types, blocks, terminators, operations, operation_count,
+                            target_arch, entry, literals, functions, function_count, scalar_types, scalar_type_bytes,
+                            callee_functions, callee_types, callee_type_bytes, blocks, terminators, operations, operation_count,
                             binding_rows, binding_count, arg_values, arg_count, fact_rows, fact_count,
                             first, limit, block_count, @mutable workspace.functions_header,
                             b_function_pages, b_function_entries, @mutable workspace.state, @mutable workspace.scratch, out_selected,
@@ -3228,8 +3256,17 @@ machine select_with_fn_bufs(
 
 public machine select_batch_with_workspace(
     batch: @|abstract_ir|::AbstractBatchProgram,
+    bt_functions: @[|abstract_ir|::AbstractFunctionEntry],
+    bt_blocks: @[|abstract_ir|::AbstractBlockEntry],
+    bt_terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    bt_operations: @[|abstract_ir|::AbstractOperationEntry],
+    bt_bindings: @[|abstract_ir|::ScalarBinding],
+    bt_arguments: @[u32],
+    bt_facts: @[|proof|::AcceptedObligationFactRecord],
+    bt_types: @[u8],
     callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
     callee_types: @|abstract_ir|::ScalarTypePool,
+    callee_type_bytes: @[u8],
     selections: |selections|::OptimizationSelections,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
     workspace: @mutable SelectionWorkspace
@@ -3241,21 +3278,21 @@ public machine select_batch_with_workspace(
         batch.entry,
         @batch.external_imports,
         @batch.literals,
-        @batch.functions[..],
+        bt_functions,
         batch.function_count,
-        @batch.scalar_types,
+        @batch.scalar_types, bt_types,
         callee_functions,
-        callee_types,
-        @batch.blocks[..],
-        @batch.terminators[..],
+        callee_types, callee_type_bytes,
+        bt_blocks,
+        bt_terminators,
         batch.block_count,
-        @batch.operations[..],
+        bt_operations,
         batch.operation_count,
-        @batch.bindings[..],
+        bt_bindings,
         batch.binding_count,
-        @batch.arguments[..],
+        bt_arguments,
         batch.argument_count,
-        @batch.facts[..],
+        bt_facts,
         batch.fact_count,
         selections,
         out_selected,
@@ -3268,17 +3305,33 @@ public machine select_batch_with_workspace(
 // Read absolute source spans, but pack the selected rows from zero in each batch.
 public machine select_range(
     abstract_program: @|abstract_ir|::AbstractOperationProgram,
+    ab_functions: @[|abstract_ir|::AbstractFunctionEntry],
+    ab_blocks: @[|abstract_ir|::AbstractBlockEntry],
+    ab_terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    ab_operations: @[|abstract_ir|::AbstractOperationEntry],
+    ab_bindings: @[|abstract_ir|::ScalarBinding],
+    ab_arguments: @[u32],
+    ab_facts: @[|proof|::AcceptedObligationFactRecord],
+    ab_types: @[u8],
     selections: |selections|::OptimizationSelections,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
     first: u64,
     limit: u64
 ) -> u32     reaches |vm|::OsPageMemory {
     mutable workspace: SelectionWorkspace;
-    select_range_with_workspace(abstract_program, selections, out_selected, first, limit, @mutable workspace)
+    select_range_with_workspace(abstract_program, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_facts, ab_types, selections, out_selected, first, limit, @mutable workspace)
 }
 
 public machine select_range_with_workspace(
     abstract_program: @|abstract_ir|::AbstractOperationProgram,
+    ab_functions: @[|abstract_ir|::AbstractFunctionEntry],
+    ab_blocks: @[|abstract_ir|::AbstractBlockEntry],
+    ab_terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    ab_operations: @[|abstract_ir|::AbstractOperationEntry],
+    ab_bindings: @[|abstract_ir|::ScalarBinding],
+    ab_arguments: @[u32],
+    ab_facts: @[|proof|::AcceptedObligationFactRecord],
+    ab_types: @[u8],
     selections: |selections|::OptimizationSelections,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
     first: u64,
@@ -3293,21 +3346,21 @@ public machine select_range_with_workspace(
         abstract_program.entry,
         @abstract_program.external_imports,
         @abstract_program.literals,
-        @abstract_program.functions[..],
+        ab_functions,
         abstract_program.function_count,
-        @abstract_program.scalar_types,
+        @abstract_program.scalar_types, ab_types,
         @empty_callees[..],
-        @abstract_program.scalar_types,
-        @abstract_program.blocks[..],
-        @abstract_program.terminators[..],
+        @abstract_program.scalar_types, ab_types,
+        ab_blocks,
+        ab_terminators,
         abstract_program.block_count,
-        @abstract_program.operations[..],
+        ab_operations,
         abstract_program.operation_count,
-        @abstract_program.bindings.rows[..],
+        ab_bindings,
         abstract_program.bindings.count,
-        @abstract_program.arguments.values[..],
+        ab_arguments,
         abstract_program.arguments.count,
-        @abstract_program.facts.rows[..],
+        ab_facts,
         abstract_program.facts.count,
         selections,
         out_selected,

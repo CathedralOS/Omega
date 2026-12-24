@@ -16,6 +16,14 @@ public data BridgeLookupTestBufs {
     parameters: [|scalar_body|::ScalarValue; 16];
     operations: [|scalar_body|::ScalarOperation; 16];
     arguments: [u64; 16];
+    ad_types: [u8; 64];
+    ad_bindings: [|abstract_ir|::ScalarBinding; 16];
+    ad_args: [u32; 16];
+    ad_ev_idx: [u16; 16];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; 16];
+    ad_fns: [|abstract_ir|::AdmittedFunctionInput; 16];
+    ad_blks: [|abstract_ir|::AdmittedBlockInput; 16];
+    ad_ops: [|abstract_ir|::AdmittedOpInput; 16];
 }
 
 public data BridgeLookupTestFn = machine(bufs: @mutable BridgeLookupTestBufs) crashes? Trap;
@@ -130,10 +138,10 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
         @mutable bufs.parameters[..],
         @mutable bufs.operations[..],
         @mutable bufs.arguments[..],
-        @mutable bufs.input_program
+        @mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..]
     );
     require_ok(fast_status.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.block_count == 3u64);
-    require_ok(bufs.input_program.bindings.count == 1u64 && bufs.input_program.bindings.rows[0u64].parameter == 2u64);
+    require_ok(bufs.input_program.bindings.count == 1u64 && bufs.ad_bindings[0u64].parameter == 2u64);
 
     // Case 2: Non-sequential machine IDs (20, 10) and sparse block IDs (50, 7)
     // exercising both linear scan fallback paths.
@@ -159,10 +167,10 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
         @mutable bufs.parameters[..],
         @mutable bufs.operations[..],
         @mutable bufs.arguments[..],
-        @mutable bufs.input_program
+        @mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..]
     );
     require_ok(fallback_status.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.block_count == 3u64);
-    require_ok(bufs.input_program.bindings.count == 1u64 && bufs.input_program.bindings.rows[0u64].parameter == 2u64);
+    require_ok(bufs.input_program.bindings.count == 1u64 && bufs.ad_bindings[0u64].parameter == 2u64);
 
     // Negative twin 1: Missing entry machine ID fails closed with BRIDGE_ERR_MISSING_ENTRY.
     bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 999u64 };
@@ -173,7 +181,7 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
         @mutable bufs.parameters[..],
         @mutable bufs.operations[..],
         @mutable bufs.arguments[..],
-        @mutable bufs.input_program
+        @mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..]
     );
     require_ok(!missing_entry.ok && missing_entry.error_code == |bridge|::BRIDGE_ERR_MISSING_ENTRY);
 
@@ -194,7 +202,7 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
         @mutable bufs.parameters[..],
         @mutable bufs.operations[..],
         @mutable bufs.arguments[..],
-        @mutable bufs.input_program
+        @mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..]
     );
     require_ok(!missing_target.ok);
 }
@@ -302,14 +310,14 @@ public machine test_hoisted_scratch_isolates_consecutive_machines(
         @mutable bufs.parameters[..],
         @mutable bufs.operations[..],
         @mutable bufs.arguments[..],
-        @mutable bufs.input_program
+        @mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..]
     );
     require_ok(status.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.operation_count == 4u64);
-    require_ok(bufs.input_program.operations[2u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
-    require_ok(bufs.input_program.operations[3u64].operation_kind == |abstract_ir|::ADMIT_OP_COMPARE);
-    require_ok(bufs.input_program.operations[3u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
-    require_ok(bufs.input_program.operations[3u64].comparison.left_type == |abstract_ir|::SCALAR_TYPE_BOOL);
-    require_ok(bufs.input_program.operations[3u64].comparison.right_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+    require_ok(bufs.ad_ops[2u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
+    require_ok(bufs.ad_ops[3u64].operation_kind == |abstract_ir|::ADMIT_OP_COMPARE);
+    require_ok(bufs.ad_ops[3u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+    require_ok(bufs.ad_ops[3u64].comparison.left_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+    require_ok(bufs.ad_ops[3u64].comparison.right_type == |abstract_ir|::SCALAR_TYPE_BOOL);
 }
 
 public machine test_native_machine_summary_stream_reads_aligned_rows(

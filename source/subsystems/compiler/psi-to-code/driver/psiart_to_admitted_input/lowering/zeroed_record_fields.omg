@@ -43,7 +43,7 @@ public data FieldBytes [copy] {
     byte_size: u32;
 }
 
-const MAX_RECORD_FIELDS: u64 = 512u64;
+public const MAX_RECORD_FIELDS: u64 = 512u64;
 
 public data RecordHome [copy] {
     reference: bool8;
@@ -756,7 +756,7 @@ machine copy_leaves(
     op: @|body|::ScalarOperation,
     index: |body|::RuntimeIndex,
     arguments: @[u64],
-    program: @mutable |ir|::AdmittedNativeInputProgram,
+    program_ops: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
 ) -> bool8
     requires zext.length == LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == MAX_RECORD_FIELDS && homes_buf.length == LOCAL_HOMES_CAPACITY && arrays_buf.length == LOCAL_HOMES_CAPACITY {
@@ -765,13 +765,13 @@ machine copy_leaves(
     transition {
         source == 0 || source > arrays_buf.length || source > homes_buf.length || source > locals.layout.array_elements.length -> false,
         target == 0 || target == source || target > locals.layout.array_elements.length -> false,
-        op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && index.value != 0 -> store_indexed_record(locals, zext, fields_buf, homes_buf, arrays_buf, op, index, @mutable program.operations[..], cursor),
+        op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && index.value != 0 -> store_indexed_record(locals, zext, fields_buf, homes_buf, arrays_buf, op, index, program_ops, cursor),
         op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && arrays_buf[source - 1].live ->
             target <= homes_buf.length && op.constant > 0 && op.constant == (arrays_buf[source - 1].extent as u64) && op.constant_high <= homes_buf[target -1].count
                 && op.constant <= homes_buf[target -1].count - op.constant_high && scalar_row(
                 locals, zext, fields_buf, homes_buf, arrays_buf,
                 arguments,
-                program,
+                program_ops,
                 cursor,
                 target,
                 source,
@@ -783,7 +783,7 @@ machine copy_leaves(
             target <= homes_buf.length && op.constant > 0 && op.constant == homes_buf[source - 1].count && op.constant_high <= homes_buf[target -1].count
                 && op.constant <= homes_buf[target -1].count - op.constant_high && copy_record(
                 locals, zext, fields_buf, homes_buf, arrays_buf,
-                @mutable program.operations[..],
+                program_ops,
                 cursor,
                 target,
                 source,
@@ -792,11 +792,11 @@ machine copy_leaves(
                 op.constant,
                 0
             ),
-        index.value != 0 -> copy_view_element_record(locals, zext, fields_buf, homes_buf, arrays_buf, op, index, @mutable program.operations[..], cursor),
+        index.value != 0 -> copy_view_element_record(locals, zext, fields_buf, homes_buf, arrays_buf, op, index, program_ops, cursor),
         !arrays_buf[source - 1].live ->
             establish(locals, zext, fields_buf, homes_buf, arrays_buf, target, op.constant) && copy_record(
                 locals, zext, fields_buf, homes_buf, arrays_buf,
-                @mutable program.operations[..],
+                program_ops,
                 cursor,
                 target,
                 source,
@@ -804,7 +804,7 @@ machine copy_leaves(
                 op.constant_high,
                 op.constant,
                 0
-            ) && materialize(locals, zext, fields_buf, homes_buf, arrays_buf, target, op.constant, @mutable program.operations[..], cursor),
+            ) && materialize(locals, zext, fields_buf, homes_buf, arrays_buf, target, op.constant, program_ops, cursor),
         op.constant_high != 0 || op.constant == 0 || op.constant != (arrays_buf[source - 1].extent as u64) -> false,
         !|body|::same_type(locals.layout.array_elements[source - 1], locals.layout.array_elements[target -1]) -> false,
         _ -> {
@@ -819,7 +819,7 @@ machine copy_leaves(
                 array,
                 pointer,
                 arguments,
-                @mutable program.operations[..],
+                program_ops,
                 cursor
             )
         }
@@ -1120,7 +1120,7 @@ machine write_field(
 machine scalar_row(
     locals: @mutable LocalFields, zext: @mutable [u8], fields_buf: @mutable [FieldBytes], homes_buf: @mutable [RecordHome], arrays_buf: @mutable [ArrayHome],
     arguments: @[u64],
-    program: @mutable |ir|::AdmittedNativeInputProgram,
+    program_ops: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64,
     destination: u64,
     source: u64,
@@ -1143,15 +1143,15 @@ machine scalar_row(
                 (home.extent as u64) != width || field.place == 0 || !|body|::same_type(scalar, |body|::local_field_type(@locals.layout, destination, field.position)) ->
                     false,
                 home.first_value == 0 && homes_buf[source - 1].address == 0 && !field.written && field.address == 0 ->
-                    scalar_row(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, program, cursor, destination, source, start, width, column + 1),
+                    scalar_row(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, program_ops, cursor, destination, source, start, width, column + 1),
                 _ -> {
                     locals.next_register = id + 1;
                     let value: |body|::ScalarValue = |body|::ScalarValue { id: id, scalar_type: scalar };
-                    let step: FieldStep = load_element(locals, zext, fields_buf, homes_buf, arrays_buf, home, arguments, source, column, value, field_type(scalar), $cursor, program);
+                    let step: FieldStep = load_element(locals, zext, fields_buf, homes_buf, arrays_buf, home, arguments, source, column, value, field_type(scalar), $cursor, program_ops);
                     $cursor = step.next_dest;
-                    transition step.ok && write_field(locals, zext, fields_buf, homes_buf, arrays_buf, field, id, @mutable program.operations[..], cursor) {
+                    transition step.ok && write_field(locals, zext, fields_buf, homes_buf, arrays_buf, field, id, program_ops, cursor) {
                         false -> false,
-                        true -> scalar_row(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, program, cursor, destination, source, start, width, column + 1)
+                        true -> scalar_row(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, program_ops, cursor, destination, source, start, width, column + 1)
                     }
                 }
             }
@@ -1164,7 +1164,7 @@ machine scalar_row(
 machine initialize_elements(
     locals: @mutable LocalFields, zext: @mutable [u8], fields_buf: @mutable [FieldBytes], homes_buf: @mutable [RecordHome], arrays_buf: @mutable [ArrayHome],
     arguments: @[u64],
-    program: @mutable |ir|::AdmittedNativeInputProgram,
+    program_ops: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64,
     destination: u64,
     width: u64,
@@ -1185,12 +1185,12 @@ machine initialize_elements(
                     let start: u64 = element *| width;
                     let ok: bool8 = match {
                         source == 0 || source == destination || source > arrays_buf.length -> false,
-                        arrays_buf[source - 1].live -> scalar_row(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, program, cursor, destination, source, start, width, 0),
-                        _ -> copy_record(locals, zext, fields_buf, homes_buf, arrays_buf, @mutable program.operations[..], cursor, destination, source, start, 0, width, 0)
+                        arrays_buf[source - 1].live -> scalar_row(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, program_ops, cursor, destination, source, start, width, 0),
+                        _ -> copy_record(locals, zext, fields_buf, homes_buf, arrays_buf, program_ops, cursor, destination, source, start, 0, width, 0)
                     };
                     transition ok {
                         false -> false,
-                        true -> initialize_elements(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, program, cursor, destination, width, count, element + 1)
+                        true -> initialize_elements(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, program_ops, cursor, destination, width, count, element + 1)
                     }
                 }
             }
@@ -1204,7 +1204,7 @@ machine load_field(
     result_id: u64,
     result_type: u8,
     dest: u64,
-    out_input: @mutable |ir|::AdmittedNativeInputProgram
+    out_ops: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep
     requires zext.length == LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == MAX_RECORD_FIELDS && homes_buf.length == LOCAL_HOMES_CAPACITY && arrays_buf.length == LOCAL_HOMES_CAPACITY {
     let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], field);
@@ -1218,7 +1218,7 @@ machine load_field(
                 hit.found,
                 hit.value_register as u64,
                 |body|::local_field_type(@locals.layout, field.place, field.position),
-                @mutable out_input.operations[..]
+                out_ops
             )
     }
 }
@@ -1273,7 +1273,7 @@ machine load_element(
     result: |body|::ScalarValue,
     result_type: u8,
     dest: u64,
-    out_input: @mutable |ir|::AdmittedNativeInputProgram
+    out_ops: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep
     requires zext.length == LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == MAX_RECORD_FIELDS && homes_buf.length == LOCAL_HOMES_CAPACITY && arrays_buf.length == LOCAL_HOMES_CAPACITY {
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
@@ -1291,10 +1291,10 @@ machine load_element(
                 byte_offset: (index * stride) as u32,
                 ..
             };
-            read_address(locals, zext, fields_buf, homes_buf, arrays_buf, field, result.scalar_type, result.id, result_type, dest, @mutable out_input.operations[..])
+            read_address(locals, zext, fields_buf, homes_buf, arrays_buf, field, result.scalar_type, result.id, result_type, dest, out_ops)
         },
         place > 0 && place <= homes_buf.length && homes_buf[place - 1].count != 0 ->
-            load_field(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], field_at(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], place, index), result.id, result_type, dest, out_input),
+            load_field(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], field_at(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], place, index), result.id, result_type, dest, out_ops),
         home.first_value != 0 -> {
             let base: u64 = (home.first_value as u64) - 1;
             transition {
@@ -1302,7 +1302,7 @@ machine load_element(
                 _ -> {
                     let value: u64 = arguments[base + index];
                     transition value != 0 && value < |ir|::MAX_ABSTRACT_VREGS {
-                        true -> emit_read(result.id, result_type, dest, true, value, result.scalar_type, @mutable out_input.operations[..]),
+                        true -> emit_read(result.id, result_type, dest, true, value, result.scalar_type, out_ops),
                         false -> rejected
                     }
                 }
@@ -1314,7 +1314,7 @@ machine load_element(
             mutable stores: [|zeroed|::ZeroedStoreOp; 1];
             let plan: |zeroed|::ZeroedStorePlan = |zeroed|::plan_zeroed_stores(@leaves[..], @mutable stores[..]);
             transition plan.valid && plan.store_count == 1 && stores[0].byte_offset == offset && stores[0].width_bytes == width {
-                true -> emit_read(result.id, result_type, dest, false, 0, result.scalar_type, @mutable out_input.operations[..]),
+                true -> emit_read(result.id, result_type, dest, false, 0, result.scalar_type, out_ops),
                 false -> rejected
             }
         }
@@ -1326,7 +1326,7 @@ machine load_element(
 machine initialize_record(
     locals: @mutable LocalFields, zext: @mutable [u8], fields_buf: @mutable [FieldBytes], homes_buf: @mutable [RecordHome], arrays_buf: @mutable [ArrayHome],
     arguments: @[u64],
-    out_input: @mutable |ir|::AdmittedNativeInputProgram,
+    out_ops: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64,
     op: @|body|::ScalarOperation,
     values: @[u64],
@@ -1350,13 +1350,13 @@ machine initialize_record(
             transition {
                 source.destination_field != field || source.count == 0 || source.count > width - field || source_place == 0 || source_place == op.left -> false,
                 source_place <= arrays_buf.length && arrays_buf[source_place - 1].live ->
-                    match scalar_row(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, out_input, cursor, op.left, source_place, op.constant_high +| field, source.count, 0) {
+                    match scalar_row(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, out_ops, cursor, op.left, source_place, op.constant_high +| field, source.count, 0) {
                         false -> false,
                         true ->
                             initialize_record(
                                 locals, zext, fields_buf, homes_buf, arrays_buf,
                                 arguments,
-                                out_input,
+                                out_ops,
                                 cursor,
                                 op,
                                 values,
@@ -1367,8 +1367,8 @@ machine initialize_record(
                                 remaining - 1
                             )
                     },
-                !copy_record(locals, zext, fields_buf, homes_buf, arrays_buf, @mutable out_input.operations[..], cursor, op.left, source.place, op.constant_high +| field, 0, source.count, 0) -> false,
-                _ -> initialize_record(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, out_input, cursor, op, values, records, field +| source.count, scalar, nested + 1, remaining - 1)
+                !copy_record(locals, zext, fields_buf, homes_buf, arrays_buf, out_ops, cursor, op.left, source.place, op.constant_high +| field, 0, source.count, 0) -> false,
+                _ -> initialize_record(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, out_ops, cursor, op, values, records, field +| source.count, scalar, nested + 1, remaining - 1)
             }
         },
         scalar >= values.length -> false,
@@ -1376,7 +1376,7 @@ machine initialize_record(
             let target: LocalField = field_at(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], op.left, op.constant_high +| field);
             transition store_field(locals, zext, fields_buf, homes_buf, arrays_buf, target, values[scalar]) {
                 false -> false,
-                true -> initialize_record(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, out_input, cursor, op, values, records, field +| 1, scalar + 1, nested, remaining - 1)
+                true -> initialize_record(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, out_ops, cursor, op, values, records, field +| 1, scalar + 1, nested, remaining - 1)
             }
         }
     }
@@ -1487,6 +1487,7 @@ public machine return_fields(
     locals: @mutable LocalFields, zext: @mutable [u8], fields_buf: @mutable [FieldBytes], homes_buf: @mutable [RecordHome], arrays_buf: @mutable [ArrayHome],
     place: u64,
     arguments: @mutable |ir|::CallArguments,
+    argument_values: @mutable [u32],
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
 ) -> |ir|::AdmittedBlockInput
@@ -1526,8 +1527,8 @@ public machine return_fields(
                         false -> missing
                     }
                 },
-                start > arguments.values.length || count == 0 || count > arguments.values.length - start -> missing,
-                !forward_fields(locals, zext, fields_buf, homes_buf, arrays_buf, place, 0u64, operations, cursor, @mutable arguments.values[start..start + count]) -> missing,
+                start > argument_values.length || count == 0 || count > argument_values.length - start || start > 4294967295u64 || count > 4294967295u64 -> missing,
+                !forward_fields(locals, zext, fields_buf, homes_buf, arrays_buf, place, 0u64, operations, cursor, @mutable argument_values[start..start + count]) -> missing,
                 _ -> {
                     arguments.count = start + count;
                     |ir|::AdmittedBlockInput {
@@ -2069,7 +2070,8 @@ public machine edge_bindings(
     formal: |inputs|::Span,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64,
-    bindings: @mutable |ir|::ScalarBindings
+    bindings: @mutable |ir|::ScalarBindings,
+    binding_rows: @mutable [|ir|::ScalarBinding]
 ) -> bool8
     requires zext.length == LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == MAX_RECORD_FIELDS && homes_buf.length == LOCAL_HOMES_CAPACITY && arrays_buf.length == LOCAL_HOMES_CAPACITY {
     |inputs|::matches(records, actual, formal) && walk(
@@ -2082,7 +2084,8 @@ public machine edge_bindings(
         |dense|::arity(records, actual),
         operations,
         cursor,
-        bindings
+        bindings,
+        binding_rows
     )
 
     machine address_binding(
@@ -2121,14 +2124,15 @@ public machine edge_bindings(
         remaining: u64,
         operations: @mutable [|ir|::AdmittedOpInput],
         cursor: @mutable u64,
-        bindings: @mutable |ir|::ScalarBindings
+        bindings: @mutable |ir|::ScalarBindings,
+        binding_rows: @mutable [|ir|::ScalarBinding]
     ) -> bool8
     requires zext.length == LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == MAX_RECORD_FIELDS && homes_buf.length == LOCAL_HOMES_CAPACITY && arrays_buf.length == LOCAL_HOMES_CAPACITY
     terminates by remaining {
         let index: u64 = bindings.count;
         transition {
             remaining == 0 -> places == 0,
-            places == 0 || source >= records.rows.length || target >= records.rows.length || index >= bindings.rows.length -> false,
+            places == 0 || source >= records.rows.length || target >= records.rows.length || index >= binding_rows.length -> false,
             _ -> {
                 let from: |inputs|::Input = records.rows[source];
                 let to: |inputs|::Input = records.rows[target];
@@ -2159,7 +2163,7 @@ public machine edge_bindings(
                 transition {
                     field >= width || binding.parameter == 0 || binding.argument == 0 -> false,
                     _ -> {
-                        bindings.rows[index] = binding;
+                        binding_rows[index] = binding;
                         bindings.count = index + 1;
                         let next: u64 = match field + 1 == width {
                             true -> 1,
@@ -2169,7 +2173,7 @@ public machine edge_bindings(
                             true -> field + 1,
                             false -> 0
                         };
-                        walk(locals, zext, fields_buf, homes_buf, arrays_buf, records, source + next, target + next, places -| next, position, remaining - 1, operations, cursor, bindings)
+                        walk(locals, zext, fields_buf, homes_buf, arrays_buf, records, source + next, target + next, places -| next, position, remaining - 1, operations, cursor, bindings, binding_rows)
                     }
                 }
             }
@@ -3239,7 +3243,8 @@ machine literal_address(
     start: u64,
     bytes: @[u8],
     cursor: @mutable u64,
-    out_input: @mutable |ir|::AdmittedNativeInputProgram
+    out_input: @|ir|::AdmittedNativeInputProgram,
+    out_ops: @mutable [|ir|::AdmittedOpInput]
 ) -> u64
     requires zext.length == LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == MAX_RECORD_FIELDS && homes_buf.length == LOCAL_HOMES_CAPACITY && arrays_buf.length == LOCAL_HOMES_CAPACITY && bytes.length <= 65535u64 {
     transition {
@@ -3249,9 +3254,9 @@ machine literal_address(
             let pointer: u64 = locals.next_register;
             let span: |literals|::Span = |literals|::Span { start: start as u16, length: bytes.length as u16 };
             transition {
-                at >= out_input.operations.length || pointer == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS || !|literals|::valid(@out_input.literals, span) -> 0,
+                at >= out_ops.length || pointer == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS || !|literals|::valid(@out_input.literals, span) -> 0,
                 _ -> {
-                    out_input.operations[at] = |ir|::AdmittedOpInput {
+                    out_ops[at] = |ir|::AdmittedOpInput {
                         operation_kind: |ir|::ADMIT_OP_LITERAL_ADDRESS,
                         result_value_id: pointer,
                         result_scalar_type: |ir|::SCALAR_TYPE_U64,
@@ -3270,8 +3275,8 @@ machine literal_address(
                 true -> 1,
                 false -> bytes.length
             };
-            let pointer: u64 = frame_address(locals, zext, fields_buf, homes_buf, arrays_buf, size, true, @mutable out_input.operations[..], cursor);
-            match pointer != 0 && store_literal_chunks(bytes, 0, pointer, locals, zext, fields_buf, homes_buf, arrays_buf, @mutable out_input.operations[..], cursor) {
+            let pointer: u64 = frame_address(locals, zext, fields_buf, homes_buf, arrays_buf, size, true, out_ops, cursor);
+            match pointer != 0 && store_literal_chunks(bytes, 0, pointer, locals, zext, fields_buf, homes_buf, arrays_buf, out_ops, cursor) {
                 true -> pointer,
                 false -> 0
             }
@@ -3284,7 +3289,8 @@ public machine lower_byte_literal(
     locals: @mutable LocalFields, zext: @mutable [u8], fields_buf: @mutable [FieldBytes], homes_buf: @mutable [RecordHome], arrays_buf: @mutable [ArrayHome],
     op: |body|::ScalarOperation,
     dest: u64,
-    out_input: @mutable |ir|::AdmittedNativeInputProgram
+    out_input: @|ir|::AdmittedNativeInputProgram,
+    out_ops: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep
     requires zext.length == LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == MAX_RECORD_FIELDS && homes_buf.length == LOCAL_HOMES_CAPACITY && arrays_buf.length == LOCAL_HOMES_CAPACITY {
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
@@ -3300,14 +3306,14 @@ public machine lower_byte_literal(
         literal_start > literals.length || byte_length > literals.length - literal_start || byte_length > 65535u64 -> rejected,
         _ -> {
             mutable cursor: u64 = dest;
-            let base_ptr: u64 = literal_address(locals, zext, fields_buf, homes_buf, arrays_buf, literal_start, @literals[literal_start..literal_start + byte_length], @mutable cursor, out_input);
+            let base_ptr: u64 = literal_address(locals, zext, fields_buf, homes_buf, arrays_buf, literal_start, @literals[literal_start..literal_start + byte_length], @mutable cursor, out_input, out_ops);
             transition base_ptr == 0 {
                 true -> rejected,
                 false -> {
                     let length_reg: u64 = locals.next_register;
                     let len_at: u64 = cursor;
                     transition {
-                        length_reg == 0 || length_reg >= |ir|::MAX_ABSTRACT_VREGS || len_at >= out_input.operations.length || !establish(locals, zext, fields_buf, homes_buf, arrays_buf, place, 2) ->
+                        length_reg == 0 || length_reg >= |ir|::MAX_ABSTRACT_VREGS || len_at >= out_ops.length || !establish(locals, zext, fields_buf, homes_buf, arrays_buf, place, 2) ->
                             rejected,
                         _ -> {
                             let pointer: LocalField = field_at(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], place, 0);
@@ -3315,7 +3321,7 @@ public machine lower_byte_literal(
                             transition store_field(locals, zext, fields_buf, homes_buf, arrays_buf, pointer, base_ptr) && store_field(locals, zext, fields_buf, homes_buf, arrays_buf, extent, length_reg) {
                                 false -> rejected,
                                 true -> {
-                                    out_input.operations[len_at] = constant(length_reg, byte_length);
+                                    out_ops[len_at] = constant(length_reg, byte_length);
                                     locals.next_register = length_reg + 1u64;
                                     FieldStep { ok: true, next_dest: len_at + 1u64 }
                                 }
@@ -3337,16 +3343,17 @@ public machine lower(
     result_type: u8,
     in_entry_chain: bool8,
     dest: u64,
-    out_input: @mutable |ir|::AdmittedNativeInputProgram
+    out_input: @|ir|::AdmittedNativeInputProgram,
+    out_ops: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep
     requires zext.length == LOCAL_ZERO_EXT_CAPACITY && fields_buf.length == MAX_RECORD_FIELDS && homes_buf.length == LOCAL_HOMES_CAPACITY && arrays_buf.length == LOCAL_HOMES_CAPACITY {
     let unit: bool8 = op.result.id == 0u64 && |body|::same_type(op.result.scalar_type, |body|::unit_result_type());
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     transition {
-        unit && op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE -> subslice(locals, zext, fields_buf, homes_buf, arrays_buf, op, index, dest, @mutable out_input.operations[..]),
+        unit && op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE -> subslice(locals, zext, fields_buf, homes_buf, arrays_buf, op, index, dest, out_ops),
         unit && (op.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || op.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW) ->
-            borrow_bytes(locals, zext, fields_buf, homes_buf, arrays_buf, op, index, dest, in_entry_chain, @mutable out_input.operations[..]),
-        unit && op.kind == |structural|::OP_ELEMENT_VIEW_WRITE -> store_view_element(locals, zext, fields_buf, homes_buf, arrays_buf, op, index, dest, @mutable out_input.operations[..]),
+            borrow_bytes(locals, zext, fields_buf, homes_buf, arrays_buf, op, index, dest, in_entry_chain, out_ops),
+        unit && op.kind == |structural|::OP_ELEMENT_VIEW_WRITE -> store_view_element(locals, zext, fields_buf, homes_buf, arrays_buf, op, index, dest, out_ops),
         |body|::reference_operation(op.kind) -> {
             mutable cursor: u64 = dest;
             let ok: bool8 = match {
@@ -3361,7 +3368,7 @@ public machine lower(
                     let slot: u64 = op.record_arguments.first as u64;
                     mutable values: [u32; 1];
                     op.record_arguments.count == 1 && slot < records.count && slot < records.rows.length && records.rows[slot].place == op.right
-                        && reference(op.id, locals, zext, fields_buf, homes_buf, arrays_buf, records.rows[slot], in_entry_chain, @mutable out_input.operations[..], @mutable cursor, @mutable values[..])
+                        && reference(op.id, locals, zext, fields_buf, homes_buf, arrays_buf, records.rows[slot], in_entry_chain, out_ops, @mutable cursor, @mutable values[..])
                         && bind_reference(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, values[0] as u64)
                 },
                 _ -> {
@@ -3376,7 +3383,7 @@ public machine lower(
                 true -> {
                     mutable cursor: u64 = dest;
                     let ok: bool8 = unit && op.left != 0 && op.right != 0 && op.argument_count == 0 && op.callee == 0 && establish(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, op.constant)
-                        && copy_record(locals, zext, fields_buf, homes_buf, arrays_buf, @mutable out_input.operations[..], @mutable cursor, op.left, op.right, 0, op.constant_high, op.constant, 0);
+                        && copy_record(locals, zext, fields_buf, homes_buf, arrays_buf, out_ops, @mutable cursor, op.left, op.right, 0, op.constant_high, op.constant, 0);
                     FieldStep { ok: ok, next_dest: cursor }
                 },
                 false ->
@@ -3388,26 +3395,26 @@ public machine lower(
             }
         },
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && result_type == |ir|::SCALAR_TYPE_BOOL ->
-            discriminant(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, op.right, false, op.id, op.result.id, dest, @mutable out_input.operations[..]),
+            discriminant(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, op.right, false, op.id, op.result.id, dest, out_ops),
         op.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE && result_type == |ir|::SCALAR_TYPE_BOOL ->
-            scan_byte_sequence(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], op, index, dest, @mutable out_input.operations[..]),
+            scan_byte_sequence(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], op, index, dest, out_ops),
         !in_entry_chain && !|body|::record_copy(op.kind) && op.kind != |structural|::OP_BYTE_SEQUENCE_READ && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && !|body|::storage_observation(op.kind) ->
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,
         op.left > arrays_buf.length -> rejected,
         unit && op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED ->
-            store_element(locals, zext, fields_buf, homes_buf, arrays_buf, op, index, dest, in_entry_chain, @mutable out_input.operations[..]),
+            store_element(locals, zext, fields_buf, homes_buf, arrays_buf, op, index, dest, in_entry_chain, out_ops),
         op.kind == |structural|::OP_BYTE_SEQUENCE_READ || (op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && index.value != 0) ->
-            indexed_read(locals, zext, fields_buf, homes_buf, arrays_buf, op, index, result_type, dest, in_entry_chain, @mutable out_input.operations[..]),
+            indexed_read(locals, zext, fields_buf, homes_buf, arrays_buf, op, index, result_type, dest, in_entry_chain, out_ops),
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> {
             let array: ArrayHome = arrays_buf[op.left - 1];
             transition op.right == 0 {
-                true -> load_element(locals, zext, fields_buf, homes_buf, arrays_buf, array, arguments, op.left, op.constant, op.result, result_type, dest, out_input),
+                true -> load_element(locals, zext, fields_buf, homes_buf, arrays_buf, array, arguments, op.left, op.constant, op.result, result_type, dest, out_ops),
                 false -> rejected
             }
         },
         |body|::storage_observation(op.kind) && result_type == |ir|::SCALAR_TYPE_U64 ->
-            observe(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, op, in_entry_chain, dest, @mutable out_input.operations[..]),
+            observe(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, op, in_entry_chain, dest, out_ops),
         arrays_buf[op.left - 1].live -> rejected,
         |body|::scalar_array_constructor(@op) -> {
             let explicit: bool8 = op.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY;
@@ -3425,7 +3432,7 @@ public machine lower(
                         }
                     };
                     mutable cursor: u64 = dest;
-                    let ok: bool8 = install_array(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, array, 0, arguments, @mutable out_input.operations[..], @mutable cursor);
+                    let ok: bool8 = install_array(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, array, 0, arguments, out_ops, @mutable cursor);
                     FieldStep { ok: ok, next_dest: cursor }
                 }
             }
@@ -3436,13 +3443,13 @@ public machine lower(
             let ok: bool8 = unit && establish_record_array(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, total, op.right) && initialize_elements(
                 locals, zext, fields_buf, homes_buf, arrays_buf,
                 arguments,
-                out_input,
+                out_ops,
                 @mutable cursor,
                 op.left,
                 op.right,
                 op.constant,
                 0
-            ) && materialize(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, total, @mutable out_input.operations[..], @mutable cursor);
+            ) && materialize(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, total, out_ops, @mutable cursor);
             FieldStep { ok: ok, next_dest: cursor }
         },
         |body|::record_copy(op.kind) -> {
@@ -3454,7 +3461,7 @@ public machine lower(
                 locals.layout.byte_views,
                 op.right
             ));
-            let ok: bool8 = unit && whole && copy_leaves(locals, zext, fields_buf, homes_buf, arrays_buf, @op, index, arguments, out_input, @mutable cursor);
+            let ok: bool8 = unit && whole && copy_leaves(locals, zext, fields_buf, homes_buf, arrays_buf, @op, index, arguments, out_ops, @mutable cursor);
             match ok && view && !view_replace && op.left > 0 && op.left <= homes_buf.length {
                 true -> {
                     homes_buf[op.left - 1].reference = true;
@@ -3475,13 +3482,13 @@ public machine lower(
                 tagged && op.constant_high == 0 -> rejected,
                 !tagged && (width != op.constant || op.constant_high != 0) -> rejected,
                 !establish(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, op.constant) -> rejected,
-                !initialize_record(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, out_input, @mutable cursor, @op, @arguments[base..base + count], records, 0, 0, 0, count +| (op.record_arguments.count as u64)) ->
+                !initialize_record(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, out_ops, @mutable cursor, @op, @arguments[base..base + count], records, 0, 0, 0, count +| (op.record_arguments.count as u64)) ->
                     rejected,
                 !tagged -> {
-                    let ok: bool8 = materialize(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, op.constant, @mutable out_input.operations[..], @mutable cursor);
+                    let ok: bool8 = materialize(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, op.constant, out_ops, @mutable cursor);
                     FieldStep { ok: ok, next_dest: cursor }
                 },
-                _ -> discriminant(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, op.right, true, op.id, op.result.id, cursor, @mutable out_input.operations[..])
+                _ -> discriminant(locals, zext, fields_buf, homes_buf, arrays_buf, op.left, op.right, true, op.id, op.result.id, cursor, out_ops)
             }
         },
         op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
@@ -3494,7 +3501,7 @@ public machine lower(
                 locals, zext, fields_buf, homes_buf, arrays_buf,
                 op.left,
                 op.constant,
-                @mutable out_input.operations[..],
+                out_ops,
                 @mutable cursor
             );
             FieldStep { ok: ok, next_dest: cursor }
@@ -3509,15 +3516,15 @@ public machine lower(
                         locals, zext, fields_buf, homes_buf, arrays_buf,
                         field,
                         op.right,
-                        @mutable out_input.operations[..],
+                        out_ops,
                         @mutable cursor
                     );
                     FieldStep { ok: ok, next_dest: cursor }
                 },
                 op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.right == 0u64 && op.result.id > 0u64 && op.result.id < |ir|::MAX_ABSTRACT_VREGS && |body|::same_type(op.result.scalar_type, |body|::local_field_type(@locals.layout, op.left, op.constant)) ->
                     match field.address != 0 {
-                        true -> read_address(locals, zext, fields_buf, homes_buf, arrays_buf, field, op.result.scalar_type, op.result.id, result_type, dest, @mutable out_input.operations[..]),
-                        false -> load_field(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], field, op.result.id, result_type, dest, out_input)
+                        true -> read_address(locals, zext, fields_buf, homes_buf, arrays_buf, field, op.result.scalar_type, op.result.id, result_type, dest, out_ops),
+                        false -> load_field(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], field, op.result.id, result_type, dest, out_ops)
                     },
                 _ -> rejected
             }

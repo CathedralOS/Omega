@@ -2155,6 +2155,14 @@ machine alloc_tier6b_emit_buffers_tail(
 
 public machine tier6b_run_incremental(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
     selected_profile: u8,
     selections: |selections|::OptimizationSelections,
     compiler_identity: [u8; 32],
@@ -2261,7 +2269,7 @@ public machine tier6b_run_incremental(
                                 Tier6bEmitAllocOutcome::Ok { buffers as raw_emit } -> {
                                     mutable emit_bufs: Tier6bEmitBuffers = move raw_emit;
                                     let run_out: Tier6bRunOutcome = process_all_machines(
-                                        input,
+                                        input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
                                         selected_profile,
                                         selections,
                                         compiler_identity,
@@ -2321,6 +2329,14 @@ public machine tier6b_run_incremental(
 
     machine process_all_machines(
         src_input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
         profile: u8,
         opts: |selections|::OptimizationSelections,
         comp_id: [u8; 32],
@@ -2953,6 +2969,14 @@ const TIER6B_MACHINE_BODY_DOMAIN: [u8; 29] = "omega-tier6b-machine-body-v1\0";
 // `tier6b_mark_direct_callers_dirty` and `tier6b_run_incremental`.
 public machine tier6b_summarize_admitted_input(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
     enc: @mutable |de|::DomainDigestEncoder,
     summaries: @mutable |dyn|::DynamicBuffer<|sec6|::MachineSummary>,
     content_digests: @mutable |dyn|::DynamicBuffer<[u8; 32]>,
@@ -2962,7 +2986,7 @@ public machine tier6b_summarize_admitted_input(
     transition fn_count == 0u64 || fn_count > input.functions.length || fn_count > |dyn|::len::<|sec6|::MachineSummary>(summaries) || fn_count > |dyn|::len::<[u8; 32]>(content_digests)
             || fn_count > |dyn|::len::<bool8>(caller_dirty) || input.block_count > input.blocks.length || input.operation_count > input.operations.length {
         true -> false,
-        false -> summarize_loop(input, enc, summaries, content_digests, caller_dirty, fn_count, 0u64)
+        false -> summarize_loop(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, enc, summaries, content_digests, caller_dirty, fn_count, 0u64)
     }
 
     machine hash_scalar_span(
@@ -2985,18 +3009,18 @@ public machine tier6b_summarize_admitted_input(
 
     machine hash_arg_span(
         d: @mutable |de|::DomainDigestEncoder,
-        pool: @|abstract_ir|::CallArguments,
+        pool: @|abstract_ir|::CallArguments, ad_args: @[u32],
         start: u64,
         count: u64,
         idx: u64
     )
         requires idx <= count
         terminates by count - idx {
-        transition idx >= count || start >= pool.values.length || idx >= pool.values.length - start {
+        transition idx >= count || start >= ad_args.length || idx >= ad_args.length - start {
             true -> {},
             false -> {
-                |de|::dde_u32(d, pool.values[start + idx]);
-                hash_arg_span(d, pool, start, count, idx + 1u64)
+                |de|::dde_u32(d, ad_args[start + idx]);
+                hash_arg_span(d, pool, ad_args, start, count, idx + 1u64)
             }
         }
     }
@@ -3004,6 +3028,14 @@ public machine tier6b_summarize_admitted_input(
     machine hash_ops(
         d: @mutable |de|::DomainDigestEncoder,
         inp: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
         op_start: u64,
         op_len: u64,
         idx: u64
@@ -3017,7 +3049,7 @@ public machine tier6b_summarize_admitted_input(
                     true -> false,
                     false -> {
                         let op_idx: u64 = op_start + idx;
-                        let op: @|abstract_ir|::AdmittedOpInput = @inp.operations[op_idx];
+                        let op: @|abstract_ir|::AdmittedOpInput = @ad_ops[op_idx];
                         |de|::dde_byte(d, op.operation_kind);
                         |de|::dde_byte(d, op.result_scalar_type);
                         |de|::dde_byte(d, op.register_class);
@@ -3033,7 +3065,7 @@ public machine tier6b_summarize_admitted_input(
                         |de|::dde_u16(d, op.local_storage_bytes);
                         |de|::dde_u32(d, op.arguments.start as u32);
                         |de|::dde_u32(d, op.arguments.count as u32);
-                        hash_arg_span(d, @inp.arguments, op.arguments.start as u64, op.arguments.count as u64, 0u64);
+                        hash_arg_span(d, @inp.arguments, ad_args, op.arguments.start as u64, op.arguments.count as u64, 0u64);
                         |de|::dde_u16(d, op.literal.start);
                         |de|::dde_u16(d, op.literal.length);
                         let l_start: u64 = op.literal.start as u64;
@@ -3044,8 +3076,8 @@ public machine tier6b_summarize_admitted_input(
                             },
                             false -> {}
                         };
-                        |de|::dde_u16(d, inp.evidence_indices[op_idx]);
-                        hash_ops(d, inp, op_start, op_len, idx + 1u64)
+                        |de|::dde_u16(d, ad_ev_idx[op_idx]);
+                        hash_ops(d, inp, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, op_start, op_len, idx + 1u64)
                     }
                 }
             }
@@ -3055,6 +3087,14 @@ public machine tier6b_summarize_admitted_input(
     machine hash_blocks(
         d: @mutable |de|::DomainDigestEncoder,
         inp: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
         blk_start: u64,
         blk_len: u64,
         idx: u64
@@ -3067,7 +3107,7 @@ public machine tier6b_summarize_admitted_input(
                 transition blk_start >= inp.blocks.length || idx >= inp.blocks.length - blk_start {
                     true -> false,
                     false -> {
-                        let blk: @|abstract_ir|::AdmittedBlockInput = @inp.blocks[blk_start + idx];
+                        let blk: @|abstract_ir|::AdmittedBlockInput = @ad_blks[blk_start + idx];
                         |de|::dde_u64(d, blk.block_id);
                         |de|::dde_u64(d, blk.scalar_param_count);
                         |de|::dde_u64(d, blk.structural_param_count);
@@ -3077,10 +3117,10 @@ public machine tier6b_summarize_admitted_input(
                         |de|::dde_u64(d, blk.true_target_block);
                         |de|::dde_u64(d, blk.false_target_block);
                         |de|::dde_u32(d, blk.operations_len);
-                        hash_arg_span(d, @inp.arguments, blk.returned_fields.start as u64, blk.returned_fields.count as u64, 0u64);
-                        transition !hash_ops(d, inp, blk.operations_start as u64, blk.operations_len as u64, 0u64) {
+                        hash_arg_span(d, @inp.arguments, ad_args, blk.returned_fields.start as u64, blk.returned_fields.count as u64, 0u64);
+                        transition !hash_ops(d, inp, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, blk.operations_start as u64, blk.operations_len as u64, 0u64) {
                             true -> false,
-                            false -> hash_blocks(d, inp, blk_start, blk_len, idx + 1u64)
+                            false -> hash_blocks(d, inp, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, blk_start, blk_len, idx + 1u64)
                         }
                     }
                 }
@@ -3090,6 +3130,14 @@ public machine tier6b_summarize_admitted_input(
 
     machine summarize_loop(
         inp: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
         d: @mutable |de|::DomainDigestEncoder,
         sums: @mutable |dyn|::DynamicBuffer<|sec6|::MachineSummary>,
         digs: @mutable |dyn|::DynamicBuffer<[u8; 32]>,
@@ -3102,7 +3150,7 @@ public machine tier6b_summarize_admitted_input(
         transition idx >= count {
             true -> true,
             false -> {
-                let func: @|abstract_ir|::AdmittedFunctionInput = @inp.functions[idx];
+                let func: @|abstract_ir|::AdmittedFunctionInput = @ad_fns[idx];
                 |de|::dde_init(d, @TIER6B_MACHINE_ABI_DOMAIN[..]);
                 |de|::dde_u64(d, func.machine_id);
                 |de|::dde_u64(d, func.entry_block_id);
@@ -3128,13 +3176,13 @@ public machine tier6b_summarize_admitted_input(
                 );
                 |de|::dde_init(d, @TIER6B_MACHINE_BODY_DOMAIN[..]);
                 |de|::dde_u64(d, abi_h);
-                transition !hash_blocks(d, inp, func.blocks_start, func.blocks_len, 0u64) {
+                transition !hash_blocks(d, inp, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, func.blocks_start, func.blocks_len, 0u64) {
                     true -> false,
                     false -> {
                         dyn_write_summary(sums, idx, |sec6|::MachineSummary { decl_id: func.machine_id, abi_hash: abi_h,.. });
                         dyn_write_digest32(digs, idx, |de|::dde_finish(d));
                         dyn_write_bool8(dirty, idx, false);
-                        summarize_loop(inp, d, sums, digs, dirty, count, idx + 1u64)
+                        summarize_loop(inp, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, d, sums, digs, dirty, count, idx + 1u64)
                     }
                 }
             }
@@ -3146,6 +3194,14 @@ public machine tier6b_summarize_admitted_input(
 // changed since `prior_bytes` so live `leaf_inline` remains 100% bit-exact.
 public machine tier6b_mark_direct_callers_dirty(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
     prior_bytes: @[u8],
     target_profile: u8,
     compiler_identity: [u8; 32],
@@ -3248,7 +3304,7 @@ public machine tier6b_mark_direct_callers_dirty(
                                                                     |dyn|::release::<Tier6bSavedSlotCall>(move next_slots);
                                                                 },
                                                                 true -> {
-                                                                    mark_callers_loop(input, @actions_m, summaries, caller_dirty, input.function_count, 0u64);
+                                                                    mark_callers_loop(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, @actions_m, summaries, caller_dirty, input.function_count, 0u64);
                                                                     |dyn|::release::<Tier6bMachineRow>(move prior_rows_m);
                                                                     |dyn|::release::<Tier6bMachineRow>(move current_rows);
                                                                     |dyn|::release::<u8>(move actions_m);
@@ -3364,6 +3420,14 @@ public machine tier6b_mark_direct_callers_dirty(
 
     machine scan_block_ops(
         inp: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
         actions: @|dyn|::DynamicBuffer<u8>,
         sums: @|dyn|::DynamicBuffer<|sec6|::MachineSummary>,
         op_start: u64,
@@ -3375,7 +3439,7 @@ public machine tier6b_mark_direct_callers_dirty(
         transition idx >= op_len || op_start >= inp.operations.length || idx >= inp.operations.length - op_start {
             true -> false,
             false -> {
-                let op: @|abstract_ir|::AdmittedOpInput = @inp.operations[op_start + idx];
+                let op: @|abstract_ir|::AdmittedOpInput = @ad_ops[op_start + idx];
                 let hit: bool8 = op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && op.call_target_id != 0u64 && callee_changed(
                     actions,
                     sums,
@@ -3384,7 +3448,7 @@ public machine tier6b_mark_direct_callers_dirty(
                 );
                 match hit {
                     true -> true,
-                    false -> scan_block_ops(inp, actions, sums, op_start, op_len, idx + 1u64)
+                    false -> scan_block_ops(inp, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, actions, sums, op_start, op_len, idx + 1u64)
                 }
             }
         }
@@ -3392,6 +3456,14 @@ public machine tier6b_mark_direct_callers_dirty(
 
     machine scan_fn_blocks(
         inp: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
         actions: @|dyn|::DynamicBuffer<u8>,
         sums: @|dyn|::DynamicBuffer<|sec6|::MachineSummary>,
         blk_start: u64,
@@ -3403,10 +3475,10 @@ public machine tier6b_mark_direct_callers_dirty(
         transition idx >= blk_len || blk_start >= inp.blocks.length || idx >= inp.blocks.length - blk_start {
             true -> false,
             false -> {
-                let blk: @|abstract_ir|::AdmittedBlockInput = @inp.blocks[blk_start + idx];
-                match scan_block_ops(inp, actions, sums, blk.operations_start as u64, blk.operations_len as u64, 0u64) {
+                let blk: @|abstract_ir|::AdmittedBlockInput = @ad_blks[blk_start + idx];
+                match scan_block_ops(inp, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, actions, sums, blk.operations_start as u64, blk.operations_len as u64, 0u64) {
                     true -> true,
-                    false -> scan_fn_blocks(inp, actions, sums, blk_start, blk_len, idx + 1u64)
+                    false -> scan_fn_blocks(inp, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, actions, sums, blk_start, blk_len, idx + 1u64)
                 }
             }
         }
@@ -3414,6 +3486,14 @@ public machine tier6b_mark_direct_callers_dirty(
 
     machine mark_callers_loop(
         inp: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
         actions: @|dyn|::DynamicBuffer<u8>,
         sums: @|dyn|::DynamicBuffer<|sec6|::MachineSummary>,
         dirty: @mutable |dyn|::DynamicBuffer<bool8>,
@@ -3426,11 +3506,11 @@ public machine tier6b_mark_direct_callers_dirty(
             true -> {},
             false -> {
                 match dyn_read_u8(actions, idx) == TIER6B_ACTION_REUSE && scan_fn_blocks(
-                        inp,
+                        inp, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
                         actions,
                         sums,
-                        inp.functions[idx].blocks_start,
-                        inp.functions[idx].blocks_len,
+                        ad_fns[idx].blocks_start,
+                        ad_fns[idx].blocks_len,
                         0u64
                     ) {
                     true -> {
@@ -3438,7 +3518,7 @@ public machine tier6b_mark_direct_callers_dirty(
                     },
                     false -> {}
                 };
-                mark_callers_loop(inp, actions, sums, dirty, count, idx + 1u64)
+                mark_callers_loop(inp, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, actions, sums, dirty, count, idx + 1u64)
             }
         }
     }
