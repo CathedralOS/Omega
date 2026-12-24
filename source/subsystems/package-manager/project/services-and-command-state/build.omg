@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use project_services_and_command_state_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "pm_project_services_and_command_state" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/arena" }));
     _ = builder.tests.group::<|test|::ProjectServicesAndCommandStateTests::run, |test|::with_bufs>();
 }
