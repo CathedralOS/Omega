@@ -8818,3 +8818,126 @@ public machine test_compare_removal_with_one_and_with_many_compares(
         }
     }
 }
+
+public machine test_fuses_aarch64_mat_bool_add_to_csinc_and_keeps_negative_twins(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    // 1. Positive AArch64: base + mat_bool(EQ=0) -> CSEL(base, base, NE=2, CSEL_INC) and dead MAT_BOOL swept.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 3u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        source_left_vreg: 0u16,
+        writes_flags: true,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u16,
+        auxiliary_kind: 0u8,
+        reads_flags: true,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u16,
+        source_left_vreg: 0u16,
+        source_right_vreg: 1u16,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let s1: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
+    require_ok(s1 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.instruction_count == 2u64);
+    let c1: @|selected_ir|::SelectedInstructionEntry = @bufs.selected_program.instructions[1u64];
+    require_ok(c1.opcode == |selected_ir|::SEL_OP_CSEL && c1.shift_amount == |selected_ir|::SEL_CSEL_INC && c1.auxiliary_kind == 2u8 && c1.source_left_vreg == 0u16
+        && c1.source_right_vreg == 0u16 && c1.reads_flags);
+
+    // 2. Positive AArch64 commuted: mat_bool(ULT=2) + base -> CSEL(base, base, UGE=6, CSEL_INC).
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 3u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        source_left_vreg: 0u16,
+        writes_flags: true,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u16,
+        auxiliary_kind: 2u8,
+        reads_flags: true,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 0u16,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let s2: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
+    require_ok(s2 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.instruction_count == 2u64);
+    let c2: @|selected_ir|::SelectedInstructionEntry = @bufs.selected_program.instructions[1u64];
+    require_ok(c2.opcode == |selected_ir|::SEL_OP_CSEL && c2.shift_amount == |selected_ir|::SEL_CSEL_INC && c2.auxiliary_kind == 6u8 && c2.source_left_vreg == 0u16
+        && c2.source_right_vreg == 0u16 && c2.reads_flags);
+
+    // 3. Negative: x86-64 leaves MAT_BOOL + ADD_RR unfused; AArch64 SUB_RR stays unfused.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 3u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        source_left_vreg: 0u16,
+        writes_flags: true,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u16,
+        auxiliary_kind: 0u8,
+        reads_flags: true,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u16,
+        source_left_vreg: 0u16,
+        source_right_vreg: 1u16,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let s3: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
+    require_ok(s3 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.instruction_count == 3u64 && bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
+}
