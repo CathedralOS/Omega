@@ -63,25 +63,19 @@ public machine match_occurrences_to_packages_in_slice(
     |lab|::match_occurrences_to_packages_in_slice(pkg_ids, pkg_count, occ_pkg_ids, occ_count)
 }
 
-public machine writer_new(
-    maximum: u64,
-    section_terminator: bool8
-) -> |tf|::FramedWriter {
-    |tf|::writer_new(maximum, section_terminator)
-}
-
-public machine writer_append_byte(
-    w: @mutable |tf|::FramedWriter,
-    b: u8
-) -> u64 {
-    |tf|::writer_append_byte(w, b)
-}
-
 public machine slice_writer_new(
     maximum: u64,
     section_terminator: bool8
 ) -> |tf|::FramedSliceWriter {
     |tf|::slice_writer_new(maximum, section_terminator)
+}
+
+public machine slice_writer_append(
+    w: @mutable |tf|::FramedSliceWriter,
+    out: @mutable [u8],
+    src: @[u8]
+) -> u64 {
+    |tf|::slice_writer_append(w, out, src)
 }
 
 public machine slice_writer_row_bytes(

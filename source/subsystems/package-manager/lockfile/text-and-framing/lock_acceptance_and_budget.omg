@@ -263,17 +263,6 @@ public machine validate_acceptance_rows_stream_in_slice(
     }
 }
 
-public machine validate_acceptance_rows_stream(
-    schema_version: u64,
-    text_len: u64,
-    rows: @[AcceptanceStreamRow; 16],
-    row_count: u64,
-    maximum_rows: u64,
-    maximum_owned: u64
-) -> AcceptanceReadOutcome {
-    validate_acceptance_rows_stream_in_slice(schema_version, text_len, @rows[..], row_count, maximum_rows, maximum_owned)
-}
-
 // Advances monotone package index with cached identity (mirrors backported writer.rs).
 data CursorAdvance [copy] {
     found: bool8;
@@ -393,13 +382,4 @@ public machine match_occurrences_to_packages_in_slice(
             }
         }
     }
-}
-
-public machine match_occurrences_to_packages(
-    pkg_ids: @[u64; 16],
-    pkg_count: u64,
-    occ_pkg_ids: @[u64; 16],
-    occ_count: u64
-) -> OccurrenceMatchOutcome {
-    match_occurrences_to_packages_in_slice(@pkg_ids[..], pkg_count, @occ_pkg_ids[..], occ_count)
 }

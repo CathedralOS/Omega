@@ -22,11 +22,11 @@ machine assert_true(
 }
 
 machine assert_hex_0aff00(
-    buf: @[u8; 256],
+    buf: @[u8],
     h0: u64
 )
     crashes? Trap {
-    transition (h0 <= 250u64) {
+    transition (h0 <= 1000000u64 && h0 + 6u64 <= buf.length) {
         true -> {
             assert_true(buf[h0] == 48u8 && buf[h0 + 1u64] == 97u8); // "0a"
             assert_true(buf[h0 + 2u64] == 102u8 && buf[h0 + 3u64] == 102u8); // "ff"
@@ -41,457 +41,78 @@ machine assert_hex_0aff00(
 public machine test_framed_writer_doubling_and_reader_roundtrip()
     satisfies LockfileTextAndFramingTests::run
     crashes? Trap {
-    // Build "sec 3\nabc\n" via FramedWriter (10 bytes total) with section_terminator=true.
-    mutable w: |tf|::FramedWriter = |tf|::writer_new(64u64, true);
-    let hdr: [u8; 32] = [
-        115u8,
-        101u8,
-        99u8,
-        32u8,
-        51u8,
-        10u8, // "sec 3\n"
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let payload: [u8; 32] = [
-        97u8,
-        98u8,
-        99u8,
-        10u8, // "abc\n"
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_true(|tf|::writer_append(@mutable w, @hdr, 6u64) == |tf|::FRM_OK);
-    assert_true(|tf|::writer_append(@mutable w, @payload, 4u64) == |tf|::FRM_OK);
+    // Build "sec 3\nabc\n" via FramedSliceWriter (10 bytes total) with section_terminator=true.
+    mutable buf: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable w: |tf|::FramedSliceWriter = |tf|::slice_writer_new(64u64, true);
+    assert_true(|tf|::slice_writer_append(@mutable w, @mutable buf[..], "sec 3\n") == |tf|::FRM_OK);
+    assert_true(|tf|::slice_writer_append(@mutable w, @mutable buf[..], "abc\n") == |tf|::FRM_OK);
     assert_true(w.len == 10u64);
-    assert_true(w.capacity == 12u64);
-    assert_true(w.realloc_count == 2u64);
 
-    let label: [u8; 32] = [
-        115u8,
-        101u8,
-        99u8, // "sec"
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
     mutable r: |tf|::FramedReader = |tf|::reader_new(w.len, true);
-    let sec: |tf|::SliceOutcome = |tf|::reader_section(@mutable r, @w.buf, @label, 3u64, 16u64);
+    let sec: |tf|::SliceOutcome = |tf|::reader_section_slice(@mutable r, @buf[..], "sec", 16u64);
     assert_true(sec.status == |tf|::FRM_OK);
     assert_true(sec.start == 6u64 && sec.len == 3u64);
-    assert_true(|tf|::reader_finish(r) == |tf|::FRM_OK);
+    assert_true(|tf|::reader_finish_slice(r) == |tf|::FRM_OK);
 
     // Noncanonical leading zero "sec 03\n" rejected with ERR_NONCANONICAL_COUNT.
-    mutable w_bad: |tf|::FramedWriter = |tf|::writer_new(64u64, false);
-    let bad_num: [u8; 32] = [
-        115u8,
-        101u8,
-        99u8,
-        32u8,
-        48u8,
-        51u8,
-        10u8, // "sec 03\n"
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_true(|tf|::writer_append(@mutable w_bad, @bad_num, 7u64) == |tf|::FRM_OK);
+    mutable bad_buf: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable w_bad: |tf|::FramedSliceWriter = |tf|::slice_writer_new(64u64, false);
+    assert_true(|tf|::slice_writer_append(@mutable w_bad, @mutable bad_buf[..], "sec 03\n") == |tf|::FRM_OK);
     mutable r_bad: |tf|::FramedReader = |tf|::reader_new(w_bad.len, false);
-    assert_true(|tf|::reader_count(@mutable r_bad, @w_bad.buf, @label, 3u64, 16u64).status == |tf|::ERR_NONCANONICAL_COUNT);
+    assert_true(|tf|::reader_count_slice(@mutable r_bad, @bad_buf[..], "sec", 16u64).status == |tf|::ERR_NONCANONICAL_COUNT);
 
     // Tight writer byte limit stops append cleanly.
-    mutable w_tight: |tf|::FramedWriter = |tf|::writer_new(4u64, false);
-    assert_true(|tf|::writer_append(@mutable w_tight, @hdr, 6u64) == |tf|::ERR_BYTE_LIMIT);
+    mutable w_tight: |tf|::FramedSliceWriter = |tf|::slice_writer_new(4u64, false);
+    assert_true(|tf|::slice_writer_append(@mutable w_tight, @mutable buf[..], "sec 3\n") == |tf|::ERR_BYTE_LIMIT);
 }
 
 public machine test_framed_writer_direct_rows_and_sections()
     satisfies LockfileTextAndFramingTests::run
     crashes? Trap {
-    let lbl_kind: [u8; 32] = [
-        107u8,
-        105u8,
-        110u8,
-        100u8, // "kind"
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let val_upd: [u8; 32] = [
-        117u8,
-        112u8,
-        100u8, // "upd"
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let lbl_cnt: [u8; 32] = [
-        99u8,
-        110u8,
-        116u8, // "cnt"
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let lbl_hex: [u8; 32] = [
-        107u8,
-        101u8,
-        121u8, // "key"
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let raw_key: [u8; 32] = [
-        10u8,
-        255u8,
-        0u8, // 0aff00
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let lbl_sec: [u8; 32] = [
-        115u8,
-        101u8,
-        99u8, // "sec"
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let payload: [u8; 32] = [
-        104u8,
-        105u8, // "hi"
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
+    let raw_key: [u8; 3] = [10u8, 255u8, 0u8]; // 0aff00
 
-    mutable w: |tf|::FramedWriter = |tf|::writer_new(128u64, true);
-    assert_true(|tf|::writer_row_bytes(@mutable w, @lbl_kind, 4u64, @val_upd, 3u64) == |tf|::FRM_OK);
-    // Single upfront reservation for the full row ("kind upd\n" = 9 bytes).
-    assert_true(w.realloc_count == 1u64);
-    assert_true(|tf|::writer_row_u64(@mutable w, @lbl_cnt, 3u64, 42u64) == |tf|::FRM_OK);
-    assert_true(|tf|::writer_row_hex(@mutable w, @lbl_hex, 3u64, @raw_key, 3u64) == |tf|::FRM_OK);
-    assert_true(|tf|::writer_section(@mutable w, @lbl_sec, 3u64, @payload, 2u64) == |tf|::FRM_OK);
+    mutable buf: [u8; 128] = zero_value::<[u8; 128]>();
+    mutable w: |tf|::FramedSliceWriter = |tf|::slice_writer_new(128u64, true);
+    assert_true(|tf|::slice_writer_row_bytes(@mutable w, @mutable buf[..], "kind", "upd") == |tf|::FRM_OK);
+    assert_true(|tf|::slice_writer_row_u64(@mutable w, @mutable buf[..], "cnt", 42u64) == |tf|::FRM_OK);
+    assert_true(|tf|::slice_writer_row_hex(@mutable w, @mutable buf[..], "key", @raw_key[..]) == |tf|::FRM_OK);
+    assert_true(|tf|::slice_writer_section(@mutable w, @mutable buf[..], "sec", "hi") == |tf|::FRM_OK);
 
     mutable r: |tf|::FramedReader = |tf|::reader_new(w.len, true);
-    let f_kind: |tf|::SliceOutcome = |tf|::reader_field(@mutable r, @w.buf, @lbl_kind, 4u64);
+    let f_kind: |tf|::SliceOutcome = |tf|::reader_field_slice(@mutable r, @buf[..], "kind");
     assert_true(f_kind.status == |tf|::FRM_OK && f_kind.len == 3u64);
-    let c_cnt: |tf|::CountOutcome = |tf|::reader_count(@mutable r, @w.buf, @lbl_cnt, 3u64, 100u64);
+    let c_cnt: |tf|::CountOutcome = |tf|::reader_count_slice(@mutable r, @buf[..], "cnt", 100u64);
     assert_true(c_cnt.status == |tf|::FRM_OK && c_cnt.value == 42u64);
-    let f_hex: |tf|::SliceOutcome = |tf|::reader_field(@mutable r, @w.buf, @lbl_hex, 3u64);
+    let f_hex: |tf|::SliceOutcome = |tf|::reader_field_slice(@mutable r, @buf[..], "key");
     assert_true(f_hex.status == |tf|::FRM_OK && f_hex.len == 6u64);
-    assert_hex_0aff00(@w.buf, f_hex.start);
-    let s_sec: |tf|::SliceOutcome = |tf|::reader_section(@mutable r, @w.buf, @lbl_sec, 3u64, 16u64);
+    assert_hex_0aff00(@buf[..], f_hex.start);
+    let s_sec: |tf|::SliceOutcome = |tf|::reader_section_slice(@mutable r, @buf[..], "sec", 16u64);
     assert_true(s_sec.status == |tf|::FRM_OK && s_sec.len == 2u64);
-    assert_true(|tf|::reader_finish(r) == |tf|::FRM_OK);
+    assert_true(|tf|::reader_finish_slice(r) == |tf|::FRM_OK);
 
     // Zero value and plain (unterminated) section roundtrip cleanly.
-    mutable w_plain: |tf|::FramedWriter = |tf|::writer_new(64u64, false);
-    assert_true(|tf|::writer_row_u64(@mutable w_plain, @lbl_cnt, 3u64, 0u64) == |tf|::FRM_OK);
-    assert_true(|tf|::writer_section(@mutable w_plain, @lbl_sec, 3u64, @payload, 0u64) == |tf|::FRM_OK);
+    mutable plain_buf: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable w_plain: |tf|::FramedSliceWriter = |tf|::slice_writer_new(64u64, false);
+    assert_true(|tf|::slice_writer_row_u64(@mutable w_plain, @mutable plain_buf[..], "cnt", 0u64) == |tf|::FRM_OK);
+    assert_true(|tf|::slice_writer_section(@mutable w_plain, @mutable plain_buf[..], "sec", "") == |tf|::FRM_OK);
     mutable r_plain: |tf|::FramedReader = |tf|::reader_new(w_plain.len, false);
-    let c0: |tf|::CountOutcome = |tf|::reader_count(@mutable r_plain, @w_plain.buf, @lbl_cnt, 3u64, 10u64);
+    let c0: |tf|::CountOutcome = |tf|::reader_count_slice(@mutable r_plain, @plain_buf[..], "cnt", 10u64);
     assert_true(c0.status == |tf|::FRM_OK && c0.value == 0u64);
-    let s0: |tf|::SliceOutcome = |tf|::reader_section(@mutable r_plain, @w_plain.buf, @lbl_sec, 3u64, 10u64);
+    let s0: |tf|::SliceOutcome = |tf|::reader_section_slice(@mutable r_plain, @plain_buf[..], "sec", 10u64);
     assert_true(s0.status == |tf|::FRM_OK && s0.len == 0u64);
-    assert_true(|tf|::reader_finish(r_plain) == |tf|::FRM_OK);
+    assert_true(|tf|::reader_finish_slice(r_plain) == |tf|::FRM_OK);
 
     // Tight byte limits refuse direct rows and sections cleanly.
-    mutable w_tight_hex: |tf|::FramedWriter = |tf|::writer_new(8u64, false);
-    assert_true(|tf|::writer_row_hex(@mutable w_tight_hex, @lbl_hex, 3u64, @raw_key, 3u64) == |tf|::ERR_BYTE_LIMIT);
-    mutable w_tight_sec: |tf|::FramedWriter = |tf|::writer_new(7u64, true);
-    assert_true(|tf|::writer_section(@mutable w_tight_sec, @lbl_sec, 3u64, @payload, 2u64) == |tf|::ERR_BYTE_LIMIT);
+    mutable w_tight_hex: |tf|::FramedSliceWriter = |tf|::slice_writer_new(8u64, false);
+    assert_true(|tf|::slice_writer_row_hex(@mutable w_tight_hex, @mutable plain_buf[..], "key", @raw_key[..]) == |tf|::ERR_BYTE_LIMIT);
+    mutable w_tight_sec: |tf|::FramedSliceWriter = |tf|::slice_writer_new(7u64, true);
+    assert_true(|tf|::slice_writer_section(@mutable w_tight_sec, @mutable plain_buf[..], "sec", "hi") == |tf|::ERR_BYTE_LIMIT);
 }
 
 public machine test_acceptance_row_schema_and_ordering()
     satisfies LockfileTextAndFramingTests::run
     crashes? Trap {
-    let r0: |lab|::AcceptanceStreamRow = |lab|::AcceptanceStreamRow {
-        kind: 0u64,
-        key_id: 0u64,
-        meaning_len: 1u64,
-        meaning_ends_with_lf: true
-    };
-    let good_rows: [|lab|::AcceptanceStreamRow; 16] = [
+    let good_rows: [|lab|::AcceptanceStreamRow; 3] = [
         |lab|::AcceptanceStreamRow {
             kind: 1u64,
             key_id: 10u64,
@@ -509,27 +130,14 @@ public machine test_acceptance_row_schema_and_ordering()
             key_id: 5u64,
             meaning_len: 8u64,
             meaning_ends_with_lf: true
-        },
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0
+        }
     ];
 
     // The current schema succeeds with exact owned_bytes = 3 * 64 + 120 = 312.
-    let ok_res: |lab|::AcceptanceReadOutcome = |lab|::validate_acceptance_rows_stream(
+    let ok_res: |lab|::AcceptanceReadOutcome = |lab|::validate_acceptance_rows_stream_in_slice(
         |lab|::CURRENT_ACCEPTANCE_SCHEMA,
         120u64,
-        @good_rows,
+        @good_rows[..],
         3u64,
         16u64,
         1024u64
@@ -538,57 +146,18 @@ public machine test_acceptance_row_schema_and_ordering()
     assert_true(ok_res.row_count == 3u64 && ok_res.owned_bytes == 312u64);
 
     // Superseded schema version 12 rejected.
-    assert_true(|lab|::validate_acceptance_rows_stream(12u64, 120u64, @good_rows, 3u64, 16u64, 1024u64).status == |lab|::ERR_UNSUPPORTED_VERSION);
+    assert_true(|lab|::validate_acceptance_rows_stream_in_slice(12u64, 120u64, @good_rows[..], 3u64, 16u64, 1024u64).status == |lab|::ERR_UNSUPPORTED_VERSION);
 
     // Framing pre-check rejects when text_len < row_count * 22.
-    assert_true(|lab|::validate_acceptance_rows_stream(|lab|::CURRENT_ACCEPTANCE_SCHEMA, 40u64, @good_rows, 3u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
+    assert_true(|lab|::validate_acceptance_rows_stream_in_slice(|lab|::CURRENT_ACCEPTANCE_SCHEMA, 40u64, @good_rows[..], 3u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
 
     // Retired row kind (>= 9) rejected.
-    let retired_rows: [|lab|::AcceptanceStreamRow; 16] = [
-        |lab|::AcceptanceStreamRow {
-            kind: 9u64,
-            key_id: 10u64,
-            meaning_len: 12u64,
-            meaning_ends_with_lf: true
-        },
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0
-    ];
-    assert_true(|lab|::validate_acceptance_rows_stream(|lab|::CURRENT_ACCEPTANCE_SCHEMA, 60u64, @retired_rows, 1u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
+    let retired_rows: [|lab|::AcceptanceStreamRow; 1] = [|lab|::AcceptanceStreamRow { kind: 9u64, key_id: 10u64, meaning_len: 12u64, meaning_ends_with_lf: true }];
+    assert_true(|lab|::validate_acceptance_rows_stream_in_slice(|lab|::CURRENT_ACCEPTANCE_SCHEMA, 60u64, @retired_rows[..], 1u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
 
     // Unordered rows rejected.
-    let unordered_rows: [|lab|::AcceptanceStreamRow; 16] = [
-        good_rows[1],
-        good_rows[0],
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0,
-        r0
-    ];
-    assert_true(|lab|::validate_acceptance_rows_stream(|lab|::CURRENT_ACCEPTANCE_SCHEMA, 100u64, @unordered_rows, 2u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
+    let unordered_rows: [|lab|::AcceptanceStreamRow; 2] = [good_rows[1], good_rows[0]];
+    assert_true(|lab|::validate_acceptance_rows_stream_in_slice(|lab|::CURRENT_ACCEPTANCE_SCHEMA, 100u64, @unordered_rows[..], 2u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
 }
 
 public machine test_lock_budget_and_cached_occurrence_writer()
@@ -615,67 +184,16 @@ public machine test_lock_budget_and_cached_occurrence_writer()
 
     // 4 occurrences across 2 packages (Product + Build for pkg 100, then Product + Build for pkg 300).
     // With cached identity, only 3 packages scanned (100, 200, 300) -> 3 hashes instead of 5!
-    let pkg_ids: [u64; 16] = [
-        100u64,
-        200u64,
-        300u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let occ_pkgs: [u64; 16] = [
-        100u64,
-        100u64,
-        300u64,
-        300u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let m: |lab|::OccurrenceMatchOutcome = |lab|::match_occurrences_to_packages(@pkg_ids, 3u64, @occ_pkgs, 4u64);
+    let pkg_ids: [u64; 3] = [100u64, 200u64, 300u64];
+    let occ_pkgs: [u64; 4] = [100u64, 100u64, 300u64, 300u64];
+    let m: |lab|::OccurrenceMatchOutcome = |lab|::match_occurrences_to_packages_in_slice(@pkg_ids[..], 3u64, @occ_pkgs[..], 4u64);
     assert_true(m.status == |lab|::TEXT_OK);
     assert_true(m.matched_count == 4u64);
     assert_true(m.identity_hashes == 3u64);
 
     // Missing package fails with ERR_OCCURRENCE_COVERAGE.
-    let bad_occs: [u64; 16] = [
-        100u64,
-        999u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    assert_true(|lab|::match_occurrences_to_packages(@pkg_ids, 3u64, @bad_occs, 2u64).status == |lab|::ERR_OCCURRENCE_COVERAGE);
+    let bad_occs: [u64; 2] = [100u64, 999u64];
+    assert_true(|lab|::match_occurrences_to_packages_in_slice(@pkg_ids[..], 3u64, @bad_occs[..], 2u64).status == |lab|::ERR_OCCURRENCE_COVERAGE);
 }
 
 public machine test_atomic_budgets_and_fail_closed_reader_edges()
@@ -699,135 +217,52 @@ public machine test_atomic_budgets_and_fail_closed_reader_edges()
     assert_true(b.remaining_owned_bytes == 500u64 && b.remaining_decisions == 1u64);
 
     // Oversized pkg_count fails closed even when occ_count == 0.
-    let pkg_ids: [u64; 16] = [
-        100u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    assert_true(|lab|::match_occurrences_to_packages(@pkg_ids, 17u64, @pkg_ids, 0u64).status == |lab|::ERR_OCCURRENCE_COVERAGE);
+    let pkg_ids: [u64; 1] = [100u64];
+    assert_true(|lab|::match_occurrences_to_packages_in_slice(@pkg_ids[..], 2u64, @pkg_ids[..], 0u64).status == |lab|::ERR_OCCURRENCE_COVERAGE);
 
-    // Oversized reader_new total_len fails closed in reader_line and reader_finish.
-    mutable w: |tf|::FramedWriter = |tf|::writer_new(128u64, true);
-    let lbl: [u8; 32] = [
-        99u8,
-        110u8,
-        116u8, // "cnt"
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
+    // Oversized reader_new total_len fails closed in reader_line_slice and reader_finish_slice.
+    mutable buf: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable w: |tf|::FramedSliceWriter = |tf|::slice_writer_new(64u64, true);
     let max_u64: u64 = 18446744073709551615u64;
-    assert_true(|tf|::writer_row_u64(@mutable w, @lbl, 3u64, max_u64) == |tf|::FRM_OK);
+    assert_true(|tf|::slice_writer_row_u64(@mutable w, @mutable buf[..], "cnt", max_u64) == |tf|::FRM_OK);
 
-    mutable r_over: |tf|::FramedReader = |tf|::reader_new(300u64, false);
-    assert_true(|tf|::reader_line(@mutable r_over, @w.buf).status == |tf|::ERR_MISSING_LINE);
-    assert_true(|tf|::reader_finish(r_over) == |tf|::ERR_TRAILING_BYTES);
+    mutable r_over: |tf|::FramedReader = |tf|::reader_new(100u64, false);
+    assert_true(|tf|::reader_line_slice(@mutable r_over, @buf[..]).status == |tf|::ERR_MISSING_LINE);
+    assert_true(|tf|::reader_finish_slice(r_over) == |tf|::ERR_TRAILING_BYTES);
 
-    // Oversized label_len fails without advancing r.pos; mismatched label rolls back r.pos.
+    // Mismatched label rolls back r.pos.
     mutable r_ok: |tf|::FramedReader = |tf|::reader_new(w.len, false);
-    assert_true(|tf|::reader_field(@mutable r_ok, @w.buf, @lbl, 33u64).status == |tf|::ERR_UNEXPECTED_FIELD);
-    assert_true(r_ok.pos == 0u64);
-    assert_true(|tf|::reader_field(@mutable r_ok, @w.buf, @lbl, 2u64).status == |tf|::ERR_UNEXPECTED_FIELD);
+    assert_true(|tf|::reader_field_slice(@mutable r_ok, @buf[..], "cn").status == |tf|::ERR_UNEXPECTED_FIELD);
     assert_true(r_ok.pos == 0u64);
 
     // Exceeding maximum rolls back r.pos; full u64::MAX parses cleanly afterward.
-    assert_true(|tf|::reader_count(@mutable r_ok, @w.buf, @lbl, 3u64, 100u64).status == |tf|::ERR_COUNT_LIMIT);
+    assert_true(|tf|::reader_count_slice(@mutable r_ok, @buf[..], "cnt", 100u64).status == |tf|::ERR_COUNT_LIMIT);
     assert_true(r_ok.pos == 0u64);
-    let parsed_max: |tf|::CountOutcome = |tf|::reader_count(@mutable r_ok, @w.buf, @lbl, 3u64, max_u64);
+    let parsed_max: |tf|::CountOutcome = |tf|::reader_count_slice(@mutable r_ok, @buf[..], "cnt", max_u64);
     assert_true(parsed_max.status == |tf|::FRM_OK && parsed_max.value == max_u64);
-    assert_true(|tf|::reader_finish(r_ok) == |tf|::FRM_OK);
+    assert_true(|tf|::reader_finish_slice(r_ok) == |tf|::FRM_OK);
 
     // u64::MAX + 1 returns ERR_COUNT_OVERFLOW while non-digit suffix retains ERR_NONCANONICAL_COUNT precedence.
-    mutable w_ovf: |tf|::FramedWriter = |tf|::writer_new(128u64, false);
-    let ovf_val: [u8; 32] = [
-        49u8,
-        56u8,
-        52u8,
-        52u8,
-        54u8,
-        55u8,
-        52u8,
-        52u8,
-        48u8,
-        55u8,
-        51u8,
-        55u8,
-        48u8,
-        57u8,
-        53u8,
-        53u8,
-        49u8,
-        54u8,
-        49u8,
-        54u8, // "18446744073709551616"
-        120u8, // 'x'
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_true(|tf|::writer_row_bytes(@mutable w_ovf, @lbl, 3u64, @ovf_val, 20u64) == |tf|::FRM_OK);
+    mutable ovf_buf: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable w_ovf: |tf|::FramedSliceWriter = |tf|::slice_writer_new(64u64, false);
+    assert_true(|tf|::slice_writer_row_bytes(@mutable w_ovf, @mutable ovf_buf[..], "cnt", "18446744073709551616") == |tf|::FRM_OK);
     mutable r_ovf: |tf|::FramedReader = |tf|::reader_new(w_ovf.len, false);
-    assert_true(|tf|::reader_count(@mutable r_ovf, @w_ovf.buf, @lbl, 3u64, max_u64).status == |tf|::ERR_COUNT_OVERFLOW);
+    assert_true(|tf|::reader_count_slice(@mutable r_ovf, @ovf_buf[..], "cnt", max_u64).status == |tf|::ERR_COUNT_OVERFLOW);
     assert_true(r_ovf.pos == 0u64);
 
-    mutable w_bad: |tf|::FramedWriter = |tf|::writer_new(128u64, false);
-    assert_true(|tf|::writer_row_bytes(@mutable w_bad, @lbl, 3u64, @ovf_val, 21u64) == |tf|::FRM_OK);
+    mutable bad_buf: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable w_bad: |tf|::FramedSliceWriter = |tf|::slice_writer_new(64u64, false);
+    assert_true(|tf|::slice_writer_row_bytes(@mutable w_bad, @mutable bad_buf[..], "cnt", "18446744073709551616x") == |tf|::FRM_OK);
     mutable r_bad: |tf|::FramedReader = |tf|::reader_new(w_bad.len, false);
-    assert_true(|tf|::reader_count(@mutable r_bad, @w_bad.buf, @lbl, 3u64, max_u64).status == |tf|::ERR_NONCANONICAL_COUNT);
+    assert_true(|tf|::reader_count_slice(@mutable r_bad, @bad_buf[..], "cnt", max_u64).status == |tf|::ERR_NONCANONICAL_COUNT);
     assert_true(r_bad.pos == 0u64);
 
-    // Failed reader_section (missing terminator) rolls back r.pos.
-    mutable w_sec: |tf|::FramedWriter = |tf|::writer_new(64u64, false);
-    assert_true(|tf|::writer_section(@mutable w_sec, @lbl, 3u64, @lbl, 3u64) == |tf|::FRM_OK);
+    // Failed reader_section_slice (missing terminator) rolls back r.pos.
+    mutable sec_buf: [u8; 64] = zero_value::<[u8; 64]>();
+    mutable w_sec: |tf|::FramedSliceWriter = |tf|::slice_writer_new(64u64, false);
+    assert_true(|tf|::slice_writer_section(@mutable w_sec, @mutable sec_buf[..], "cnt", "cnt") == |tf|::FRM_OK);
     mutable r_sec: |tf|::FramedReader = |tf|::reader_new(w_sec.len, true);
-    assert_true(|tf|::reader_section(@mutable r_sec, @w_sec.buf, @lbl, 3u64, 16u64).status == |tf|::ERR_MISSING_SECTION_TERM);
+    assert_true(|tf|::reader_section_slice(@mutable r_sec, @sec_buf[..], "cnt", 16u64).status == |tf|::ERR_MISSING_SECTION_TERM);
     assert_true(r_sec.pos == 0u64);
 }
 
@@ -986,11 +421,12 @@ public machine test_unified_text_and_framing_entrypoints()
     assert_true(|entry|::budget_owned(@mutable b, 32u64) == |lab|::TEXT_OK);
     assert_true(|entry|::budget_owned(@mutable b, 64u64) == |lab|::ERR_ALLOC_LIMIT);
 
-    // text_framing: writer_append_byte within limit + fail-closed byte-limit overflow.
-    mutable fw: |tf|::FramedWriter = |entry|::writer_new(2u64, false);
-    assert_true(|entry|::writer_append_byte(@mutable fw, 65u8) == |tf|::FRM_OK);
-    assert_true(|entry|::writer_append_byte(@mutable fw, 66u8) == |tf|::FRM_OK);
-    assert_true(|entry|::writer_append_byte(@mutable fw, 67u8) == |tf|::ERR_BYTE_LIMIT);
+    // text_framing: slice_writer_append within limit + fail-closed byte-limit overflow.
+    mutable fw_buf: [u8; 4] = zero_value::<[u8; 4]>();
+    mutable fw: |tf|::FramedSliceWriter = |entry|::slice_writer_new(2u64, false);
+    assert_true(|entry|::slice_writer_append(@mutable fw, @mutable fw_buf[..], "A") == |tf|::FRM_OK);
+    assert_true(|entry|::slice_writer_append(@mutable fw, @mutable fw_buf[..], "B") == |tf|::FRM_OK);
+    assert_true(|entry|::slice_writer_append(@mutable fw, @mutable fw_buf[..], "C") == |tf|::ERR_BYTE_LIMIT);
 }
 
 machine fill_stream_rows_40_loop(
@@ -1167,9 +603,6 @@ public machine test_unbounded_slice_framed_writer_and_reader_512()
     assert_true(sec.status == |tf|::FRM_OK && sec.len == 300u64 && sec.start <= 212u64);
     assert_true(buf[sec.start] == 97u8 && buf[sec.start + 299u64] == payload300[299u64]);
     assert_true(|entry|::reader_finish_slice(r) == |tf|::FRM_OK);
-
-    // Negative twin: legacy reader_finish rejects >256 total_len while reader_finish_slice accepts it
-    assert_true(|tf|::reader_finish(r) == |tf|::ERR_TRAILING_BYTES);
 }
 
 public machine test_acceptance_wire_encode_and_recover_atomicity()
