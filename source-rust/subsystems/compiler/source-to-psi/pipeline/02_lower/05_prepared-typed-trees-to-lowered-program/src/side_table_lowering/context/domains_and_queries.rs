@@ -704,23 +704,6 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    pub(crate) fn bind_const_item(&mut self, name: &'a str, item_handle: ItemHandle) {
-        // Poison duplicate names with `None` so `const_item_by_name` refuses ambiguous
-        // lookups instead of silently returning the first or last declaration.
-        match self.const_items.get_mut(0, name) {
-            None => {
-                self.const_items.insert(0, name, Some(item_handle));
-            }
-            Some(slot) => {
-                *slot = None;
-            }
-        }
-    }
-
-    pub(crate) fn const_item_by_name(&self, name: &str) -> Option<ItemHandle> {
-        self.const_items.get(0, name).copied().flatten()
-    }
-
     pub(crate) fn domain_name_for_symbol(&self, symbol_id: u32) -> Option<&str> {
         if symbol_id == 0 {
             return None;

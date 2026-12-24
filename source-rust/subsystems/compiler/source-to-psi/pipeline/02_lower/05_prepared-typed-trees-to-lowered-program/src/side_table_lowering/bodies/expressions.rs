@@ -875,13 +875,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     {
                         return Ok(const_expr);
                     }
-                    // 3c. Named `Item::Const` fallback when Stage 02/04 didn't attach symbol_const_value.
-                    if let Some(const_handle) = self.context.const_item_by_name(ident_name)
-                        && let syntax_trees::item::Item::Const(const_def) =
-                            self.context.syntax.items.item(const_handle)
-                    {
-                        return self.lower_expression(const_def.value());
-                    }
                 }
                 if let Some(ValueType::Record(record_id, _, _)) = result_type
                     && let Some(record) = self.context.records.get(record_id)
