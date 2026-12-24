@@ -36,10 +36,11 @@ machine jump_facts(
             let jump: |lpir|::LoweredBlock = program.blocks[slot];
             let value: u64 = jump.term_val_a as u64;
             transition jump.terminator_kind == |lpir|::TERM_JUMP && value > 0 && value <= program.inst_count as u64 && value <= program.insts.length
-                    && value <= verdict.ranges.length && program.insts[value - 1].type_id == ty && verdict.ranges[value - 1].known {
+                    && value <= |cverdict|::MAX_CHECKED_VALUES && program.insts[value - 1].type_id == ty && |cverdict|::range_known_at(verdict, value - 1) {
                 false -> ArgumentFacts { .. },
-                true -> ArgumentFacts {
-                        range: verdict.ranges[value - 1],
+                true ->
+                    ArgumentFacts {
+                        range: |cverdict|::value_range_at(verdict, value - 1),
                         bits: |scalar_facts|::get_value_kb(workspace, jump.term_val_a, 0)
                     }
             }

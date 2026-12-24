@@ -407,7 +407,7 @@ machine call_bool_guard_difference_bound(
         let u_slot: u64 = (arg_u as u64) -| 1u64;
         let u_range: |checks|::Interval = match {
             u_op.range.known -> u_op.range,
-            !param_is_length && arg_u > 0u32 && u_slot < verdict.ranges.length -> verdict.ranges[u_slot],
+            !param_is_length && arg_u > 0u32 && u_slot < |checks|::MAX_CHECKED_VALUES -> |checks|::value_range_at(verdict, u_slot),
             _ -> |checks|::Interval { .. }
         };
         let upper_ok: bool8 = u_op.float_kind == |bounds|::FLOAT_NONE && u_op.delta == 0i128 && (want_upper_local == 0u32 || (u_op.local == want_upper_local

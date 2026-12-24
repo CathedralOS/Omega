@@ -615,10 +615,10 @@ public machine covered_call(
         transition condition {
             |ir|::CrashCondition::Word { parameter, literal } -> {
                 let value: u64 = argument(program, call, parameter) as u64;
-                transition value > 0 && value <= verdict.ranges.length {
+                transition value > 0 && value <= |checks|::MAX_CHECKED_VALUES {
                     false -> false,
                     true -> {
-                        let range: |checks|::Interval = verdict.ranges[value - 1];
+                        let range: |checks|::Interval = |checks|::value_range_at(verdict, value - 1);
                         range.known && range.minimum <= range.maximum && (range.minimum >(literal as i128) || range.maximum < (literal as i128))
                     }
                 }

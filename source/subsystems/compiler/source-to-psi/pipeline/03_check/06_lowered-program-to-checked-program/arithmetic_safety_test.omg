@@ -313,7 +313,7 @@ public machine test_numeric_operations_require_the_catalog_signature_and_prior_v
     mutable verdict: |checks|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted);
-    require_ok(verdict.ranges[1].known && verdict.ranges[1].maximum == 64);
+    require_ok(|checks|::range_known_at(@verdict, 1) && |checks|::value_range_at(@verdict, 1).maximum == 64);
     program.insts[1].arg_a = 4;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);

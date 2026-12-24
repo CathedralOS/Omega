@@ -3423,8 +3423,8 @@ public machine test_integer_widening_preserves_checked_bounds()
     let negative: @[u8] = "machine plus() -> i64 { let x: i8 = ~0i8; (x as i64) + 1i64 }";
     require_ok(|envelope|::parse_through_check_text(negative, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let count: u64 = workspace.lowered.inst_count as u64;
-    require_ok(count > 0 && count <= workspace.verdict.ranges.length);
-    let result: |checked|::Interval = workspace.verdict.ranges[count - 1];
+    require_ok(count > 0 && count <= |checked|::MAX_CHECKED_VALUES);
+    let result: |checked|::Interval = |checked|::value_range_at(@workspace.verdict, count - 1);
     require_ok(result.known && result.minimum == 0 && result.maximum == 0);
 }
 
@@ -3456,8 +3456,8 @@ public machine test_signed_widening_preserves_arithmetic_images()
         crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::Complete);
         let count: u64 = ws.lowered.inst_count as u64;
-        require_ok(count > 0 && count <= ws.verdict.ranges.length);
-        let result: |checked|::Interval = ws.verdict.ranges[count - 1];
+        require_ok(count > 0 && count <= |checked|::MAX_CHECKED_VALUES);
+        let result: |checked|::Interval = |checked|::value_range_at(@ws.verdict, count - 1);
         require_ok(result.known && result.minimum == low && result.maximum == high);
     }
 }
@@ -3803,10 +3803,10 @@ public machine test_match_argument_bounds_include_every_arrival()
     )
         crashes? Trap {
         let count: u64 = ws.lowered.inst_count as u64;
-        require_ok(count > 0 && count <= ws.lowered.insts.length && count <= ws.verdict.ranges.length);
+        require_ok(count > 0 && count <= ws.lowered.insts.length && count <= |checked|::MAX_CHECKED_VALUES);
         let slot: u64 = count - 1;
         require_ok(ws.lowered.insts[slot].op == |lpir|::OP_ADD && ws.verdict.exact_arithmetic_proved[slot] == proved);
-        let result: |checked|::Interval = ws.verdict.ranges[slot];
+        let result: |checked|::Interval = |checked|::value_range_at(@ws.verdict, slot);
         require_ok(result.known == proved);
         require_ok(!proved || (result.minimum == 12 && result.maximum == maximum));
     }
@@ -3943,11 +3943,11 @@ public machine test_unsigned_branch_bounds_discharge_exact_arithmetic()
     let down: @[u8] = "machine down(x: u64) -> u64 { transition x > 0u64 { true -> x - 1u64, false -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(down, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.insts[6].op == |lpir|::OP_SUB && workspace.verdict.exact_arithmetic_proved[6]);
-    require_ok(workspace.verdict.ranges[4].minimum == 1 && workspace.verdict.ranges[6].maximum == 18446744073709551614u64);
+    require_ok(|checked|::value_range_at(@workspace.verdict, 4).minimum == 1 && |checked|::value_range_at(@workspace.verdict, 6).maximum == 18446744073709551614u64);
     let up: @[u8] = "machine step(x: u8) -> u8 { transition x < 255u8 { true -> x + 1u8, false -> x } }";
     require_ok(|envelope|::parse_through_check_text(up, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.insts[6].op == |lpir|::OP_ADD && workspace.verdict.exact_arithmetic_proved[6]);
-    require_ok(workspace.verdict.ranges[4].maximum == 254 && workspace.verdict.ranges[6].maximum == 255);
+    require_ok(|checked|::value_range_at(@workspace.verdict, 4).maximum == 254 && |checked|::value_range_at(@workspace.verdict, 6).maximum == 255);
     let compared: @[u8] = "machine choose(x: u64, y: u64) -> u64 { transition x > y { true -> x - 1u64, false -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(compared, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.insts[7].op == |lpir|::OP_SUB && workspace.verdict.exact_arithmetic_proved[7]);
@@ -4584,8 +4584,8 @@ public machine test_signed_division_propagates_truncated_ranges()
         crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::Complete);
         let count: u64 = ws.lowered.inst_count as u64;
-        require_ok(count > 0 && count <= ws.verdict.ranges.length);
-        let result: |checked|::Interval = ws.verdict.ranges[count - 1];
+        require_ok(count > 0 && count <= |checked|::MAX_CHECKED_VALUES);
+        let result: |checked|::Interval = |checked|::value_range_at(@ws.verdict, count - 1);
         require_ok(result.known && result.minimum == low && result.maximum == high);
     }
 }

@@ -435,7 +435,7 @@ public machine test_cpu_supports_and_scalar_bit_checking_twins()
     mutable verdict: |checks|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     expect(|checker|::is_admitted(@verdict) && supported == 1u32 && tz == 3u32);
-    expect(verdict.ranges[2].known && verdict.ranges[2].minimum == 0i128 && verdict.ranges[2].maximum == 63i128);
+    expect(|checks|::range_known_at(@verdict, 2) && |checks|::value_range_at(@verdict, 2).minimum == 0i128 && |checks|::value_range_at(@verdict, 2).maximum == 63i128);
 
     // Negative twin 1: unknown CPU feature tag (0) fails closed.
     program.insts[0].arg_b = 0u32;

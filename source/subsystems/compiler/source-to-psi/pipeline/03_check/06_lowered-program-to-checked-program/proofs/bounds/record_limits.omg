@@ -459,8 +459,10 @@ machine measured(
         program,
         length.arg_a
     ) == limit.upper;
-    let bounded_by_min: bool8 = limit.has_min_upper && len_slot > 0u64 && len_slot <= verdict.ranges.length && verdict.ranges[len_slot - 1u64].known
-        && verdict.ranges[len_slot - 1u64].minimum >= 0i128 && verdict.ranges[len_slot - 1u64].maximum <= limit.min_upper;
+    let bounded_by_min: bool8 = limit.has_min_upper && len_slot > 0u64 && len_slot <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+        verdict,
+        len_slot - 1u64
+    ) && |checks|::value_range_at(verdict, len_slot - 1u64).minimum >= 0i128 && |checks|::value_range_at(verdict, len_slot - 1u64).maximum <= limit.min_upper;
     let id: u64 = high as u64;
     match limit.length {
         false -> limit.upper != 0u32 && row.type_id == |types|::TYPE_U64 && |bounds|::stable_local(program, high) == limit.upper,

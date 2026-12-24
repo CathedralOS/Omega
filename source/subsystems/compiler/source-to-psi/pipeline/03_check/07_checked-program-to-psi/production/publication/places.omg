@@ -185,7 +185,7 @@ machine fixed_u64_endpoint(
 ) -> FixedEndpoint {
     let invalid: FixedEndpoint = FixedEndpoint { .. };
     transition {
-        value_id == 0 || value_id > program.insts.length || value_id > verdict.ranges.length -> invalid,
+        value_id == 0 || value_id > program.insts.length || value_id > |checked_verdict|::MAX_CHECKED_VALUES -> invalid,
         _ -> {
             let inst: |lowered_ir|::LoweredInst = program.insts[value_id - 1];
             transition {
@@ -194,10 +194,10 @@ machine fixed_u64_endpoint(
                 inst.op == |lowered_ir|::OP_CAST && inst.arg_b == 0 && inst.imm_u64 == 0 && inst.selection == 0 && inst.type_id == |typed_table|::TYPE_U64 -> {
                     let src: u64 = inst.arg_a as u64;
                     transition {
-                        src == 0 || src >= value_id || src > program.insts.length || src > verdict.ranges.length -> invalid,
+                        src == 0 || src >= value_id || src > program.insts.length || src > |checked_verdict|::MAX_CHECKED_VALUES -> invalid,
                         _ -> {
                             let lit: |lowered_ir|::LoweredInst = program.insts[src - 1];
-                            let fact: |checked_verdict|::Interval = verdict.ranges[src - 1];
+                            let fact: |checked_verdict|::Interval = |checked_verdict|::value_range_at(verdict, src - 1);
                             transition lit.op == |lowered_ir|::OP_CONST_UINT && lit.type_id == |typed_table|::TYPE_UNTYPED_INT && lit.arg_a == 0
                                     && lit.arg_b == 0 && lit.selection == 0 && fact.known && fact.minimum == (lit.imm_u64 as i128) && fact.maximum == (lit.imm_u64 as i128) {
                                 true -> FixedEndpoint { ok: true, value: lit.imm_u64 },

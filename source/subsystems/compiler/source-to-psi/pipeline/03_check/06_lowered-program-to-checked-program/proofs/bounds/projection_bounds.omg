@@ -1566,8 +1566,8 @@ public machine guarded_field_length(
         true -> {
             let inst: |ir|::LoweredInst = program.insts[id - 1];
             let amount: u64 = inst.arg_b as u64;
-            match inst.op == |ir|::OP_SUB && inst.type_id == |types|::TYPE_U64 && amount > 0 && amount < id && amount <= verdict.ranges.length
-                    && verdict.ranges[amount - 1].known && verdict.ranges[amount - 1].minimum > 0i128 {
+            match inst.op == |ir|::OP_SUB && inst.type_id == |types|::TYPE_U64 && amount > 0 && amount < id && amount <= |checks|::MAX_CHECKED_VALUES
+                    && |checks|::range_known_at(verdict, amount - 1) && |checks|::value_range_at(verdict, amount - 1).minimum > 0i128 {
                 true -> |bounds|::unique_immutable_init(program, inst.arg_a),
                 false -> 0u32
             }

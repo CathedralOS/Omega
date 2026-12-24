@@ -160,10 +160,13 @@ public machine window(
         start.range.minimum < 0 || start.range.maximum > 18446744073709551615i128 || start.range.minimum > start.range.maximum || stop.range.minimum < 0 || stop.range.maximum > 18446744073709551615i128 || stop.range.minimum > stop.range.maximum ->
             |checks|::Interval { .. },
         !stop_le_length -> |checks|::Interval { .. },
-        sum_delta != 0u32 && (sum_delta as u64) <= verdict.ranges.length ->
-            match verdict.ranges[(sum_delta as u64) - 1u64].known && verdict.ranges[(sum_delta as u64) - 1u64].minimum >= 0i128 && verdict.ranges[(sum_delta as u64) - 1u64].maximum <= 18446744073709551615i128
-                    && verdict.ranges[(sum_delta as u64) - 1u64].minimum <= verdict.ranges[(sum_delta as u64) - 1u64].maximum {
-                true -> verdict.ranges[(sum_delta as u64) - 1u64],
+        sum_delta != 0u32 && (sum_delta as u64) <= |checks|::MAX_CHECKED_VALUES ->
+            match |checks|::range_known_at(verdict, (sum_delta as u64) - 1u64) && |checks|::value_range_at(verdict, (sum_delta as u64) - 1u64).minimum >= 0i128
+                    && |checks|::value_range_at(verdict, (sum_delta as u64) - 1u64).maximum <= 18446744073709551615i128 && |checks|::value_range_at(
+                    verdict,
+                    (sum_delta as u64) - 1u64
+                ).minimum <= |checks|::value_range_at(verdict, (sum_delta as u64) - 1u64).maximum {
+                true -> |checks|::value_range_at(verdict, (sum_delta as u64) - 1u64),
                 false -> |checks|::unsigned_interval(0u64, 18446744073709551615u64)
             },
         _ -> {
@@ -572,8 +575,10 @@ machine struct_field_bounded_by_collection(
                 false -> {
                     let f_inst: |ir|::LoweredInst = program.insts[f_id - 1u64];
                     let zero_const: bool8 = (f_inst.op == |ir|::OP_CONST_UINT || f_inst.op == |ir|::OP_CONST_INT) && f_inst.imm_u64 == 0u64;
-                    let zero_range: bool8 = f_id <= verdict.ranges.length && verdict.ranges[f_id - 1u64].known && verdict.ranges[f_id - 1u64].minimum == 0i128
-                        && verdict.ranges[f_id - 1u64].maximum == 0i128;
+                    let zero_range: bool8 = f_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, f_id - 1u64) && |checks|::value_range_at(
+                        verdict,
+                        f_id - 1u64
+                    ).minimum == 0i128 && |checks|::value_range_at(verdict, f_id - 1u64).maximum == 0i128;
                     let measured: u32 = |bounds|::measured_collection(program, fv);
                     let same_len: bool8 = measured != 0u32 && |bounds|::stable_collection_local(program, facts, measured) == collection;
                     zero_const || zero_range || same_len

@@ -70,13 +70,13 @@ machine atomic_update_preserves_domain(
             let id: u64 = operand as u64;
             let width: u32 = |scalar_facts|::int_type_bit_width(facts, bounds.carrier);
             transition {
-                !bounds.complete || id == 0 || id > verdict.ranges.length || id > program.insts.length -> false,
+                !bounds.complete || id == 0 || id > |cverdict|::MAX_CHECKED_VALUES || id > program.insts.length -> false,
                 program.insts[id - 1].type_id != bounds.carrier -> false,
                 _ ->
                     match bounds.interval {
                         |lpir|::EntryRange::Unrestricted -> false,
                         |lpir|::EntryRange::Bounded { minimum, maximum } -> {
-                            let range: |cverdict|::Interval = verdict.ranges[id - 1];
+                            let range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, id - 1);
                             transition {
                                 exchange || inst.arg_a == |lpir|::ATOMIC_OP_STORE || inst.arg_a == |lpir|::ATOMIC_OP_SWAP ->
                                     |integer_bounds|::within(range, minimum, maximum),
@@ -552,7 +552,7 @@ machine check_instruction(
                                                         local_slot,
                                                         match |check_workspace|::collection_length_known_at(workspace, val_slot) {
                                                             true -> |check_workspace|::collection_length_at(workspace, val_slot),
-                                                            false -> verdict.ranges[val_slot]
+                                                            false -> |cverdict|::value_range_at(verdict, val_slot)
                                                         }
                                                     );
                                                     let stored_kb_width: u32 = |check_workspace|::val_kb_width_at(workspace, val_slot);
@@ -808,11 +808,11 @@ machine check_instruction(
                             };
                             match {
                                 result.known -> {
-                                    match !verdict.ranges[lhs_slot].known && a.known {
+                                    match !|cverdict|::range_known_at(verdict, lhs_slot) && a.known {
                                         true -> |cverdict|::set_value_range(verdict, inst.arg_a, a),
                                         false -> {}
                                     };
-                                    match !verdict.ranges[rhs_slot].known && b.known {
+                                    match !|cverdict|::range_known_at(verdict, rhs_slot) && b.known {
                                         true -> |cverdict|::set_value_range(verdict, inst.arg_b, b),
                                         false -> {}
                                     };
@@ -849,7 +849,7 @@ machine check_instruction(
                                     verdict.exact_arithmetic_proved[inst_slot] = true;
                                     |check_workspace|::record_discharged_obligation(verdict);
                                 },
-                                (verdict.ranges[lhs_slot].known && verdict.ranges[rhs_slot].known) || (!is_signed && bit_width > 0 && bit_width <= 64) ->
+                                (|cverdict|::range_known_at(verdict, lhs_slot) && |cverdict|::range_known_at(verdict, rhs_slot)) || (!is_signed && bit_width > 0 && bit_width <= 64) ->
                                     |cverdict|::record_refusal(
                                         verdict,
                                         |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
@@ -988,7 +988,7 @@ machine check_instruction(
                                     ),
                                 false -> {
                                     let count: |cverdict|::Interval = match inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
-                                        true -> verdict.ranges[(inst.arg_b - 1u32) as u64],
+                                        true -> |cverdict|::value_range_at(verdict, (inst.arg_b - 1u32) as u64),
                                         false -> |cverdict|::Interval { .. }
                                     };
                                     let rhs_ok: bool8 = |integer_bounds|::within_extent(count, bit_width as u64);
@@ -1075,7 +1075,7 @@ machine check_instruction(
                                                     };
                                                     match shifted_range.known {
                                                         true -> {
-                                                            let existing: |cverdict|::Interval = verdict.ranges[inst_slot];
+                                                            let existing: |cverdict|::Interval = |cverdict|::value_range_at(verdict, inst_slot);
                                                             let merged: |cverdict|::Interval = match existing.known {
                                                                 true -> {
                                                                     let lo: i128 = match existing.minimum > shifted_range.minimum {
@@ -1149,8 +1149,8 @@ machine check_instruction(
                             |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: bit, maximum: bit });
                         },
                         _ -> {
-                            let left_range: |cverdict|::Interval = verdict.ranges[(inst.arg_a - 1u32) as u64];
-                            let right_range: |cverdict|::Interval = verdict.ranges[(inst.arg_b - 1u32) as u64];
+                            let left_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, (inst.arg_a - 1u32) as u64);
+                            let right_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, (inst.arg_b - 1u32) as u64);
                             |cverdict|::set_value_range(verdict, inst_id, |scalar_facts|::eval_comparison_range(op, left_range, right_range));
                         }
                     };
@@ -1177,9 +1177,9 @@ machine check_instruction(
                                 inst.imm_u64 == 0 -> {
                                     |domain_checks|::check_integer_cast(program, facts, inst, machine_idx, block_idx, inst_slot, workspace, verdict);
                                     propagate_same_carrier_cast_metadata(program, inst, inst_slot, workspace);
-                                    match |lowered_types|::is_boolean_type(@facts.pool, inst.type_id) && inst.arg_a > 0u32 && (inst.arg_a as u64) <= verdict.ranges.length {
+                                    match |lowered_types|::is_boolean_type(@facts.pool, inst.type_id) && inst.arg_a > 0u32 && (inst.arg_a as u64) <= |cverdict|::MAX_CHECKED_VALUES {
                                         true -> {
-                                            let src_iv: |cverdict|::Interval = verdict.ranges[(inst.arg_a - 1u32) as u64];
+                                            let src_iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, (inst.arg_a - 1u32) as u64);
                                             match src_iv.known {
                                                 true -> |cverdict|::set_value_range(verdict, inst_id, src_iv),
                                                 false -> {}
@@ -1198,10 +1198,10 @@ machine check_instruction(
                                         false -> {}
                                     };
                                     propagate_same_carrier_cast_metadata(program, inst, inst_slot, workspace);
-                                    match source > 0 && source <= program.insts.length && source <= verdict.ranges.length && program.insts[source - 1].type_id == inst.type_id
-                                            && verdict.ranges[source - 1].known {
+                                    match source > 0 && source <= program.insts.length && source <= |cverdict|::MAX_CHECKED_VALUES && program.insts[source - 1].type_id == inst.type_id
+                                            && |cverdict|::range_known_at(verdict, source - 1) {
                                         true -> {
-                                            let copied: |cverdict|::Interval = verdict.ranges[source - 1];
+                                            let copied: |cverdict|::Interval = |cverdict|::value_range_at(verdict, source - 1);
                                             |cverdict|::set_value_range(verdict, inst_id, copied);
                                         },
                                         false -> {}
@@ -1219,7 +1219,7 @@ machine check_instruction(
                             }
                         },
                         op == |lpir|::OP_LOG_NOT && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES -> {
-                            let source_range: |cverdict|::Interval = verdict.ranges[(inst.arg_a - 1u32) as u64];
+                            let source_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, (inst.arg_a - 1u32) as u64);
                             match {
                                 source_range.known && source_range.minimum == 0i128 && source_range.maximum == 0i128 ->
                                     |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: 1i128, maximum: 1i128 }),
@@ -1240,7 +1240,7 @@ machine check_instruction(
                                 false ->
                                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
                             };
-                            let source_range: |cverdict|::Interval = verdict.ranges[source_slot];
+                            let source_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, source_slot);
                             match source_range.known {
                                 true -> |cverdict|::set_value_range(verdict, inst_id, source_range),
                                 false -> {}
@@ -1303,7 +1303,7 @@ machine check_instruction(
                                 )
                             );
                             |check_workspace|::copy_collection_length(workspace, inst_slot, source_slot);
-                            let source_range: |cverdict|::Interval = verdict.ranges[source_slot];
+                            let source_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, source_slot);
                             match source_range.known {
                                 true -> |cverdict|::set_value_range(verdict, inst_id, source_range),
                                 false -> {}
@@ -1501,9 +1501,9 @@ machine check_instruction(
                                 false -> {}
                             };
                             let seed: |cverdict|::Interval = match ctor_val != |lpir|::VALUE_NONE && ((ctor_val - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES
-                                    && verdict.ranges[(ctor_val - 1u32) as u64].known {
-                                true -> verdict.ranges[(ctor_val - 1u32) as u64],
-                                false -> verdict.ranges[inst_slot]
+                                    && |cverdict|::range_known_at(verdict, (ctor_val - 1u32) as u64) {
+                                true -> |cverdict|::value_range_at(verdict, (ctor_val - 1u32) as u64),
+                                false -> |cverdict|::value_range_at(verdict, inst_slot)
                             };
                             let field_bounded: |cverdict|::Interval = |field_bounds|::apply_field_bounds(
                                 program,
@@ -1807,10 +1807,10 @@ machine check_instruction(
                                         true -> {
                                             let actual: u32 = program.args[argument];
                                             let source: u64 = (actual as u64) -| 1;
-                                            match actual != 0 && actual < inst_id && source < program.insts.length && source < verdict.ranges.length
+                                            match actual != 0 && actual < inst_id && source < program.insts.length && source < |cverdict|::MAX_CHECKED_VALUES
                                                     && program.insts[source].type_id == inst.type_id {
                                                 true -> {
-                                                    let interval: |cverdict|::Interval = verdict.ranges[source];
+                                                    let interval: |cverdict|::Interval = |cverdict|::value_range_at(verdict, source);
                                                     |cverdict|::set_value_range(verdict, inst_id, interval);
                                                 },
                                                 false -> {}
@@ -1885,8 +1885,10 @@ machine check_instruction(
                                         false -> 18446744073709551615i128
                                     },
                                 false ->
-                                    match inst.arg_a != |lpir|::SCALAR_BIT_OP_COUNT_ONES && operand_slot < |cverdict|::MAX_CHECKED_VALUES && verdict.ranges[operand_slot].known
-                                            && verdict.ranges[operand_slot].minimum > 0i128 {
+                                    match inst.arg_a != |lpir|::SCALAR_BIT_OP_COUNT_ONES && operand_slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
+                                            verdict,
+                                            operand_slot
+                                        ) && |cverdict|::value_range_at(verdict, operand_slot).minimum > 0i128 {
                                         true -> width_max - 1i128,
                                         false -> width_max
                                     }
@@ -2133,8 +2135,8 @@ machine check_instruction(
                                                     ),
                                                 false -> |cverdict|::Interval { .. }
                                             };
-                                            let range_from_embed: |cverdict|::Interval = match actual > 0 && (actual as u64) <= verdict.ranges.length {
-                                                true -> verdict.ranges[(actual as u64) - 1],
+                                            let range_from_embed: |cverdict|::Interval = match actual > 0 && (actual as u64) <= |cverdict|::MAX_CHECKED_VALUES {
+                                                true -> |cverdict|::value_range_at(verdict, (actual as u64) - 1),
                                                 false -> |cverdict|::Interval { .. }
                                             };
                                             match actual > 0 && bit_width > 0 && bit_width <= 64 && (actual as u64) <= program.insts.length && program.insts[(actual as u64) - 1].type_id == inst.type_id {
@@ -2294,11 +2296,18 @@ machine check_instruction(
                 true -> {
                     match op == |lpir|::OP_FIELD_READ {
                         true -> {
-                            verdict.ranges[inst_slot] = |call_guarantees|::result_interval(program, workspace, verdict, inst_id, verdict.ranges[inst_slot]);
+                            let field_iv: |cverdict|::Interval = |call_guarantees|::result_interval(
+                                program,
+                                workspace,
+                                verdict,
+                                inst_id,
+                                |cverdict|::value_range_at(verdict, inst_slot)
+                            );
+                            |cverdict|::set_value_range_slot(verdict, inst_slot, field_iv);
                         },
                         false -> {}
                     };
-                    verdict.ranges[inst_slot] = |projection_bounds|::interval(
+                    let proj_iv: |cverdict|::Interval = |projection_bounds|::interval(
                         program,
                         facts,
                         @workspace.history,
@@ -2308,8 +2317,9 @@ machine check_instruction(
                         @workspace.branches[..],
                         @workspace.dominators[block_local_slot].positive,
                         @workspace.dominators[block_local_slot].negative,
-                        verdict.ranges[inst_slot]
+                        |cverdict|::value_range_at(verdict, inst_slot)
                     );
+                    |cverdict|::set_value_range_slot(verdict, inst_slot, proj_iv);
                 },
                 false -> {}
             };
@@ -2367,9 +2377,9 @@ machine propagate_boundary_result_length(
         true -> {
             let actual: u32 = program.args[argument];
             let source: u64 = (actual as u64) -| 1u64;
-            match actual != 0u32 && actual < inst_id && source < verdict.ranges.length && verdict.ranges[source].known {
+            match actual != 0u32 && actual < inst_id && source < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, source) {
                 true -> {
-                    |check_workspace|::set_collection_length(workspace, inst_slot, verdict.ranges[source]);
+                    |check_workspace|::set_collection_length(workspace, inst_slot, |cverdict|::value_range_at(verdict, source));
                 },
                 false -> {}
             };

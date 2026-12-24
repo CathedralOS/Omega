@@ -63,8 +63,13 @@ machine resolve_window_length(
                     let win: |lpir|::LoweredInst = program.insts[win_id - 1u64];
                     let start: u32 = win.arg_b;
                     let end: u64 = win.imm_u64;
-                    let start_zero: bool8 = start == 0u32 || ((start as u64) <= verdict.ranges.length && verdict.ranges[(start as u64) - 1u64].known
-                        && verdict.ranges[(start as u64) - 1u64].minimum == 0i128 && verdict.ranges[(start as u64) - 1u64].maximum == 0i128);
+                    let start_zero: bool8 = start == 0u32 || ((start as u64) <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
+                        verdict,
+                        (start as u64) - 1u64
+                    ) && |cverdict|::value_range_at(verdict, (start as u64) - 1u64).minimum == 0i128 && |cverdict|::value_range_at(
+                        verdict,
+                        (start as u64) - 1u64
+                    ).maximum == 0i128);
                     transition {
                         // Full view `@col[..]` or `@col[0..]` preserves the source collection's length.
                         end == 0u64 && start_zero && win.arg_a != |lpir|::VALUE_NONE -> SymbolicLength { value: win.arg_a, is_length: true },

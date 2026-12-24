@@ -188,7 +188,7 @@ machine typed_literal(
     let target: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, cast.type_id);
     transition {
         cast.arg_b != 0 || cast.imm_u64 != 0 || cast.selection != 0 || source == 0 || source > slot -> cast,
-        source > program.insts.length || source > verdict.ranges.length || slot >= verdict.ranges.length -> cast,
+        source > program.insts.length || source > |checked_verdict|::MAX_CHECKED_VALUES || slot >= |checked_verdict|::MAX_CHECKED_VALUES -> cast,
         !|value_bindings|::is_fixed_integer_scalar(target) || target.width > 64 || |storage|::fixed_cast_scalar(typed, cast.type_id) == |typed_table|::TYPE_NONE ->
             cast,
         _ -> {
@@ -198,8 +198,8 @@ machine typed_literal(
                 true -> (target.width as u64) -| 1,
                 false -> target.width as u64
             };
-            let fact: |checked_verdict|::Interval = verdict.ranges[source - 1];
-            let result: |checked_verdict|::Interval = verdict.ranges[slot];
+            let fact: |checked_verdict|::Interval = |checked_verdict|::value_range_at(verdict, source - 1);
+            let result: |checked_verdict|::Interval = |checked_verdict|::value_range_at(verdict, slot);
             transition {
                 literal.op != |lowered_ir|::OP_CONST_UINT || literal.type_id != |typed_table|::TYPE_UNTYPED_INT -> cast,
                 literal.arg_a != 0 || literal.arg_b != 0 || literal.selection != 0 || literal.imm_u64 > |bits|::bit_width_mask_u64(magnitude_bits) -> cast,

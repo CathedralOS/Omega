@@ -264,8 +264,9 @@ machine jump_arg_contradicts_branch(
             let expected_target: u64 = block_start +| join_dest;
             match param_inst.op == |lpir|::OP_BLOCK_PARAM && (|check_workspace|::val_def_block_at(workspace, param_id - 1u64) as u64) == join_dest
                     && gp_block.terminator_kind == |lpir|::TERM_JUMP && (gp_block.term_target_true as u64) == expected_target && arg_val > 0u64
-                    && arg_val <= (program.inst_count as u64) && arg_val <= program.insts.length && arg_val <= verdict.ranges.length && program.insts[arg_val - 1u64].type_id == param_inst.type_id {
-                true -> range_contradicts_fact(verdict.ranges[arg_val - 1u64], fact),
+                    && arg_val <= (program.inst_count as u64) && arg_val <= program.insts.length && arg_val <= |cverdict|::MAX_CHECKED_VALUES
+                    && program.insts[arg_val - 1u64].type_id == param_inst.type_id {
+                true -> range_contradicts_fact(|cverdict|::value_range_at(verdict, arg_val - 1u64), fact),
                 false -> false
             }
         }

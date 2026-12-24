@@ -369,7 +369,8 @@ machine direct_value_at_most_upper(
         false -> {
             let init: u32 = |bounds|::unique_immutable_init(program, value);
             let slot: u64 = id - 1u64;
-            let zero_range: bool8 = slot < verdict.ranges.length && verdict.ranges[slot].known && verdict.ranges[slot].minimum == 0i128 && verdict.ranges[slot].maximum == 0i128;
+            let zero_range: bool8 = slot < |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, slot) && |checks|::value_range_at(verdict, slot).minimum == 0i128
+                && |checks|::value_range_at(verdict, slot).maximum == 0i128;
             let zero_val: bool8 = zero_range || is_zero_const(program, value) || is_zero_const(program, init);
             let exact_match: bool8 = matches_scalar_upper(program, value, upper_raw, upper_init, upper_local);
             zero_val || exact_match || sub_chain_at_most_upper(program, verdict, carrier, init, upper_raw, upper_init, upper_local, 6u64) || call_result_at_most_upper(

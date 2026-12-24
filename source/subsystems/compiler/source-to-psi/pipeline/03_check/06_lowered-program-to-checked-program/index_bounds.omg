@@ -411,10 +411,10 @@ machine midpoint_below(
                 let div_inst: |lpir|::LoweredInst = program.insts[div_slot];
                 let divisor_idx: u64 = div_inst.arg_b as u64;
                 transition div_inst.op != |lpir|::OP_DIV || div_inst.imm_u64 != 0u64 || div_inst.type_id != carrier || !verdict.exact_arithmetic_proved[div_slot]
-                        || divisor_idx == 0u64 || divisor_idx > verdict.ranges.length {
+                        || divisor_idx == 0u64 || divisor_idx > |cverdict|::MAX_CHECKED_VALUES {
                     true -> false,
                     false -> {
-                        let divisor_range: |cverdict|::Interval = verdict.ranges[divisor_idx - 1u64];
+                        let divisor_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, divisor_idx - 1u64);
                         let sub_id: u32 = resolve_midpoint_init(program, block_idx, div_inst.arg_a);
                         transition !divisor_range.known || divisor_range.minimum < 2i128 || sub_id == 0u32 || ((sub_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS
                                 || ((sub_id - 1u32) as u64) >= |cverdict|::MAX_CHECKED_VALUES {
@@ -655,7 +655,7 @@ machine index_proved_below_length(
         false -> {
             let idx_slot: u64 = (resolved_idx - 1u32) as u64;
             let idx_inst: |lpir|::LoweredInst = program.insts[idx_slot];
-            let idx_range: |cverdict|::Interval = verdict.ranges[idx_slot];
+            let idx_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, idx_slot);
             let rhs_id: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, idx_inst.arg_b));
             transition {
                 idx_inst.op == |lpir|::OP_SUB -> below_extent(program, facts, workspace, verdict, machine_idx, block_idx, collection_val, resolved_idx, false),
@@ -722,7 +722,7 @@ machine index_proved_below_length(
                 true -> false,
                 false -> {
                     let inst: |lpir|::LoweredInst = program.insts[slot];
-                    let rng: |cverdict|::Interval = verdict.ranges[slot];
+                    let rng: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);
                     let rhs_id: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, inst.arg_b));
                     transition {
                         inst.op == |lpir|::OP_SUB -> below_extent(program, facts, workspace, verdict, machine_idx, block_idx, collection_val, resolved, false),
@@ -821,7 +821,7 @@ machine index_proved_below_length(
         terminates by value {
         let id: u64 = value as u64;
         transition {
-            id == 0 || id > program.inst_count || id > program.insts.length || id > verdict.ranges.length -> false,
+            id == 0 || id > program.inst_count || id > program.insts.length || id > |cverdict|::MAX_CHECKED_VALUES -> false,
             _ -> {
                 let row: |lpir|::LoweredInst = program.insts[id - 1];
                 let amount: u64 = row.arg_b as u64;
@@ -840,12 +840,12 @@ machine index_proved_below_length(
                     row.type_id != |lowered_types|::TYPE_U64 -> false,
                     row.op == |lpir|::OP_COLLECTION_LENGTH -> strict && same_extent(program, facts, workspace, row.arg_a, collection),
                     bounded_param -> true,
-                    row.op != |lpir|::OP_SUB || !verdict.exact_arithmetic_proved[id - 1] || !verdict.ranges[id - 1].known || verdict.ranges[id - 1].minimum < 0 ->
+                    row.op != |lpir|::OP_SUB || !verdict.exact_arithmetic_proved[id - 1] || !|cverdict|::range_known_at(verdict, id - 1) || |cverdict|::value_range_at(verdict, id - 1).minimum < 0 ->
                         false,
-                    amount == 0 || amount >= id || amount > verdict.ranges.length || program.insts[amount - 1].type_id != row.type_id -> false,
+                    amount == 0 || amount >= id || amount > |cverdict|::MAX_CHECKED_VALUES || program.insts[amount - 1].type_id != row.type_id -> false,
                     _ -> {
                         let source: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, row.arg_a));
-                        let step: |cverdict|::Interval = verdict.ranges[amount - 1];
+                        let step: |cverdict|::Interval = |cverdict|::value_range_at(verdict, amount - 1);
                         transition source < value && step.known && step.minimum >= 0 {
                             false -> false,
                             true -> below_extent(program, facts, workspace, verdict, machine_idx, block_idx, collection, source, strict || step.minimum > 0)
@@ -1012,8 +1012,10 @@ machine call_result_below_length(
             true -> |check_workspace|::collection_length_at(workspace, cid - 1u64),
             false -> |cverdict|::Interval { .. }
         };
-        let by_range: bool8 = aid > 0u64 && aid <= verdict.ranges.length && verdict.ranges[aid - 1u64].known && verdict.ranges[aid - 1u64].minimum >= 0i128
-            && coll_iv.known && coll_iv.minimum > 0i128 && verdict.ranges[aid - 1u64].maximum < coll_iv.minimum;
+        let by_range: bool8 = aid > 0u64 && aid <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, aid - 1u64) && |cverdict|::value_range_at(
+            verdict,
+            aid - 1u64
+        ).minimum >= 0i128 && coll_iv.known && coll_iv.minimum > 0i128 && |cverdict|::value_range_at(verdict, aid - 1u64).maximum < coll_iv.minimum;
         by_cmp || by_range
     }
 }
@@ -1032,9 +1034,9 @@ machine selected_element_range(
     let collection: u64 = read.arg_a as u64;
     let unknown: |cverdict|::Interval = |cverdict|::Interval { .. };
     transition {
-        index == 0 || index > verdict.ranges.length || collection == 0 || collection > program.insts.length -> unknown,
+        index == 0 || index > |cverdict|::MAX_CHECKED_VALUES || collection == 0 || collection > program.insts.length -> unknown,
         _ -> {
-            let position: |cverdict|::Interval = verdict.ranges[index - 1];
+            let position: |cverdict|::Interval = |cverdict|::value_range_at(verdict, index - 1);
             let array: |lpir|::LoweredInst = program.insts[collection - 1];
             let origin: u64 = match array.op == |lpir|::OP_ARRAY_INIT {
                 true -> collection,
@@ -1079,11 +1081,11 @@ machine selected_argument(
                 true -> {
                     let element: u64 = program.args[argument] as u64;
                     let slot: u64 = element -| 1u64;
-                    transition element != 0 && element < origin && slot < verdict.ranges.length && slot < program.insts.length {
+                    transition element != 0 && element < origin && slot < |cverdict|::MAX_CHECKED_VALUES && slot < program.insts.length {
                         false -> |cverdict|::Interval { .. },
                         true ->
                             match program.insts[slot].type_id == element_type {
-                                true -> verdict.ranges[slot],
+                                true -> |cverdict|::value_range_at(verdict, slot),
                                 false -> |cverdict|::Interval { .. }
                             }
                     }
@@ -1140,7 +1142,7 @@ machine array_init_element_range(
                 transition elem_val == 0u32 || ((elem_val - 1u32) as u64) >= |cverdict|::MAX_CHECKED_VALUES {
                     true -> |cverdict|::Interval { .. },
                     false -> {
-                        let elem_range: |cverdict|::Interval = verdict.ranges[(elem_val - 1u32) as u64];
+                        let elem_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, (elem_val - 1u32) as u64);
                         transition !elem_range.known {
                             true -> |cverdict|::Interval { .. },
                             false -> {
@@ -1439,8 +1441,8 @@ machine guarded_index_below_length(
             false ->
                 match is_constant {
                     true -> {
-                        let seed_iv: |cverdict|::Interval = match fid <= verdict.ranges.length && verdict.ranges[fid - 1u64].known {
-                            true -> verdict.ranges[fid - 1u64],
+                        let seed_iv: |cverdict|::Interval = match fid <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, fid - 1u64) {
+                            true -> |cverdict|::value_range_at(verdict, fid - 1u64),
                             false -> |cverdict|::unsigned_interval(0u64, 18446744073709551615u64)
                         };
                         let iv: |cverdict|::Interval = |projection_bounds|::interval(
@@ -1887,8 +1889,8 @@ machine check_index_bounds(
                     // A narrower interval is evidence at this use. If none
                     // was learned, the declared carrier can still fit in the
                     // collection. Keep that fallback out of the fact table.
-                    let index: |cverdict|::Interval = match verdict.ranges[index_slot].known {
-                        true -> verdict.ranges[index_slot],
+                    let index: |cverdict|::Interval = match |cverdict|::range_known_at(verdict, index_slot) {
+                        true -> |cverdict|::value_range_at(verdict, index_slot),
                         false -> |branch_bounds|::operand(program, facts, verdict, index_val).range
                     };
                     // Last valid start is length - width. Subtract before
@@ -2037,8 +2039,8 @@ machine minuend_in_bounds(
     transition minuend_val == 0u32 || slot >= |cverdict|::MAX_CHECKED_VALUES {
         true -> false,
         false -> {
-            let idx_iv: |cverdict|::Interval = match verdict.ranges[slot].known {
-                true -> verdict.ranges[slot],
+            let idx_iv: |cverdict|::Interval = match |cverdict|::range_known_at(verdict, slot) {
+                true -> |cverdict|::value_range_at(verdict, slot),
                 false -> |branch_bounds|::operand(program, facts, verdict, minuend_val).range
             };
             let bounded: bool8 = width > 0u64 && minimum >= width && |integer_bounds|::within_extent(idx_iv, minimum - width + 1u64);

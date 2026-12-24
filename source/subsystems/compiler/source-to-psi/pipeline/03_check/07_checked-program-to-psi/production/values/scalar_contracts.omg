@@ -626,9 +626,13 @@ machine return_sources(
             program.blocks[slot].terminator_kind != |ir|::TERM_BRANCH -> true,
             _ -> {
                 let id: u64 = program.blocks[slot].term_val_a as u64;
-                transition id > 0 && id <= verdict.ranges.length {
+                transition id > 0 && id <= |checked|::MAX_CHECKED_VALUES {
                     false -> false,
-                    true -> !verdict.ranges[id - 1].known || verdict.ranges[id - 1].minimum != verdict.ranges[id - 1].maximum
+                    true ->
+                        !|checked|::range_known_at(verdict, id - 1) || |checked|::value_range_at(verdict, id - 1).minimum != |checked|::value_range_at(
+                            verdict,
+                            id - 1
+                        ).maximum
                 }
             }
         }

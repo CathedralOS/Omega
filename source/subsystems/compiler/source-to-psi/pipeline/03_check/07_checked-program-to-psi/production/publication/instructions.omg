@@ -98,7 +98,7 @@ machine emit_block_ops(
                 original.op == |lowered_ir|::OP_CAST && !verdict.exact_arithmetic_proved[inst_slot] ->
                     |scalar_operations|::typed_literal(typed, program, verdict, inst_slot, original),
                 original.op == |lowered_ir|::OP_SIZE_OF || original.op == |lowered_ir|::OP_ALIGN_OF ->
-                    |scalar_operations|::layout_constant(typed, original, verdict.ranges[inst_slot]),
+                    |scalar_operations|::layout_constant(typed, original, |checked_verdict|::value_range_at(verdict, inst_slot)),
                 original.op == |lowered_ir|::OP_INDIRECT_CALL -> {
                     let target: u32 = |callbacks|::resolve_call(
                         typed,

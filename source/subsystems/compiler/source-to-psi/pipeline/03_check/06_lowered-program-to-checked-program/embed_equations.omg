@@ -657,7 +657,10 @@ machine value_to_poly(
                 transition raw == 0u32 || raw_id >(program.inst_count as u64) || raw_id > program.insts.length {
                     true -> ValPoly { valid: false, .. },
                     false -> {
-                        let exact_const: bool8 = raw_id <= verdict.ranges.length && verdict.ranges[raw_id - 1u64].known && verdict.ranges[raw_id - 1u64].minimum == verdict.ranges[raw_id - 1u64].maximum;
+                        let exact_const: bool8 = raw_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, raw_id - 1u64) && |checks|::value_range_at(
+                            verdict,
+                            raw_id - 1u64
+                        ).minimum == |checks|::value_range_at(verdict, raw_id - 1u64).maximum;
                         transition exact_const {
                             true ->
                                 work_loop(
@@ -667,7 +670,7 @@ machine value_to_poly(
                                     machine_idx,
                                     stack,
                                     popped,
-                                    add_signed_poly(acc, val_poly_const(verdict.ranges[raw_id - 1u64].minimum), item.negate),
+                                    add_signed_poly(acc, val_poly_const(|checks|::value_range_at(verdict, raw_id - 1u64).minimum), item.negate),
                                     fuel - 1u64
                                 ),
                             false -> {
@@ -3621,8 +3624,10 @@ public machine proves_machine_ensures(
         let field_arg: u32 = struct_init_field_arg(program, ret_inst, (field_one_based -| 1u32) as u64);
         let arg_id: u64 = field_arg as u64;
         let arg_inst: |ir|::LoweredInst = inst_of(program, field_arg);
-        (arg_inst.op == |ir|::OP_CONST_BOOL && arg_inst.imm_u64 == 0u64) || (arg_id > 0u64 && arg_id <= verdict.ranges.length && verdict.ranges[arg_id - 1u64].known
-            && verdict.ranges[arg_id - 1u64].minimum == 0i128 && verdict.ranges[arg_id - 1u64].maximum == 0i128)
+        (arg_inst.op == |ir|::OP_CONST_BOOL && arg_inst.imm_u64 == 0u64) || (arg_id > 0u64 && arg_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+            verdict,
+            arg_id - 1u64
+        ) && |checks|::value_range_at(verdict, arg_id - 1u64).minimum == 0i128 && |checks|::value_range_at(verdict, arg_id - 1u64).maximum == 0i128)
     }
 
     // If `return_val_id` was produced by a call whose `established_embeds` entry
