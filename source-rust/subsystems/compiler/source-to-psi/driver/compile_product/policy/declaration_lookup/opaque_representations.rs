@@ -55,6 +55,8 @@ struct CarrierGraph<'syntax> {
     dense: &'syntax DenseSyntaxIndex,
     resolved: &'syntax ResolvedSideTable,
     declarations: Vec<Option<&'syntax Item>>, // Dense lookup indexed by `SymbolId::zero_based_index()`.
+    product_data: super::RootNameIndex,
+    product_conformances: super::RootNameIndex,
 }
 
 impl<'syntax> CarrierGraph<'syntax> {
@@ -62,15 +64,52 @@ impl<'syntax> CarrierGraph<'syntax> {
         syntax: &'syntax SyntaxTrees,
         dense: &'syntax DenseSyntaxIndex,
         resolved: &'syntax ResolvedSideTable,
+        sources: &crate::source_inputs::SourceMap,
     ) -> Self {
         let mut declarations = Vec::new();
+        let mut product_data = super::RootNameIndex::new();
+        let mut product_conformances = super::RootNameIndex::new();
         for &handle in syntax.root_item_handles() {
+            let item = syntax.root_item(handle);
             if let Some(symbol) = resolved.item_symbol(dense, handle) {
                 let index = symbol.zero_based_index();
                 if index >= declarations.len() {
                     declarations.resize(index + 1, None);
                 }
-                declarations[index] = Some(syntax.root_item(handle));
+                declarations[index] = Some(item);
+            }
+            match item {
+                Item::Data(data) => {
+                    let span = data.name.source_span();
+                    if sources.source_is_selected(span.source_id)
+                        && sources.get(span.source_id).is_some_and(|file| {
+                            file.dependency_scope == source_provenance::DependencyScope::Product
+                        })
+                    {
+                        product_data.insert(data.name.as_str(syntax), handle);
+                    }
+                }
+                Item::Conformance(witness) => {
+                    if let Some(alias) = witness.alias.as_ref() {
+                        let span = alias.source_span();
+                        if sources.source_is_selected(span.source_id)
+                            && sources.get(span.source_id).is_some_and(|file| {
+                                file.dependency_scope == source_provenance::DependencyScope::Product
+                            })
+                        {
+                            product_conformances.insert(alias.as_str(syntax), handle);
+                        }
+                    }
+                }
+                Item::Capability(_)
+                | Item::Const(_)
+                | Item::Domain(_)
+                | Item::Machine(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_)
+                | Item::Use(_) => {}
             }
         }
         Self {
@@ -78,6 +117,8 @@ impl<'syntax> CarrierGraph<'syntax> {
             dense,
             resolved,
             declarations,
+            product_data,
+            product_conformances,
         }
     }
 
@@ -237,21 +278,18 @@ impl<'syntax> CarrierGraph<'syntax> {
             &operand.path,
         );
         let syntax = self.syntax;
-        let mut candidates = syntax
-            .root_item_handles()
-            .iter()
-            .copied()
+        let mut candidates = self
+            .product_conformances
+            .iter_named(scope.leaf_name())
             .filter_map(|handle| {
                 let Item::Conformance(witness) = syntax.root_item(handle) else {
                     return None;
                 };
                 let alias = witness.alias.as_ref()?;
                 let span = alias.source_span();
-                (sources.source_is_selected(span.source_id)
-                    && sources.get(span.source_id)?.dependency_scope
-                        == source_provenance::DependencyScope::Product
-                    && scope.contains(sources, alias.as_str(syntax), span, witness.is_public))
-                .then_some((handle, witness))
+                scope
+                    .contains(sources, alias.as_str(syntax), span, witness.is_public)
+                    .then_some((handle, witness))
             });
         let (Some((conformance_handle, witness)), None) = (candidates.next(), candidates.next())
         else {
@@ -290,40 +328,34 @@ impl<'syntax> CarrierGraph<'syntax> {
             carrier_type_reference: *carrier,
         })
     }
-}
 
-fn find_unique_product_data_in_syntax<'syntax>(
-    syntax: &'syntax SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    sources: &crate::source_inputs::SourceMap,
-    occurrence: source_text::SourceSpan,
-    path: &str,
-) -> Option<(SymbolId, &'syntax syntax_trees::item::DataDefinition)> {
-    let scope = super::SideTableProductScope::new(sources, resolved, occurrence, path);
-    let mut matches = syntax
-        .root_item_handles()
-        .iter()
-        .copied()
-        .filter_map(|handle| {
-            let Item::Data(data) = syntax.root_item(handle) else {
-                return None;
-            };
-            let name = data.name.as_str(syntax);
-            let span = data.name.source_span();
-            let file = sources.get(span.source_id)?;
-            if !sources.source_is_selected(span.source_id)
-                || file.dependency_scope != source_provenance::DependencyScope::Product
-                || !scope.contains(sources, name, span, data.is_public)
-            {
-                return None;
-            }
-            let symbol = resolved.item_symbol(dense_index, handle)?;
-            Some((symbol, data))
-        });
-    match (matches.next(), matches.next()) {
-        (Some(found), None) => Some(found),
-        _ => None,
+    fn unique_product_data(
+        &self,
+        sources: &crate::source_inputs::SourceMap,
+        occurrence: source_text::SourceSpan,
+        path: &str,
+    ) -> Option<(SymbolId, &'syntax syntax_trees::item::DataDefinition)> {
+        let scope = super::SideTableProductScope::new(sources, self.resolved, occurrence, path);
+        let syntax = self.syntax;
+        let mut matches = self
+            .product_data
+            .iter_named(scope.leaf_name())
+            .filter_map(|handle| {
+                let Item::Data(data) = syntax.root_item(handle) else {
+                    return None;
+                };
+                let name = data.name.as_str(syntax);
+                let span = data.name.source_span();
+                if !scope.contains(sources, name, span, data.is_public) {
+                    return None;
+                }
+                let symbol = self.resolved.item_symbol(self.dense, handle)?;
+                Some((symbol, data))
+            });
+        match (matches.next(), matches.next()) {
+            (Some(found), None) => Some(found),
+            _ => None,
+        }
     }
 }
 
@@ -349,7 +381,7 @@ pub fn collect_opaque_representations_from_side_tables(
         declared,
         BuildOperation::RepresentationSelection,
     )?;
-    let graph = CarrierGraph::new(syntax, dense_index, resolved);
+    let graph = CarrierGraph::new(syntax, dense_index, resolved, sources);
     let validate_request = |request: &ProductDeclarationRequest| {
         request.validate_shape().map_err(|reason| {
             refusal(
@@ -365,14 +397,9 @@ pub fn collect_opaque_representations_from_side_tables(
                 "opaque representation selection needs opaque and conformance operands",
             ));
         };
-        let Some((opaque_symbol, opaque_data)) = find_unique_product_data_in_syntax(
-            syntax,
-            dense_index,
-            resolved,
-            sources,
-            opaque_operand.source_span,
-            &opaque_operand.path,
-        ) else {
+        let Some((opaque_symbol, opaque_data)) =
+            graph.unique_product_data(sources, opaque_operand.source_span, &opaque_operand.path)
+        else {
             return Err(refusal(
                 request,
                 DriverRefusalKind::BuildRequestOperandInvalid,

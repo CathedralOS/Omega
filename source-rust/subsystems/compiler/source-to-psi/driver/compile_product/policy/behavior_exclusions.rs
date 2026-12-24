@@ -37,6 +37,7 @@ fn resolve_excluded_service_in_syntax(
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
     sources: &crate::source_inputs::SourceMap,
+    boundary_traits: &super::declaration_lookup::RootNameIndex,
     request: &ProductDeclarationRequest,
 ) -> Result<(SymbolId, String), Vec<Diagnostic>> {
     request.validate_shape().map_err(|reason| {
@@ -59,31 +60,15 @@ fn resolve_excluded_service_in_syntax(
         operand.source_span,
         &operand.path,
     );
-    let mut matches = syntax
-        .root_item_handles()
-        .iter()
-        .copied()
+    let mut matches = boundary_traits
+        .iter_named(scope.leaf_name())
         .filter_map(|handle| {
             let Item::Trait(definition) = syntax.root_item(handle) else {
                 return None;
             };
-            if !definition.is_boundary
-                || !definition.lifetime_parameters.is_empty()
-                || !syntax
-                    .tables
-                    .items
-                    .type_parameters(definition.type_parameters)
-                    .is_empty()
-            {
-                return None;
-            }
             let name = definition.name.as_str(syntax);
             let span = definition.name.source_span();
-            let file = sources.get(span.source_id)?;
-            if !sources.source_is_selected(span.source_id)
-                || file.dependency_scope != DependencyScope::Product
-                || !scope.contains(sources, name, span, definition.is_public)
-            {
+            if !scope.contains(sources, name, span, definition.is_public) {
                 return None;
             }
             let symbol = resolved.item_symbol(dense_index, handle)?;
@@ -154,6 +139,27 @@ pub fn admit_from_side_tables(
             declared,
             BuildOperation::ServiceExclusion,
         )?;
+        let mut boundary_traits = super::declaration_lookup::RootNameIndex::new();
+        for &handle in syntax.root_item_handles() {
+            if let Item::Trait(definition) = syntax.root_item(handle)
+                && definition.is_boundary
+                && definition.lifetime_parameters.is_empty()
+                && syntax
+                    .tables
+                    .items
+                    .type_parameters(definition.type_parameters)
+                    .is_empty()
+            {
+                let span = definition.name.source_span();
+                if sources.source_is_selected(span.source_id)
+                    && sources
+                        .get(span.source_id)
+                        .is_some_and(|file| file.dependency_scope == DependencyScope::Product)
+                {
+                    boundary_traits.insert(definition.name.as_str(syntax), handle);
+                }
+            }
+        }
         // Validate every authored `ServiceExclusion` row up front so unexecuted
         // Build branches still fail closed on invisible or malformed operands.
         let mut checked = Vec::with_capacity(authored.rows().len());
@@ -163,6 +169,7 @@ pub fn admit_from_side_tables(
                 dense_index,
                 resolved,
                 sources,
+                &boundary_traits,
                 row.request,
             )?;
             checked.push(Some(SideTableAuthoredBehaviorExclusion {

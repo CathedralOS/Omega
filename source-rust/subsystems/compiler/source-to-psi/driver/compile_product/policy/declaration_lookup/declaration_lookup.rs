@@ -261,6 +261,10 @@ impl<'path> SideTableProductScope<'path> {
         }
     }
 
+    pub(in super::super) fn leaf_name(&self) -> &'path str {
+        self.path
+    }
+
     pub(in super::super) fn name_matches(&self, item_name: &str) -> bool {
         item_name == self.path
     }
@@ -293,6 +297,60 @@ impl<'path> SideTableProductScope<'path> {
             _ => false,
         };
         same_package || is_public
+    }
+}
+
+#[inline]
+fn fnv1a_name_hash(name: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for &b in name.as_bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// Flat hash-bucketed index mapping root declaration leaf names to their
+/// `ItemHandle`s so policy collectors resolve requests in O(1) instead of
+/// rescanning `syntax.root_item_handles()` per request.
+pub(in super::super) struct RootNameIndex {
+    heads: arena::FlatFnvMap<u64, u32>,
+    nodes: Vec<(syntax_trees::item::ItemHandle, u32)>,
+}
+
+impl RootNameIndex {
+    pub(in super::super) fn new() -> Self {
+        Self {
+            heads: arena::FlatFnvMap::new(),
+            nodes: Vec::new(),
+        }
+    }
+
+    pub(in super::super) fn insert(&mut self, name: &str, handle: syntax_trees::item::ItemHandle) {
+        let key = fnv1a_name_hash(name);
+        let prev = self.heads.get(key).copied().unwrap_or(u32::MAX);
+        let slot = self.nodes.len() as u32;
+        self.nodes.push((handle, prev));
+        self.heads.insert(key, slot);
+    }
+
+    pub(in super::super) fn iter_named<'a>(
+        &'a self,
+        name: &str,
+    ) -> impl Iterator<Item = syntax_trees::item::ItemHandle> + 'a {
+        let mut cursor = self
+            .heads
+            .get(fnv1a_name_hash(name))
+            .copied()
+            .unwrap_or(u32::MAX);
+        std::iter::from_fn(move || {
+            if cursor == u32::MAX {
+                return None;
+            }
+            let (handle, next) = self.nodes[cursor as usize];
+            cursor = next;
+            Some(handle)
+        })
     }
 }
 
