@@ -49,13 +49,6 @@ public data BatchLimitResult [copy] {
     output_bytes: u64;
 }
 
-public data BatchRequestBuffer [copy] {
-    bytes: [u8; 128];
-    len: u64;
-    exact_capacity: u64;
-    reallocs: u64;
-}
-
 public data BatchRequestSliceResult [copy] {
     err: u64;
     len: u64;
@@ -84,230 +77,27 @@ data SizeParseResult [copy] {
 machine zero20(
 ) -> [u8; 20] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ]
 }
 
 public machine zero64(
 ) -> [u8; 64] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8
     ]
 }
 
 public machine zero128(
 ) -> [u8; 128] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ]
 }
 
@@ -448,17 +238,6 @@ public machine git_batch_output_limit_in_slice(
     transition (count > entries.length) {
         true -> BatchLimitResult { err: ERR_OVERFLOW, output_bytes: 0u64 },
         false -> git_batch_output_limit_slice_loop(entries, 0u64, count, max_bytes, 0u64, 0u64)
-    }
-}
-
-public machine git_batch_output_limit(
-    entries: @[BatchEntry; 4],
-    count: u64,
-    max_bytes: u64
-) -> BatchLimitResult {
-    transition (count > 4u64) {
-        true -> BatchLimitResult { err: ERR_OVERFLOW, output_bytes: 0u64 },
-        false -> git_batch_output_limit_in_slice(@entries[..], count, max_bytes)
     }
 }
 
@@ -609,38 +388,6 @@ public machine git_batch_request_bytes_into(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-public machine git_batch_request_bytes(
-    entries: @[BatchEntry; 4],
-    count: u64
-) -> BatchRequestBuffer {
-    mutable bytes: [u8; 128] = zero128();
-    transition (count > 4u64) {
-        true -> BatchRequestBuffer {
-                bytes: bytes,
-                len: 0u64,
-                exact_capacity: 0u64,
-                reallocs: 0u64
-            },
-        false -> {
-            let res: BatchRequestSliceResult = git_batch_request_bytes_into(@entries[..], count, @mutable bytes[..]);
-            transition (res.err != ERR_OK) {
-                true -> BatchRequestBuffer {
-                        bytes: bytes,
-                        len: 0u64,
-                        exact_capacity: 0u64,
-                        reallocs: 0u64
-                    },
-                false -> BatchRequestBuffer {
-                        bytes: bytes,
-                        len: res.len,
-                        exact_capacity: res.exact_capacity,
-                        reallocs: 0u64
-                    }
             }
         }
     }
@@ -802,20 +549,6 @@ public machine matches_blob_header_slice(
                 }
             }
         }
-    }
-}
-
-public machine matches_blob_header(
-    buf: @[u8; 128],
-    start: u64,
-    header_end: u64,
-    oid: @[u8; 64],
-    oid_len: u64,
-    size: u64
-) -> bool8 {
-    transition (oid_len == 0u64 || oid_len > 64u64) {
-        true -> false,
-        false -> matches_blob_header_slice(@buf[..], start, header_end, @oid[0u64..oid_len], size)
     }
 }
 
@@ -1054,23 +787,6 @@ public machine assign_git_batch_output_in_slice(
     }
 }
 
-public machine assign_git_batch_output(
-    entries: @mutable [BatchEntry; 4],
-    count: u64,
-    output: @[u8; 128],
-    output_len: u64
-) -> BatchAssignResult {
-    transition (count > 4u64 || output_len > 128u64) {
-        true -> BatchAssignResult {
-                err: ERR_OVERFLOW,
-                blob_entries: 0u64,
-                header_heap_allocs: 0u64,
-                skipped_arc_alloc: false
-            },
-        false -> assign_git_batch_output_in_slice(@mutable entries[..], count, @output[0u64..output_len])
-    }
-}
-
 machine is_lower_hex(
     b: u8
 ) -> bool8 {
@@ -1100,16 +816,6 @@ public machine validate_requested_oid_slice(
     transition (oid.length == 40u64 || oid.length == 64u64) {
         false -> false,
         true -> validate_requested_oid_slice_loop(oid, 0u64)
-    }
-}
-
-public machine validate_requested_oid(
-    oid: @[u8; 64],
-    oid_len: u64
-) -> bool8 {
-    transition (oid_len > 64u64) {
-        true -> false,
-        false -> validate_requested_oid_slice(@oid[0u64..oid_len])
     }
 }
 
@@ -1358,55 +1064,6 @@ public machine parse_availability_response_slice(
                                         }
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine parse_availability_response(
-    oid: @[u8; 64],
-    oid_len: u64,
-    success: bool8,
-    stdout: @[u8; 128],
-    stdout_len: u64,
-    stderr_len: u64
-) -> AvailabilityResult {
-    transition (oid_len > 64u64) {
-        true -> AvailabilityResult {
-                err: ERR_INVALID_OID,
-                present: false,
-                kind: OBJ_NONE,
-                size: 0u64
-            },
-        false -> {
-            transition (!validate_requested_oid_slice(@oid[0u64..oid_len])) {
-                true -> AvailabilityResult {
-                        err: ERR_INVALID_OID,
-                        present: false,
-                        kind: OBJ_NONE,
-                        size: 0u64
-                    },
-                false -> {
-                    transition (!success) {
-                        true -> AvailabilityResult {
-                                err: ERR_COMMAND_FAILED,
-                                present: false,
-                                kind: OBJ_NONE,
-                                size: 0u64
-                            },
-                        false -> {
-                            transition (stdout_len > 128u64) {
-                                true -> AvailabilityResult {
-                                        err: ERR_INVALID_AVAILABILITY,
-                                        present: false,
-                                        kind: OBJ_NONE,
-                                        size: 0u64
-                                    },
-                                false -> parse_availability_response_slice(@oid[0u64..oid_len], true, @stdout[0u64..stdout_len], stderr_len)
                             }
                         }
                     }

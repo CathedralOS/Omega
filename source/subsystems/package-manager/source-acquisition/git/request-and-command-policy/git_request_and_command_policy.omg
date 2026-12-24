@@ -40,70 +40,9 @@ public data SealedTransportPolicy [copy] {
 public machine zero64(
 ) -> [u8; 64] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8
     ]
 }
 
@@ -186,27 +125,6 @@ public machine validate_git_revision_slice(
                             let err: u64 = validate_revision_slice_loop(buf, 0u64, 0u8);
                             RevisionCheckResult { err: err, passes: 1u64 }
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine validate_git_revision(
-    buf: @[u8; 64],
-    len: u64,
-    max_len: u64
-) -> RevisionCheckResult {
-    transition (len == 0u64) {
-        true -> RevisionCheckResult { err: REV_EMPTY, passes: 0u64 },
-        false -> {
-            transition (len > max_len) {
-                true -> RevisionCheckResult { err: REV_TOO_LONG, passes: 0u64 },
-                false -> {
-                    transition (len > 64u64) {
-                        true -> RevisionCheckResult { err: REV_INVALID, passes: 0u64 },
-                        false -> validate_git_revision_slice(@buf[0u64..len], max_len)
                     }
                 }
             }

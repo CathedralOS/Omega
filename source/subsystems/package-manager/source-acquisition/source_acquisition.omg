@@ -59,13 +59,6 @@ public machine acq_verify_snapshot_directory_mode(
     |acq_snap|::verify_snapshot_directory_mode(is_unix, unix_mode)
 }
 
-public machine acq_git_batch_validate_oid(
-    oid: @[u8; 64],
-    oid_len: u64
-) -> bool8 {
-    |git_batch|::validate_requested_oid(oid, oid_len)
-}
-
 public machine acq_git_cache_init_arg_count(
     algorithm: u64
 ) -> u64 {
@@ -102,14 +95,6 @@ public machine acq_git_entry_carries_blob(
     kind: u64
 ) -> bool8 {
     |git_obj_proj|::carries_blob(kind)
-}
-
-public machine acq_git_revision_valid(
-    buf: @[u8; 64],
-    len: u64,
-    max_len: u64
-) -> bool8 {
-    |git_req|::validate_git_revision(buf, len, max_len).err == 0u64
 }
 
 public machine acq_git_permits_new_acquisition(
