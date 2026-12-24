@@ -126,29 +126,11 @@ public machine ev_enc_policy_row_slice_builder_finish(
     |enc_rows|::row_slice_builder_finish(b, rows)
 }
 
-public machine ev_rec_clauses_cursor_finish_ok(
-    len: u64
-) -> bool8
-    requires len <= 64u64 {
-    mutable bytes: [u8; 64];
-    let cursor: |rec_cl|::ByteCursor = |rec_cl|::cursor_new(bytes, len);
-    |rec_cl|::cursor_finish(cursor) == |rec_cl|::REC_OK
-}
-
 public machine ev_rec_clauses_slice_cursor_finish_ok(
     bytes: @[u8],
     pos: u64
 ) -> bool8 {
     |rec_cl|::slice_cursor_finish(bytes, pos) == |rec_cl|::REC_OK
-}
-
-public machine ev_rec_terminal_cursor_finish_ok(
-    len: u64
-) -> bool8
-    requires len <= 128u64 {
-    mutable bytes: [u8; 128];
-    let cursor: |rec_term|::RecCursor = |rec_term|::cursor_new(bytes, len);
-    |rec_term|::cursor_finish(cursor) == |rec_term|::REC_OK
 }
 
 public machine ev_rec_terminal_slice_cursor_finish_ok(

@@ -2,9 +2,6 @@
 // bindings/locators, callable contracts/propositions/binders, public declaration
 // clauses, and structural expression primitive/integer-binary tags.
 // 1:1 port of review/evidence/src/encoding/recovery/policy/{components/external.rs,clauses/{contracts.rs,declarations.rs,structural_expressions/tags.rs}}.
-
-public const MAX_INPUT: u64 = 64u64;
-
 // Recovery error codes (`PackagePolicyRecoveryError`).
 public const REC_OK: u8 = 0u8;
 public const REC_UNEXPECTED_END: u8 = 1u8;
@@ -45,12 +42,6 @@ public const CONTRACT_REQUIRES: u8 = 0u8;
 public const CONTRACT_ENSURES: u8 = 1u8;
 public const CONTRACT_ENSURES_CASE: u8 = 2u8;
 
-public data ByteCursor [copy] {
-    bytes: [u8; 64];
-    len: u64;
-    pos: u64;
-}
-
 public data PrimitiveDecodeResult [copy] {
     status: u8;
     tag: u8;
@@ -76,30 +67,11 @@ public data BinderArgResult [copy] {
     value_tag: u8;
 }
 
-public machine cursor_new(
-    bytes: [u8; 64],
-    len: u64
-) -> ByteCursor
-    requires len <= MAX_INPUT
-    ensures result.len <= MAX_INPUT
-    ensures result.pos <= result.len {
-    ByteCursor { bytes: bytes, len: len, pos: 0u64 }
-}
-
 public machine slice_cursor_finish(
     bytes: @[u8],
     pos: u64
 ) -> u8 {
     match pos == bytes.length {
-        true -> REC_OK,
-        false -> REC_TRAILING_BYTES
-    }
-}
-
-public machine cursor_finish(
-    c: ByteCursor
-) -> u8 {
-    match c.pos == c.len {
         true -> REC_OK,
         false -> REC_TRAILING_BYTES
     }
@@ -259,21 +231,6 @@ public machine decode_primitive_type_slice(
     }
 }
 
-// 1:1 port of `structural_expressions/tags.rs::primitive_type`.
-public machine decode_primitive_type(
-    c: @mutable ByteCursor
-) -> PrimitiveDecodeResult
-    requires c.len <= MAX_INPUT
-    requires c.pos <= c.len
-    ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len {
-    let len: u64 = c.len;
-    mutable pos: u64 = c.pos;
-    let res: PrimitiveDecodeResult = decode_primitive_type_slice(@c.bytes[0u64..len], @mutable pos);
-    c.pos = pos;
-    res
-}
-
 // Unbounded caller-slice port of `structural_expressions/tags.rs::integer_binary`.
 public machine decode_integer_binary_tag_slice(
     bytes: @[u8],
@@ -291,21 +248,6 @@ public machine decode_integer_binary_tag_slice(
                 false -> TagDecodeResult { status: REC_OK, tag: tag }
             }
     }
-}
-
-// 1:1 port of `structural_expressions/tags.rs::integer_binary`.
-public machine decode_integer_binary_tag(
-    c: @mutable ByteCursor
-) -> TagDecodeResult
-    requires c.len <= MAX_INPUT
-    requires c.pos <= c.len
-    ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len {
-    let len: u64 = c.len;
-    mutable pos: u64 = c.pos;
-    let res: TagDecodeResult = decode_integer_binary_tag_slice(@c.bytes[0u64..len], @mutable pos);
-    c.pos = pos;
-    res
 }
 
 // Unbounded caller-slice port of `external.rs::binding` tag classification (tags 2, 3, 4 retired).
@@ -330,21 +272,6 @@ public machine decode_external_binding_tag_slice(
     }
 }
 
-// 1:1 port of `external.rs::binding` tag classification (tags 2, 3, 4 retired).
-public machine decode_external_binding_tag(
-    c: @mutable ByteCursor
-) -> TagDecodeResult
-    requires c.len <= MAX_INPUT
-    requires c.pos <= c.len
-    ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len {
-    let len: u64 = c.len;
-    mutable pos: u64 = c.pos;
-    let res: TagDecodeResult = decode_external_binding_tag_slice(@c.bytes[0u64..len], @mutable pos);
-    c.pos = pos;
-    res
-}
-
 // Unbounded caller-slice port of `external.rs::locator` tag classification (`0..=4`).
 public machine decode_foreign_locator_tag_slice(
     bytes: @[u8],
@@ -362,21 +289,6 @@ public machine decode_foreign_locator_tag_slice(
                 false -> TagDecodeResult { status: REC_OK, tag: tag }
             }
     }
-}
-
-// 1:1 port of `external.rs::locator` tag classification (`0..=4`).
-public machine decode_foreign_locator_tag(
-    c: @mutable ByteCursor
-) -> TagDecodeResult
-    requires c.len <= MAX_INPUT
-    requires c.pos <= c.len
-    ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len {
-    let len: u64 = c.len;
-    mutable pos: u64 = c.pos;
-    let res: TagDecodeResult = decode_foreign_locator_tag_slice(@c.bytes[0u64..len], @mutable pos);
-    c.pos = pos;
-    res
 }
 
 // 1:1 port of `contracts.rs::callable_contract` kind/binding/retired-witness-lane checks.
@@ -436,21 +348,6 @@ public machine decode_contract_fact_tag_slice(
     }
 }
 
-// 1:1 port of `contracts.rs::contract_fact` tag check (tag 4 retired carry permission).
-public machine decode_contract_fact_tag(
-    c: @mutable ByteCursor
-) -> TagDecodeResult
-    requires c.len <= MAX_INPUT
-    requires c.pos <= c.len
-    ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len {
-    let len: u64 = c.len;
-    mutable pos: u64 = c.pos;
-    let res: TagDecodeResult = decode_contract_fact_tag_slice(@c.bytes[0u64..len], @mutable pos);
-    c.pos = pos;
-    res
-}
-
 // Unbounded caller-slice port of `contracts.rs::binder_argument` (value tag 3 retired evidence projection).
 public machine decode_binder_argument_tags_slice(
     bytes: @[u8],
@@ -485,21 +382,6 @@ public machine decode_binder_argument_tags_slice(
     }
 }
 
-// 1:1 port of `contracts.rs::binder_argument` (value tag 3 retired evidence projection).
-public machine decode_binder_argument_tags(
-    c: @mutable ByteCursor
-) -> BinderArgResult
-    requires c.len <= MAX_INPUT
-    requires c.pos <= c.len
-    ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len {
-    let len: u64 = c.len;
-    mutable pos: u64 = c.pos;
-    let res: BinderArgResult = decode_binder_argument_tags_slice(@c.bytes[0u64..len], @mutable pos);
-    c.pos = pos;
-    res
-}
-
 // Unbounded caller-slice port of `declarations.rs::{alias_atom,proposition_shape body,operator_spelling}`.
 public machine decode_proposition_body_tag_slice(
     bytes: @[u8],
@@ -521,21 +403,6 @@ public machine decode_proposition_body_tag_slice(
     }
 }
 
-// 1:1 port of `declarations.rs::{alias_atom,proposition_shape body,operator_spelling}`.
-public machine decode_proposition_body_tag(
-    c: @mutable ByteCursor
-) -> TagDecodeResult
-    requires c.len <= MAX_INPUT
-    requires c.pos <= c.len
-    ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len {
-    let len: u64 = c.len;
-    mutable pos: u64 = c.pos;
-    let res: TagDecodeResult = decode_proposition_body_tag_slice(@c.bytes[0u64..len], @mutable pos);
-    c.pos = pos;
-    res
-}
-
 public machine decode_operator_spelling_tag_slice(
     bytes: @[u8],
     pos: @mutable u64
@@ -552,18 +419,4 @@ public machine decode_operator_spelling_tag_slice(
                 false -> TagDecodeResult { status: REC_OK, tag: tag }
             }
     }
-}
-
-public machine decode_operator_spelling_tag(
-    c: @mutable ByteCursor
-) -> TagDecodeResult
-    requires c.len <= MAX_INPUT
-    requires c.pos <= c.len
-    ensures c.len <= MAX_INPUT
-    ensures c.pos <= c.len {
-    let len: u64 = c.len;
-    mutable pos: u64 = c.pos;
-    let res: TagDecodeResult = decode_operator_spelling_tag_slice(@c.bytes[0u64..len], @mutable pos);
-    c.pos = pos;
-    res
 }
