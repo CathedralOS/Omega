@@ -1,5 +1,5 @@
 use proofs/bounds/value_origins.omg;
-use result_fields.omg;
+use results/result_fields.omg;
 // A comparison constrains each of its operands on the chosen edge.
 // Derive the constraint from the checked SSA operands. Repeated reads can
 // reuse it only while the local denotes that same value.

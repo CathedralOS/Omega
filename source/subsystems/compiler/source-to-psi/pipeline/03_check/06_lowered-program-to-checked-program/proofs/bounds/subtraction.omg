@@ -3,14 +3,14 @@
 use proofs/bounds/collection_bounds.omg;
 use proofs/bounds/record_limits.omg as records;
 use proofs/bounds/argument_order.omg;
-use entry_guards.omg as guards;
+use invocations/entry_guards.omg as guards;
 use proofs/bounds/branch_bounds.omg as bounds;
 use proofs/bounds/parameter_order.omg as order_proof;
 use proofs/bounds/projection_bounds.omg as projection;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use check_workspace.omg;
-use scalar_facts.omg;
+use engine/check_workspace.omg;
+use bounds/scalar_facts.omg;
 use {checked_program}/checked_program_verdict.omg as checks;
 
 machine order(

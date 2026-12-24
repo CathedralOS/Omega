@@ -1,6 +1,6 @@
 // Follow the count comparisons that dominate a use. Each comparison can
 // add at most one new endpoint, including when both directions are equal.
-use check_workspace.omg as flow;
+use engine/check_workspace.omg as flow;
 use proofs/bounds/branch_bounds.omg as bounds;
 use proofs/bounds/projection_bounds.omg as projection;
 use {lowered_program_names}/lowered_program_ir.omg as ir;

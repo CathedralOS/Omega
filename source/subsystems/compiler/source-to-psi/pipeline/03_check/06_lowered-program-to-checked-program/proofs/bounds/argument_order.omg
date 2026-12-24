@@ -3,7 +3,7 @@
 // satisfy the same bound before the callee can rely on it.
 use proofs/bounds/projection_bounds.omg as projections;
 use proofs/bounds/record_limits.omg as records;
-use check_workspace.omg as flow;
+use engine/check_workspace.omg as flow;
 use proofs/bounds/branch_bounds.omg as branches;
 use proofs/bounds/parameter_order.omg as order;
 use {checked_program}/checked_program_verdict.omg as checks;

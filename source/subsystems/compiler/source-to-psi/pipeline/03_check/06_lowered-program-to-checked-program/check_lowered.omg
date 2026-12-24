@@ -12,10 +12,10 @@
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {omega_arena}/csr_table.omg as csr;
-use check_workspace.omg;
+use engine/check_workspace.omg;
 use proof_read_deps.omg as prd;
-use waiting_guarantees.omg;
-use machine_checks.omg;
+use borrows/waiting_guarantees.omg;
+use engine/machine_checks.omg;
 
 // `used` is false only in fresh zero-filled storage. A second check in
 // the same scratch is refused rather than reading stale tables.

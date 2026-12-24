@@ -1,11 +1,11 @@
 use fixture_types.omg;
 use proofs/bounds/branch_bounds.omg as bounds;
 use proofs/bounds/projection_bounds.omg as projections;
-use bitmask_set.omg as bitmasks;
-use deadlock_graph.omg as deadlock;
-use call_progress.omg as progress;
-use check_workspace.omg;
-use borrow_checks.omg;
+use dataflow/bitmask_set.omg as bitmasks;
+use engine/deadlock_graph.omg as deadlock;
+use invocations/call_progress.omg as progress;
+use engine/check_workspace.omg;
+use borrows/borrow_checks.omg;
 use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
