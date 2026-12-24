@@ -297,56 +297,34 @@ impl SideTableTyper<'_> {
                     let mut a_desc = self.type_description(a_ty, 0, None).unwrap_or_default();
                     if !e_desc.is_empty() && e_desc == a_desc {
                         let owner_source =
-                            self.ast
-                                .root_item_handles()
-                                .iter()
-                                .copied()
-                                .find_map(|handle| {
-                                    (self
-                                        .resolved
-                                        .item_symbol(self.dense_index, handle)
-                                        .map(|sym| sym.raw())
-                                        == Some(owner_sym))
-                                    .then(|| match self.ast.root_item(handle) {
-                                        Item::Data(data) => Some(data.name.source_span().source_id),
-                                        Item::TypeAlias(alias) => {
-                                            Some(alias.name.source_span().source_id)
+                            self.data_sources.get(owner_sym).copied().or_else(|| {
+                                self.find_alias(owner_sym)?;
+                                self.ast
+                                    .root_item_handles()
+                                    .iter()
+                                    .copied()
+                                    .find_map(|handle| {
+                                        if self
+                                            .resolved
+                                            .item_symbol(self.dense_index, handle)
+                                            .map(|sym| sym.raw())
+                                            != Some(owner_sym)
+                                        {
+                                            return None;
                                         }
-                                        Item::Capability(_)
-                                        | Item::Conformance(_)
-                                        | Item::Const(_)
-                                        | Item::Domain(_)
-                                        | Item::Machine(_)
-                                        | Item::Measure(_)
-                                        | Item::Package(_)
-                                        | Item::Trait(_)
-                                        | Item::Use(_) => None,
+                                        let Item::TypeAlias(alias) = self.ast.root_item(handle)
+                                        else {
+                                            return None;
+                                        };
+                                        Some(alias.name.source_span().source_id)
                                     })
-                                    .flatten()
-                                });
+                            });
                         let qualify_nominal = |ty: TypeId, base: &str| -> Option<String> {
                             let row = pool.row(pool.peel_references(ty))?;
                             if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) {
                                 return None;
                             }
-                            let target_source =
-                                self.ast.root_item_handles().iter().copied().find_map(
-                                    |handle| {
-                                        (self
-                                            .resolved
-                                            .item_symbol(self.dense_index, handle)
-                                            .map(|sym| sym.raw())
-                                            == Some(row.data_first))
-                                        .then(|| {
-                                            let Item::Data(data) = self.ast.root_item(handle)
-                                            else {
-                                                return None;
-                                            };
-                                            Some(data.name.source_span().source_id)
-                                        })
-                                        .flatten()
-                                    },
-                                )?;
+                            let target_source = self.data_sources.get(row.data_first).copied()?;
                             let aliases = || {
                                 self.resolved
                                     .file_alias_spellings

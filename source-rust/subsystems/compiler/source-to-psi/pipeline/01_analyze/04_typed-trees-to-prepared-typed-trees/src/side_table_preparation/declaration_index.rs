@@ -78,6 +78,7 @@ pub(super) struct ActiveSpecializationScope<'a> {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ConstDeclRecord {
     pub(super) symbol_id: u32,
+    pub(super) item: ItemHandle,
     pub(super) initializer: ExpressionHandle,
 }
 
@@ -477,6 +478,7 @@ impl DeclarationIndex {
                 if symbol_id != NONE_SENTINEL {
                     self.consts.push(ConstDeclRecord {
                         symbol_id,
+                        item: item_handle,
                         initializer: constant.value(),
                     });
                 }

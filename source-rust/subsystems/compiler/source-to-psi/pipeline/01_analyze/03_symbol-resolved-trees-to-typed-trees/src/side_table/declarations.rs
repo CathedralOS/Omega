@@ -2287,17 +2287,7 @@ impl<'input> SideTableTyper<'input> {
                         } else if candidates.len() > 1 {
                             let target_info =
                                 self.resolved.selected_machine(member).and_then(|target| {
-                                    let target_item =
-                                        self.ast.root_item_handles().iter().copied().find(
-                                            |&item| {
-                                                self.resolved.item_symbol(self.dense_index, item)
-                                                    == Some(target)
-                                            },
-                                        )?;
-                                    let Item::Machine(machine) = self.ast.items.item(target_item)
-                                    else {
-                                        return None;
-                                    };
+                                    let machine = self.root_machine_by_symbol(target)?;
                                     let sig_ty = self.symbol_type(target).unwrap_or_else(|| {
                                         self.lower_machine_signature(machine, target.raw())
                                     });
@@ -2377,13 +2367,7 @@ impl<'input> SideTableTyper<'input> {
                                     lowered_trait_args.clone(),
                                     requirement.source_span(),
                                 ));
-                            } else if let Some(selected) =
-                                self.ast.root_item_handles().iter().copied().find(|&item| {
-                                    self.resolved.item_symbol(self.dense_index, item)
-                                        == Some(target)
-                                })
-                                && let Item::Machine(machine) = self.ast.items.item(selected)
-                            {
+                            } else if let Some(machine) = self.root_machine_by_symbol(target) {
                                 self.check_termination_promise(signature_handle, machine);
                                 selected_effects = MethodEffects {
                                     blocks: machine.block_modality,
