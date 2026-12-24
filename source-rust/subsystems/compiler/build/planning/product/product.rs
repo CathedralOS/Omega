@@ -193,6 +193,40 @@ impl PlannedProduct {
             })
     }
 
+    /// Minimal `ProductStage` for dependency Build handoff declaration capture:
+    /// skips cloning/validating transitive dependency provider defaults, native
+    /// bindings, and target profiles that `PackageHandoffDeclarations::capture`
+    /// never inspects.
+    pub(crate) fn product_stage_for_handoff(
+        &self,
+        profile: TargetProfile,
+    ) -> Result<ProductStage<'_>, Vec<Diagnostic>> {
+        let profile_name = self.build_profile().target_name();
+        let build_host = ProductTarget::from_canonical_name(profile_name).ok_or_else(|| {
+            vec![
+                Diagnostic::error(format!(
+                    "the Build host profile `{profile_name}` has no source target identity"
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]
+        })?;
+        let configuration = &self.evaluated().configuration;
+        Ok(ProductStage {
+            product: self,
+            entries: Cow::Borrowed(configuration.root_binding_requests.as_slice()),
+            optimizations: configuration.settings.optimizations.clone(),
+            targets: Vec::new(),
+            deployments: vec![profile.target_name()],
+            build_host,
+            build_scope: None,
+            scope: None,
+            defaults: Vec::new(),
+            native: Vec::new(),
+            proof_index_expansion_terms: configuration.settings.proof_index_expansion_terms,
+            automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
+        })
+    }
+
     pub fn product_stage(
         &self,
         deployments: &[TargetProfile],

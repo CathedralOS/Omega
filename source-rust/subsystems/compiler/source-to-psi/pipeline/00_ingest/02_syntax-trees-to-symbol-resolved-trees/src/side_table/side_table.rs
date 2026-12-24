@@ -329,6 +329,122 @@ pub struct MemberTypes {
     pub references: Vec<(TypeReferenceHandle, source_text::SourceSpan)>,
 }
 
+/// Reusable declaration-indexed base for repeated member-type queries over
+/// one assembled syntax forest without re-indexing declarations on each query.
+pub struct MemberQueryBase {
+    ast: syntax_trees::SyntaxTrees,
+    dense_index: DenseSyntaxIndex,
+    base_side_table: ResolvedSideTable,
+    base_symbol_index: SideTableSymbolIndex,
+}
+
+impl MemberQueryBase {
+    pub fn syntax(&self) -> &syntax_trees::SyntaxTrees {
+        &self.ast
+    }
+
+    pub fn restore(&mut self, ast: syntax_trees::SyntaxTrees, dense_index: DenseSyntaxIndex) {
+        self.ast = ast;
+        self.dense_index = dense_index;
+    }
+}
+
+/// Build the declaration-indexed base once so repeated member queries over the
+/// same assembled Product mount only resolve each member's type dependencies.
+pub fn prepare_member_query_base(request: ResolutionRequest) -> MemberQueryBase {
+    let ResolutionRequest {
+        syntax,
+        sources,
+        top_level_bindings,
+    } = request;
+
+    let mut program = ResolvedSyntaxProgram::from_syntax_trees(syntax);
+    let mut symbol_index =
+        SideTableSymbolIndex::with_table_counts(program.dense_index.table_counts());
+    {
+        let ast = &program.ast;
+        let mut sink = ResolveSink {
+            dense_index: &program.dense_index,
+            side_table: &mut program.side_table,
+            member_types: Some(Vec::new()),
+            pending_expressions: Vec::new(),
+            recursion_depth: 0,
+            current_item: None,
+        };
+        declarations::index_file_aliases(
+            ast,
+            &mut sink,
+            &mut symbol_index,
+            sources.as_deref(),
+            &top_level_bindings,
+        );
+        declarations::index_all_declarations(ast, &mut sink, &mut symbol_index, sources.as_deref());
+    }
+    MemberQueryBase {
+        ast: program.ast,
+        dense_index: program.dense_index,
+        base_side_table: program.side_table,
+        base_symbol_index: symbol_index,
+    }
+}
+
+/// Resolve one member's declaration types and dependencies by borrowing the
+/// pre-indexed base and temporarily moving `ast` + `dense_index` without cloning.
+/// Caller must return `(ast, dense_index)` via [`MemberQueryBase::restore`].
+pub fn resolve_member_types_with_base(
+    base: &mut MemberQueryBase,
+    member: &MemberTypes,
+) -> ResolvedMemberTypes {
+    let ast = std::mem::take(&mut base.ast);
+    let dense_index = std::mem::take(&mut base.dense_index);
+    let mut side_table = base.base_side_table.clone();
+    let mut symbol_index = base.base_symbol_index.clone();
+    let mut declarations = Vec::new();
+    {
+        let mut sink = ResolveSink {
+            dense_index: &dense_index,
+            side_table: &mut side_table,
+            member_types: Some(Vec::new()),
+            pending_expressions: Vec::new(),
+            recursion_depth: 0,
+            current_item: None,
+        };
+        if let Some(scope) = sink.item_symbol(member.owner) {
+            if !member.references.is_empty() {
+                resolve_member_dependencies(
+                    &ast,
+                    &mut sink,
+                    &mut symbol_index,
+                    scope,
+                    &member.references,
+                    &mut declarations,
+                );
+            }
+        } else {
+            SideTableSymbolIndex::record_refusal(
+                sink.side_table,
+                symbol_resolved_trees::side_table::ResolveRefusalKind::InvalidHandle,
+                member
+                    .references
+                    .first()
+                    .map(|reference| reference.1)
+                    .unwrap_or_default(),
+                None,
+                None,
+            );
+        }
+        symbol_index.publish_intrinsics(sink.side_table);
+    }
+    ResolvedMemberTypes {
+        program: ResolvedSyntaxProgram {
+            ast,
+            dense_index,
+            side_table,
+        },
+        declarations,
+    }
+}
+
 /// Only resolve the requested member's declaration types and dependencies.
 /// This result cannot replace resolution of executable bodies.
 pub fn resolve_member_types(

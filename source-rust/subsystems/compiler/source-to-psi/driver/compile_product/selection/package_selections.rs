@@ -171,6 +171,18 @@ impl PackageHandoffDeclarations {
         let activation = policy
             .activation
             .ok_or_else(|| invalid("dependency handoff lost its Build activation"))?;
+        let has_provider_selections = policy
+            .executed
+            .iter()
+            .any(|event| event.request.operation == BuildOperation::ProviderSelection);
+        if !has_provider_selections
+            && policy.native_bindings.is_empty()
+            && let Some(fast_result) = capture_service_descriptions_without_materializing(
+                source, package, activation, authors,
+            )
+        {
+            return Ok(fast_result);
+        }
         let request =
             crate::driver::side_table_pipeline::SideTablePipelineRequest::from_stage_source(
                 source, None, timings,
@@ -441,114 +453,305 @@ impl PackageHandoffDeclarations {
                 );
             }
         }
-        let mut services =
-            native_binding_declarations::BoundaryServices::new(syntax, dense, resolved, files);
-        let span_key = |span: SourceSpan| (span.source_id.0, span.span.start, span.span.end);
-        let declared_by_span = if policy.native_bindings.is_empty() {
-            Vec::new()
-        } else {
-            let mut rows: Vec<((usize, usize, usize), usize)> = policy
-                .declared
-                .iter()
-                .enumerate()
-                .filter(|(_, candidate)| candidate.operation == BuildOperation::NativeBinding)
-                .map(|(declared_index, candidate)| {
-                    (span_key(candidate.source_span), declared_index)
-                })
-                .collect();
-            rows.sort_unstable_by_key(|&(key, _)| key);
-            rows
-        };
-        let formations_by_span = if policy.native_bindings.is_empty() {
-            Vec::new()
-        } else {
-            let mut rows: Vec<(((usize, usize, usize), (usize, usize, usize)), usize)> = formations
-                .iter()
-                .enumerate()
-                .map(|(formation_index, row)| {
-                    (
-                        (span_key(row.author), span_key(row.request.source_span)),
-                        formation_index,
-                    )
-                })
-                .collect();
-            rows.sort_by_key(|&(key, _)| key);
-            rows
-        };
-        for event in policy.native_bindings {
-            let request = &event.request;
-            request.validate_shape().map_err(invalid)?;
-            let [operand] = request.operands.as_ref() else {
-                return Err(invalid("native binding lost its operand"));
-            };
-            let req_span_key = span_key(request.source_span);
-            let declared_start = declared_by_span.partition_point(|&(key, _)| key < req_span_key);
-            let is_declared = request.operation == BuildOperation::NativeBinding
-                && declared_by_span[declared_start..]
+        if !policy.native_bindings.is_empty() {
+            let mut services =
+                native_binding_declarations::BoundaryServices::new(syntax, dense, resolved, files);
+            let span_key = |span: SourceSpan| (span.source_id.0, span.span.start, span.span.end);
+            let declared_by_span = {
+                let mut rows: Vec<((usize, usize, usize), usize)> = policy
+                    .declared
                     .iter()
-                    .take_while(|&&(key, _)| key == req_span_key)
-                    .any(|&(_, declared_index)| policy.declared[declared_index] == *request);
-            if !is_declared {
-                return Err(invalid("native binding lost its checked formation"));
-            }
-            let (target, path) = lookup(operand)?;
-            let mut selected = services.named(target, &path).map_err(invalid)?;
-            let span = selected.span;
-            let file = files
-                .file_at(span)
-                .ok_or_else(|| invalid("missing native requirement source"))?;
-            let requirement = RetainedDeclaration::from_retained_parts(
-                file.clone(),
-                span.span,
-                SymbolKind::State,
-            )
-            .map_err(invalid)?;
-            let (producer, author_source) = author(event.selecting_machine, request.source_span)?;
-            let formation_key = (span_key(event.selecting_machine), req_span_key);
-            let formation_start =
-                formations_by_span.partition_point(|&(key, _)| key < formation_key);
-            let formation = formations_by_span[formation_start..]
-                .iter()
-                .take_while(|&&(key, _)| key == formation_key)
-                .map(|&(_, formation_index)| &formations[formation_index])
-                .find(|row| {
-                    row.request == *request
-                        && row.author == event.selecting_machine
-                        && row.resolution_stratum == producer.source().resolution_stratum
-                })
-                .ok_or_else(|| invalid("native binding has no checked author and occurrence"))?;
-            let application = if let Some(graph) = &operand.application {
-                services
-                    .apply_arguments(&mut selected, graph, author_source)
-                    .map_err(invalid)?;
-                Some(
-                    retained_application::capture_from_side_tables(
-                        (**graph).clone(),
-                        authors,
-                        selected.identity().to_owned(),
-                    )
-                    .map_err(invalid)?,
-                )
-            } else {
-                None
+                    .enumerate()
+                    .filter(|(_, candidate)| candidate.operation == BuildOperation::NativeBinding)
+                    .map(|(declared_index, candidate)| {
+                        (span_key(candidate.source_span), declared_index)
+                    })
+                    .collect();
+                rows.sort_unstable_by_key(|&(key, _)| key);
+                rows
             };
-            result.intents.push(CapturedNativeIntent {
-                declaration: u32::try_from(result.native.len())
-                    .map_err(|_| invalid("too many native declarations"))?,
-                target: event.target,
-                locator: event.locator.clone(),
-            });
-            result.native.push(CapturedNativeDeclaration {
-                application,
-                source: formation.seal(package).map_err(invalid)?,
-                requirement,
-                requirement_identity: selected.identity().to_owned(),
-                service_declaration: selected.service.commitment(),
-                dependency_alias: None,
-            });
+            let formations_by_span = {
+                let mut rows: Vec<(((usize, usize, usize), (usize, usize, usize)), usize)> =
+                    formations
+                        .iter()
+                        .enumerate()
+                        .map(|(formation_index, row)| {
+                            (
+                                (span_key(row.author), span_key(row.request.source_span)),
+                                formation_index,
+                            )
+                        })
+                        .collect();
+                rows.sort_by_key(|&(key, _)| key);
+                rows
+            };
+            for event in policy.native_bindings {
+                let request = &event.request;
+                request.validate_shape().map_err(invalid)?;
+                let [operand] = request.operands.as_ref() else {
+                    return Err(invalid("native binding lost its operand"));
+                };
+                let req_span_key = span_key(request.source_span);
+                let declared_start =
+                    declared_by_span.partition_point(|&(key, _)| key < req_span_key);
+                let is_declared = request.operation == BuildOperation::NativeBinding
+                    && declared_by_span[declared_start..]
+                        .iter()
+                        .take_while(|&&(key, _)| key == req_span_key)
+                        .any(|&(_, declared_index)| policy.declared[declared_index] == *request);
+                if !is_declared {
+                    return Err(invalid("native binding lost its checked formation"));
+                }
+                let (target, path) = lookup(operand)?;
+                let mut selected = services.named(target, &path).map_err(invalid)?;
+                let span = selected.span;
+                let file = files
+                    .file_at(span)
+                    .ok_or_else(|| invalid("missing native requirement source"))?;
+                let requirement = RetainedDeclaration::from_retained_parts(
+                    file.clone(),
+                    span.span,
+                    SymbolKind::State,
+                )
+                .map_err(invalid)?;
+                let (producer, author_source) =
+                    author(event.selecting_machine, request.source_span)?;
+                let formation_key = (span_key(event.selecting_machine), req_span_key);
+                let formation_start =
+                    formations_by_span.partition_point(|&(key, _)| key < formation_key);
+                let formation = formations_by_span[formation_start..]
+                    .iter()
+                    .take_while(|&&(key, _)| key == formation_key)
+                    .map(|&(_, formation_index)| &formations[formation_index])
+                    .find(|row| {
+                        row.request == *request
+                            && row.author == event.selecting_machine
+                            && row.resolution_stratum == producer.source().resolution_stratum
+                    })
+                    .ok_or_else(|| {
+                        invalid("native binding has no checked author and occurrence")
+                    })?;
+                let application = if let Some(graph) = &operand.application {
+                    services
+                        .apply_arguments(&mut selected, graph, author_source)
+                        .map_err(invalid)?;
+                    Some(
+                        retained_application::capture_from_side_tables(
+                            (**graph).clone(),
+                            authors,
+                            selected.identity().to_owned(),
+                        )
+                        .map_err(invalid)?,
+                    )
+                } else {
+                    None
+                };
+                result.intents.push(CapturedNativeIntent {
+                    declaration: u32::try_from(result.native.len())
+                        .map_err(|_| invalid("too many native declarations"))?,
+                    target: event.target,
+                    locator: event.locator.clone(),
+                });
+                result.native.push(CapturedNativeDeclaration {
+                    application,
+                    source: formation.seal(package).map_err(invalid)?,
+                    requirement,
+                    requirement_identity: selected.identity().to_owned(),
+                    service_declaration: selected.service.commitment(),
+                    dependency_alias: None,
+                });
+            }
         }
         Ok(result)
     }
+}
+
+fn capture_service_descriptions_without_materializing(
+    source: &StageSource<'_>,
+    package: semantic_vocabulary::PackageKeyIdentity,
+    activation: &RetainedDeclaration,
+    authors: &SourceMap,
+) -> Option<PackageHandoffDeclarations> {
+    let files = &source.parsed.files;
+    let primary = source.parsed.roots.first().copied()?;
+    let mut selected_by_path: Vec<(&std::path::Path, &source_admission::SourceFile)> = files
+        .selected_files()
+        .map(|file| (file.path.as_path(), file))
+        .collect();
+    selected_by_path.sort_unstable_by_key(|&(path, _)| path);
+    let rejoin_by_path = |original: &source_admission::SourceFile| -> Option<SourceId> {
+        let target_path = original.path.as_path();
+        let start = selected_by_path.partition_point(|&(path, _)| path < target_path);
+        let mut found = None;
+        for &(path, file) in &selected_by_path[start..] {
+            if path != target_path {
+                break;
+            }
+            if file.continues_capture_of(original) && found.replace(file.source_id).is_some() {
+                return None;
+            }
+        }
+        found
+    };
+    let activated_file = rejoin_by_path(activation.source())
+        .and_then(|id| files.get(id))
+        .filter(|file| file.package_identity == Some(package))?;
+    RetainedDeclaration::from_retained_parts(
+        activated_file.clone(),
+        activation.span(),
+        activation.kind(),
+    )
+    .ok()?;
+
+    let service_requests: Vec<&crate::declaration_selection::ProductDeclarationRequest> = source
+        .product
+        .policy
+        .declared
+        .iter()
+        .filter(|request| request.operation == BuildOperation::ServiceDescription)
+        .map(|request| request.as_ref())
+        .collect();
+    let mut result = PackageHandoffDeclarations {
+        providers: Vec::new(),
+        native: Vec::new(),
+        intents: Vec::new(),
+        deferred_services: Vec::new(),
+    };
+    if service_requests.is_empty() {
+        return Some(result);
+    }
+
+    // Collect every selected Product boundary trait directly from retained
+    // per-file parses without merging syntax forests or running Stage 02.
+    struct FastBoundaryTrait {
+        name: std::sync::Arc<str>,
+        source_id: SourceId,
+        span: SourceSpan,
+        is_public: bool,
+        is_generic: bool,
+    }
+    let mut boundary_traits: Vec<FastBoundaryTrait> = Vec::new();
+    let root_items = source.parsed.root_items(primary).ok()?;
+    for (admitted, syntax, item) in root_items {
+        let Item::Trait(definition) = item else {
+            continue;
+        };
+        if !definition.is_boundary {
+            continue;
+        }
+        let written = definition.name.source_span();
+        let source_id = admitted.unwrap_or(written.source_id);
+        let Some(file) = files.get(source_id) else {
+            continue;
+        };
+        if !files.source_is_selected(source_id) || file.dependency_scope != DependencyScope::Product
+        {
+            continue;
+        }
+        boundary_traits.push(FastBoundaryTrait {
+            name: std::sync::Arc::from(definition.name.as_str(syntax)),
+            source_id,
+            span: SourceSpan::new(source_id, written.span),
+            is_public: definition.is_public,
+            is_generic: !definition.type_parameters.is_empty()
+                || !definition.lifetime_parameters.is_empty(),
+        });
+    }
+
+    let mut author_rejoined: Vec<Option<Option<SourceId>>> = Vec::new();
+    let mut rejoin_author_id = |author_id: SourceId| -> Option<SourceId> {
+        let slot = author_id.0;
+        if let Some(Some(resolved_id)) = author_rejoined.get(slot).copied() {
+            return resolved_id;
+        }
+        let original = authors.get(author_id)?;
+        let resolved_id = rejoin_by_path(original);
+        if author_rejoined.len() <= slot {
+            author_rejoined.resize(slot + 1, None);
+        }
+        author_rejoined[slot] = Some(resolved_id);
+        resolved_id
+    };
+
+    for request in service_requests {
+        request.validate_shape().ok()?;
+        let [operand] = request.operands.as_ref() else {
+            return None;
+        };
+        let owner = rejoin_author_id(operand.source_span.source_id)?;
+        let occurrence = SourceSpan::new(owner, operand.source_span.span);
+        let rejoined_occurrence = files
+            .get(occurrence.source_id)
+            .and_then(|original| files.rejoined_source_id(original))
+            .map_or(occurrence, |source_id| {
+                SourceSpan::new(source_id, occurrence.span)
+            });
+        let occurrence_file = files.file_at(rejoined_occurrence)?;
+        let occurrence_package = occurrence_file.package_identity;
+        let occurrence_root = &occurrence_file.package_root;
+        let locator = semantic_vocabulary::SourceLocator::parse(&operand.path)?;
+        let target_source = if let Some(alias) = locator.alias {
+            let mut matched = source.parsed.imports.iter().filter_map(|binding| {
+                if binding.reference_source() != rejoined_occurrence.source_id {
+                    return None;
+                }
+                let (bound_alias, target) = binding.file_alias_target()?;
+                if bound_alias != alias {
+                    return None;
+                }
+                let target_file = files.get(target)?;
+                (files.source_is_selected(target)
+                    && target_file.dependency_scope == DependencyScope::Product)
+                    .then_some(target)
+            });
+            let target = matched.next()?;
+            if matched.next().is_some() {
+                return None;
+            }
+            Some(target)
+        } else {
+            None
+        };
+        let mut matched_traits = boundary_traits.iter().filter(|candidate| {
+            if candidate.name.as_ref() != locator.declaration {
+                return false;
+            }
+            if target_source.is_some_and(|expected| expected != candidate.source_id) {
+                return false;
+            }
+            let Some(item_file) = files.get(candidate.source_id) else {
+                return false;
+            };
+            let same_package = match (occurrence_package, item_file.package_identity) {
+                (Some(left), Some(right)) => left == right,
+                (None, None) => {
+                    occurrence_root == &item_file.package_root
+                        || item_file.package_root.starts_with(occurrence_root)
+                        || occurrence_root == std::path::Path::new(".")
+                }
+                (Some(_), None) | (None, Some(_)) => false,
+            };
+            same_package || candidate.is_public
+        });
+        let matched = matched_traits.next()?;
+        if matched_traits.next().is_some() || matched.is_generic {
+            return None;
+        }
+        let file = files.get(matched.source_id)?;
+        let key = super::super::declarations::boundary_key(file, matched.span).ok()?;
+        if let Some((_, previous)) = result
+            .deferred_services
+            .iter()
+            .find(|(path, _)| path == &operand.path)
+        {
+            if *previous != key {
+                return None;
+            }
+        } else {
+            result.deferred_services.push((operand.path.clone(), key));
+        }
+    }
+    Some(result)
 }
 
 fn qualified_declaration_identity(

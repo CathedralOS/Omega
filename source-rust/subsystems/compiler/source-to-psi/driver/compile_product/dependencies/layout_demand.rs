@@ -188,16 +188,24 @@ fn expr_has_static_call_args(
         )
 }
 
+struct MachineAstSummary {
+    ref_symbols: std::sync::Arc<[u32]>,
+    seed_types: std::sync::Arc<[typed_trees::side_table::TypeId]>,
+    recast_types: std::sync::Arc<[typed_trees::side_table::TypeId]>,
+    const_calls: std::sync::Arc<[syntax_trees::expression::ExpressionHandle]>,
+}
+
 /// Read-only declaration, call-graph CSR, and symbol/call/type bitset filters
 /// built once and shared across every target scope and root walk.
 pub(in super::super) struct LayoutDemandShared<'syntax> {
     index: LayoutDemandIndex<'syntax>,
-    spec_call_offsets: Vec<usize>,
-    spec_call_targets: Vec<prepared_source::side_table::PreparedCallTarget>,
-    layout_storage_symbols_sorted: Vec<u32>,
-    base_reference_filter: Vec<u64>,
-    has_const_call_bits: Vec<u64>,
-    non_trivial_type_bits: Vec<u64>,
+    spec_call_offsets: std::sync::Arc<[usize]>,
+    spec_call_targets: std::sync::Arc<[prepared_source::side_table::PreparedCallTarget]>,
+    layout_storage_symbols_sorted: std::sync::Arc<[u32]>,
+    base_reference_filter: std::sync::Arc<[u64]>,
+    has_const_call_bits: std::sync::Arc<[u64]>,
+    non_trivial_type_bits: std::sync::Arc<[u64]>,
+    machine_summaries: std::sync::Arc<[std::cell::OnceCell<MachineAstSummary>]>,
 }
 
 impl<'syntax> LayoutDemandShared<'syntax> {
@@ -275,14 +283,20 @@ impl<'syntax> LayoutDemandShared<'syntax> {
                 non_trivial_type_bits[slot >> 6] |= 1u64 << (slot & 63);
             }
         }
+        let decl_count = index.declarations.len();
+        let machine_summaries: std::sync::Arc<[std::cell::OnceCell<MachineAstSummary>]> = (0
+            ..decl_count)
+            .map(|_| std::cell::OnceCell::new())
+            .collect();
         Self {
             index,
-            spec_call_offsets,
-            spec_call_targets,
-            layout_storage_symbols_sorted,
-            base_reference_filter,
-            has_const_call_bits,
-            non_trivial_type_bits,
+            spec_call_offsets: spec_call_offsets.into(),
+            spec_call_targets: spec_call_targets.into(),
+            layout_storage_symbols_sorted: layout_storage_symbols_sorted.into(),
+            base_reference_filter: base_reference_filter.into(),
+            has_const_call_bits: has_const_call_bits.into(),
+            non_trivial_type_bits: non_trivial_type_bits.into(),
+            machine_summaries,
         }
     }
 }
@@ -338,9 +352,9 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
         LayoutRoots::Inspection(symbols) | LayoutRoots::Recasts(symbols) => (None, symbols),
     };
     let index = &shared.index;
-    let spec_call_offsets = shared.spec_call_offsets.as_slice();
-    let spec_call_targets = shared.spec_call_targets.as_slice();
-    let layout_storage_symbols_sorted = shared.layout_storage_symbols_sorted.as_slice();
+    let spec_call_offsets = shared.spec_call_offsets.as_ref();
+    let spec_call_targets = shared.spec_call_targets.as_ref();
+    let layout_storage_symbols_sorted = shared.layout_storage_symbols_sorted.as_ref();
     let spec_count = prepared.specs.len();
     let type_row_count = typed.typed.type_pool.rows.len();
     let decl_count = index.declarations.len();
@@ -351,7 +365,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
     let mut visited_data_symbols = vec![0u64; decl_count.div_ceil(64)];
     let mut visited_symbols = LayoutVisits {
         declarations: vec![0u64; decl_count.div_ceil(64)],
-        pending_references: shared.base_reference_filter.clone(),
+        pending_references: shared.base_reference_filter.to_vec(),
     };
     // Only these symbols can add a declaration, specialization or provider.
     // Trait members are indexed as declarations. A provider subject can
@@ -393,8 +407,8 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
     };
     let mut symbol_worklist = Vec::new();
     let mut demanded: Vec<DemandedLayoutStorage> = Vec::new();
-    let has_const_call_bits = shared.has_const_call_bits.as_slice();
-    let non_trivial_type_bits = shared.non_trivial_type_bits.as_slice();
+    let has_const_call_bits = shared.has_const_call_bits.as_ref();
+    let non_trivial_type_bits = shared.non_trivial_type_bits.as_ref();
 
     let enqueue_spec = |spec_id: SpecId, visited: &mut [u64], queue: &mut Vec<SpecId>| {
         let slot = spec_id.raw().saturating_sub(1) as usize;
@@ -927,7 +941,13 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                     }
                     match typed.ast.expressions.expression(expr_handle) {
                         ExpressionNode::Call(call) => {
-                            collect_generic_provider_call_layouts(expr_handle, demanded);
+                            if typed
+                                .dense_index
+                                .expression_slot(expr_handle)
+                                .is_some_and(|slot| bit_is_set(has_const_call_bits, slot as usize))
+                            {
+                                collect_generic_provider_call_layouts(expr_handle, demanded);
+                            }
                             if call.callee.is_valid() {
                                 expr_stack.push(call.callee);
                             }
@@ -1066,21 +1086,353 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
         );
     }
 
+    let mut summary_stmt_stack: Vec<StatementHandle> = Vec::new();
+    let mut summary_expr_stack: Vec<ExpressionHandle> = Vec::new();
     while !spec_worklist.is_empty() || !symbol_worklist.is_empty() {
         while let Some(slot) = symbol_worklist.pop() {
             let (symbol_raw, declaration) = index.declarations[slot];
             match declaration {
                 LayoutDeclaration::Machine(machine) => {
-                    visit_machine_ast(
-                        machine,
-                        &mut visited_symbols,
-                        &mut symbol_worklist,
-                        &mut visited_specs,
-                        &mut spec_worklist,
-                        &mut visited_types,
-                        &mut type_worklist,
-                        &mut demanded,
-                    );
+                    let summary = shared.machine_summaries[slot].get_or_init(|| {
+                        let mut ref_symbols: Vec<u32> = Vec::new();
+                        let mut seed_types: Vec<typed_trees::side_table::TypeId> = Vec::new();
+                        let mut recast_types: Vec<typed_trees::side_table::TypeId> = Vec::new();
+                        let mut const_calls: Vec<syntax_trees::expression::ExpressionHandle> =
+                            Vec::new();
+                        let mut machine_stack: Vec<&Machine> = vec![machine];
+                        while let Some(cur_machine) = machine_stack.pop() {
+                            for &state_handle in typed.ast.items.state_handles(cur_machine.states) {
+                                let state = typed.ast.items.state(state_handle);
+                                for &param_handle in
+                                    typed.ast.items.state_parameters(state.parameters)
+                                {
+                                    let param = typed.ast.items.state_parameter(param_handle);
+                                    if let Some(t_slot) =
+                                        typed.dense_index.type_reference_slot(param.type_reference)
+                                        && let Some(ty) = typed.typed.type_reference_type(t_slot)
+                                        && bit_is_set(
+                                            non_trivial_type_bits,
+                                            ty.raw().saturating_sub(1) as usize,
+                                        )
+                                    {
+                                        seed_types.push(ty);
+                                    }
+                                }
+                                if state.return_type.is_valid()
+                                    && let Some(t_slot) =
+                                        typed.dense_index.type_reference_slot(state.return_type)
+                                    && let Some(ty) = typed.typed.type_reference_type(t_slot)
+                                    && bit_is_set(
+                                        non_trivial_type_bits,
+                                        ty.raw().saturating_sub(1) as usize,
+                                    )
+                                {
+                                    seed_types.push(ty);
+                                }
+                                for &stmt_handle in typed.ast.items.statements(state.statements) {
+                                    summary_stmt_stack.push(stmt_handle);
+                                }
+                            }
+                            for nested_handle in cur_machine.nested_machines.handles() {
+                                if let Item::Machine(nested) = typed.ast.items.item(nested_handle) {
+                                    machine_stack.push(nested);
+                                }
+                            }
+                        }
+                        while !summary_stmt_stack.is_empty() || !summary_expr_stack.is_empty() {
+                            while let Some(stmt_handle) = summary_stmt_stack.pop() {
+                                match typed.ast.statements.statement(stmt_handle) {
+                                    StatementNode::LocalData(local_handle) => {
+                                        let local = typed.ast.statements.local_data(*local_handle);
+                                        if local.type_reference.is_valid()
+                                            && let Some(t_slot) = typed
+                                                .dense_index
+                                                .type_reference_slot(local.type_reference)
+                                            && let Some(ty) =
+                                                typed.typed.type_reference_type(t_slot)
+                                            && bit_is_set(
+                                                non_trivial_type_bits,
+                                                ty.raw().saturating_sub(1) as usize,
+                                            )
+                                        {
+                                            seed_types.push(ty);
+                                        }
+                                        if local.initial_value.is_valid() {
+                                            summary_expr_stack.push(local.initial_value);
+                                        }
+                                    }
+                                    StatementNode::Assignment(assign) => {
+                                        if assign.target.is_valid() {
+                                            summary_expr_stack.push(assign.target);
+                                        }
+                                        if assign.value.is_valid() {
+                                            summary_expr_stack.push(assign.value);
+                                        }
+                                    }
+                                    StatementNode::Call(call_stmt) => {
+                                        if call_stmt.expression.is_valid() {
+                                            summary_expr_stack.push(call_stmt.expression);
+                                        }
+                                    }
+                                    StatementNode::Expression(expr) => {
+                                        if expr.is_valid() {
+                                            summary_expr_stack.push(*expr);
+                                        }
+                                    }
+                                    StatementNode::ProofOutputBindingStatement(binding) => {
+                                        if binding.call.is_valid() {
+                                            summary_expr_stack.push(binding.call);
+                                        }
+                                    }
+                                    StatementNode::Dispatch(dispatch_handle) => {
+                                        let dispatch =
+                                            typed.ast.statements.dispatch(*dispatch_handle);
+                                        dispatch.visit_operands(&typed.ast, |expr| {
+                                            if expr.is_valid() {
+                                                summary_expr_stack.push(expr);
+                                            }
+                                        });
+                                    }
+                                    StatementNode::Transition(transition_handle) => {
+                                        let transition =
+                                            typed.ast.statements.transition(*transition_handle);
+                                        for pat in typed
+                                            .ast
+                                            .statements
+                                            .transition_patterns(transition.patterns)
+                                        {
+                                            if pat.subject.is_valid() {
+                                                summary_expr_stack.push(pat.subject);
+                                            }
+                                        }
+                                        if let syntax_trees::statement::TransitionGuardNode::When(
+                                            guard,
+                                        ) = transition.guard
+                                            && guard.is_valid()
+                                        {
+                                            summary_expr_stack.push(guard);
+                                        }
+                                        if let Some(expr) = typed
+                                            .ast
+                                            .statements
+                                            .transition_target(transition.target)
+                                            .expression()
+                                            && expr.is_valid()
+                                        {
+                                            summary_expr_stack.push(expr);
+                                        }
+                                    }
+                                    StatementNode::Assembly(_)
+                                    | StatementNode::RootBinding(_)
+                                    | StatementNode::AssemblyFact(_)
+                                    | StatementNode::AuthoredAssembly(_) => {}
+                                }
+                            }
+                            while let Some(expr_handle) = summary_expr_stack.pop() {
+                                if !expr_handle.is_valid() {
+                                    continue;
+                                }
+                                let expr_slot = typed.dense_index.expression_slot(expr_handle);
+                                if let Some(e_slot) = expr_slot {
+                                    if let Some(ty) = typed.typed.expression_type(e_slot)
+                                        && bit_is_set(
+                                            non_trivial_type_bits,
+                                            ty.raw().saturating_sub(1) as usize,
+                                        )
+                                    {
+                                        seed_types.push(ty);
+                                    }
+                                    if let Some(sym_raw) =
+                                        typed.resolved.expr_syms.get_raw_slot(e_slot as usize)
+                                        && sym_raw != 0
+                                    {
+                                        ref_symbols.push(sym_raw);
+                                    }
+                                }
+                                match typed.ast.expressions.expression(expr_handle) {
+                                    ExpressionNode::Call(call) => {
+                                        if expr_slot.is_some_and(|e_slot| {
+                                            bit_is_set(has_const_call_bits, e_slot as usize)
+                                        }) {
+                                            const_calls.push(expr_handle);
+                                        }
+                                        if call.callee.is_valid() {
+                                            summary_expr_stack.push(call.callee);
+                                        }
+                                        if call.receiver.is_valid() {
+                                            summary_expr_stack.push(call.receiver);
+                                        }
+                                        for &arg in
+                                            typed.ast.expressions.expression_handles(call.arguments)
+                                        {
+                                            summary_expr_stack.push(arg);
+                                        }
+                                    }
+                                    ExpressionNode::Block(block) => {
+                                        for &stmt in
+                                            typed.ast.statements.block_statements(block.statements)
+                                        {
+                                            summary_stmt_stack.push(stmt);
+                                        }
+                                        if block.tail.is_valid() {
+                                            summary_expr_stack.push(block.tail);
+                                        }
+                                    }
+                                    ExpressionNode::Match(match_expr) => {
+                                        for &cap_handle in typed
+                                            .ast
+                                            .expressions
+                                            .match_capture_handles(match_expr.subjects)
+                                        {
+                                            let cap =
+                                                typed.ast.expressions.match_subject(cap_handle);
+                                            if cap.subject.is_valid() {
+                                                summary_expr_stack.push(cap.subject);
+                                            }
+                                        }
+                                        for arm in typed.ast.expressions.match_arms(match_expr.arms)
+                                        {
+                                            if arm.guard.is_valid() {
+                                                summary_expr_stack.push(arm.guard);
+                                            }
+                                            if arm.value.is_valid() {
+                                                summary_expr_stack.push(arm.value);
+                                            }
+                                        }
+                                    }
+                                    ExpressionNode::Binary(bin) => {
+                                        summary_expr_stack.push(bin.left);
+                                        summary_expr_stack.push(bin.right);
+                                    }
+                                    ExpressionNode::Unary(un) => {
+                                        summary_expr_stack.push(un.operand)
+                                    }
+                                    ExpressionNode::Cast(cast_handle) => {
+                                        let cast = typed.ast.expressions.cast(*cast_handle);
+                                        summary_expr_stack.push(cast.value);
+                                        if cast.form.recast_access().is_some() {
+                                            for endpoint in [cast.value, expr_handle] {
+                                                if let Some(ep_slot) =
+                                                    typed.dense_index.expression_slot(endpoint)
+                                                    && let Some(ty) =
+                                                        typed.typed.expression_type(ep_slot)
+                                                    && bit_is_set(
+                                                        non_trivial_type_bits,
+                                                        ty.raw().saturating_sub(1) as usize,
+                                                    )
+                                                {
+                                                    recast_types.push(ty);
+                                                }
+                                            }
+                                        }
+                                        if cast.target_type.is_valid()
+                                            && let Some(t_slot) = typed
+                                                .dense_index
+                                                .type_reference_slot(cast.target_type)
+                                            && let Some(ty) =
+                                                typed.typed.type_reference_type(t_slot)
+                                            && bit_is_set(
+                                                non_trivial_type_bits,
+                                                ty.raw().saturating_sub(1) as usize,
+                                            )
+                                        {
+                                            seed_types.push(ty);
+                                        }
+                                    }
+                                    ExpressionNode::Indexed(idx) => {
+                                        summary_expr_stack.push(idx.collection);
+                                        summary_expr_stack.push(idx.index);
+                                    }
+                                    ExpressionNode::Member(mem_handle) => summary_expr_stack
+                                        .push(typed.ast.expressions.member(*mem_handle).receiver),
+                                    ExpressionNode::Borrow(borrow) => {
+                                        summary_expr_stack.push(borrow.target)
+                                    }
+                                    ExpressionNode::ArrayLiteral(span) => {
+                                        for &elem in typed.ast.expressions.expression_handles(*span)
+                                        {
+                                            summary_expr_stack.push(elem);
+                                        }
+                                    }
+                                    ExpressionNode::StructLiteral(lit_handle) => {
+                                        let lit = typed.ast.expressions.struct_literal(*lit_handle);
+                                        for field in typed.ast.expressions.struct_fields(lit.fields)
+                                        {
+                                            summary_expr_stack.push(field.value);
+                                        }
+                                    }
+                                    ExpressionNode::Range(range) => {
+                                        summary_expr_stack.push(range.start);
+                                        summary_expr_stack.push(range.end);
+                                    }
+                                    ExpressionNode::Membership(mem_handle) => summary_expr_stack
+                                        .push(typed.ast.expressions.membership(*mem_handle).value),
+                                    ExpressionNode::Atomic(atomic) => {
+                                        summary_expr_stack.push(atomic.value);
+                                        summary_expr_stack.push(atomic.result);
+                                    }
+                                    ExpressionNode::RequirementBinding(rb) => {
+                                        summary_expr_stack.push(rb.machine)
+                                    }
+                                    ExpressionNode::TypeExpression(tref)
+                                    | ExpressionNode::ZeroValue(tref) => {
+                                        if tref.is_valid()
+                                            && let Some(t_slot) =
+                                                typed.dense_index.type_reference_slot(*tref)
+                                            && let Some(ty) =
+                                                typed.typed.type_reference_type(t_slot)
+                                            && bit_is_set(
+                                                non_trivial_type_bits,
+                                                ty.raw().saturating_sub(1) as usize,
+                                            )
+                                        {
+                                            seed_types.push(ty);
+                                        }
+                                    }
+                                    ExpressionNode::Name { .. }
+                                    | ExpressionNode::SavedSubject(_)
+                                    | ExpressionNode::Boolean(_)
+                                    | ExpressionNode::Float(_)
+                                    | ExpressionNode::UndeterminedNaN(_)
+                                    | ExpressionNode::Integer(_)
+                                    | ExpressionNode::String(_) => {}
+                                }
+                            }
+                        }
+                        ref_symbols.sort_unstable();
+                        ref_symbols.dedup();
+                        seed_types.sort_unstable_by_key(|ty| ty.raw());
+                        seed_types.dedup();
+                        recast_types.sort_unstable_by_key(|ty| ty.raw());
+                        recast_types.dedup();
+                        MachineAstSummary {
+                            ref_symbols: ref_symbols.into(),
+                            seed_types: seed_types.into(),
+                            recast_types: recast_types.into(),
+                            const_calls: const_calls.into(),
+                        }
+                    });
+                    if !recasts_only {
+                        for &ty in summary.seed_types.iter() {
+                            enqueue_type(ty, &mut visited_types, &mut type_worklist);
+                        }
+                    } else {
+                        for &ty in summary.recast_types.iter() {
+                            enqueue_type(ty, &mut visited_types, &mut type_worklist);
+                        }
+                    }
+                    for &sym_raw in summary.ref_symbols.iter() {
+                        enqueue_reference(
+                            sym_raw,
+                            &mut visited_symbols,
+                            &mut symbol_worklist,
+                            &mut visited_specs,
+                            &mut spec_worklist,
+                        );
+                    }
+                    for &call_handle in summary.const_calls.iter() {
+                        collect_generic_provider_call_layouts(call_handle, &mut demanded);
+                    }
                 }
                 LayoutDeclaration::Conformance(conformance) => {
                     for (ordinal, member) in typed

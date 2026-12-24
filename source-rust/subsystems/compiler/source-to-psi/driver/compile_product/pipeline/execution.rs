@@ -1517,11 +1517,19 @@ pub(in super::super) fn compile_product_for_extent_target(
                 demanded
             };
         let initial_specs = prepared_side_table.specialization_count();
-        for scope in scopes {
+        let mut compiled_layout_plans =
+            crate::compile_time_invocations::CompiledLayoutPlans::default();
+        let mut previous_demands: Vec<(
+            usize,
+            Vec<(u32, u32)>,
+            Vec<crate::compile_time_invocations::DemandedLayoutStorage>,
+        )> = Vec::new();
+        for (scope_index, scope) in scopes.iter().enumerate() {
             // Settlement may append plan specializations. Once that happens
             // subsequent walks must see the newly reachable type arguments.
+            let specs_count = prepared_side_table.specialization_count();
             let rebuilt;
-            let shared_ref = if prepared_side_table.specialization_count() == initial_specs {
+            let shared_ref = if specs_count == initial_specs {
                 initial_shared.as_ref()
             } else if typed.resolved.layout_storage_symbols.is_empty() {
                 None
@@ -1529,12 +1537,50 @@ pub(in super::super) fn compile_product_for_extent_target(
                 rebuilt = LayoutDemandShared::new(&typed, &prepared_side_table);
                 Some(&rebuilt)
             };
-            let demanded = demand_for_scope(scope, &prepared_side_table, shared_ref);
+            let mut active_selections: Vec<(u32, u32)> = prepared_provider_selections
+                .iter()
+                .filter(|selection| {
+                    selection.selected
+                        && selection.conformance_symbol_id != 0
+                        && (selection.target_name.is_empty()
+                            || selection.target_name.as_ref() == scope.target.as_str())
+                })
+                .map(|selection| (selection.trait_symbol_id, selection.conformance_symbol_id))
+                .collect();
+            active_selections.sort_unstable();
+            let reused_demand =
+                previous_demands
+                    .iter()
+                    .find_map(|(prev_idx, prev_sel, prev_dem)| {
+                        let prev_scope = &scopes[*prev_idx];
+                        (specs_count == initial_specs
+                            && prev_scope.checks_subject == scope.checks_subject
+                            && prev_scope.entry_declarations == scope.entry_declarations
+                            && prev_scope.providers.len() == scope.providers.len()
+                            && prev_scope.providers.iter().zip(&scope.providers).all(
+                                |(left, right)| {
+                                    left.subject.symbol == right.subject.symbol
+                                        && left.provider.symbol == right.provider.symbol
+                                },
+                            )
+                            && *prev_sel == active_selections)
+                            .then(|| prev_dem.clone())
+                    });
+            let demanded = match reused_demand {
+                Some(demanded) => demanded,
+                None => {
+                    let demanded = demand_for_scope(scope, &prepared_side_table, shared_ref);
+                    if specs_count == initial_specs {
+                        previous_demands.push((scope_index, active_selections, demanded.clone()));
+                    }
+                    demanded
+                }
+            };
             if demanded.is_empty() {
                 continue;
             }
             if let Some(target_facts) = &scope.facts {
-                crate::compile_time_invocations::settle_demanded_layout_storage_plans_for_target_from_side_tables(
+                crate::compile_time_invocations::settle_demanded_layout_storage_plans_for_target_with_plans(
                     &typed.ast,
                     &typed.dense_index,
                     &typed.resolved,
@@ -1542,6 +1588,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                     &mut prepared_side_table,
                     target_facts,
                     &demanded,
+                    &mut compiled_layout_plans,
                 )?;
             } else {
                 let data_name = crate::compile_time_invocations::layout_storage_data_name(

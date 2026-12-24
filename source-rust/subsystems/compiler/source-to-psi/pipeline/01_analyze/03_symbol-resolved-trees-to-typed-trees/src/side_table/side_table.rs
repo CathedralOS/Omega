@@ -256,6 +256,10 @@ impl TypedMemberTypes {
     pub fn declarations(&self) -> &TypedSyntaxProgram {
         &self.0
     }
+
+    pub fn into_declarations(self) -> TypedSyntaxProgram {
+        self.0
+    }
 }
 
 pub fn type_resolved_member_types(

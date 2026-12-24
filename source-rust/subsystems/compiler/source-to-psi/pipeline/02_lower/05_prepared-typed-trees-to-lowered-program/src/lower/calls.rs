@@ -32,7 +32,9 @@ pub(crate) fn publish_write_frames(
     static_reach_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     generic_callable_declarations: &mut [terminal_check_tables::contracts::GenericCallableDeclaration],
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
-    dirty: &[usize],
+    local_only_dirty: &[usize],
+    summary_changed_dirty: &[usize],
+    cleanup_only_local_dirty: bool,
     finished_slots: &[bool],
     spliced_contract_updates: &[((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])],
 ) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
@@ -55,7 +57,22 @@ pub(crate) fn publish_write_frames(
             .enumerate()
             .all(|(slot, machine)| usize::try_from(machine.id.get() - 1).ok() == Some(slot));
     let (frames, retained_analyses) = match carried.and_then(|reusable| {
-        terminal_semantics::ModuleAnalyses::from_reusable(module, reusable, dirty).ok()
+        if cleanup_only_local_dirty && summary_changed_dirty.is_empty() {
+            terminal_semantics::ModuleAnalyses::from_reusable_cleanup_only(
+                module,
+                reusable,
+                local_only_dirty,
+            )
+            .ok()
+        } else {
+            terminal_semantics::ModuleAnalyses::from_reusable_split(
+                module,
+                reusable,
+                local_only_dirty,
+                summary_changed_dirty,
+            )
+            .ok()
+        }
     }) {
         Some(analyses) => {
             let inferred = if has_finished {
@@ -452,12 +469,12 @@ pub(super) enum EvaluatedCallTarget {
     },
 }
 
-impl Lowering<'_> {
+impl<'a> Lowering<'a> {
     fn target_signature(
         &self,
         target: &CallTarget,
         required_contract: Option<semantic_vocabulary::ContractId>,
-    ) -> Checked<Signature> {
+    ) -> Checked<std::borrow::Cow<'a, Signature>> {
         if let Some(required) = required_contract {
             let target = match target {
                 CallTarget::Machine(machine) => (*machine).into(),
@@ -473,7 +490,7 @@ impl Lowering<'_> {
             return self
                 .signatures
                 .invocation(target, Some(required), self.id)
-                .cloned();
+                .map(std::borrow::Cow::Borrowed);
         }
         match target {
             CallTarget::Machine(machine) => terminal_check_tables::row(
@@ -482,14 +499,16 @@ impl Lowering<'_> {
                 self.id,
                 Construct::Machine,
             )
-            .cloned(),
+            .map(std::borrow::Cow::Borrowed),
             CallTarget::Selected { contract, .. } => self
                 .callables
                 .contracts
                 .get(*contract)
-                .map(|contract| contract.signature.clone())
+                .map(|contract| std::borrow::Cow::Borrowed(&contract.signature))
                 .ok_or_else(|| self.internal("selected call has no retained public contract")),
-            CallTarget::Boundary { boundary, .. } => self.boundary_signature(*boundary),
+            CallTarget::Boundary { boundary, .. } => self
+                .boundary_signature(*boundary)
+                .map(std::borrow::Cow::Owned),
         }
     }
 
@@ -526,7 +545,19 @@ impl Lowering<'_> {
         target: &CallTarget,
         required_contract: Option<semantic_vocabulary::ContractId>,
         signature: &Signature,
-    ) -> Checked<Outcome> {
+    ) -> Checked<std::borrow::Cow<'a, Outcome>> {
+        if required_contract.is_none()
+            && signature.declared_crash_routes().is_none()
+            && let CallTarget::Machine(machine) = target
+        {
+            return terminal_check_tables::row(
+                self.outcomes,
+                *machine,
+                self.id,
+                Construct::Machine,
+            )
+            .map(std::borrow::Cow::Borrowed);
+        }
         let mut outcome = match target {
             CallTarget::Machine(machine) => self.outcome(*machine).cloned(),
             CallTarget::Boundary { boundary, .. } => self.boundary_outcome(*boundary),
@@ -597,7 +628,7 @@ impl Lowering<'_> {
                 outcome.synchronous_entries = row.clone();
             }
         }
-        Ok(outcome)
+        Ok(std::borrow::Cow::Owned(outcome))
     }
 
     fn aggregate_proof(

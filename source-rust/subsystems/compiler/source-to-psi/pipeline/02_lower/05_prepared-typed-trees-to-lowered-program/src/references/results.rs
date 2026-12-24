@@ -120,7 +120,7 @@ pub(crate) fn publish(
         if !seeded_semantics.is_empty() {
             analyses.seed_borrowed_storage_semantics(seeded_semantics);
         }
-        let mut upgraded_views = publish_retained_call_loans(
+        let (mut upgraded_views, mut precomputed_retained_calls) = publish_retained_call_loans(
             &analyses,
             &mut elaboration.tables,
             &mut elaboration.sources,
@@ -151,6 +151,7 @@ pub(crate) fn publish(
             &elaboration.names,
             &successor_loans,
             &upgraded_views,
+            &mut precomputed_retained_calls,
             &elaboration.static_schemas,
             finished_slots,
             parallel,
@@ -243,13 +244,19 @@ struct UpgradedViewLoan {
 /// result's lifetime (lifetimes.md, "Returned views"). Mint that row here,
 /// once results are published, so the checker can reconstruct the same
 /// region from `reference_call_lifetimes` and claim it.
+type PrecomputedRetainedCalls = Vec<(
+    MachineId,
+    semantic_vocabulary::OperationId,
+    Vec<terminal_semantics::RetainedCallLoan>,
+)>;
+
 fn publish_retained_call_loans(
     analyses: &ModuleAnalyses<'_>,
     tables: &mut terminal_check_tables::CheckTables,
     sources: &mut arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
     finished_slots: &[bool],
     parallel: bool,
-) -> Checked<Vec<UpgradedViewLoan>> {
+) -> Checked<(Vec<UpgradedViewLoan>, PrecomputedRetainedCalls)> {
     use terminal_check_tables::ProgramPoint;
     use terminal_check_tables::obligations::{Lender, ObligationKind, ObligationRow};
     let module = analyses.module();
@@ -306,7 +313,7 @@ fn publish_retained_call_loans(
         }
     }
     if callers.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     // A caller's retained regions come only from callees reachable from
     // `callers`. Walk static invocations from `callers` so unreachable bodies
@@ -372,9 +379,98 @@ fn publish_retained_call_loans(
     }
     let tables_ref = &tables.machines;
     let sources_ref = &*sources;
-    let solve_caller = |analysis: &mut DescriptorAnalysis<'_>,
-                        machine: &terminal_psi::TerminalMachine|
-     -> Checked<(MachineId, Vec<RetainedLoanInsert>)> {
+    let mut callee_active_effects: Vec<u8> = vec![0; module.machines.len() + 1];
+    let mut solve_caller = |analysis: &mut DescriptorAnalysis<'_>,
+                            machine: &terminal_psi::TerminalMachine|
+     -> Checked<(
+        MachineId,
+        Vec<RetainedLoanInsert>,
+        PrecomputedRetainedCalls,
+    )> {
+        let mut loan_index: Option<MachineLoanIndex> = None;
+        let mut inserts = Vec::new();
+        let mut computed_calls: PrecomputedRetainedCalls = Vec::new();
+        let mut active_ops: Vec<(
+            semantic_vocabulary::BlockId,
+            u32,
+            ProgramPoint,
+            &terminal_psi::Operation,
+        )> = Vec::new();
+        for block in &machine.blocks {
+            let mut before = ProgramPoint::BlockEntry(block.id);
+            for (position, operation) in block.operations.iter().enumerate() {
+                let point = before;
+                before = ProgramPoint::AfterOperation(operation.id);
+                if !retains_borrowed(operation) {
+                    continue;
+                }
+                let has_borrowed_result = operation
+                    .result
+                    .as_structural()
+                    .is_some_and(|result| types.has_borrowed_storage(result.structural_type));
+                if !has_borrowed_result
+                    && let Some(call) = operation.declared_invocation()
+                    && let terminal_psi::TargetMachineCallable::Machine(callee) = call.callee
+                {
+                    let slot = callee.get() as usize;
+                    let state = if let Some(&recorded_state) = callee_active_effects.get(slot)
+                        && recorded_state != 0
+                    {
+                        recorded_state
+                    } else {
+                        let no_active = analysis.stored_effects(callee).is_none_or(|effects| {
+                            effects.iter().all(|effect| {
+                                use terminal_semantics::descriptor_results::DescriptorStoredOrigin as Origin;
+                                !effect.origins.is_empty()
+                                    && effect.origins.iter().all(|origin| match origin {
+                                        Origin::IncomingSlot { position, path } => {
+                                            *position == effect.parameter
+                                                && path.len() == effect.steps.len()
+                                                && path.iter().zip(&effect.steps).all(|(segment, step)| {
+                                                    matches!(
+                                                        step,
+                                                        terminal_semantics::descriptor_results::DescriptorContentsStep::Address(actual)
+                                                            if actual == segment
+                                                    )
+                                                })
+                                        }
+                                        Origin::IncomingContents { position, steps, projection } => {
+                                            *position == effect.parameter
+                                                && *steps == effect.steps
+                                                && *projection
+                                                    == terminal_semantics::borrowed_storage::Projection::new(&[])
+                                        }
+                                        Origin::Parameter { .. }
+                                        | Origin::Literal { .. }
+                                        | Origin::Empty
+                                        | Origin::Invocation { .. }
+                                        | Origin::AccessFormation { .. }
+                                        | Origin::NativeAddress { .. }
+                                        | Origin::Carried { .. }
+                                        | Origin::Provider(_)
+                                        | Origin::ProducedContents(_)
+                                        | Origin::OwnerBacking(_) => false,
+                                    })
+                            })
+                        });
+                        let computed_state = if no_active { 1 } else { 2 };
+                        if let Some(entry) = callee_active_effects.get_mut(slot) {
+                            *entry = computed_state;
+                        }
+                        computed_state
+                    };
+                    if state == 1 {
+                        continue;
+                    }
+                }
+                let pos_u32 = u32::try_from(position)
+                    .map_err(|_| identity(machine.id, "retained call loan position overflows"))?;
+                active_ops.push((block.id, pos_u32, point, operation));
+            }
+        }
+        if active_ops.is_empty() {
+            return Ok((machine.id, inserts, computed_calls));
+        }
         let flow = analysis
             .flow_arc(machine.id)
             .map_err(|error| graph_unavailable(module, error))?;
@@ -389,108 +485,102 @@ fn publish_retained_call_loans(
         let tables = tables_ref
             .get(machine.id)
             .ok_or_else(|| identity(machine.id, "retained call loan lost its machine tables"))?;
-        let loan_index =
-            MachineLoanIndex::build(tables).map_err(|reason| identity(machine.id, reason))?;
         let sources = sources_ref.get(machine.id).ok_or_else(|| {
             identity(machine.id, "retained call loan lost its source coordinates")
         })?;
-        let mut inserts = Vec::new();
-        for block in &machine.blocks {
-            let mut before = ProgramPoint::BlockEntry(block.id);
-            for (position, operation) in block.operations.iter().enumerate() {
-                let point = before;
-                before = ProgramPoint::AfterOperation(operation.id);
-                if !retains_borrowed(operation) {
+        for (block_id, pos_u32, point, operation) in active_ops {
+            let retained = terminal_semantics::reference_call_lifetimes_indexed(
+                module,
+                machine,
+                operation,
+                analysis,
+                terminal_semantics::CallLifetimeIndex {
+                    predecessors: &predecessors,
+                    cutoff: Some(&cutoff),
+                    at: (block_id, pos_u32),
+                    include_surviving: true,
+                },
+            )
+            .map_err(|error| graph_unavailable(module, error))?;
+            let arguments = operation.kind.structural_arguments();
+            for retained_item in &retained {
+                let argument = arguments.get(retained_item.position).ok_or_else(|| {
+                    identity(machine.id, "retained call loan has no actual argument")
+                })?;
+                if retained_item.path == argument.path && !retained_item.upgraded_mutability {
                     continue;
                 }
-                let pos_u32 = u32::try_from(position)
-                    .map_err(|_| identity(machine.id, "retained call loan position overflows"))?;
-                let retained = terminal_semantics::reference_call_lifetimes_indexed(
-                    module,
+                let access = reference_access(argument.access).ok_or_else(|| {
+                    identity(machine.id, "retained call loan has no borrowed input")
+                })?;
+                let built_index = match loan_index.as_ref() {
+                    Some(existing) => existing,
+                    None => loan_index.insert(
+                        MachineLoanIndex::build(tables)
+                            .map_err(|reason| identity(machine.id, reason))?,
+                    ),
+                };
+                // The argument's own row supplies the lender and source
+                // coordinates; the narrower row is formed by the same call.
+                let argument_loan = retained_loan_row_indexed(
+                    types,
                     machine,
-                    operation,
-                    analysis,
-                    terminal_semantics::CallLifetimeIndex {
-                        predecessors: &predecessors,
-                        cutoff: Some(&cutoff),
-                        at: (block.id, pos_u32),
-                        include_surviving: false,
-                    },
+                    built_index,
+                    point,
+                    argument,
+                    access,
+                    &[],
                 )
-                .map_err(|error| graph_unavailable(module, error))?;
-                let arguments = operation.kind.structural_arguments();
-                for retained in retained {
-                    let argument = arguments.get(retained.position).ok_or_else(|| {
-                        identity(machine.id, "retained call loan has no actual argument")
-                    })?;
-                    if retained.path == argument.path && !retained.upgraded_mutability {
-                        continue;
-                    }
-                    let access = reference_access(argument.access).ok_or_else(|| {
-                        identity(machine.id, "retained call loan has no borrowed input")
-                    })?;
-                    // The argument's own row supplies the lender and source
-                    // coordinates; the narrower row is formed by the same call.
-                    let argument_loan = retained_loan_row_indexed(
-                        types,
-                        machine,
-                        &loan_index,
-                        point,
-                        argument,
-                        access,
-                        &[],
+                .map_err(|reason| identity(machine.id, reason))?
+                .ok_or_else(|| {
+                    identity(
+                        machine.id,
+                        "retained call loan has no argument occurrence row",
                     )
-                    .map_err(|reason| identity(machine.id, reason))?
+                })?;
+                let Some(ObligationKind::Loan { lender, .. }) =
+                    tables.obligations.get(argument_loan).map(|row| row.kind)
+                else {
+                    return Err(identity(
+                        machine.id,
+                        "retained call loan lost its argument row",
+                    ));
+                };
+                let origin = sources
+                    .obligations
+                    .get(argument_loan)
+                    .copied()
                     .ok_or_else(|| {
-                        identity(
-                            machine.id,
-                            "retained call loan has no argument occurrence row",
-                        )
+                        identity(machine.id, "retained call loan has no source origin")
                     })?;
-                    let Some(ObligationKind::Loan { lender, .. }) =
-                        tables.obligations.get(argument_loan).map(|row| row.kind)
-                    else {
-                        return Err(identity(
-                            machine.id,
-                            "retained call loan lost its argument row",
-                        ));
-                    };
-                    let origin =
-                        sources
-                            .obligations
-                            .get(argument_loan)
-                            .copied()
-                            .ok_or_else(|| {
-                                identity(machine.id, "retained call loan has no source origin")
-                            })?;
-                    inserts.push(RetainedLoanInsert {
-                        parent_view: retained
-                            .upgraded_view_descriptor_indexed(types, machine, argument),
-                        captured_arg: terminal_psi::StructuralArgument {
-                            place: argument.place,
-                            path: retained.path,
-                            access: argument.access,
-                        },
-                        access: if retained.upgraded_mutability {
-                            language_core::ReferenceAccess::Mutable
-                        } else {
-                            access
-                        },
-                        lender,
-                        origin,
-                        point,
-                    });
-                }
+                inserts.push(RetainedLoanInsert {
+                    parent_view: retained_item
+                        .upgraded_view_descriptor_indexed(types, machine, argument),
+                    captured_arg: terminal_psi::StructuralArgument {
+                        place: argument.place,
+                        path: retained_item.path.clone(),
+                        access: argument.access,
+                    },
+                    access: if retained_item.upgraded_mutability {
+                        language_core::ReferenceAccess::Mutable
+                    } else {
+                        access
+                    },
+                    lender,
+                    origin,
+                    point,
+                });
             }
+            computed_calls.push((machine.id, operation.id, retained));
         }
-        Ok((machine.id, inserts))
+        Ok((machine.id, inserts, computed_calls))
     };
     let caller_machines: Vec<_> = module
         .machines
         .iter()
         .filter(|machine| callers.contains(machine.id))
         .collect();
-    let per_caller: Vec<Checked<(MachineId, Vec<RetainedLoanInsert>)>> = {
+    let per_caller: Vec<Checked<(MachineId, Vec<RetainedLoanInsert>, PrecomputedRetainedCalls)>> = {
         let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
         caller_machines
             .into_iter()
@@ -498,8 +588,10 @@ fn publish_retained_call_loans(
             .collect()
     };
     let mut upgraded_views = Vec::new();
+    let mut precomputed_calls: PrecomputedRetainedCalls = Vec::new();
     for result in per_caller {
-        let (machine_id, inserts) = result?;
+        let (machine_id, inserts, mut computed) = result?;
+        precomputed_calls.append(&mut computed);
         if inserts.is_empty() {
             continue;
         }
@@ -539,7 +631,12 @@ fn publish_retained_call_loans(
             }
         }
     }
-    Ok(upgraded_views)
+    if precomputed_calls.len() > 1
+        && !precomputed_calls.is_sorted_by_key(|(machine, op, _)| (*machine, *op))
+    {
+        precomputed_calls.sort_unstable_by_key(|(machine, op, _)| (*machine, *op));
+    }
+    Ok((upgraded_views, precomputed_calls))
 }
 
 // Both publishers append in module order. Indexed parallel collection preserves it.
@@ -1135,6 +1232,7 @@ fn publish_parents(
     names_ref: &arena::IdTable<MachineId, crate::MachineNames>,
     successor_loans: &[SuccessorLoan],
     upgraded_views: &[UpgradedViewLoan],
+    precomputed_retained_calls: &mut PrecomputedRetainedCalls,
     schemas: &[terminal_check_tables::contracts::StaticSchemaQuestion],
     finished_slots: &[bool],
     parallel: bool,
@@ -1379,7 +1477,38 @@ fn publish_parents(
         DescriptorRows::Shared { .. } => None,
         DescriptorRows::Owned(_) => Some(ModuleSummaries::borrowed_storage(module, nominal_calls)),
     };
+    let reuse_precomputed_calls = matches!(&graph, DescriptorRows::Shared { .. });
+    let may_store_table = analyses.callee_may_store();
+    let call_may_retain = |operation: &terminal_psi::Operation| -> bool {
+        let is_call = operation.declared_invocation().is_some()
+            || operation.kind.callable_invocation().is_some();
+        if !is_call
+            || !operation
+                .kind
+                .structural_arguments()
+                .iter()
+                .any(|argument| reference_access(argument.access).is_some())
+        {
+            return false;
+        }
+        if operation
+            .result
+            .as_structural()
+            .is_some_and(|result| types.has_borrowed_storage(result.structural_type))
+        {
+            return true;
+        }
+        operation.declared_invocation().is_some_and(|call| {
+            matches!(
+                call.callee,
+                terminal_psi::TargetMachineCallable::Machine(callee)
+                    if module.machine_position(callee).is_some_and(|slot| may_store_table[slot])
+                        && !analyses.callee_has_no_stored_effects(callee)
+            )
+        })
+    };
     let solve_machine = |analysis: &mut DescriptorAnalysis<'_>,
+                         precomputed: &mut PrecomputedRetainedCalls,
                          query: (
         &terminal_psi::TerminalMachine,
         MachineLoanIndex,
@@ -1538,19 +1667,28 @@ fn publish_parents(
                     }
                     parents.push((loan_id, lifetime));
                 }
-                let retained = terminal_semantics::reference_call_lifetimes_indexed(
-                    module,
-                    machine,
-                    operation,
-                    analysis,
-                    terminal_semantics::CallLifetimeIndex {
-                        predecessors: &predecessors,
-                        cutoff: Some(&cutoff),
-                        at: (block.id, pos_u32),
-                        include_surviving: true,
-                    },
-                )
-                .map_err(|error| graph_unavailable(module, error))?;
+                let retained = if !call_may_retain(operation) {
+                    Vec::new()
+                } else if reuse_precomputed_calls
+                    && let Ok(index) = precomputed
+                        .binary_search_by_key(&(machine.id, operation.id), |(m, op, _)| (*m, *op))
+                {
+                    std::mem::take(&mut precomputed[index].2)
+                } else {
+                    terminal_semantics::reference_call_lifetimes_indexed(
+                        module,
+                        machine,
+                        operation,
+                        analysis,
+                        terminal_semantics::CallLifetimeIndex {
+                            predecessors: &predecessors,
+                            cutoff: Some(&cutoff),
+                            at: (block.id, pos_u32),
+                            include_surviving: true,
+                        },
+                    )
+                    .map_err(|error| graph_unavailable(module, error))?
+                };
                 if !retained.is_empty() {
                     let arguments = operation.kind.structural_arguments();
                     // Each argument's own row first, in argument order, then
@@ -1729,7 +1867,7 @@ fn publish_parents(
         let mut analysis = shared_analysis(analyses, &graph, summaries.as_ref(), nominal_calls);
         queries
             .into_iter()
-            .map(|query| solve_machine(&mut analysis, query))
+            .map(|query| solve_machine(&mut analysis, precomputed_retained_calls, query))
             .collect()
     };
     let updates = per_machine.into_iter().collect::<Checked<Vec<_>>>()?;

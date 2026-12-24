@@ -113,7 +113,8 @@ pub(crate) fn install(
     sources: &mut IdTable<MachineId, MachineSources>,
     further: &mut Vec<terminal_check_tables::Refusal>,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
-    dirty: &[usize],
+    local_only_dirty: &[usize],
+    summary_changed_dirty: &[usize],
     scope: ReferenceEndScope<'_>,
     parallel: bool,
 ) -> Checked<(
@@ -134,8 +135,21 @@ pub(crate) fn install(
             ReferenceEndScope::Affected {
                 summary_changed: [],
                 ..
-            } => ModuleWalks::from_reusable_cleanup_only(module, nominal_calls, carried, dirty),
-            _ => ModuleWalks::from_reusable(module, nominal_calls, carried, dirty),
+            } if summary_changed_dirty.is_empty() => ModuleWalks::from_reusable_cleanup_only(
+                module,
+                nominal_calls,
+                carried,
+                local_only_dirty,
+            ),
+            ReferenceEndScope::All
+            | ReferenceEndScope::Only(_)
+            | ReferenceEndScope::Affected { .. } => ModuleWalks::from_reusable_split(
+                module,
+                nominal_calls,
+                carried,
+                local_only_dirty,
+                summary_changed_dirty,
+            ),
         };
         let only_machines = match scope {
             ReferenceEndScope::All => None,
