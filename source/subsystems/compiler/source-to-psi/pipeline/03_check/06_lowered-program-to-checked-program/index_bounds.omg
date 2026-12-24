@@ -1109,7 +1109,7 @@ machine check_index_bounds(
                         index_val,
                         length.minimum >= 1i128
                     ));
-                    let in_bounds: bool8 = bounded || relative || (width > 0 && |collection_bounds|::fits_window(
+                    let direct_in_bounds: bool8 = bounded || relative || (width > 0 && |collection_bounds|::fits_window(
                         program,
                         machine_idx,
                         |branch_bounds|::affine_operand(program, facts, verdict, index_val),
@@ -1117,7 +1117,7 @@ machine check_index_bounds(
                         width
                     ));
                     let site: u64 = inst_id as u64;
-                    let guarded: bool8 = !in_bounds && site > 0 && site <= program.insts.length && guarded_index_below_length(
+                    let direct_guarded: bool8 = !direct_in_bounds && site > 0 && site <= program.insts.length && guarded_index_below_length(
                         program,
                         facts,
                         workspace,
@@ -1129,6 +1129,26 @@ machine check_index_bounds(
                         index_val,
                         width
                     );
+                    let sub_minuend: u32 = match !direct_in_bounds && !direct_guarded {
+                        true -> unsigned_nonincreasing_minuend(program, facts, verdict, index_val),
+                        false -> 0u32
+                    };
+                    let minuend_fit: bool8 = sub_minuend != 0u32 && minuend_in_bounds(
+                        program,
+                        facts,
+                        block_local_slot,
+                        collection_val,
+                        minimum,
+                        sub_minuend,
+                        width,
+                        machine_idx,
+                        block_idx,
+                        site,
+                        workspace,
+                        verdict
+                    );
+                    let in_bounds: bool8 = direct_in_bounds;
+                    let guarded: bool8 = direct_guarded || minuend_fit;
                     match {
                         !in_bounds && !guarded -> {
                             let first: bool8 = |cverdict|::is_ok(verdict);
@@ -1165,6 +1185,93 @@ machine check_index_bounds(
         },
         false -> {}
     };
+}
+
+// For unsigned saturating (`-|`) or proved exact (`-`) subtraction,
+// `0 <= a - b <= a`, so an index fits whenever its minuend `a` fits.
+machine unsigned_nonincreasing_minuend(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    index_val: u32
+) -> u32 {
+    let init: u32 = |branch_bounds|::unique_immutable_init(program, index_val);
+    let slot: u64 = (init as u64) -| 1u64;
+    transition init == 0u32 || slot >= (program.inst_count as u64) || slot >= program.insts.length || slot >= verdict.exact_arithmetic_proved.length {
+        true -> 0u32,
+        false -> {
+            let inst: |lpir|::LoweredInst = program.insts[slot];
+            let unsigned_int: bool8 = |lowered_types|::type_kind(@facts.pool, inst.type_id) == |lowered_types|::TY_KIND_INT && !|scalar_facts|::int_type_is_signed(
+                facts,
+                inst.type_id
+            );
+            let monotone_sub: bool8 = inst.op == |lpir|::OP_SUB && unsigned_int && (inst.imm_u64 == 2u64 || inst.imm_u64 == 3u64 || (inst.imm_u64 == 0u64
+                && verdict.exact_arithmetic_proved[slot]));
+            match monotone_sub && inst.arg_a != 0u32 && inst.arg_a != index_val {
+                true -> inst.arg_a,
+                false -> 0u32
+            }
+        }
+    }
+}
+
+machine minuend_in_bounds(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    block_local_slot: u64,
+    collection_val: u32,
+    minimum: u64,
+    minuend_val: u32,
+    width: u64,
+    machine_idx: u32,
+    block_idx: u32,
+    site: u64,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    let slot: u64 = (minuend_val as u64) -| 1u64;
+    transition minuend_val == 0u32 || slot >= |cverdict|::MAX_CHECKED_VALUES {
+        true -> false,
+        false -> {
+            let idx_iv: |cverdict|::Interval = match verdict.ranges[slot].known {
+                true -> verdict.ranges[slot],
+                false -> |branch_bounds|::operand(program, facts, verdict, minuend_val).range
+            };
+            let bounded: bool8 = width > 0u64 && minimum >= width && |integer_bounds|::within_extent(idx_iv, minimum - width + 1u64);
+            let relative: bool8 = width == 1u64 && !bounded && (param_index_below_length(program, facts, machine_idx, collection_val, minuend_val)
+                || midpoint_below(program, facts, machine_idx, block_idx, workspace, verdict, collection_val, true, minuend_val) || index_proved_below_length(
+                program,
+                facts,
+                machine_idx,
+                block_idx,
+                workspace,
+                verdict,
+                collection_val,
+                minuend_val,
+                minimum >= 1u64
+            ));
+            let window_ok: bool8 = width > 0u64 && |collection_bounds|::fits_window(
+                program,
+                machine_idx,
+                |branch_bounds|::affine_operand(program, facts, verdict, minuend_val),
+                |branch_bounds|::stable_collection_local(program, facts, collection_val),
+                width
+            );
+            bounded || relative || window_ok || (site > 0u64 && site <= program.insts.length && guarded_index_below_length(
+                program,
+                facts,
+                workspace,
+                verdict,
+                machine_idx,
+                block_idx,
+                block_local_slot,
+                collection_val,
+                minuend_val,
+                width
+            ))
+        }
+    }
 }
 
 // A collection value carries its length separately from its scalar range.
