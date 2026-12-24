@@ -2115,13 +2115,18 @@ fn packed_op_admits_vector_input(
         return false;
     }
     if is_int256_op(&inst.kind) {
-        // 64B ZMM ops expect 64B chunks; 256B AVX2 ops expect 32B chunks (or 16B for widen/concat/f16).
+        // 64B ZMM ops expect 64B chunks; AVX2 ops expect 32B chunks except
+        // 16B-input widen/concat/f16 ops (16B chunks), MovemaskU8x32 (32B when
+        // `packed_movemask_u8x32_reg` is present, else 16B), and memory-only ops.
         let uses_zmm = packed_op_uses_zmm(&inst.kind, block_features);
         if uses_zmm {
             return spec.chunk_bytes == 64;
         }
         if constraints.packed_load_256.is_some() {
-            return matches!(spec.chunk_bytes, 16 | 32);
+            return avx2_packed_input_chunk_bytes(
+                &inst.kind,
+                constraints.packed_movemask_u8x32_reg.is_some(),
+            ) == Some(spec.chunk_bytes);
         }
         let has_widen_high_u8x16 = constraints
             .for_semantic(MachineSemanticKind::PackedWidenHighU8x16ToI16x8Reg)
@@ -2166,14 +2171,10 @@ fn packed_op_admits_vector_input(
             return spec.chunk_bytes == 64;
         }
         if constraints.packed_load_256.is_some() {
-            return matches!(spec.chunk_bytes, 16 | 32)
-                && !matches!(
-                    inst.kind,
-                    LegalizedScalarInstructionKind::PackedFloatUnary {
-                        operation: semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8,
-                        ..
-                    }
-                );
+            return avx2_packed_input_chunk_bytes(
+                &inst.kind,
+                constraints.packed_movemask_u8x32_reg.is_some(),
+            ) == Some(spec.chunk_bytes);
         }
         return spec.chunk_bytes == 16
             && !matches!(
@@ -2651,6 +2652,64 @@ pub(crate) fn load_chunks_from_memory(
     Ok(regs)
 }
 
+fn avx2_packed_input_chunk_bytes(
+    kind: &LegalizedScalarInstructionKind,
+    has_movemask_u8x32_reg: bool,
+) -> Option<u32> {
+    use semantic_vocabulary::{
+        PackedFloatBinaryOperation as FloatBinary, PackedFloatUnaryOperation as FloatUnary,
+        PackedIntegerBinaryOperation as IntBinary, PackedIntegerUnaryOperation as IntUnary,
+    };
+    #[allow(
+        clippy::wildcard_enum_match_arm,
+        reason = "callers guard with is_int256_op or is_f32x8_op and None fails closed"
+    )]
+    match kind {
+        LegalizedScalarInstructionKind::PackedIntegerBinary {
+            operation: IntBinary::BroadcastPairI16x4ToI16x16,
+            ..
+        }
+        | LegalizedScalarInstructionKind::PackedIntegerUnary {
+            operation: IntUnary::WidenU8x8ToI32x8,
+            ..
+        }
+        | LegalizedScalarInstructionKind::PackedFloatUnary {
+            operation: FloatUnary::SplatF32x8,
+            ..
+        }
+        | LegalizedScalarInstructionKind::PackedFloatBinary {
+            operation: FloatBinary::ConcatPairF32x4ToF32x8,
+            ..
+        } => None,
+        LegalizedScalarInstructionKind::PackedFloatUnary {
+            operation: FloatUnary::ConvertF16x8ToF32x8,
+            ..
+        }
+        | LegalizedScalarInstructionKind::PackedIntegerUnary {
+            operation: IntUnary::WidenU8x16ToI16x16 | IntUnary::WidenI16x8ToI32x8,
+            ..
+        }
+        | LegalizedScalarInstructionKind::PackedIntegerBinary {
+            operation:
+                IntBinary::ConcatPairI16x8ToI16x16
+                | IntBinary::ConcatPairU8x16ToU8x32
+                | IntBinary::ConcatPairI32x4ToI32x8,
+            ..
+        } => Some(16),
+        LegalizedScalarInstructionKind::PackedIntegerUnary {
+            operation: IntUnary::MovemaskU8x32,
+            ..
+        } => Some(if has_movemask_u8x32_reg { 32 } else { 16 }),
+        LegalizedScalarInstructionKind::PackedIntegerBinary { .. }
+        | LegalizedScalarInstructionKind::PackedIntegerUnary { .. }
+        | LegalizedScalarInstructionKind::PackedIntegerTernary { .. }
+        | LegalizedScalarInstructionKind::PackedFloatBinary { .. }
+        | LegalizedScalarInstructionKind::PackedFloatUnary { .. }
+        | LegalizedScalarInstructionKind::PackedFloatTernary { .. } => Some(32),
+        _ => None,
+    }
+}
+
 fn record_copy_end_memory(
     builder: &mut Builder<'_>,
     origin: SelectedMemoryAccessOrigin,
@@ -2676,4 +2735,114 @@ fn record_copy_end_memory(
             Written::None
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::avx2_packed_input_chunk_bytes;
+    use legalized_operations::LegalizedScalarInstructionKind;
+    use semantic_vocabulary::{
+        PackedFloatBinaryOperation as FloatBinary, PackedFloatUnaryOperation as FloatUnary,
+        PackedIntegerBinaryOperation as IntBinary, PackedIntegerUnaryOperation as IntUnary,
+        PlaceId, StructuralTypeId,
+    };
+    use terminal_psi::{
+        StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralOperationResult,
+    };
+
+    fn dummy_arg() -> StructuralArgument {
+        StructuralArgument {
+            place: PlaceId::new(1).expect("nonzero place"),
+            access: StructuralAccess::SharedBorrow,
+            path: Vec::new(),
+        }
+    }
+
+    fn dummy_result() -> StructuralOperationResult {
+        StructuralOperationResult {
+            place: PlaceId::new(2).expect("nonzero place"),
+            structural_type: StructuralTypeId::new(1).expect("nonzero type"),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            claims: Vec::new(),
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn avx2_packed_input_chunk_bytes_matches_consumer_width() {
+        let bit_and_i64x4 = LegalizedScalarInstructionKind::PackedIntegerBinary {
+            result: dummy_result(),
+            operation: IntBinary::BitAndI64x4,
+            left: dummy_arg(),
+            right: dummy_arg(),
+        };
+        assert_eq!(
+            avx2_packed_input_chunk_bytes(&bit_and_i64x4, true),
+            Some(32)
+        );
+        assert_ne!(
+            avx2_packed_input_chunk_bytes(&bit_and_i64x4, true),
+            Some(16)
+        );
+
+        let widen_u8x16 = LegalizedScalarInstructionKind::PackedIntegerUnary {
+            result: dummy_result(),
+            operation: IntUnary::WidenU8x16ToI16x16,
+            source: dummy_arg(),
+        };
+        assert_eq!(avx2_packed_input_chunk_bytes(&widen_u8x16, true), Some(16));
+
+        let concat_u8 = LegalizedScalarInstructionKind::PackedIntegerBinary {
+            result: dummy_result(),
+            operation: IntBinary::ConcatPairU8x16ToU8x32,
+            left: dummy_arg(),
+            right: dummy_arg(),
+        };
+        assert_eq!(avx2_packed_input_chunk_bytes(&concat_u8, true), Some(16));
+
+        let f16_to_f32 = LegalizedScalarInstructionKind::PackedFloatUnary {
+            result: dummy_result(),
+            operation: FloatUnary::ConvertF16x8ToF32x8,
+            source: dummy_arg(),
+        };
+        assert_eq!(avx2_packed_input_chunk_bytes(&f16_to_f32, true), Some(16));
+
+        let movemask = LegalizedScalarInstructionKind::PackedIntegerUnary {
+            result: dummy_result(),
+            operation: IntUnary::MovemaskU8x32,
+            source: dummy_arg(),
+        };
+        assert_eq!(avx2_packed_input_chunk_bytes(&movemask, true), Some(32));
+        assert_eq!(avx2_packed_input_chunk_bytes(&movemask, false), Some(16));
+
+        for memory_only in [
+            LegalizedScalarInstructionKind::PackedIntegerBinary {
+                result: dummy_result(),
+                operation: IntBinary::BroadcastPairI16x4ToI16x16,
+                left: dummy_arg(),
+                right: dummy_arg(),
+            },
+            LegalizedScalarInstructionKind::PackedIntegerUnary {
+                result: dummy_result(),
+                operation: IntUnary::WidenU8x8ToI32x8,
+                source: dummy_arg(),
+            },
+            LegalizedScalarInstructionKind::PackedFloatUnary {
+                result: dummy_result(),
+                operation: FloatUnary::SplatF32x8,
+                source: dummy_arg(),
+            },
+            LegalizedScalarInstructionKind::PackedFloatBinary {
+                result: dummy_result(),
+                operation: FloatBinary::ConcatPairF32x4ToF32x8,
+                left: dummy_arg(),
+                right: dummy_arg(),
+            },
+        ] {
+            assert_eq!(avx2_packed_input_chunk_bytes(&memory_only, true), None);
+        }
+    }
 }
