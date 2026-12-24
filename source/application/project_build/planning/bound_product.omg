@@ -1,4 +1,4 @@
-use {compiler_facade}/source_imports.omg as import_paths;
+use {compiler_facade}/source/source_imports.omg as import_paths;
 use {pm_bundled_build_store}/member.omg;
 use {build_entry}/product/declarations/imported_member.omg as imported;
 // Resolve the alias while the Build page is live. The imported Product has

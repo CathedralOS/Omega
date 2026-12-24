@@ -3,7 +3,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 // source_symbols/table/lookup.rs::product_file_selection. A deferred local
 // import is relative to the Build file that executed the binding. Use its
 // parsed alias and path components, never a path supplied by the interpreter.
-use {compiler_facade}/source_imports.omg as imports;
+use {compiler_facade}/source/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;

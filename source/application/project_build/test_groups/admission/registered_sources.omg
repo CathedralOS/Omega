@@ -2,7 +2,7 @@
 // page from that same checked Product, both in preflight and at execution.
 use admission/product_pages.omg;
 use planning/roster.omg;
-use {compiler_facade}/test_discovery.omg as tests;
+use {compiler_facade}/publication/test_discovery.omg as tests;
 use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as driver;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;

@@ -11,7 +11,7 @@ use {omega_interpreter}/record_requests.omg as calls;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
-use {compiler_facade}/source_imports.omg as parsed;
+use {compiler_facade}/source/source_imports.omg as parsed;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 

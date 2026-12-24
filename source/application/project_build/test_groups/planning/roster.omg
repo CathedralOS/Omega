@@ -4,7 +4,7 @@
 use reporting/counts.omg;
 use reporting/comparison_diagnostic.omg as diagnostic;
 use planning/engine_plan.omg;
-use {compiler_facade}/test_discovery.omg;
+use {compiler_facade}/publication/test_discovery.omg;
 
 public data Test [copy] {
     requirement: u32;

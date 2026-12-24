@@ -6,8 +6,8 @@
 // - `runtime_consent.omg`    — runtime consent admission checks
 // - `standalone_request/` — standalone compilation request orchestration
 
-use request_outcome.omg as outcome;
-use runtime_consent.omg as consent;
+use consent/request_outcome.omg as outcome;
+use consent/runtime_consent.omg as consent;
 use compiler.omg as facade;
 use {compiler_build_manifest_planner}/manifest_planner.omg;
 use {omega_arena}/csr_table.omg as csr;

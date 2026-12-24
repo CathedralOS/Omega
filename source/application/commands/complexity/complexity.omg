@@ -22,7 +22,7 @@ use project_build/diagnostics/source_diagnostics.omg as diagnostics;
 use project_build/inputs/source_path.omg;
 use read_file.omg as pages;
 use {backend_target}/target_profile.omg as targets;
-use {compiler_facade}/inspection.omg as publication_api;
+use {compiler_facade}/publication/inspection.omg as publication_api;
 use {cli_inspection}/inspection.omg;
 use {cli_inspection}/metrics/measurements.omg as measure;
 use {cli_inspection}/summary.omg as inspection_summary;

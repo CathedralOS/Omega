@@ -4,7 +4,7 @@
 use reporting/comparison_diagnostic.omg as diagnostic;
 use planning/engine_plan.omg;
 use reporting/engine_results.omg as engines;
-use {compiler_facade}/test_discovery.omg;
+use {compiler_facade}/publication/test_discovery.omg;
 
 public data Pass [copy] {
     case Psi;

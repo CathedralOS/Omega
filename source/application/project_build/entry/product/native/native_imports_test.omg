@@ -18,7 +18,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {omega_interpreter}/instructions/values.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {source_admission}/custody.omg;
-use {compiler_facade}/source_imports.omg as imports;
+use {compiler_facade}/source/source_imports.omg as imports;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as syntax;

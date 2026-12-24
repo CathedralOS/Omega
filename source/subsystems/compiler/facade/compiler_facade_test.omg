@@ -1,5 +1,5 @@
-use request_outcome.omg as outcome;
-use runtime_consent.omg as consent;
+use consent/request_outcome.omg as outcome;
+use consent/runtime_consent.omg as consent;
 use compiler.omg as facade;
 use facade.omg as entrypoints;
 use {wire}/codec_bytes.omg;

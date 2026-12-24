@@ -129,7 +129,7 @@
 64 source/subsystems/compiler/build/publication/publication.omg
 64 source/subsystems/compiler/build/settings/settings_extract.omg
 72 source/subsystems/compiler/facade/compiler.omg
-60 source/subsystems/compiler/facade/runtime_consent.omg
+60 source/subsystems/compiler/facade/consent/runtime_consent.omg
 52 source/subsystems/compiler/foundation/declaration-scope/declaration_scope.omg
 60 source/subsystems/compiler/foundation/graphs/reach.omg
 52 source/subsystems/compiler/foundation/language-core/intrinsics/byte_predicates.omg

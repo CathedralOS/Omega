@@ -1,5 +1,5 @@
-use {compiler_facade}/source_imports.omg as import_paths;
-use {compiler_facade}/build_publication.omg;
+use {compiler_facade}/source/source_imports.omg as import_paths;
+use {compiler_facade}/publication/build_publication.omg;
 // The operand of a suspended declaration query belongs to the Build page
 // that issued the call. In particular, a helper's import ordinal and alias
 // are local to that helper. Selection returns a path request only. Product

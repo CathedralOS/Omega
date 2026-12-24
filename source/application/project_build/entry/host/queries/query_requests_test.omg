@@ -1,6 +1,6 @@
 use {lowered_program_names}/publication_facts.omg as published;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {compiler_facade}/source_imports.omg as imports;
+use {compiler_facade}/source/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use host/queries/query_requests.omg as adapter;
 use host/queries/query_results_test.omg as wire;
