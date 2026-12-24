@@ -102,8 +102,9 @@ machine exact_singleton(
 // Match a comparison to the original integer only when its conversion
 // preserves every value of the source type. Keep the operand ranges and
 // the comparison itself in the carrier in which they were checked.
-machine before_widening(
+public machine before_widening(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     value: u32
 ) -> u32
     terminates by value {
@@ -118,12 +119,12 @@ machine before_widening(
                 _ -> {
                     let from: u32 = program.insts[source - 1].type_id as u32;
                     let to: u32 = cast.type_id as u32;
-                    let width: u32 = |types|::type_data_b(@program.types.pool, from);
-                    let target: u32 = |types|::type_data_b(@program.types.pool, to);
-                    transition |types|::type_kind(@program.types.pool, from) == |types|::TY_KIND_INT && |types|::type_kind(@program.types.pool, to) == |types|::TY_KIND_INT
-                            && width > 0 && width < target && (target <= 64 || target == 128) && (|types|::type_data_a(@program.types.pool, from) == 0
-                            || |types|::type_data_a(@program.types.pool, to) == 1) {
-                        true -> before_widening(program, cast.arg_a),
+                    let width: u32 = |types|::type_data_b(@facts.pool, from);
+                    let target: u32 = |types|::type_data_b(@facts.pool, to);
+                    transition |types|::type_kind(@facts.pool, from) == |types|::TY_KIND_INT && |types|::type_kind(@facts.pool, to) == |types|::TY_KIND_INT
+                            && width > 0 && width < target && (target <= 64 || target == 128) && (|types|::type_data_a(@facts.pool, from) == 0
+                            || |types|::type_data_a(@facts.pool, to) == 1) {
+                        true -> before_widening(program, facts, cast.arg_a),
                         false -> value
                     }
                 }
@@ -154,7 +155,7 @@ machine affine_term(
             let inst: |ir|::LoweredInst = program.insts[slot];
             transition {
                 inst.op == |ir|::OP_CAST -> {
-                    let source: u32 = before_widening(program, id);
+                    let source: u32 = before_widening(program, facts, id);
                     transition source == id {
                         true -> fallback,
                         false -> affine_term(program, facts, verdict, source, follow_local_init, acc_delta, fallback_local, fallback_delta, depth - 1)

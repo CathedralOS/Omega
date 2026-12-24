@@ -3086,3 +3086,113 @@ public machine test_branch_guarded_window_length_equality_wrong_sense_refuses()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
 }
+
+// mode 0: positive (span.start: u32 < span.end: u32 && span.end <= src.length -> @src[span.start..span.end])
+// mode 1: negative (missing span.end <= src.length guard)
+// mode 2: negative (guard checks span.start <= src.length instead of span.end <= src.length)
+machine build_widened_field_window_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |fixture_types|::seed(@mutable program.types);
+    let u8_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let shared_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, u8_slice, |types|::REF_ACCESS_SHARED, 0u32);
+    let span_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 52u32, 0u32, 0u32);
+    let ref_span: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, span_ty, |types|::REF_ACCESS_SHARED, 0u32);
+    |ir|::init_lowered_program(program);
+    |ir|::set_record_at(program, 51u64, |ir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    program.types.sym_types[109] = test_type_u16(|types|::TYPE_U32);
+    program.types.sym_types[110] = test_type_u16(|types|::TYPE_U32);
+    program.fields[0] = |ir|::SourceField { symbol: 110u32, type_id: |types|::TYPE_U32, .. };
+    program.fields[1] = |ir|::SourceField { symbol: 111u32, type_id: |types|::TYPE_U32, .. };
+    program.field_count = 2u64;
+
+    let p_src: u32 = |ir|::append_local(program, 101u32, shared_slice, true, false);
+    let p_span: u32 = |ir|::append_local(program, 102u32, ref_span, true, false);
+
+    let b_entry: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, shared_slice, p_src, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, ref_span, p_span, 0u32, 0u64);
+    let s0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, ref_span, p_span, 0u32, 0u64);
+    let g_start: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_FIELD_READ, |types|::TYPE_U32, s0, 0u32, 0u64);
+    let s1: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, ref_span, p_span, 0u32, 0u64);
+    let g_end1: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_FIELD_READ, |types|::TYPE_U32, s1, 1u32, 0u64);
+    let cmp_order: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LT, |types|::TYPE_BOOL, g_start, g_end1, 0u64);
+
+    let b_mid: u32 = |ir|::append_block(program);
+    let s2: u32 = |ir|::append_inst(program, b_mid, |ir|::OP_LOAD_LOCAL, ref_span, p_span, 0u32, 0u64);
+    let checked_field: u32 = match mode == 2u8 {
+        true -> 0u32,
+        false -> 1u32
+    };
+    let g_end_checked: u32 = |ir|::append_inst(program, b_mid, |ir|::OP_FIELD_READ, |types|::TYPE_U32, s2, checked_field, 0u64);
+    let src_mid: u32 = |ir|::append_inst(program, b_mid, |ir|::OP_LOAD_LOCAL, shared_slice, p_src, 0u32, 0u64);
+    let v_len: u32 = |ir|::append_inst(program, b_mid, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, src_mid, 0u32, 0u64);
+    let cmp_len: u32 = |ir|::append_inst(program, b_mid, |ir|::OP_LE, |types|::TYPE_BOOL, g_end_checked, v_len, 0u64);
+
+    let b_ok: u32 = |ir|::append_block(program);
+    let src_ok: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_LOAD_LOCAL, shared_slice, p_src, 0u32, 0u64);
+    let s3: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_LOAD_LOCAL, ref_span, p_span, 0u32, 0u64);
+    let w_start_raw: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_FIELD_READ, |types|::TYPE_U32, s3, 0u32, 0u64);
+    let w_start: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_CAST, |types|::TYPE_U64, w_start_raw, 0u32, 0u64);
+    let s4: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_LOAD_LOCAL, ref_span, p_span, 0u32, 0u64);
+    let w_end_raw: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_FIELD_READ, |types|::TYPE_U32, s4, 1u32, 0u64);
+    let w_end: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_CAST, |types|::TYPE_U64, w_end_raw, 0u32, 0u64);
+    let _win: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_COLLECTION_WINDOW, shared_slice, src_ok, w_start, w_end as u64);
+
+    let b_ret: u32 = |ir|::append_block(program);
+    let c_zero: u32 = |ir|::append_inst(program, b_ret, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, cmp_order, 0u32, b_mid, b_ret);
+    match mode == 1u8 {
+        true -> |ir|::set_block_terminator(program, b_mid, |ir|::TERM_JUMP, 0u32, 0u32, b_ok, 0u32),
+        false -> |ir|::set_block_terminator(program, b_mid, |ir|::TERM_BRANCH, cmp_len, 0u32, b_ok, b_ret)
+    };
+    |ir|::set_block_terminator(program, b_ok, |ir|::TERM_JUMP, 0u32, 0u32, b_ret, 0u32);
+    |ir|::set_block_terminator(program, b_ret, |ir|::TERM_RETURN, c_zero, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b_entry,
+        block_start: 0u32,
+        block_count: 4u32,
+        ..
+    };
+    program.machine_count = 1u32;
+}
+
+public machine test_widened_u32_field_window_admits()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_widened_field_window_program(@mutable program, 0u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_widened_u32_field_window_missing_stop_guard_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_widened_field_window_program(@mutable program, 1u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_widened_u32_field_window_wrong_field_guard_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_widened_field_window_program(@mutable program, 2u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
