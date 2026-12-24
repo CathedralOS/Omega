@@ -1,6 +1,5 @@
 use text_buffer.omg as text;
 // Stage 04 entry for bound machine batches. See README.md for the encoding and image paths.
-use alpha_image.omg;
 use hosted_image.omg;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {native_stack_demand}/stack_demand.omg as demand;
@@ -108,8 +107,6 @@ public data EmitPipelineWorkspace {
     stack: [|demand|::DfsFrame; DEFAULT_FUNCTION_TABLE_CAPACITY];
     path: [u64; DEFAULT_FUNCTION_TABLE_CAPACITY];
     contributors: [u64; DEFAULT_FUNCTION_TABLE_CAPACITY];
-    alpha_symbols: [|alpha|::AlphaPackageSymbol; DEFAULT_FUNCTION_TABLE_CAPACITY];
-    alpha_patches: [|alpha|::AlphaCallPatch; DEFAULT_CALL_PATCH_CAPACITY];
     state: EmitScratch;
 }
 
@@ -159,8 +156,6 @@ public machine emit_batch(
     stack: @mutable [|demand|::DfsFrame],
     path: @mutable [u64],
     contributors: @mutable [u64],
-    alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
-    alpha_patches: @mutable [|alpha|::AlphaCallPatch],
     image_output: @mutable [u8],
     first: u64,
     total: u64
@@ -223,6 +218,6 @@ public machine emit_batch(
                         ..
                     }
             },
-        _ -> |alpha_image|::emit_alpha_batched_image(text_store, bound, selected_profile, workspace, alpha_symbols, alpha_patches, image_output, first, total)
+        _ -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, first, selected_profile)
     }
 }

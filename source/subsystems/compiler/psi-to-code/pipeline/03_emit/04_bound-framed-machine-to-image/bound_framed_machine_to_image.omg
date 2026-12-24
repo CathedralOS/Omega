@@ -80,8 +80,6 @@ public machine stage04_emit_and_verify_native_image(
         @mutable workspace.stack[..],
         @mutable workspace.path[..],
         @mutable workspace.contributors[..],
-        @mutable workspace.alpha_symbols[..],
-        @mutable workspace.alpha_patches[..],
         image_output,
         0u64,
         bound.function_count
@@ -106,11 +104,17 @@ public machine stage04_emit_and_verify_native_image(
                 verified.format != |img_verify|::VERIFIED_FORMAT_NONE && verified.architecture != emitted.architecture -> STAGE04_VERIFY_ERR_ARCH_MISMATCH,
                 verified.error != |img_verify|::VERIFY_OK -> STAGE04_VERIFY_ERR_BINARY_REJECTED,
                 verified.image_byte_count != emitted.image_byte_length -> STAGE04_VERIFY_ERR_SIZE_MISMATCH,
-_ -> match !|img_verify|::verify_published_text(@image_output[..emitted.image_byte_length], emitted.text_file_offset, emitted.text_byte_length, @workspace.text_bytes[..]) {
-true -> STAGE04_VERIFY_ERR_TEXT_MISMATCH,
-false -> STAGE04_VERIFY_OK
-}
-};
+                _ ->
+                    match !|img_verify|::verify_published_text(
+                            @image_output[..emitted.image_byte_length],
+                            emitted.text_file_offset,
+                            emitted.text_byte_length,
+                            @workspace.text_bytes[..]
+                        ) {
+                        true -> STAGE04_VERIFY_ERR_TEXT_MISMATCH,
+                        false -> STAGE04_VERIFY_OK
+                    }
+            };
             let detail: u64 = match {
                 status == STAGE04_VERIFY_ERR_ARCH_MISMATCH -> verified.architecture as u64,
                 status == STAGE04_VERIFY_ERR_SIZE_MISMATCH -> verified.image_byte_count,
@@ -170,11 +174,12 @@ public machine stage04_emit_verify_and_publish_executable(
                     |na_replay|::NAR_ERR_TARGET_MISMATCH,
                 !|identities|::bytes32_eq(admission.provider_selected_closure, replay_header.selected_provider_closure_digest) ->
                     |na_replay|::NAR_ERR_OBJECT_PROVIDER_CLOSURE_MISMATCH,
-_ -> match !|identities|::bytes32_eq(pub_input.native_artifact_identity, replay_header.retained_identity) {
-true -> |na_replay|::NAR_ERR_RETAINED_IDENTITY_MISMATCH,
-false -> |na_replay|::NAR_OK
-}
-};
+                _ ->
+                    match !|identities|::bytes32_eq(pub_input.native_artifact_identity, replay_header.retained_identity) {
+                        true -> |na_replay|::NAR_ERR_RETAINED_IDENTITY_MISMATCH,
+                        false -> |na_replay|::NAR_OK
+                    }
+            };
             transition linkage != |na_replay|::NAR_OK {
                 true -> refused(emitted, STAGE04_PUBLISH_ERR_ADMISSION_FAILED, linkage),
                 false -> {

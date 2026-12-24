@@ -20,7 +20,7 @@ machine copy_alpha_tape_bytes(
     }
 }
 
-machine emit_alpha_batched_image(
+public machine emit_alpha_batched_image(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     selected_profile: u8,

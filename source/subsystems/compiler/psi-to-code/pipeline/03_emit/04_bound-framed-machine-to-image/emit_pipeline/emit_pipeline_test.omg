@@ -1,3 +1,4 @@
+use alpha_image.omg;
 use patches.omg;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {native_stack_demand}/stack_demand.omg as demand;
@@ -107,8 +108,6 @@ machine emit_image_with_selections(
         @mutable workspace.stack[..],
         @mutable workspace.path[..],
         @mutable workspace.contributors[..],
-        @mutable workspace.alpha_symbols[..],
-        @mutable workspace.alpha_patches[..],
         image_output,
         0,
         bound.function_count
@@ -261,8 +260,6 @@ public machine test_pending_batches_keep_the_admitted_entry(
             @mutable bufs.workspace.stack[..],
             @mutable bufs.workspace.path[..],
             @mutable bufs.workspace.contributors[..],
-            @mutable bufs.workspace.alpha_symbols[..],
-            @mutable bufs.workspace.alpha_patches[..],
             @mutable bufs.image_output[..],
             first,
             2
@@ -5610,8 +5607,6 @@ public machine test_jump_patch_crosses_text_page(
         @mutable bufs.workspace.stack[..],
         @mutable bufs.workspace.path[..],
         @mutable bufs.workspace.contributors[..],
-        @mutable bufs.workspace.alpha_symbols[..],
-        @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
         0,
         bufs.bound.function_count
@@ -6242,8 +6237,6 @@ public machine test_emit_pipeline_entrypoints(
         @mutable bufs.workspace.stack[..],
         @mutable bufs.workspace.path[..],
         @mutable bufs.workspace.contributors[..],
-        @mutable bufs.workspace.alpha_symbols[..],
-        @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
         0u64,
         0u64
@@ -6491,21 +6484,12 @@ public machine test_emit_alpha_batched_relocatable_link(
     };
     bufs.bound.terminators[0u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
-    let first_res: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
+    let _no_opts_1: |selections|::OptimizationSelections = no_opts;
+    let first_res: |emitter|::EmittedNativeImage = |alpha_image|::emit_alpha_batched_image(
         @mutable bufs.workspace.text_bytes[..],
         @bufs.bound,
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
-        no_opts,
         @mutable bufs.workspace.state,
-        @mutable bufs.workspace.functions[..],
-        @mutable bufs.workspace.function_offsets[..],
-        @mutable bufs.workspace.slot_calls[..],
-        @mutable bufs.workspace.call_patch_offsets[..],
-        @mutable bufs.workspace.calls[..],
-        @mutable bufs.workspace.nodes[..],
-        @mutable bufs.workspace.stack[..],
-        @mutable bufs.workspace.path[..],
-        @mutable bufs.workspace.contributors[..],
         @mutable bufs.workspace.alpha_symbols[..],
         @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
@@ -6541,21 +6525,11 @@ public machine test_emit_alpha_batched_relocatable_link(
     };
     bufs.bound.terminators[0u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
-    let final_res: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
+    let final_res: |emitter|::EmittedNativeImage = |alpha_image|::emit_alpha_batched_image(
         @mutable bufs.workspace.text_bytes[..],
         @bufs.bound,
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
-        no_opts,
         @mutable bufs.workspace.state,
-        @mutable bufs.workspace.functions[..],
-        @mutable bufs.workspace.function_offsets[..],
-        @mutable bufs.workspace.slot_calls[..],
-        @mutable bufs.workspace.call_patch_offsets[..],
-        @mutable bufs.workspace.calls[..],
-        @mutable bufs.workspace.nodes[..],
-        @mutable bufs.workspace.stack[..],
-        @mutable bufs.workspace.path[..],
-        @mutable bufs.workspace.contributors[..],
         @mutable bufs.workspace.alpha_symbols[..],
         @mutable bufs.workspace.alpha_patches[..],
         @mutable bufs.image_output[..],
@@ -6674,21 +6648,13 @@ machine run_alpha_chain_batches(
     seed_alpha_chain_batch(bound, first_index, batch_count, total_functions);
     let no_opts: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
     mutable no_slots: [|thk|::SlotCallSite; 0];
-    let res: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
+    let _no_opts_chain: |selections|::OptimizationSelections = no_opts;
+    let _no_slots_len: u64 = no_slots.length;
+    let res: |emitter|::EmittedNativeImage = |alpha_image|::emit_alpha_batched_image(
         text_store,
         bound,
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
-        no_opts,
         workspace,
-        functions,
-        function_offsets,
-        @mutable no_slots[..],
-        call_patch_offsets,
-        calls,
-        nodes,
-        stack,
-        path,
-        contributors,
         alpha_symbols,
         alpha_patches,
         image_output,
