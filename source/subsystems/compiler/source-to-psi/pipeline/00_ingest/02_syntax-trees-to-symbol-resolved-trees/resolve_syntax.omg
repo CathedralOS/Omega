@@ -1438,6 +1438,7 @@ machine drain_worklist(
                             && tables.expressions.cast_expressions[cast_slot as u64].form.entry.kind == |semantics|::CAST_ENTRY_REMOVE,
                     |exprs|::ExpressionNode::Unary { expression } -> expression.operator in |exprs|::UnaryOperator::LogicalNot,
                     |exprs|::ExpressionNode::Binary { .. } -> true,
+                    |exprs|::ExpressionNode::Membership { .. } -> true,
                     |exprs|::ExpressionNode::Integer { .. } -> true,
                     |exprs|::ExpressionNode::Boolean { .. } -> true,
                     _ -> false

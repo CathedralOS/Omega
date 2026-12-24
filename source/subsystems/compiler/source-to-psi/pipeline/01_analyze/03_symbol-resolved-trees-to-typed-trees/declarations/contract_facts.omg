@@ -72,7 +72,7 @@ machine type_predicate_facts(
                         }
                     };
                     typed.fact_values[slot] = value;
-                    local_ctx.predicate = match !machine_contract && fact in |machines|::ProofFact::Expression {
+                    local_ctx.predicate = match fact in |machines|::ProofFact::Expression {
                         true -> value,
                         false -> |rel|::PageHandle { .. }
                     };

@@ -684,6 +684,17 @@ public machine collect(
                                         a - 1,
                                         b - 1,
                                         program
+                                    ) || |pb_lin|::retain_result_case_disjunction(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        program.machines[machine_index],
+                                        machine_index,
+                                        generation,
+                                        a - 1,
+                                        b - 1,
+                                        program
                                     ))) || |embed_equations|::retain_embed_disjunction(
                                         tables,
                                         resolved,

@@ -8027,3 +8027,139 @@ public machine test_unbounded_computational_integers_distinct_from_math_twins()
     );
     require_ok(|tside|::is_ok(@typed) && rank_ok_ty == |tside|::TYPE_U64);
 }
+
+public trait GuardedResultContractTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_machine_contract_result_guarded_variant_field_twins()
+    satisfies GuardedResultContractTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let choice_name: u32 = |rside|::intern_name(@mutable resolved.names, "Choice");
+    let first_name: u32 = |rside|::intern_name(@mutable resolved.names, "First");
+    let last_name: u32 = |rside|::intern_name(@mutable resolved.names, "Last");
+    let field_name: u32 = |rside|::intern_name(@mutable resolved.names, "ready");
+    let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "scan");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, choice_name, true, 0u32, 0u64, 0u64);
+    let var_a: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, owner, first_name, true, 0u32, 0u64, 0u64);
+    let var_b: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, owner, last_name, true, 1u32, 0u64, 0u64);
+    let field_a: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, var_a, field_name, true, 0u32, 0u64, 0u64);
+    let field_b: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, var_b, field_name, true, 1u32, 0u64, 0u64);
+    let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 2u32, 0u64, 0u64);
+
+    // `result in Choice::Last && result.ready`
+    //  0..6                    26..32 33..38
+    resolved.expr_syms[0] = fn_sym;
+    resolved.result_owner[0] = fn_sym;
+    resolved.expr_syms[1] = var_b;
+    resolved.expr_syms[2] = fn_sym;
+    resolved.result_owner[2] = fn_sym;
+    resolved.scalar_guarantee_owner[0] = fn_sym;
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    tables.expressions.count = 5u64;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(0u64, 6u64),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Membership {
+        slot: |exprs|::store_membership(@mutable tables.expressions, |exprs|::TableMembershipExpression { value: make_handle(0u64),.. })
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(26u64, 32u64),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Member {
+        slot: |exprs|::store_member(
+            @mutable tables.expressions,
+            |exprs|::TableMemberExpression {
+                receiver: make_handle(2u64),
+                member: make_ident(33u64, 38u64),
+                ..
+            }
+        )
+    };
+    let guard: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+        left: make_handle(1u64),
+        right: make_handle(3u64),
+        operator: |exprs|::BinaryOperator::And,
+        ..
+    };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary { expression: guard };
+    |fixtures|::prepare(@mutable tables.spellings, "result in Choice::Last && result.ready");
+
+    mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    clauses.fact_count = 1u32;
+    clauses.facts[0] = |machines|::ProofFact::Expression { value: make_handle(4u64) };
+    clauses.items[0] = |machines|::OperationalClause {
+        kind: |machines|::ClauseKind::Ensures,
+        facts: make_span(0u64, 1u64),
+        ..
+    };
+    clauses.used = 1u32;
+
+    // Positive twin: `(result in Choice::Last) && result.ready` selects `Last::ready`.
+    check_result_contract(@tables, @resolved, @clauses, owner, var_a, var_b, field_a, field_b, fn_sym, field_b, true);
+
+    // Negative twin: disjunction `(result in Choice::Last) || result.ready` refuses UNKNOWN_FIELD.
+    mutable disj: |exprs|::TableBinaryExpression = guard;
+    disj.operator = |exprs|::BinaryOperator::Or;
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary { expression: disj };
+    check_result_contract(@tables, @resolved, @clauses, owner, var_a, var_b, field_a, field_b, fn_sym, field_b, false);
+
+    machine check_result_contract(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        clauses: @|machines|::ClausePage,
+        owner: u32,
+        var_a: u32,
+        var_b: u32,
+        field_a: u32,
+        field_b: u32,
+        fn_sym: u32,
+        expected_field: u32,
+        accepted: bool8
+    )
+        crashes? Trap {
+        mutable typed: |tside|::TypedSyntaxSideTable;
+        |type_declarations|::init_typed_side_table(resolved, @mutable typed);
+        let sum_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, owner, 0u32, 0u32);
+        let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, sum_ty);
+        |type_declarations|::set_sym_type(@mutable typed, var_a, sum_ty);
+        |type_declarations|::set_sym_type(@mutable typed, var_b, sum_ty);
+        |type_declarations|::set_sym_type(@mutable typed, field_a, |tside|::TYPE_BOOL);
+        |type_declarations|::set_sym_type(@mutable typed, field_b, |tside|::TYPE_BOOL);
+        |type_declarations|::set_sym_type(@mutable typed, fn_sym, fn_ty);
+        match var_a > 0u32 && var_b > 0u32 && (var_a as u64) <= typed.variant_owner.length && (var_b as u64) <= typed.variant_owner.length {
+            true -> {
+                typed.variant_owner[(var_a - 1u32) as u64] = owner;
+                typed.variant_owner[(var_b - 1u32) as u64] = owner;
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+        mutable parameters: |machines|::ParameterPage;
+        let declaration: |machines|::Machine = |machines|::Machine { clauses: make_span(0u64, 1u64), .. };
+        |typer|::type_machine_body(tables, resolved, @parameters, clauses, declaration, fn_sym, @mutable typed);
+        transition accepted {
+            true -> require_ok(|tside|::is_ok(@typed) && typed.member_fields[3] == expected_field && typed.expr_types[4] == |tside|::TYPE_BOOL),
+            false -> require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNKNOWN_FIELD)
+        }
+    }
+}

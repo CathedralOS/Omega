@@ -2512,3 +2512,476 @@ public machine retain_linear_relation(
         }
     }
 }
+
+// Lower `ensures ((result in V1) && <bounds1>) || ((result in V2) && <bounds2>) || ...`
+// into a `ResultCaseDisjunction` row plus variant-guarded `EnsuresFieldBound` rows
+// (`guard_variant = V_k`). Fails closed and rolls back partial rows if any disjunct
+// lacks a `result in V_k` membership conjunct or contains an unsupported conjunct.
+public machine retain_result_case_disjunction(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target_row: |ir|::LoweredMachine,
+    owner: u64,
+    generation: u32,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    mutable branches: [u64; |ir|::MAX_CASE_DISJUNCTION_VARIANTS];
+    mutable work: [u64; 16];
+    work[0] = right_slot;
+    work[1] = left_slot;
+    let branch_count: u64 = flatten_or_branches(tables, generation, @mutable work[..], 2u64, @mutable branches[..], 0u64, 32u64);
+    transition branch_count < 2u64 || branch_count > |ir|::MAX_CASE_DISJUNCTION_VARIANTS {
+        true -> false,
+        false -> {
+            let saved_bounds: u64 = program.ensures_field_bound_count;
+            mutable disj: |ir|::ResultCaseDisjunction = |ir|::ResultCaseDisjunction { owner: owner, .. };
+            let ok: bool8 = lower_case_branches(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                target_row,
+                owner,
+                generation,
+                @branches[..],
+                0u64,
+                branch_count,
+                @mutable disj,
+                program
+            );
+            transition ok && disj.variant_count > 0u8 && |ir|::append_result_case_disjunction(program, disj, target_row.sym_id) {
+                true -> {
+                    match owner < program.guarantees.length {
+                        true -> {
+                            program.guarantees[owner] = |ir|::ScalarGuarantee::Other;
+                        },
+                        false -> {}
+                    };
+                    true
+                },
+                false -> {
+                    program.ensures_field_bound_count = saved_bounds;
+                    false
+                }
+            }
+        }
+    }
+
+    machine flatten_or_branches(
+        tables: @|trees|::SyntaxTreeTables,
+        generation: u32,
+        work: @mutable [u64],
+        work_count: u64,
+        out_branches: @mutable [u64],
+        out_count: u64,
+        fuel: u64
+    ) -> u64
+        requires work_count <= work.length && out_count <= out_branches.length
+        terminates by fuel {
+        transition {
+            work_count == 0u64 -> out_count,
+            fuel == 0u64 -> 0u64,
+            _ -> {
+                let top: u64 = work_count - 1u64;
+                let slot: u64 = work[top];
+                transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count {
+                    true -> 0u64,
+                    false ->
+                        match tables.expressions.nodes[slot] {
+                            |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Or) -> {
+                                let left_idx: u64 = expression.left.arena_index as u64;
+                                let right_idx: u64 = expression.right.arena_index as u64;
+                                transition expression.left.generation == generation && expression.right.generation == generation && left_idx > 0u64
+                                        && right_idx > 0u64 && left_idx <= slot && right_idx <= slot && work.length >= 2u64 && top <= work.length - 2u64 {
+                                    false -> 0u64,
+                                    true -> {
+                                        work[top] = right_idx - 1u64;
+                                        work[top + 1u64] = left_idx - 1u64;
+                                        flatten_or_branches(tables, generation, work, top + 2u64, out_branches, out_count, fuel - 1u64)
+                                    }
+                                }
+                            },
+                            _ ->
+                                match out_count < out_branches.length {
+                                    false -> 0u64,
+                                    true -> {
+                                        out_branches[out_count] = slot;
+                                        flatten_or_branches(tables, generation, work, top, out_branches, out_count + 1u64, fuel - 1u64)
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine flatten_and_conjuncts(
+        tables: @|trees|::SyntaxTreeTables,
+        generation: u32,
+        work: @mutable [u64],
+        work_count: u64,
+        out_items: @mutable [u64],
+        out_count: u64,
+        fuel: u64
+    ) -> u64
+        requires work_count <= work.length && out_count <= out_items.length
+        terminates by fuel {
+        transition {
+            work_count == 0u64 -> out_count,
+            fuel == 0u64 -> 0u64,
+            _ -> {
+                let top: u64 = work_count - 1u64;
+                let slot: u64 = work[top];
+                transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count {
+                    true -> 0u64,
+                    false ->
+                        match tables.expressions.nodes[slot] {
+                            |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::And) -> {
+                                let left_idx: u64 = expression.left.arena_index as u64;
+                                let right_idx: u64 = expression.right.arena_index as u64;
+                                transition expression.left.generation == generation && expression.right.generation == generation && left_idx > 0u64
+                                        && right_idx > 0u64 && left_idx <= slot && right_idx <= slot && work.length >= 2u64 && top <= work.length - 2u64 {
+                                    false -> 0u64,
+                                    true -> {
+                                        work[top] = right_idx - 1u64;
+                                        work[top + 1u64] = left_idx - 1u64;
+                                        flatten_and_conjuncts(tables, generation, work, top + 2u64, out_items, out_count, fuel - 1u64)
+                                    }
+                                }
+                            },
+                            _ ->
+                                match out_count < out_items.length {
+                                    false -> 0u64,
+                                    true -> {
+                                        out_items[out_count] = slot;
+                                        flatten_and_conjuncts(tables, generation, work, top, out_items, out_count + 1u64, fuel - 1u64)
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine result_membership_variant(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        target_row: |ir|::LoweredMachine,
+        generation: u32,
+        slot: u64
+    ) -> u32 {
+        transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= resolved.expr_syms.length {
+            true -> 0u32,
+            false ->
+                match tables.expressions.nodes[slot] {
+                    |exprs|::ExpressionNode::Membership { slot as mem_slot } if (mem_slot as u64) < tables.expressions.membership_expressions.length -> {
+                        let expression: |exprs|::TableMembershipExpression = |exprs|::membership_at(@tables.expressions, mem_slot);
+                        let val_index: u64 = expression.value.arena_index as u64;
+                        let variant_sym: u32 = match slot < typed.membership_domains.length && typed.membership_domains[slot] != 0u32 {
+                            true -> typed.membership_domains[slot],
+                            false -> resolved.expr_syms[slot]
+                        };
+                        let is_result_subject: bool8 = expression.value.generation == generation && val_index > 0u64 && val_index <= resolved.result_owner.length
+                            && target_row.sym_id != 0u32 && resolved.result_owner[val_index - 1u64] == target_row.sym_id;
+                        match is_result_subject && variant_sym != 0u32 && |tside|::is_variant(typed, variant_sym) {
+                            true -> variant_sym,
+                            false -> 0u32
+                        }
+                    },
+                    _ -> 0u32
+                }
+        }
+    }
+
+    machine find_branch_variant(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        target_row: |ir|::LoweredMachine,
+        generation: u32,
+        items: @[u64],
+        index: u64,
+        count: u64,
+        found_variant: u32
+    ) -> u32
+        requires index <= count && count <= items.length
+        terminates by count - index {
+        transition index >= count {
+            true -> found_variant,
+            false -> {
+                let cand: u32 = result_membership_variant(tables, resolved, typed, target_row, generation, items[index]);
+                transition {
+                    cand == 0u32 -> find_branch_variant(tables, resolved, typed, target_row, generation, items, index + 1u64, count, found_variant),
+                    found_variant == 0u32 || found_variant == cand ->
+                        find_branch_variant(tables, resolved, typed, target_row, generation, items, index + 1u64, count, cand),
+                    _ -> 0u32
+                }
+            }
+        }
+    }
+
+    machine lower_branch_bounds(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target_row: |ir|::LoweredMachine,
+        owner: u64,
+        generation: u32,
+        items: @[u64],
+        index: u64,
+        count: u64,
+        variant_sym: u32,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8
+        requires index <= count && count <= items.length
+        terminates by count - index {
+        transition index >= count {
+            true -> true,
+            false -> {
+                let slot: u64 = items[index];
+                let mem_var: u32 = result_membership_variant(tables, resolved, typed, target_row, generation, slot);
+                transition mem_var == variant_sym {
+                    true ->
+                        lower_branch_bounds(tables, resolved, typed, prepared, target_row, owner, generation, items, index + 1u64, count, variant_sym, program),
+                    false -> {
+                        let ok: bool8 = lower_case_bound_leaf(tables, resolved, typed, prepared, target_row, owner, slot, program);
+                        transition ok {
+                            true ->
+                                lower_branch_bounds(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target_row,
+                                    owner,
+                                    generation,
+                                    items,
+                                    index + 1u64,
+                                    count,
+                                    variant_sym,
+                                    program
+                                ),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_case_bound_leaf(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target_row: |ir|::LoweredMachine,
+        owner: u64,
+        slot: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8 {
+        let pair: Pair = binary_pair(tables, typed, slot);
+        transition !pair.valid || pair.left >= typed.expr_types.length || pair.right >= typed.expr_types.length {
+            true -> false,
+            false -> {
+                let is_eq: bool8 = pair.operator in |exprs|::BinaryOperator::Equal;
+                let is_lt: bool8 = pair.operator in |exprs|::BinaryOperator::Less;
+                let is_le: bool8 = pair.operator in |exprs|::BinaryOperator::LessOrEqual;
+                let is_gt: bool8 = pair.operator in |exprs|::BinaryOperator::Greater;
+                let is_ge: bool8 = pair.operator in |exprs|::BinaryOperator::GreaterOrEqual;
+                transition !is_eq && !is_lt && !is_le && !is_gt && !is_ge {
+                    true -> false,
+                    false -> {
+                        let target: |pb_root|::Target = |pb_root|::Target::Machine { machine_index: owner, postcondition: true };
+                        let rconst: i128 = natural(prepared, pair.right);
+                        let lconst: i128 = natural(prepared, pair.left);
+                        let right_is_u64_const: bool8 = rconst >= 0i128 && rconst <= 18446744073709551615i128;
+                        let left_is_u64_const: bool8 = !right_is_u64_const && lconst >= 0i128 && lconst <= 18446744073709551615i128;
+                        transition {
+                            right_is_u64_const ->
+                                retain_ensures_field_bound_const(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target_row,
+                                    owner,
+                                    pair.left,
+                                    is_eq || is_gt || is_ge,
+                                    is_eq || is_lt || is_le,
+                                    is_lt || is_gt,
+                                    rconst as u64,
+                                    program
+                                ),
+                            left_is_u64_const ->
+                                retain_ensures_field_bound_const(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target_row,
+                                    owner,
+                                    pair.right,
+                                    is_eq || is_lt || is_le,
+                                    is_eq || is_gt || is_ge,
+                                    is_lt || is_gt,
+                                    lconst as u64,
+                                    program
+                                ),
+                            is_eq ->
+                                retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, pair.left, pair.right, false, false, false, program)
+                                    || retain_ensures_field_bound_param(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target,
+                                    pair.right,
+                                    pair.left,
+                                    false,
+                                    false,
+                                    false,
+                                    program
+                                ),
+                            _ -> {
+                                let flipped: bool8 = is_gt || is_ge;
+                                let strict: bool8 = is_lt || is_gt;
+                                let lower_slot: u64 = match flipped {
+                                    true -> pair.right,
+                                    false -> pair.left
+                                };
+                                let upper_slot: u64 = match flipped {
+                                    true -> pair.left,
+                                    false -> pair.right
+                                };
+                                retain_ensures_field_bound_param(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target,
+                                    lower_slot,
+                                    upper_slot,
+                                    false,
+                                    true,
+                                    strict,
+                                    program
+                                ) || retain_ensures_field_bound_param(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target,
+                                    upper_slot,
+                                    lower_slot,
+                                    true,
+                                    false,
+                                    strict,
+                                    program
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine stamp_variant_guard(
+        program: @mutable |ir|::LoweredProgram,
+        index: u64,
+        limit: u64,
+        variant_sym: u32
+    )
+        requires index <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> {},
+            false -> {
+                program.ensures_field_bounds[index].guard_variant = variant_sym;
+                stamp_variant_guard(program, index + 1u64, limit, variant_sym)
+            }
+        }
+    }
+
+    machine lower_case_branches(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target_row: |ir|::LoweredMachine,
+        owner: u64,
+        generation: u32,
+        branches: @[u64],
+        index: u64,
+        count: u64,
+        disj: @mutable |ir|::ResultCaseDisjunction,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8
+        requires index <= count && count <= branches.length && count <= |ir|::MAX_CASE_DISJUNCTION_VARIANTS
+        terminates by count - index {
+        transition index >= count {
+            true -> true,
+            false -> {
+                mutable conj_work: [u64; 16];
+                mutable conj_items: [u64; 16];
+                conj_work[0] = branches[index];
+                let item_count: u64 = flatten_and_conjuncts(tables, generation, @mutable conj_work[..], 1u64, @mutable conj_items[..], 0u64, 32u64);
+                transition item_count == 0u64 || item_count > 16u64 {
+                    true -> false,
+                    false -> {
+                        let variant_sym: u32 = find_branch_variant(tables, resolved, typed, target_row, generation, @conj_items[..], 0u64, item_count, 0u32);
+                        transition variant_sym == 0u32 {
+                            true -> false,
+                            false -> {
+                                let before_bounds: u64 = program.ensures_field_bound_count;
+                                let bounds_ok: bool8 = lower_branch_bounds(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target_row,
+                                    owner,
+                                    generation,
+                                    @conj_items[..],
+                                    0u64,
+                                    item_count,
+                                    variant_sym,
+                                    program
+                                );
+                                let after_bounds: u64 = program.ensures_field_bound_count;
+                                transition bounds_ok && before_bounds <= after_bounds && after_bounds <= program.ensures_field_bounds.length {
+                                    false -> false,
+                                    true -> {
+                                        stamp_variant_guard(program, before_bounds, after_bounds, variant_sym);
+                                        disj.variants[index] = variant_sym;
+                                        disj.variant_count = (index + 1u64) as u8;
+                                        lower_case_branches(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            target_row,
+                                            owner,
+                                            generation,
+                                            branches,
+                                            index + 1u64,
+                                            count,
+                                            disj,
+                                            program
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

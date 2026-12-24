@@ -8679,3 +8679,233 @@ public machine test_shifted_length_bound_strict_callee_refuses()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
 }
+
+machine build_case_ensures_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |ir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let sum_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
+    program.types.sym_types[9] = test_type_u16(sum_ty);
+    program.types.sym_types[10] = test_type_u16(sum_ty);
+    program.types.sym_types[11] = test_type_u16(sum_ty);
+    program.types.sym_types[12] = test_type_u16(sum_ty);
+    _ = |types|::set_variant_owner(@mutable program.types, 10u64, 10u32);
+    _ = |types|::set_variant_arity(@mutable program.types, 10u64, 0u32);
+    _ = |types|::set_variant_owner(@mutable program.types, 11u64, 10u32);
+    _ = |types|::set_variant_arity(@mutable program.types, 11u64, 1u32);
+    _ = |types|::set_variant_owner(@mutable program.types, 12u64, 10u32);
+    _ = |types|::set_variant_arity(@mutable program.types, 12u64, 1u32);
+    program.types.sym_types[13] = test_type_u16(|types|::TYPE_U64);
+    program.types.sym_types[14] = test_type_u16(|types|::TYPE_U64);
+    |ir|::set_record_at(program, 9u64, |ir|::SourceRecord::Cases { first: 0u32, count: 3u32 });
+    program.cases[0] = |ir|::SourceCase { symbol: 11u32, first: 0u32, count: 0u32, .. };
+    program.cases[1] = |ir|::SourceCase { symbol: 12u32, first: 0u32, count: 1u32, .. };
+    program.cases[2] = |ir|::SourceCase { symbol: 13u32, first: 1u32, count: 1u32, .. };
+    program.case_count = 3u64;
+    program.fields[0] = |ir|::SourceField { symbol: 14u32, type_id: |types|::TYPE_U64, .. };
+    program.fields[1] = |ir|::SourceField { symbol: 15u32, type_id: |types|::TYPE_U64, .. };
+    program.field_count = 2u64;
+
+    let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let mut_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_MUTABLE, 0u32);
+    let buf_loc: u32 = |ir|::append_local(program, 20u32, mut_slice, true, true);
+    let flag_loc: u32 = |ir|::append_local(program, 21u32, |types|::TYPE_BOOL, true, false);
+    let n_loc: u32 = |ir|::append_local(program, 22u32, |types|::TYPE_U64, true, false);
+
+    let b0: u32 = |ir|::append_block(program);
+    let b_done: u32 = |ir|::append_block(program);
+    let b_other: u32 = |ir|::append_block(program);
+
+    |ir|::begin_block_insts(program, b0);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, mut_slice, buf_loc, 0u32, 0u64);
+    let v_flag: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_BOOL, flag_loc, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, n_loc, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_BRANCH, v_flag, 0u32, b_done, b_other);
+
+    |ir|::begin_block_insts(program, b_done);
+    let v_n: u32 = |ir|::append_inst(program, b_done, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, n_loc, 0u32, 0u64);
+    let done_arg_start: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(program, v_n));
+    let v_done: u32 = |ir|::append_inst(program, b_done, |ir|::OP_CASE_INIT, sum_ty, done_arg_start, 1u32, 12u64);
+    |ir|::set_block_terminator(program, b_done, |ir|::TERM_RETURN, v_done, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b_other);
+    let v_other: u32 = match mode == 1u8 {
+        true -> |ir|::append_inst(program, b_other, |ir|::OP_CASE_INIT, sum_ty, 0u32, 0u32, 11u64),
+        false -> {
+            let v_zero: u32 = |ir|::append_inst(program, b_other, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+            let full_arg_start: u32 = program.arg_count;
+            require_ok(|ir|::append_arg(program, v_zero));
+            |ir|::append_inst(program, b_other, |ir|::OP_CASE_INIT, sum_ty, full_arg_start, 1u32, 13u64)
+        }
+    };
+    |ir|::set_block_terminator(program, b_other, |ir|::TERM_RETURN, v_other, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 3u32,
+        local_count: 3u32,
+        return_type: sum_ty,
+        entry_block: b0,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    match mode != 2u8 {
+        true -> {
+            program.comparisons[0] = |ir|::ParameterComparison {
+                owner: 0u64,
+                carrier: |types|::TYPE_U64,
+                left: n_loc,
+                left_length: false,
+                right: buf_loc,
+                right_length: true,
+                relation: |ir|::ParameterRelation::LessOrEqual,
+                ..
+            };
+            program.comparison_count = 1u64;
+        },
+        false -> {}
+    };
+    require_ok(|ir|::append_result_excluded_variant(program, |ir|::ResultExcludedVariant { owner: 0u64, variant_symbol: 11u32 }, 0u32));
+    mutable disj: |ir|::ResultCaseDisjunction = |ir|::ResultCaseDisjunction { owner: 0u64, variant_count: 2u8, .. };
+    disj.variants[0] = 12u32;
+    disj.variants[1] = 13u32;
+    require_ok(|ir|::append_result_case_disjunction(program, disj, 0u32));
+    require_ok(|ir|::append_ensures_field_bound(
+        program,
+        |ir|::EnsuresFieldBound {
+            owner: 0u64,
+            prefix_depth: 1u64,
+            upper: true,
+            guard_variant: 12u32,
+            value_param: buf_loc,
+            value_param_is_length: true,
+            ..
+        },
+        0u32
+    ));
+    require_ok(|ir|::append_ensures_field_bound(
+        program,
+        |ir|::EnsuresFieldBound {
+            owner: 0u64,
+            prefix_depth: 1u64,
+            upper: true,
+            guard_variant: 13u32,
+            value_param: buf_loc,
+            value_param_is_length: true,
+            ..
+        },
+        0u32
+    ));
+}
+
+public trait CaseEnsuresAndCfgTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_case_ensures_excluded_variant_and_guarded_field_bound_twins()
+    satisfies CaseEnsuresAndCfgTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+
+    // Positive twin: both paths exclude Invalid and prove variant-guarded count <= buf.length.
+    build_case_ensures_program(@mutable program, 0u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin A: returning excluded variant Invalid refuses CHECK_REFUSAL_POSTCONDITION.
+    build_case_ensures_program(@mutable program, 1u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
+
+    // Negative twin B: unproved Done.count <= buf.length refuses CHECK_REFUSAL_POSTCONDITION.
+    build_case_ensures_program(@mutable program, 2u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+machine build_mutable_ref_param_non_entry_bound_program(
+    program: @mutable |ir|::LoweredProgram,
+    mutate_in_entry: bool8
+)
+    crashes? Trap {
+    |ir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 20u32, 0u32, 0u32);
+    let mut_rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, rec_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+    program.types.sym_types[19] = test_type_u16(rec_ty);
+    |ir|::set_record_at(program, 19u64, |ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    program.types.sym_types[24] = test_type_u16(|types|::TYPE_U64);
+    program.fields[0] = |ir|::SourceField { symbol: 25u32, type_id: |types|::TYPE_U64, .. };
+    program.field_count = 1u64;
+    let rec_loc: u32 = |ir|::append_local(program, 21u32, mut_rec_ty, true, true);
+
+    let b0: u32 = |ir|::append_block(program);
+    let b1: u32 = |ir|::append_block(program);
+
+    |ir|::begin_block_insts(program, b0);
+    let p_rec: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, mut_rec_ty, rec_loc, 0u32, 0u64);
+    match mutate_in_entry {
+        true -> {
+            let v_big: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 18446744073709551615u64);
+            _ = |ir|::append_inst(program, b0, |ir|::OP_FIELD_WRITE, |types|::TYPE_U64, p_rec, v_big, 0u64);
+        },
+        false -> {}
+    };
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_JUMP, 0u32, 0u32, b1, 0u32);
+
+    |ir|::begin_block_insts(program, b1);
+    let v_rec: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, mut_rec_ty, rec_loc, 0u32, 0u64);
+    let v_cnt: u32 = |ir|::append_inst(program, b1, |ir|::OP_FIELD_READ, |types|::TYPE_U64, v_rec, 0u32, 0u64);
+    let v_one: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
+    let v_sum: u32 = |ir|::append_inst(program, b1, |ir|::OP_ADD, |types|::TYPE_U64, v_cnt, v_one, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, v_sum, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 1u32,
+        local_count: 1u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b0,
+        block_count: 2u32,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    mutable bound: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+        owner: 0u64,
+        param_local: rec_loc,
+        depth: 1u64,
+        upper: true,
+        endpoint: 10u64,
+        ..
+    };
+    bound.offsets[0] = 0u32;
+    require_ok(|ir|::append_param_field_bound(program, bound));
+}
+
+public machine test_mutable_ref_param_field_bound_non_entry_block_twins()
+    satisfies CaseEnsuresAndCfgTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+
+    // Positive twin: unmodified @mutable param preserves ParameterFieldBound across jump into b1.
+    build_mutable_ref_param_non_entry_bound_program(@mutable program, false);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin: field write in b0 invalidates the entry bound before b1 -> refuses overflow.
+    build_mutable_ref_param_non_entry_bound_program(@mutable program, true);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+}

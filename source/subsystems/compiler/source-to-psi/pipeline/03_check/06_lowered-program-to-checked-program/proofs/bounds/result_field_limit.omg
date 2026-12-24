@@ -350,9 +350,10 @@ machine visit(
                                 false -> false
                             }
                         },
-                        inst.op != |ir|::OP_STRUCT_INIT -> false,
+                        inst.op != |ir|::OP_STRUCT_INIT && !(goal.guard_variant != 0u32 && inst.op == |ir|::OP_CASE_INIT && inst.imm_u64 == (goal.guard_variant as u64)) ->
+                            false,
                         _ -> {
-                            let arg: u32 = constructor_field(program, inst, item.field);
+                            let arg: u32 = constructor_field_for_variant(program, inst, item.field, goal.guard_variant);
                             transition arg != 0 {
                                 true -> {
                                     pending[slot] = Value {
@@ -1138,6 +1139,26 @@ machine constructor_bound(
         length,
         verdict
     )
+}
+
+machine constructor_field_for_variant(
+    program: @|ir|::LoweredProgram,
+    inst: |ir|::LoweredInst,
+    field: u32,
+    guard_variant: u32
+) -> u32 {
+    let pos: u64 = (inst.arg_a as u64) + (field as u64);
+    let is_matching_ctor: bool8 = inst.op == |ir|::OP_STRUCT_INIT || (guard_variant != 0u32 && inst.op == |ir|::OP_CASE_INIT && inst.imm_u64 == (guard_variant as u64));
+    transition is_matching_ctor && field < inst.arg_b && pos < program.arg_count && pos < program.args.length {
+        false -> 0,
+        true -> {
+            let arg: u32 = program.args[pos];
+            match |records|::instruction(program, arg).type_id == |types|::TYPE_U64 {
+                true -> arg,
+                false -> 0
+            }
+        }
+    }
 }
 
 machine constructor_field(

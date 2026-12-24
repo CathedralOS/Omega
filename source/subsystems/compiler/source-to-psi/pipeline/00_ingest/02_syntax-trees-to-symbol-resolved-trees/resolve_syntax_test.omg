@@ -3021,3 +3021,104 @@ machine test_block_tail_resolves_after_block_local_bindings()
     // Empty-statement block tail still takes the fast path and resolves to top-level `machine accepted`.
     require_ok(resolved.expr_syms[3] == outer_sym);
 }
+
+public machine test_scalar_guarantee_owner_admits_membership_and_defers_domain_casts()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap {
+    // "read_line result Sum Invalid"
+    //  0..9      10..16 17..20 21..28
+    let source: @[u8] = "read_line result Sum Invalid";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "read_line");
+    let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 0u32, 0u64, 9u64);
+    let sum_name: u32 = |rside|::intern_name(@mutable resolved.names, "Sum");
+    let sum_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, sum_name, true, 1u32, 17u64, 20u64);
+    let inv_name: u32 = |rside|::intern_name(@mutable resolved.names, "Invalid");
+    _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, sum_sym, inv_name, true, 2u32, 21u64, 28u64);
+
+    // Path `Sum::Invalid` at path_members[0..2]
+    tables.expressions.path_members[0] = make_ident(17u64, 20u64);
+    tables.expressions.path_members[1] = make_ident(21u64, 28u64);
+    tables.expressions.path_count = 2u32;
+    // Expr 0: `result`
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(10u64, 16u64),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
+    // Expr 1: `result in Sum::Invalid` (membership -> admitted!)
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Membership {
+        slot: |exprs|::store_membership(
+            @mutable tables.expressions,
+            |exprs|::TableMembershipExpression { value: make_handle(0u64), domain: make_span(0u64, 2u64), .. }
+        )
+    };
+    // Expr 2: `!(result in LineReadResult::Invalid)` (negated membership -> admitted!)
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Unary {
+        expression: |exprs|::TableUnaryExpression {
+            operator: |exprs|::UnaryOperator::LogicalNot,
+            operand: make_handle(1u64),
+            ..
+        }
+    };
+    // Expr 3: `result as + Policy` (domain cast -> negative twin, stays deferred!)
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Cast {
+        slot: |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: make_handle(0u64),
+                form: |semantics|::CastForm {
+                    tag: |semantics|::CAST_FORM_ENTRY,
+                    entry: |semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, .. },
+                    ..
+                },
+                ..
+            }
+        )
+    };
+    tables.expressions.count = 4u64;
+
+    mutable signatures: |machines|::MachinePage;
+    mutable parameters: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    clauses.facts[0] = |machines|::ProofFact::Expression { value: make_handle(2u64) };
+    clauses.facts[1] = |machines|::ProofFact::Expression { value: make_handle(3u64) };
+    clauses.fact_count = 2u32;
+    clauses.items[0] = |machines|::OperationalClause {
+        kind: |machines|::ClauseKind::Ensures,
+        facts: make_span(0u64, 1u64),
+        ..
+    };
+    clauses.items[1] = |machines|::OperationalClause {
+        kind: |machines|::ClauseKind::Ensures,
+        facts: make_span(1u64, 1u64),
+        ..
+    };
+    clauses.used = 2u32;
+
+    let decl_node: |machines|::Machine = |machines|::Machine { clauses: make_span(0u64, 2u64), .. };
+    |resolver|::resolve_machine_body(
+        source,
+        @tables,
+        @signatures,
+        @parameters,
+        @clauses,
+        @tables.expressions.path_members[0..0],
+        decl_node,
+        fn_sym,
+        @mutable resolved
+    );
+    require_ok(|resolver|::is_ok(@resolved));
+    require_ok(resolved.scalar_guarantee_owner[0] == fn_sym);
+    require_ok(resolved.scalar_guarantee_owner[1] == 0u32);
+    require_ok(resolved.result_owner[0] == fn_sym);
+}

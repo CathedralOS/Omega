@@ -583,9 +583,59 @@ public machine retain_boolean(
                         _ -> false
                     }
                 },
+                |exprs|::ExpressionNode::Membership { slot as mem_slot } if !expected ->
+                    retain_excluded_result_variant(tables, resolved, typed, target, slot, mem_slot, program),
                 |exprs|::ExpressionNode::Unary { .. } if typed.call_targets[slot] != 0 -> false,
                 _ -> retain_boolean_subject(tables, resolved, typed, prepared, target, slot, expected, program)
             }
+    }
+}
+
+machine retain_excluded_result_variant(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    target: |pb_root|::Target,
+    slot: u64,
+    mem_slot: u32,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    match target {
+        |pb_root|::Target::Machine { machine_index, postcondition } -> {
+            transition !postcondition || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || slot >= resolved.expr_syms.length
+                    || (mem_slot as u64) >= tables.expressions.membership_expressions.length {
+                true -> false,
+                false -> {
+                    let row: |ir|::LoweredMachine = program.machines[machine_index];
+                    let expression: |exprs|::TableMembershipExpression = |exprs|::membership_at(@tables.expressions, mem_slot);
+                    let val_index: u64 = expression.value.arena_index as u64;
+                    let variant_sym: u32 = match slot < typed.membership_domains.length && typed.membership_domains[slot] != 0u32 {
+                        true -> typed.membership_domains[slot],
+                        false -> resolved.expr_syms[slot]
+                    };
+                    let is_result_subject: bool8 = expression.value.generation == tables.text.sources[0].generation && val_index > 0u64 && val_index <= resolved.result_owner.length
+                        && row.sym_id != 0u32 && resolved.result_owner[val_index - 1u64] == row.sym_id;
+                    transition is_result_subject && variant_sym != 0u32 && |tside|::is_variant(typed, variant_sym) {
+                        false -> false,
+                        true -> {
+                            let appended: bool8 = |ir|::append_result_excluded_variant(
+                                program,
+                                |ir|::ResultExcludedVariant { owner: machine_index, variant_symbol: variant_sym },
+                                row.sym_id
+                            );
+                            match appended && machine_index < program.guarantees.length {
+                                true -> {
+                                    program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                                },
+                                false -> {}
+                            };
+                            appended
+                        }
+                    }
+                }
+            }
+        },
+        _ -> false
     }
 }
 

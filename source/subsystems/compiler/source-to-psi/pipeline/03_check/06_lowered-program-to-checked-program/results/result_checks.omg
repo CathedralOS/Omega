@@ -971,7 +971,9 @@ machine proves_result(
             };
             let upper_list_ok: bool8 = proves_all_result_upper_bounds(program, facts, workspace, machine_id, block_id, block_local_slot, value_id, verdict);
             let bool_guards_ok: bool8 = proves_all_result_bool_guards(program, facts, workspace, machine_id, block_id, block_local_slot, value_id, verdict);
-            range_ok && upper_param_ok && upper_list_ok && bool_guards_ok && proves_result_lower_bound(
+            let excluded_ok: bool8 = proves_all_result_excluded_variants(program, owner - 1u64, value_id, workspace);
+            let case_disj_ok: bool8 = proves_all_result_case_disjunctions(program, owner - 1u64, value_id, workspace);
+            range_ok && upper_param_ok && upper_list_ok && bool_guards_ok && excluded_ok && case_disj_ok && proves_result_lower_bound(
                 program,
                 facts,
                 states,
@@ -2625,6 +2627,8 @@ machine proves_ensures_field_bounds(
                 let bound: |lpir|::EnsuresFieldBound = program.ensures_field_bounds[index];
                 let proved: bool8 = match {
                     bound.owner != owner -> true,
+                    bound.guard_variant != 0u32 ->
+                        proves_variant_guarded(program, facts, owner, block_idx, block_local_slot, blk.term_val_a, bound, workspace, verdict),
                     bound.guard_field != 0u32 -> proves_guarded(program, facts, owner, block_idx, block_local_slot, blk.term_val_a, bound, workspace, verdict),
                     bound.result_peer != 0 || (bound.value_param != 0 && bound.upper) ->
                         |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local_slot, blk.term_val_a),
@@ -2838,6 +2842,698 @@ machine proves_ensures_field_bounds(
                         ),
                     false -> false
                 }
+        }
+    }
+}
+
+machine variant_in_disjunction(
+    disj: |lpir|::ResultCaseDisjunction,
+    variant_sym: u32,
+    index: u64
+) -> bool8
+    requires index <= |lpir|::MAX_CASE_DISJUNCTION_VARIANTS
+    terminates by |lpir|::MAX_CASE_DISJUNCTION_VARIANTS - index {
+    let limit: u64 = disj.variant_count as u64;
+    transition index >= limit || index >= disj.variants.length {
+        true -> false,
+        false ->
+            match disj.variants[index] == variant_sym {
+                true -> true,
+                false -> variant_in_disjunction(disj, variant_sym, index + 1u64)
+            }
+    }
+}
+
+machine disjunction_is_subset(
+    inner: |lpir|::ResultCaseDisjunction,
+    outer: |lpir|::ResultCaseDisjunction,
+    index: u64
+) -> bool8
+    requires index <= |lpir|::MAX_CASE_DISJUNCTION_VARIANTS
+    terminates by |lpir|::MAX_CASE_DISJUNCTION_VARIANTS - index {
+    let limit: u64 = inner.variant_count as u64;
+    transition {
+        limit == 0u64 || limit > |lpir|::MAX_CASE_DISJUNCTION_VARIANTS -> false,
+        index >= limit -> true,
+        !variant_in_disjunction(outer, inner.variants[index], 0u64) -> false,
+        _ -> disjunction_is_subset(inner, outer, index + 1u64)
+    }
+}
+
+machine callee_excludes_variant(
+    program: @|lpir|::LoweredProgram,
+    callee_slot: u64,
+    variant_sym: u32
+) -> bool8 {
+    let ex_lim: u64 = match program.result_excluded_variant_count <= program.result_excluded_variants.length {
+        true -> program.result_excluded_variant_count,
+        false -> program.result_excluded_variants.length
+    };
+    let dj_lim: u64 = match program.result_case_disjunction_count <= program.result_case_disjunctions.length {
+        true -> program.result_case_disjunction_count,
+        false -> program.result_case_disjunctions.length
+    };
+    scan_excl(program, callee_slot, variant_sym, 0u64, ex_lim) || scan_disj_omits(program, callee_slot, variant_sym, 0u64, dj_lim)
+
+    machine scan_excl(
+        program: @|lpir|::LoweredProgram,
+        callee_slot: u64,
+        variant_sym: u32,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.result_excluded_variants.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let row: |lpir|::ResultExcludedVariant = program.result_excluded_variants[index];
+                match row.owner == callee_slot && row.variant_symbol == variant_sym {
+                    true -> true,
+                    false -> scan_excl(program, callee_slot, variant_sym, index + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine scan_disj_omits(
+        program: @|lpir|::LoweredProgram,
+        callee_slot: u64,
+        variant_sym: u32,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.result_case_disjunctions.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let row: |lpir|::ResultCaseDisjunction = program.result_case_disjunctions[index];
+                match row.owner == callee_slot && row.variant_count > 0u8 && !variant_in_disjunction(row, variant_sym, 0u64) {
+                    true -> true,
+                    false -> scan_disj_omits(program, callee_slot, variant_sym, index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine callee_implies_disjunction(
+    program: @|lpir|::LoweredProgram,
+    callee_slot: u64,
+    outer: |lpir|::ResultCaseDisjunction
+) -> bool8 {
+    let limit: u64 = match program.result_case_disjunction_count <= program.result_case_disjunctions.length {
+        true -> program.result_case_disjunction_count,
+        false -> program.result_case_disjunctions.length
+    };
+    scan_disj(program, callee_slot, outer, 0u64, limit)
+
+    machine scan_disj(
+        program: @|lpir|::LoweredProgram,
+        callee_slot: u64,
+        outer: |lpir|::ResultCaseDisjunction,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.result_case_disjunctions.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let row: |lpir|::ResultCaseDisjunction = program.result_case_disjunctions[index];
+                match row.owner == callee_slot && disjunction_is_subset(row, outer, 0u64) {
+                    true -> true,
+                    false -> scan_disj(program, callee_slot, outer, index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine push_phi_value_ids(
+    program: @|lpir|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    owner_row: |lpir|::LoweredMachine,
+    block: u64,
+    id: u64,
+    pending: @mutable [u32],
+    count: u64,
+    incoming: u64
+) -> u64
+    requires block > 0u64 && block <= |check_workspace|::MAX_MACHINE_BLOCKS
+    requires incoming <= |check_workspace|::MAX_MACHINE_EDGES
+    terminates by |check_workspace|::MAX_MACHINE_EDGES - incoming {
+    let edge: u64 = workspace.pred_offsets[block - 1u64] +| incoming;
+    let end: u64 = workspace.pred_offsets[block];
+    transition {
+        edge == end -> count,
+        incoming == |check_workspace|::MAX_MACHINE_EDGES || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length -> 0u64,
+        _ -> {
+            let source: u64 = workspace.pred_sources[edge];
+            let slot: u64 = (owner_row.block_start as u64) +| source;
+            transition source < (owner_row.block_count as u64) && source < |check_workspace|::MAX_MACHINE_BLOCKS && workspace.block_checked[source]
+                    && slot < program.blocks.length {
+                false -> 0u64,
+                true -> {
+                    let jump: |lpir|::LoweredBlock = program.blocks[slot];
+                    transition {
+                        jump.terminator_kind != |lpir|::TERM_JUMP || (jump.term_target_true as u64) != (owner_row.block_start as u64) +| block -> 0u64,
+                        !workspace.normal_exit[source] -> push_phi_value_ids(program, workspace, owner_row, block, id, pending, count, incoming + 1u64),
+                        count >= pending.length || jump.term_val_a == 0u32 || (jump.term_val_a as u64) >= id -> 0u64,
+                        _ -> {
+                            pending[count] = jump.term_val_a;
+                            push_phi_value_ids(program, workspace, owner_row, block, id, pending, count + 1u64, incoming + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine proves_all_result_excluded_variants(
+    program: @|lpir|::LoweredProgram,
+    owner: u64,
+    value_id: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace
+) -> bool8 {
+    let limit: u64 = match program.result_excluded_variant_count <= program.result_excluded_variants.length {
+        true -> program.result_excluded_variant_count,
+        false -> program.result_excluded_variants.length
+    };
+    transition limit == 0u64 || owner >= program.machines.length {
+        true -> true,
+        false -> scan_all(program, owner, program.machines[owner], value_id, workspace, 0u64, limit)
+    }
+
+    machine scan_all(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        owner_row: |lpir|::LoweredMachine,
+        value_id: u32,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.result_excluded_variants.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> true,
+            false -> {
+                let row: |lpir|::ResultExcludedVariant = program.result_excluded_variants[index];
+                let ok: bool8 = match row.owner != owner {
+                    true -> true,
+                    false -> {
+                        mutable pending: [u32; |check_workspace|::MAX_MACHINE_EDGES];
+                        pending[0] = value_id;
+                        visit_excluded(program, owner_row, row.variant_symbol, workspace, @mutable pending[..], 1u64, |check_workspace|::MAX_MACHINE_EDGES)
+                    }
+                };
+                transition ok {
+                    true -> scan_all(program, owner, owner_row, value_id, workspace, index + 1u64, limit),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine visit_excluded(
+        program: @|lpir|::LoweredProgram,
+        owner_row: |lpir|::LoweredMachine,
+        excluded_variant: u32,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        pending: @mutable [u32],
+        count: u64,
+        fuel: u64
+    ) -> bool8
+        requires count <= pending.length
+        terminates by fuel {
+        transition {
+            count == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let slot: u64 = count - 1u64;
+                let raw_val: u32 = pending[slot];
+                let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, raw_val);
+                let id: u64 = match unwrapped != 0u32 {
+                    true -> unwrapped as u64,
+                    false -> raw_val as u64
+                };
+                transition id == 0u64 || id > program.insts.length || id >(program.inst_count as u64) || !|check_workspace|::inst_slot_in_window(
+                        workspace,
+                        id - 1u64
+                    ) {
+                    true -> false,
+                    false -> {
+                        let inst: |lpir|::LoweredInst = program.insts[id - 1u64];
+                        transition {
+                            inst.op == |lpir|::OP_BLOCK_PARAM -> {
+                                let def_block: u64 = |check_workspace|::val_def_block_at(workspace, id - 1u64) as u64;
+                                transition def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                    false -> false,
+                                    true -> {
+                                        let next: u64 = push_phi_value_ids(program, workspace, owner_row, def_block, id, pending, slot, 0u64);
+                                        transition next > slot && next <= pending.length {
+                                            true -> visit_excluded(program, owner_row, excluded_variant, workspace, pending, next, fuel - 1u64),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            },
+                            inst.op == |lpir|::OP_CASE_INIT ->
+                                match inst.imm_u64 != (excluded_variant as u64) {
+                                    true -> visit_excluded(program, owner_row, excluded_variant, workspace, pending, slot, fuel - 1u64),
+                                    false -> false
+                                },
+                            inst.op == |lpir|::OP_CALL -> {
+                                let callee_id: u64 = |lpir|::find_machine_by_spec(program, inst.arg_a) as u64;
+                                let ok: bool8 = callee_id > 0u64 && callee_id <= (program.machine_count as u64) && callee_id <= program.residual_ensures.length
+                                    && !program.residual_ensures[callee_id - 1u64] && callee_excludes_variant(program, callee_id - 1u64, excluded_variant);
+                                match ok {
+                                    true -> visit_excluded(program, owner_row, excluded_variant, workspace, pending, slot, fuel - 1u64),
+                                    false -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine proves_all_result_case_disjunctions(
+    program: @|lpir|::LoweredProgram,
+    owner: u64,
+    value_id: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace
+) -> bool8 {
+    let limit: u64 = match program.result_case_disjunction_count <= program.result_case_disjunctions.length {
+        true -> program.result_case_disjunction_count,
+        false -> program.result_case_disjunctions.length
+    };
+    transition limit == 0u64 || owner >= program.machines.length {
+        true -> true,
+        false -> scan_all(program, owner, program.machines[owner], value_id, workspace, 0u64, limit)
+    }
+
+    machine scan_all(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        owner_row: |lpir|::LoweredMachine,
+        value_id: u32,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.result_case_disjunctions.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> true,
+            false -> {
+                let row: |lpir|::ResultCaseDisjunction = program.result_case_disjunctions[index];
+                let ok: bool8 = match row.owner != owner {
+                    true -> true,
+                    false -> {
+                        mutable pending: [u32; |check_workspace|::MAX_MACHINE_EDGES];
+                        pending[0] = value_id;
+                        visit_disj(program, owner_row, row, workspace, @mutable pending[..], 1u64, |check_workspace|::MAX_MACHINE_EDGES)
+                    }
+                };
+                transition ok {
+                    true -> scan_all(program, owner, owner_row, value_id, workspace, index + 1u64, limit),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine visit_disj(
+        program: @|lpir|::LoweredProgram,
+        owner_row: |lpir|::LoweredMachine,
+        disj: |lpir|::ResultCaseDisjunction,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        pending: @mutable [u32],
+        count: u64,
+        fuel: u64
+    ) -> bool8
+        requires count <= pending.length
+        terminates by fuel {
+        transition {
+            count == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let slot: u64 = count - 1u64;
+                let raw_val: u32 = pending[slot];
+                let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, raw_val);
+                let id: u64 = match unwrapped != 0u32 {
+                    true -> unwrapped as u64,
+                    false -> raw_val as u64
+                };
+                transition id == 0u64 || id > program.insts.length || id >(program.inst_count as u64) || !|check_workspace|::inst_slot_in_window(
+                        workspace,
+                        id - 1u64
+                    ) {
+                    true -> false,
+                    false -> {
+                        let inst: |lpir|::LoweredInst = program.insts[id - 1u64];
+                        transition {
+                            inst.op == |lpir|::OP_BLOCK_PARAM -> {
+                                let def_block: u64 = |check_workspace|::val_def_block_at(workspace, id - 1u64) as u64;
+                                transition def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                    false -> false,
+                                    true -> {
+                                        let next: u64 = push_phi_value_ids(program, workspace, owner_row, def_block, id, pending, slot, 0u64);
+                                        transition next > slot && next <= pending.length {
+                                            true -> visit_disj(program, owner_row, disj, workspace, pending, next, fuel - 1u64),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            },
+                            inst.op == |lpir|::OP_CASE_INIT ->
+                                match inst.imm_u64 <= 4294967295u64 && variant_in_disjunction(disj, inst.imm_u64 as u32, 0u64) {
+                                    true -> visit_disj(program, owner_row, disj, workspace, pending, slot, fuel - 1u64),
+                                    false -> false
+                                },
+                            inst.op == |lpir|::OP_CALL -> {
+                                let callee_id: u64 = |lpir|::find_machine_by_spec(program, inst.arg_a) as u64;
+                                let ok: bool8 = callee_id > 0u64 && callee_id <= (program.machine_count as u64) && callee_id <= program.residual_ensures.length
+                                    && !program.residual_ensures[callee_id - 1u64] && callee_implies_disjunction(program, callee_id - 1u64, disj);
+                                match ok {
+                                    true -> visit_disj(program, owner_row, disj, workspace, pending, slot, fuel - 1u64),
+                                    false -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data VariantGuardWork [copy] {
+    id: u32;
+    block_idx: u32;
+    block_local: u64;
+}
+
+machine param_local_of_slice_arg(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    arg_val: u32
+) -> u32 {
+    let slot: u64 = (arg_val as u64) -| 1u64;
+    transition arg_val == 0u32 || slot >= (program.inst_count as u64) || slot >= program.insts.length {
+        true -> 0u32,
+        false -> {
+            let inst: |lpir|::LoweredInst = program.insts[slot];
+            let local: u32 = match inst.op == |lpir|::OP_PARAM || inst.op == |lpir|::OP_LOAD_LOCAL {
+                true -> inst.arg_a,
+                false -> 0u32
+            };
+            let lslot: u64 = (local as u64) -| 1u64;
+            transition local == 0u32 || lslot >= (program.local_count as u64) || lslot >= program.locals.length || !program.locals[lslot].is_param {
+                true -> 0u32,
+                false -> {
+                    let lty: u32 = program.locals[lslot].type_id as u32;
+                    let ref_kind: u8 = |lowered_types|::type_kind(@facts.pool, lty);
+                    let elem_kind: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, lty));
+                    match ref_kind == |lowered_types|::TY_KIND_REFERENCE && (elem_kind == |lowered_types|::TY_KIND_SLICE || elem_kind == |lowered_types|::TY_KIND_ARRAY) {
+                        true -> local,
+                        false -> 0u32
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine proves_variant_guarded(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    owner: u64,
+    block_idx: u32,
+    block_local_slot: u64,
+    ret_val: u32,
+    bound: |lpir|::EnsuresFieldBound,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8
+    requires owner < program.machines.length {
+    transition ret_val == 0u32 || bound.param_local != 0u32 || bound.guard_variant == 0u32 {
+        true -> false,
+        false -> {
+            mutable pending: [VariantGuardWork; |check_workspace|::MAX_MACHINE_EDGES];
+            pending[0] = VariantGuardWork {
+                id: ret_val,
+                block_idx: block_idx,
+                block_local: block_local_slot
+            };
+            visit_variant_guarded(
+                program,
+                facts,
+                owner,
+                program.machines[owner],
+                bound,
+                workspace,
+                verdict,
+                @mutable pending[..],
+                1u64,
+                |check_workspace|::MAX_MACHINE_EDGES
+            )
+        }
+    }
+
+    machine push_variant_inputs(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        owner_row: |lpir|::LoweredMachine,
+        block: u64,
+        id: u64,
+        pending: @mutable [VariantGuardWork],
+        count: u64,
+        incoming: u64
+    ) -> u64
+        requires block > 0u64 && block <= |check_workspace|::MAX_MACHINE_BLOCKS
+        requires incoming <= |check_workspace|::MAX_MACHINE_EDGES
+        terminates by |check_workspace|::MAX_MACHINE_EDGES - incoming {
+        let edge: u64 = workspace.pred_offsets[block - 1u64] +| incoming;
+        let end: u64 = workspace.pred_offsets[block];
+        transition {
+            edge == end -> count,
+            incoming == |check_workspace|::MAX_MACHINE_EDGES || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length ->
+                0u64,
+            _ -> {
+                let source: u64 = workspace.pred_sources[edge];
+                let slot: u64 = (owner_row.block_start as u64) +| source;
+                transition source < (owner_row.block_count as u64) && source < |check_workspace|::MAX_MACHINE_BLOCKS && workspace.block_checked[source]
+                        && slot < program.blocks.length {
+                    false -> 0u64,
+                    true -> {
+                        let jump: |lpir|::LoweredBlock = program.blocks[slot];
+                        transition {
+                            jump.terminator_kind != |lpir|::TERM_JUMP || (jump.term_target_true as u64) != (owner_row.block_start as u64) +| block -> 0u64,
+                            !workspace.normal_exit[source] -> push_variant_inputs(program, workspace, owner_row, block, id, pending, count, incoming + 1u64),
+                            count >= pending.length || jump.term_val_a == 0u32 || (jump.term_val_a as u64) >= id -> 0u64,
+                            _ -> {
+                                pending[count] = VariantGuardWork {
+                                    id: jump.term_val_a,
+                                    block_idx: (slot + 1u64) as u32,
+                                    block_local: source
+                                };
+                                push_variant_inputs(program, workspace, owner_row, block, id, pending, count + 1u64, incoming + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine same_prefix_offsets(
+        left: @[u32; 8],
+        right: @[u32; 8],
+        depth: u64,
+        index: u64
+    ) -> bool8
+        requires depth <= 8u64 && index <= depth
+        terminates by depth - index {
+        transition index >= depth {
+            true -> true,
+            false ->
+                match left[index] == right[index] {
+                    true -> same_prefix_offsets(left, right, depth, index + 1u64),
+                    false -> false
+                }
+        }
+    }
+
+    machine callee_proves_variant_bound(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        callee_slot: u64,
+        call_inst: |lpir|::LoweredInst,
+        goal: |lpir|::EnsuresFieldBound,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires callee_slot < program.machines.length && index <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let row: |lpir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+                let same_shape: bool8 = row.owner == callee_slot && row.param_local == 0u32 && row.guard_variant == goal.guard_variant && row.guard_field == 0u32
+                    && row.result_peer == goal.result_peer && row.prefix_depth == goal.prefix_depth && row.prefix_depth <= 8u64 && !row.has_index
+                    && !goal.has_index && row.suffix_depth == 0u64 && goal.suffix_depth == 0u64 && row.lower == goal.lower && row.upper == goal.upper
+                    && row.value_param_is_length == goal.value_param_is_length && (!goal.strict || row.strict) && same_prefix_offsets(
+                    @row.prefix_offsets,
+                    @goal.prefix_offsets,
+                    goal.prefix_depth,
+                    0u64
+                );
+                let matched: bool8 = match same_shape {
+                    false -> false,
+                    true ->
+                        match goal.value_param == 0u32 {
+                            true -> row.value_param == 0u32 && row.endpoint == goal.endpoint,
+                            false -> {
+                                let callee: |lpir|::LoweredMachine = program.machines[callee_slot];
+                                let cparam: u64 = row.value_param as u64;
+                                let pstart: u64 = callee.param_start as u64;
+                                let poff: u64 = (cparam -| pstart) -| 1u64;
+                                let arg_pos: u64 = (call_inst.arg_b as u64) +| poff;
+                                match row.value_param != 0u32 && cparam > pstart && poff < (callee.param_count as u64) && arg_pos < (program.arg_count as u64)
+                                        && arg_pos < program.args.length {
+                                    false -> false,
+                                    true -> {
+                                        let arg_val: u32 = program.args[arg_pos];
+                                        match goal.value_param_is_length {
+                                            true -> param_local_of_slice_arg(program, facts, arg_val) == goal.value_param,
+                                            false -> stable_or_param_local(program, arg_val) == goal.value_param
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                };
+                transition matched {
+                    true -> true,
+                    false -> callee_proves_variant_bound(program, facts, callee_slot, call_inst, goal, index + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine proves_case_leaf(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        block_idx: u32,
+        block_local: u64,
+        val: u32,
+        bound: |lpir|::EnsuresFieldBound,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool8 {
+        match {
+            bound.result_peer != 0u32 || (bound.value_param != 0u32 && bound.upper) ->
+                |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local, val),
+            bound.value_param != 0u32 && bound.lower && !bound.upper ->
+                !bound.value_param_is_length && |result_field_limit|::proves_lower(program, facts, workspace, verdict, bound, block_idx, val),
+            _ -> !bound.value_param_is_length && |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local, val)
+        }
+    }
+
+    machine visit_variant_guarded(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        owner: u64,
+        owner_row: |lpir|::LoweredMachine,
+        bound: |lpir|::EnsuresFieldBound,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        pending: @mutable [VariantGuardWork],
+        count: u64,
+        fuel: u64
+    ) -> bool8
+        requires count <= pending.length
+        terminates by fuel {
+        transition {
+            count == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let slot: u64 = count - 1u64;
+                let item: VariantGuardWork = pending[slot];
+                let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, item.id);
+                let id: u64 = match unwrapped != 0u32 {
+                    true -> unwrapped as u64,
+                    false -> item.id as u64
+                };
+                transition id == 0u64 || id > program.insts.length || id >(program.inst_count as u64) || !|check_workspace|::inst_slot_in_window(
+                        workspace,
+                        id - 1u64
+                    ) {
+                    true -> false,
+                    false -> {
+                        let inst: |lpir|::LoweredInst = program.insts[id - 1u64];
+                        transition {
+                            inst.op == |lpir|::OP_BLOCK_PARAM -> {
+                                let def_block: u64 = |check_workspace|::val_def_block_at(workspace, id - 1u64) as u64;
+                                transition def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                    false -> false,
+                                    true -> {
+                                        let next: u64 = push_variant_inputs(program, workspace, owner_row, def_block, id, pending, slot, 0u64);
+                                        transition next > slot && next <= pending.length {
+                                            true ->
+                                                visit_variant_guarded(program, facts, owner, owner_row, bound, workspace, verdict, pending, next, fuel - 1u64),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            },
+                            inst.op == |lpir|::OP_CASE_INIT -> {
+                                let ok: bool8 = inst.imm_u64 != (bound.guard_variant as u64) || proves_case_leaf(
+                                    program,
+                                    facts,
+                                    item.block_idx,
+                                    item.block_local,
+                                    id as u32,
+                                    bound,
+                                    workspace,
+                                    verdict
+                                );
+                                transition ok {
+                                    true -> visit_variant_guarded(program, facts, owner, owner_row, bound, workspace, verdict, pending, slot, fuel - 1u64),
+                                    false -> false
+                                }
+                            },
+                            inst.op == |lpir|::OP_CALL -> {
+                                let callee_id: u64 = |lpir|::find_machine_by_spec(program, inst.arg_a) as u64;
+                                let bound_lim: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+                                    true -> program.ensures_field_bound_count,
+                                    false -> program.ensures_field_bounds.length
+                                };
+                                let ok: bool8 = callee_id > 0u64 && callee_id <= (program.machine_count as u64) && callee_id <= program.machines.length
+                                    && callee_id <= program.residual_ensures.length && !program.residual_ensures[callee_id - 1u64] && (callee_excludes_variant(
+                                    program,
+                                    callee_id - 1u64,
+                                    bound.guard_variant
+                                ) || callee_proves_variant_bound(program, facts, callee_id - 1u64, inst, bound, 0u64, bound_lim));
+                                transition ok {
+                                    true -> visit_variant_guarded(program, facts, owner, owner_row, bound, workspace, verdict, pending, slot, fuel - 1u64),
+                                    false -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
         }
     }
 }

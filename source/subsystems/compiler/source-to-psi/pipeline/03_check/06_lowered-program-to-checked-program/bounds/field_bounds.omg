@@ -226,9 +226,11 @@ machine is_disjoint_param_field_write(
     }
 }
 
-// Return true only when `param_local` is in the machine's entry block and no
-// prior instruction in that block could have modified `*param_local` (or, when
-// `field_offset_plus_one > 0`, the top-level field `field_offset_plus_one - 1`).
+// Return true only when no path from machine entry to `before_inst` in `block_idx`
+// could have modified `*param_local` (or, when `field_offset_plus_one > 0`, the
+// top-level field `field_offset_plus_one - 1`). Uses reverse reachability over the
+// machine's CFG blocks; if `block_idx` is reachable from itself on a cycle, the
+// entire block (including instructions after `before_inst`) must also be clean.
 machine ref_param_unmodified_in_entry_block(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -243,17 +245,231 @@ machine ref_param_unmodified_in_entry_block(
     let before_slot: u64 = (before_inst as u64) -| 1u64;
     transition {
         machine_idx == 0u32 || m_slot >= program.machines.length || block_idx == 0u32 || blk_slot >= program.blocks.length -> false,
-        program.machines[m_slot].entry_block != block_idx || before_inst == 0u32 || before_slot > |lpir|::MAX_LOWERED_INSTS -> false,
+        before_inst == 0u32 || before_slot > |lpir|::MAX_LOWERED_INSTS -> false,
         _ -> {
             let start: u64 = program.blocks[blk_slot].inst_start as u64;
-            transition before_slot == 0u64 || before_slot <= start {
+            let prefix_clean: bool8 = match before_slot == 0u64 || before_slot <= start {
                 true -> true,
                 false -> {
                     let cursor: u64 = before_slot -| 1u64;
-                    transition cursor >= |lpir|::MAX_LOWERED_INSTS || start > cursor {
+                    match cursor >= |lpir|::MAX_LOWERED_INSTS || start > cursor {
                         true -> false,
                         false -> scan_clean(program, facts, start, cursor, param_local, field_offset_plus_one)
                     }
+                }
+            };
+            transition {
+                !prefix_clean -> false,
+                program.machines[m_slot].entry_block == block_idx -> true,
+                _ -> {
+                    let owner: |lpir|::LoweredMachine = program.machines[m_slot];
+                    let b_start: u64 = owner.block_start as u64;
+                    let b_count: u64 = owner.block_count as u64;
+                    transition b_count == 0u64 || b_count > 512u64 || b_start > |lpir|::MAX_LOWERED_BLOCKS || b_count > |lpir|::MAX_LOWERED_BLOCKS - b_start
+                            || b_start > program.blocks.length || b_count > program.blocks.length - b_start || blk_slot < b_start || blk_slot >= b_start + b_count {
+                        true -> false,
+                        false -> {
+                            mutable visited: [bool8; 512];
+                            mutable queue: [u32; 512];
+                            queue[0] = block_idx;
+                            walk_predecessors(
+                                program,
+                                facts,
+                                b_start,
+                                b_count,
+                                block_idx,
+                                param_local,
+                                field_offset_plus_one,
+                                @mutable visited[..],
+                                @mutable queue[..],
+                                0u64,
+                                1u64,
+                                512u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine block_all_clean(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        blk_slot: u64,
+        param_local: u32,
+        field_offset_plus_one: u64
+    ) -> bool8
+        requires blk_slot < program.
+        blocks.length {
+        let blk: |lpir|::LoweredBlock = program.blocks[blk_slot];
+        let start: u64 = blk.inst_start as u64;
+        let count: u64 = blk.inst_count as u64;
+        transition count == 0u64 {
+            true -> true,
+            false -> {
+                let last: u64 = start +| (count - 1u64);
+                match last < |lpir|::MAX_LOWERED_INSTS && start <= last {
+                    true -> scan_clean(program, facts, start, last, param_local, field_offset_plus_one),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine block_edges_to(
+        blk: |lpir|::LoweredBlock,
+        target_block: u32
+    ) -> bool8 {
+        match blk.terminator_kind {
+            |lpir|::TERM_JUMP -> blk.term_target_true == target_block,
+            |lpir|::TERM_BRANCH -> blk.term_target_true == target_block || blk.term_target_false == target_block,
+            _ -> false
+        }
+    }
+
+    machine scan_pred_blocks(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        b_start: u64,
+        b_count: u64,
+        offset: u64,
+        origin_block: u32,
+        target_block: u32,
+        param_local: u32,
+        field_offset_plus_one: u64,
+        visited: @mutable [bool8],
+        queue: @mutable [u32],
+        tail: u64
+    ) -> u64
+        requires b_start <= |lpir|::MAX_LOWERED_BLOCKS && b_count <= |lpir|::MAX_LOWERED_BLOCKS - b_start && b_start <= program.
+        blocks.length && b_count <= program.
+        blocks.length - b_start && b_count <= visited.length && b_count <= queue.length && queue.length <= 512u64 && offset <= b_count && tail <= queue.length
+        terminates by b_count - offset {
+        transition offset >= b_count {
+            true -> tail + 1u64,
+            false -> {
+                let cand_slot: u64 = b_start + offset;
+                let cand_id: u32 = (cand_slot + 1u64) as u32;
+                let connects: bool8 = block_edges_to(program.blocks[cand_slot], target_block);
+                transition !connects || visited[offset] {
+                    true ->
+                        scan_pred_blocks(
+                            program,
+                            facts,
+                            b_start,
+                            b_count,
+                            offset + 1u64,
+                            origin_block,
+                            target_block,
+                            param_local,
+                            field_offset_plus_one,
+                            visited,
+                            queue,
+                            tail
+                        ),
+                    false -> {
+                        let clean: bool8 = block_all_clean(program, facts, cand_slot, param_local, field_offset_plus_one);
+                        transition !clean || tail >= queue.length {
+                            true -> 0u64,
+                            false -> {
+                                visited[offset] = true;
+                                match cand_id != origin_block {
+                                    true -> {
+                                        queue[tail] = cand_id;
+                                        scan_pred_blocks(
+                                            program,
+                                            facts,
+                                            b_start,
+                                            b_count,
+                                            offset + 1u64,
+                                            origin_block,
+                                            target_block,
+                                            param_local,
+                                            field_offset_plus_one,
+                                            visited,
+                                            queue,
+                                            tail + 1u64
+                                        )
+                                    },
+                                    false ->
+                                        scan_pred_blocks(
+                                            program,
+                                            facts,
+                                            b_start,
+                                            b_count,
+                                            offset + 1u64,
+                                            origin_block,
+                                            target_block,
+                                            param_local,
+                                            field_offset_plus_one,
+                                            visited,
+                                            queue,
+                                            tail
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_predecessors(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        b_start: u64,
+        b_count: u64,
+        origin_block: u32,
+        param_local: u32,
+        field_offset_plus_one: u64,
+        visited: @mutable [bool8],
+        queue: @mutable [u32],
+        head: u64,
+        tail: u64,
+        fuel: u64
+    ) -> bool8
+        requires b_start <= |lpir|::MAX_LOWERED_BLOCKS && b_count <= |lpir|::MAX_LOWERED_BLOCKS - b_start && b_start <= program.
+        blocks.length && b_count <= program.
+        blocks.length - b_start && b_count <= visited.length && b_count <= queue.length && queue.length <= 512u64 && head <= tail && tail <= queue.length
+        terminates by fuel {
+        transition {
+            head >= tail -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let target_block: u32 = queue[head];
+                let next_tail_plus_one: u64 = scan_pred_blocks(
+                    program,
+                    facts,
+                    b_start,
+                    b_count,
+                    0u64,
+                    origin_block,
+                    target_block,
+                    param_local,
+                    field_offset_plus_one,
+                    visited,
+                    queue,
+                    tail
+                );
+                transition next_tail_plus_one == 0u64 || next_tail_plus_one - 1u64 < tail || next_tail_plus_one - 1u64 > queue.length {
+                    true -> false,
+                    false ->
+                        walk_predecessors(
+                            program,
+                            facts,
+                            b_start,
+                            b_count,
+                            origin_block,
+                            param_local,
+                            field_offset_plus_one,
+                            visited,
+                            queue,
+                            head + 1u64,
+                            next_tail_plus_one - 1u64,
+                            fuel - 1u64
+                        )
                 }
             }
         }

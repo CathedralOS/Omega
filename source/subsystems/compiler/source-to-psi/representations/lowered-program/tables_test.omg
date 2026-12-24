@@ -4,7 +4,7 @@ use values/bindings.omg as bnd;
 use proofs/knowledge.omg as kn;
 use lowered_program_ir.omg as lpir;
 use lowered_program.omg as lpe;
-use lowered_types.omg as lowered_types;
+use lowered_types.omg;
 use publication_facts.omg as pub_facts;
 
 public data TablesTestBufs {
@@ -995,6 +995,7 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
     |lpir|::init_lowered_program_for_symbols(@mutable bufs.program, 1u64);
     require_true((|lpir|::record_at(@bufs.program, 200u64) in |lpir|::SourceRecord::Absent) && bufs.program.machine_requirement[200u64] == 0u32);
 }
+
 public machine test_types_compatible_never_direction_twins(
     bufs: @mutable TablesTestBufs
 )
@@ -1008,4 +1009,36 @@ public machine test_types_compatible_never_direction_twins(
     // Negative twin: an inhabited value never fits expected Never.
     require_true(!|lowered_types|::types_compatible(pool, |lowered_types|::TYPE_NEVER, |lowered_types|::TYPE_U32));
     require_true(!|lowered_types|::types_compatible(pool, |lowered_types|::TYPE_NEVER, |lowered_types|::TYPE_BOOL));
+}
+
+public machine test_result_variant_guard_tables_append_and_reset_twins(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    crashes? Trap {
+    |lpir|::init_lowered_program(@mutable bufs.program);
+    let excluded: |lpir|::ResultExcludedVariant = |lpir|::ResultExcludedVariant { owner: 3u64, variant_symbol: 41u32 };
+    require_true(|lpir|::append_result_excluded_variant(@mutable bufs.program, excluded, 0u32));
+    mutable disj: |lpir|::ResultCaseDisjunction = |lpir|::ResultCaseDisjunction { owner: 3u64, variant_count: 2u8, .. };
+    disj.variants[0] = 42u32;
+    disj.variants[1] = 43u32;
+    require_true(|lpir|::append_result_case_disjunction(@mutable bufs.program, disj, 0u32));
+    let guarded: |lpir|::EnsuresFieldBound = |lpir|::EnsuresFieldBound { owner: 3u64, guard_variant: 42u32, upper: true, .. };
+    require_true(|lpir|::append_ensures_field_bound(@mutable bufs.program, guarded, 0u32));
+
+    // Positive twin: recorded rows retain exact owners, variants, and guard_variant.
+    require_true(bufs.program.result_excluded_variant_count == 1u64);
+    require_true(bufs.program.result_excluded_variants[0u64].owner == 3u64 && bufs.program.result_excluded_variants[0u64].variant_symbol == 41u32);
+    require_true(bufs.program.result_case_disjunction_count == 1u64);
+    require_true(bufs.program.result_case_disjunctions[0u64].variant_count == 2u8 && bufs.program.result_case_disjunctions[0u64].variants[1] == 43u32);
+    require_true(bufs.program.ensures_field_bound_count == 1u64 && bufs.program.ensures_field_bounds[0u64].guard_variant == 42u32);
+
+    // Negative / reset twin: re-initializing resets counts in O(1), and appending at capacity refuses fail-closed.
+    |lpir|::init_lowered_program_for_symbols(@mutable bufs.program, 4u64);
+    require_true(bufs.program.result_excluded_variant_count == 0u64);
+    require_true(bufs.program.result_case_disjunction_count == 0u64);
+    require_true(bufs.program.ensures_field_bound_count == 0u64);
+    bufs.program.result_excluded_variant_count = |lpir|::MAX_RESULT_EXCLUDED_VARIANTS;
+    require_true(!|lpir|::append_result_excluded_variant(@mutable bufs.program, excluded, 99u32));
+    require_true(bufs.program.refusal.kind == |lpir|::LOWER_REFUSAL_CAPACITY && bufs.program.refusal.related_symbol == 99u32);
 }
