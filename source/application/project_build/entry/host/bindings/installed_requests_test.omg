@@ -968,3 +968,58 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
     |fixtures|::check(|dependencies|::filesystem_complete(@mutable buffers.session.host, @buffers.vm).identity == 0u64);
     |fixtures|::check(|checked|::validate_artifact_only_completion(true, 0u64, 0u64, @buffers.session.host.artifacts[..2], 2u64) == |checked|::ARTIFACT_ERR_ONLY_PENDING_OR_FAILED);
 }
+
+public machine test_aud5_boundary_and_representation_pairing(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap {
+    buffers.companion = |source|::Companions { .. };
+    buffers.companion.entry_id = 2;
+    buffers.companion.fingerprint[31] = 29;
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    let empty_op: |published_types|::ProductOperands = |published_types|::ProductOperands { .. };
+
+    // Negative twin: unpaired PrepareRepresentation fails closed (reason 17).
+    buffers.companion.count = 1;
+    buffers.companion.calls[0] = |source|::Call {
+        machine_id: 1,
+        operation_id: 1,
+        boundary_id: 1,
+        request: |source|::Request::PrepareRepresentation { occurrence: 1u32, operand: empty_op }
+    };
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session) == 17u8);
+
+    // Negative twin: unpaired PrepareBoundaryAcceptance fails closed (reason 17).
+    buffers.companion.calls[0].request = |source|::Request::PrepareBoundaryAcceptance { occurrence: 1u32, operand: empty_op };
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session) == 17u8);
+
+    // Positive twin: balanced pairs install cleanly.
+    buffers.companion.count = 4;
+    buffers.companion.calls[0] = |source|::Call {
+        machine_id: 1,
+        operation_id: 1,
+        boundary_id: 1,
+        request: |source|::Request::PrepareBoundaryAcceptance { occurrence: 1u32, operand: empty_op }
+    };
+    buffers.companion.calls[1] = |source|::Call {
+        machine_id: 1,
+        operation_id: 2,
+        boundary_id: 2,
+        request: |source|::Request::SelectBoundaryAcceptance { occurrence: 1u32, operand: empty_op }
+    };
+    buffers.companion.calls[2] = |source|::Call {
+        machine_id: 1,
+        operation_id: 3,
+        boundary_id: 3,
+        request: |source|::Request::PrepareRepresentation { occurrence: 2u32, operand: empty_op }
+    };
+    buffers.companion.calls[3] = |source|::Call {
+        machine_id: 1,
+        operation_id: 4,
+        boundary_id: 4,
+        request: |source|::Request::SelectRepresentation { occurrence: 2u32, operand: empty_op }
+    };
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session) == 0u8);
+}
