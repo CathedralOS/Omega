@@ -428,7 +428,7 @@ machine pin(
                             transition joined {
                                 |query_pages|::Pages::Joined { member as product_file, used as extent,.. } -> {
                                     let total: u64 = execution.dependencies.native.formation_count;
-                                    match |query|::check_entry(library, 0, product_file, extent, "", scratch, scratch_slabs, product) {
+                                    match |query|::check_entry(library, 0, product_file, extent, "", execution, scratch, scratch_slabs, product) {
                                         |query|::CheckedPages::Refused -> false,
                                         |query|::CheckedPages::Capacity -> false,
                                         |query|::CheckedPages::Ready ->
