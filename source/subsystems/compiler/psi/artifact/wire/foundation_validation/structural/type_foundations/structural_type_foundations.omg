@@ -682,24 +682,27 @@ public machine validate_catalog_type_shape(
                 };
                 let auth_err: u32 = match is_authored && f.has_storage && f.has_bit_range && storage_status == ERR_OK {
                     false -> storage_status,
-                    _ if f.bit_end > record_bits -> ERR_AUTHORED_EXTENT_OVERFLOW,
-                    true -> {
-                        let destination: u64 = dest_count[0u64];
-                        match destination < scratch_bits.length {
-                            true -> {
-                                scratch_bits[destination] = BitRangeSpec {
-                                    start: f.bit_start,
-                                    end: f.bit_end,
-                                    field_id: f.field_id,
-                                    has_group: f.has_overlay_group,
-                                    group: f.overlay_group
-                                };
-                                dest_count[0u64] = destination + 1u64;
-                                ERR_OK
-                            },
-                            false -> ERR_AUTHORED_BITS_CONFLICT
+                    true ->
+                        match f.bit_end > record_bits {
+                            true -> ERR_AUTHORED_EXTENT_OVERFLOW,
+                            false -> {
+                                let destination: u64 = dest_count[0u64];
+                                match destination < scratch_bits.length {
+                                    true -> {
+                                        scratch_bits[destination] = BitRangeSpec {
+                                            start: f.bit_start,
+                                            end: f.bit_end,
+                                            field_id: f.field_id,
+                                            has_group: f.has_overlay_group,
+                                            group: f.overlay_group
+                                        };
+                                        dest_count[0u64] = destination + 1u64;
+                                        ERR_OK
+                                    },
+                                    false -> ERR_AUTHORED_BITS_CONFLICT
+                                }
+                            }
                         }
-                    }
                 };
                 match auth_err != ERR_OK {
                     true -> auth_err,
