@@ -1667,12 +1667,14 @@ public machine clear_fixed_rows(
 }
 
 // A reused page starts empty and takes the extent of its next contents.
+// Fresh zeroed pages keep their demand-zero OS backing untouched.
 machine reset_fixed_rows(
     page: @mutable TypedPage,
-    extent: |rside|::SyntaxExtent
+    extent: |rside|::SyntaxExtent,
+    fresh_page: bool8
 ) {
     let cleared: bool8 = match page.syntax_extent {
-        |rside|::SyntaxExtent::Unknown -> false,
+        |rside|::SyntaxExtent::Unknown -> fresh_page,
         |rside|::SyntaxExtent::Rows { rows } ->
             clear_rows(
                 @mutable page.static_types[..],
@@ -1928,8 +1930,9 @@ machine visit(
                 true -> {
                     // No stage types this file. Publish empty rows in place
                     // of those left by the page's previous file.
+                    let fresh_page: bool8 = page.generation == 0 && page.expr_count == 0;
                     resize_page(page, 0);
-                    reset_fixed_rows(page, |rside|::syntax_extent(0, 0, 0, 0));
+                    reset_fixed_rows(page, |rside|::syntax_extent(0, 0, 0, 0), fresh_page);
                 },
                 false -> {}
             };
@@ -1944,8 +1947,9 @@ machine visit(
             match fresh {
                 true -> {
                     // The first pass publishes this page without reading it.
+                    let fresh_page: bool8 = page.generation == 0 && page.expr_count == 0;
                     resize_page(page, expressions);
-                    reset_fixed_rows(page, |resolve_batch|::syntax_extent(roots));
+                    reset_fixed_rows(page, |resolve_batch|::syntax_extent(roots), fresh_page);
                 },
                 false -> load_expressions(page, typed, expressions)
             };
@@ -2384,13 +2388,14 @@ public machine unpack(
             transition {
                 storage.ranges[slot].start != start || storage.ranges[slot].len != count || start > 18446744073709551615u64 - count -> false,
                 _ -> {
+                    let fresh_page: bool8 = page.generation == 0 && page.expr_count == 0;
                     resize_page(page, count);
                     page.headers_only = storage.ranges[slot].headers_only;
                     page.member_owner = storage.ranges[slot].member_owner;
                     page.source_id = storage.ranges[slot].source_id;
                     page.generation = storage.ranges[slot].generation;
                     page.module_scope = storage.ranges[slot].module_scope;
-                    unpack_fixed_rows(storage, slot, page) && read_rows(blocks, page, start, count, 0)
+                    unpack_fixed_rows(storage, slot, page, fresh_page) && read_rows(blocks, page, start, count, 0)
                 }
             }
         }
@@ -2400,12 +2405,13 @@ public machine unpack(
 machine unpack_fixed_rows(
     storage: @TypedPage,
     slot: u64,
-    page: @mutable TypedPage
+    page: @mutable TypedPage,
+    fresh_page: bool8
 ) -> bool8 {
     transition slot < storage.ranges.length {
         false -> false,
         true -> {
-            reset_fixed_rows(page, storage.ranges[slot].syntax_extent);
+            reset_fixed_rows(page, storage.ranges[slot].syntax_extent, fresh_page);
             let copied: bool8 = match storage.ranges[slot].syntax_extent {
                 |rside|::SyntaxExtent::Unknown -> false,
                 |rside|::SyntaxExtent::Rows { rows } ->
@@ -2487,26 +2493,31 @@ machine pack_fixed_rows(
     }
 }
 
-// Each read overwrites the new prefix. Clear only the rows left over
-// from a longer file, unless the incoming workspace has unknown extent.
+// Fresh zeroed pages (`generation == 0 && expr_count == 0`) start empty, so
+// keep their demand-zero OS backing untouched. Reused pages overwrite the new
+// prefix and clear only the rows left over from a longer file.
 machine resize_page(
     page: @mutable TypedPage,
     count: u64
 ) {
     let old: u64 = page.expr_count;
-    match page.generation == 0 || old >= page.expr_types.length {
-        true -> {
-            clear_page_expr_types(page);
-            clear_page_member_fields(page);
-            clear_page_selection_ids(page);
-            clear_page_call_targets(page);
-            clear_page_inferred_calls(page);
-            clear_page_default_trait_applications(page);
-            clear_page_membership_domains(page);
-            clear_page_expr_meaning_kinds(page);
-            clear_page_expr_result_routes(page);
-        },
-        false -> retire_rows(page, count, old)
+    match page.generation == 0 && old == 0 {
+        true -> {},
+        false ->
+            match page.generation == 0 || old >= page.expr_types.length {
+                true -> {
+                    clear_page_expr_types(page);
+                    clear_page_member_fields(page);
+                    clear_page_selection_ids(page);
+                    clear_page_call_targets(page);
+                    clear_page_inferred_calls(page);
+                    clear_page_default_trait_applications(page);
+                    clear_page_membership_domains(page);
+                    clear_page_expr_meaning_kinds(page);
+                    clear_page_expr_result_routes(page);
+                },
+                false -> retire_rows(page, count, old)
+            }
     };
     page.expr_count = count;
 }

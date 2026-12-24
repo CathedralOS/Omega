@@ -932,21 +932,24 @@ machine clear_page_calls(
     page.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
 }
 
-// On first use the incoming storage can contain arbitrary scratch.
-// Later visits overwrite the new prefix and retire only the old tail.
+// Fresh zeroed pages (`generation == 0 && expr_count == 0`) start empty, so
+// keep their demand-zero OS backing untouched. Reused pages overwrite the new
+// prefix and retire only the old tail.
 machine resize_page(
     page: @mutable PreparedPage,
     count: u64
 ) {
-    match page.generation == 0 || page.expr_count > page.calls.length {
-        true -> {
-            clear_page_expr_const(page);
-            clear_page_calls(page);
-        },
-        false -> {
-            let old: u64 = page.expr_count;
-            |pside|::clear_expressions(@mutable page.expr_const[..], @mutable page.calls[..], count, old);
-        }
+    let old: u64 = page.expr_count;
+    match page.generation == 0 && old == 0 {
+        true -> {},
+        false ->
+            match page.generation == 0 || old > page.calls.length {
+                true -> {
+                    clear_page_expr_const(page);
+                    clear_page_calls(page);
+                },
+                false -> |pside|::clear_expressions(@mutable page.expr_const[..], @mutable page.calls[..], count, old)
+            }
     };
     page.expr_count = count;
 }
