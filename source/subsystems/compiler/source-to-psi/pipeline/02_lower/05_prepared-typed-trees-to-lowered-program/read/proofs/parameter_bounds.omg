@@ -1324,15 +1324,20 @@ machine compare(
                 false -> {
                     transition target {
                         Target::Record { symbol, subject } -> {
-                            let nonneg_const: bool8 = bound.kind == |pside|::CONST_UINT || (bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64);
-                            let nonneg_ep: u64 = match bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64 {
-                                true -> bound.i64_val as u64,
-                                false -> bound.u64_val
+                            let int_const: bool8 = bound.kind == |pside|::CONST_UINT || bound.kind == |pside|::CONST_INT;
+                            let endpoint_neg: bool8 = bound.kind == |pside|::CONST_INT && bound.i64_val < 0i64;
+                            let endpoint_mag: u64 = match {
+                                bound.kind == |pside|::CONST_INT && bound.i64_val == -9223372036854775808i64 -> 9223372036854775808u64,
+                                bound.kind == |pside|::CONST_INT && bound.i64_val < 0i64 -> (0i64 - bound.i64_val) as u64,
+                                bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64 -> bound.i64_val as u64,
+                                _ -> bound.u64_val
                             };
                             let var_ty: u32 = typed.expr_types[variable];
-                            let unsigned_nonzero: bool8 = scalar_ne && nonneg_const && nonneg_ep == 0u64 && |tside|::type_kind(@typed.pool, var_ty) == |tside|::TY_KIND_INT
-                                && |tside|::type_data_a(@typed.pool, var_ty) == 0u32;
-                            transition (scalar_ne && !unsigned_nonzero) || !nonneg_const {
+                            let unsigned_nonzero: bool8 = scalar_ne && int_const && !endpoint_neg && endpoint_mag == 0u64 && |tside|::type_kind(
+                                @typed.pool,
+                                var_ty
+                            ) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, var_ty) == 0u32;
+                            transition (scalar_ne && !unsigned_nonzero) || !int_const {
                                 true -> false,
                                 false -> {
                                     mutable projected: |ir|::FieldBound = |ir|::FieldBound {
@@ -1344,7 +1349,8 @@ machine compare(
                                             false -> upper
                                         },
                                         strict: strict || unsigned_nonzero,
-                                        endpoint: nonneg_ep,
+                                        endpoint_negative: endpoint_neg,
+                                        endpoint: endpoint_mag,
                                         ..
                                     };
                                     transition |data_bounds|::projection(tables, resolved, typed, prepared, variable, subject, @mutable projected) {
@@ -1369,10 +1375,13 @@ machine compare(
                                     |ir|::set_domain_bounds(program, symbol, bounds);
                                     range in |ir|::EntryRange::Bounded
                                 },
-                                !scalar_ne && symbol > 0 && (symbol as u64) <= |ir|::MAX_RECORD_SYMBOLS && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member && (bound.kind == |pside|::CONST_UINT || (bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64)) -> {
-                                    let nonneg_ep: u64 = match bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64 {
-                                        true -> bound.i64_val as u64,
-                                        false -> bound.u64_val
+                                !scalar_ne && symbol > 0 && (symbol as u64) <= |ir|::MAX_RECORD_SYMBOLS && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member && (bound.kind == |pside|::CONST_UINT || bound.kind == |pside|::CONST_INT) -> {
+                                    let endpoint_neg: bool8 = bound.kind == |pside|::CONST_INT && bound.i64_val < 0i64;
+                                    let endpoint_mag: u64 = match {
+                                        bound.kind == |pside|::CONST_INT && bound.i64_val == -9223372036854775808i64 -> 9223372036854775808u64,
+                                        bound.kind == |pside|::CONST_INT && bound.i64_val < 0i64 -> (0i64 - bound.i64_val) as u64,
+                                        bound.kind == |pside|::CONST_INT && bound.i64_val >= 0i64 -> bound.i64_val as u64,
+                                        _ -> bound.u64_val
                                     };
                                     mutable projected: |ir|::FieldBound = |ir|::FieldBound {
                                         owner: symbol,
@@ -1380,7 +1389,8 @@ machine compare(
                                         lower: lower,
                                         upper: upper,
                                         strict: strict,
-                                        endpoint: nonneg_ep,
+                                        endpoint_negative: endpoint_neg,
+                                        endpoint: endpoint_mag,
                                         ..
                                     };
                                     transition |data_bounds|::projection(tables, resolved, typed, prepared, variable, subject, @mutable projected) {

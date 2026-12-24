@@ -940,7 +940,7 @@ machine retain_record_domain_on_param(
                         let next_slot: u64 = |ir|::next_field_bound_for_owner(program, slot_one_based);
                         let fb: |ir|::FieldBound = program.field_bounds[slot];
                         let depth: u64 = fb.depth;
-                        transition fb.owner == domain_sym && fb.sufficient_case == 0u32 && depth > 0u64 && depth <= 16u64 {
+                        transition fb.owner == domain_sym && fb.sufficient_case == 0u32 && !fb.endpoint_negative && depth > 0u64 && depth <= 16u64 {
                             false -> expand_domain_bounds_indexed(program, domain_sym, machine_index, prefix, next_slot, budget - 1u64, matched),
                             true -> {
                                 transition prefix.depth <= 16u64 - depth {
@@ -985,7 +985,7 @@ machine retain_record_domain_on_param(
             true -> matched > 0u64,
             false -> {
                 let fb: |ir|::FieldBound = program.field_bounds[index];
-                transition fb.owner == domain_sym && fb.sufficient_case == 0u32 && fb.depth > 0u64 && fb.depth <= 16u64 {
+                transition fb.owner == domain_sym && fb.sufficient_case == 0u32 && !fb.endpoint_negative && fb.depth > 0u64 && fb.depth <= 16u64 {
                     false -> expand_domain_bounds(program, domain_sym, machine_index, prefix, index + 1u64, limit, matched),
                     true -> {
                         transition prefix.depth <= 16u64 - fb.depth {
@@ -1080,7 +1080,7 @@ public machine record_entails_field_bound(
                         transition matches_bound {
                             false -> scan_bounds_indexed(program, probe, next_slot, budget - 1u64, found, lo, hi),
                             true -> {
-                                let ep: i128 = bound.endpoint as i128;
+                                let ep: i128 = |ir|::field_bound_endpoint_i128(bound);
                                 let bound_lo: i128 = match bound.strict {
                                     true -> ep + 1i128,
                                     false -> ep
@@ -1126,7 +1126,7 @@ public machine record_entails_field_bound(
                 transition matches_bound {
                     false -> scan_bounds(program, probe, index + 1u64, found, lo, hi),
                     true -> {
-                        let ep: i128 = bound.endpoint as i128;
+                        let ep: i128 = |ir|::field_bound_endpoint_i128(bound);
                         let bound_lo: i128 = match bound.strict {
                             true -> ep + 1i128,
                             false -> ep

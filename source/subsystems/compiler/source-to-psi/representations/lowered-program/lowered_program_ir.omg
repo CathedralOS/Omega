@@ -571,6 +571,9 @@ public data FieldBound [copy] {
     lower: bool8;
     upper: bool8;
     strict: bool8;
+    // True when `endpoint` stores the negated magnitude of a signed negative
+    // integer constant (lossless across `i64::MIN..=-1`). Fits in trailing padding.
+    endpoint_negative: bool8;
     endpoint: u64;
 }
 
@@ -634,13 +637,24 @@ public data ParameterFieldBound [copy] {
 
 // Establishing a field and restoring it after a write must agree at
 // both endpoints, including strict comparisons against zero.
+public machine field_bound_endpoint_i128(
+    bound: FieldBound
+) -> i128
+    ensures result >= -18446744073709551615i128 && result <= 18446744073709551615i128 {
+    match bound.endpoint_negative {
+        true -> 0i128 - (bound.endpoint as i128),
+        false -> bound.endpoint as i128
+    }
+}
+
 public machine field_range_holds(
     bound: FieldBound,
     low: i128,
     high: i128
 ) -> bool8 {
-    bound.multiple == 0 && bound.equal_field == 0 && low >= 0 && low <= high && (!bound.lower || low > bound.endpoint || (!bound.strict && low == bound.endpoint))
-        && (!bound.upper || high < bound.endpoint || (!bound.strict && high == bound.endpoint))
+    let endpoint: i128 = field_bound_endpoint_i128(bound);
+    bound.multiple == 0 && bound.equal_field == 0 && low <= high && (!bound.lower || low > endpoint || (!bound.strict && low == endpoint)) && (!bound.upper
+        || high < endpoint || (!bound.strict && high == endpoint))
 }
 
 // Declaration handles are module-wide. Page-local member indices expire

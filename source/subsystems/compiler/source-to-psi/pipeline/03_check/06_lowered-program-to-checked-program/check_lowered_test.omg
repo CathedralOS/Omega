@@ -11918,3 +11918,62 @@ public machine test_nested_field_loans_compare_the_full_place()
         |borrow_checks|::register_and_check_borrow(program, target, |lowered_types|::REF_ACCESS_MUTABLE, 1, 1, target, workspace, verdict);
     }
 }
+
+// Negative signed FieldBound endpoints (`-100 <= hp && hp <= 100`) must admit
+// writes inside `[-100, 100]` and refuse writes outside (`-101`, `101`).
+public machine test_negative_field_bound_endpoint_twins()
+    satisfies CheckLoweredTests::run
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    let fighter: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1, 0, 0);
+    let destination: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_REFERENCE, fighter, 2, 0);
+    |lpir|::init_lowered_program(@mutable program);
+    |lpir|::set_record_at(@mutable program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 1 });
+    program.fields[0] = |lpir|::SourceField { symbol: 2, type_id: |lowered_types|::TYPE_I32, .. };
+    program.types.sym_types[1] = test_type_u16(|lowered_types|::TYPE_I32);
+    program.field_count = 1;
+    program.field_bounds[0] = |lpir|::FieldBound {
+        owner: 1,
+        depth: 1,
+        lower: true,
+        endpoint_negative: true,
+        endpoint: 100,
+        ..
+    };
+    program.field_bounds[1] = |lpir|::FieldBound { owner: 1, depth: 1, upper: true, endpoint: 100, .. };
+    program.field_bound_count = 2;
+    let root: u32 = |lpir|::append_local(@mutable program, 3, destination, true, true);
+    let input: u32 = |lpir|::append_local(@mutable program, 4, |lowered_types|::TYPE_I32, true, false);
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: -100, maximum: 30 });
+    let block: u32 = |lpir|::append_block(@mutable program);
+    let recv: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, destination, root, 0, 0);
+    let replacement: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_I32, input, 0, 0);
+    let write: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_I32, recv, replacement, 0);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 5,
+        spec_id: 1,
+        param_count: 2,
+        local_count: 2,
+        return_type: |lowered_types|::TYPE_UNIT,
+        entry_block: block,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted && write == 3);
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: -101, maximum: 30 });
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == write);
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: -100, maximum: 101 });
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == write);
+    // Flipping `endpoint_negative` back to false turns the lower bound into `>= 100`.
+    |lpir|::set_local_entry_range(@mutable program, (1) as u64, |lpir|::EntryRange::Bounded { minimum: -100, maximum: 30 });
+    program.field_bounds[0].endpoint_negative = false;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == write);
+}
