@@ -1,5 +1,5 @@
 // Stage 02 constant multiply/divide strength reduction and range-check folding.
-// Mirrors: `selected_rewrites/vector_promotion/strength_reduce.rs`
+// Mirrors: `selected_rewrites/vector_promotion/scalar/strength_reduce/{strength_reduce,constant_multiplies,range_checks}.rs`
 // MulDecomp kind codes:
 // 0 = None, 1 = Zero, 2 = One, 3 = Shift(b), 4 = AddShifted { a, b }
 public data MulDecomp [copy] {

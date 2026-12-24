@@ -1,6 +1,6 @@
 // Range-check combination, fallthrough forest invariant verification, and shifted-ALU / ubfx fusion.
 // 1:1 port of `BoundKind`, `combine_half_open_range`, `true_bound_for_select_cond`,
-// `can_assign_folded_fallthrough`, and `fuse_shifted_alu_and_adds` from `strength_reduce.rs`.
+// `can_assign_folded_fallthrough`, and `fuse_shifted_alu_and_adds` from `scalar/strength_reduce/{range_checks,shifted_alu}.rs`.
 
 use analysis/mul_div_model.omg as md;
 

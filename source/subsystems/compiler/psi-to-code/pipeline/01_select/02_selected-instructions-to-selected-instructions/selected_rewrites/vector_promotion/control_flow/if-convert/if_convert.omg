@@ -1,7 +1,7 @@
 // Diamond and triangle if-conversion to `SelectI64` (`csel`):
 // arm safety/budget checks, local-frame store/load matching, condition
 // inversion, arm-chain following, and symmetric/asymmetric multi-def validation.
-// Mirrors `selected_rewrites/vector_promotion/if_convert.rs`.
+// Mirrors `selected_rewrites/vector_promotion/control_flow/if_convert.rs` and `if_convert/`.
 
 public const MAX_PER_ARM_INSTS: u64 = 6u64;
 public const MAX_PER_ARM_NON_COPY: u64 = 3u64;
