@@ -9037,3 +9037,143 @@ public machine test_eliminates_redundant_and_mask_via_clean_bits_and_keeps_dirty
     require_ok(s_neg == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.instruction_count == 2u64 && bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_AND_MASK);
 }
+
+public machine test_inlines_bounded_leaf_direct_call_and_keeps_negative_twins(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    // 1. Positive (AArch64): caller calls single-block leaf helper `add_one(x) = x + 1` (machine_id=20).
+    //    After inline + Local rewrite, zero `SEL_OP_CALL_DIRECT` remain in caller block 0.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.function_count = 2u64;
+    bufs.selected_program.block_count = 2u64;
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 10u64,
+        entry_block_id: 1u64,
+        parameter_count: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.selected_program.functions[1u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 20u64,
+        entry_block_id: 1u64,
+        parameter_count: 1u64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.selected_program.arguments.count = 1u64;
+    bufs.selected_program.arguments.vregs[0u64] = 1u64;
+    bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.selected_program.blocks[1u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 1u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        call_target_id: 20u64,
+        destination_vreg: 2u16,
+        arguments: |selected_ir|::CallArgumentSpan { start: 0u16, count: 1u16 },
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u16,
+        source_left_vreg: 1u16,
+        immediate_value: 1u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    bufs.selected_program.terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let s_pos: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
+    require_ok(s_pos == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len >= 1u64);
+    let pos_start: u64 = bufs.selected_program.blocks[0u64].instructions_start;
+    require_ok(pos_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && bufs.selected_program.instructions[pos_start].opcode == |selected_ir|::SEL_OP_ADD_RI);
+
+    // 2. Negative twin: callee containing `SEL_OP_LOAD_MEM` is NOT inlined (stays `SEL_OP_CALL_DIRECT`).
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.function_count = 2u64;
+    bufs.selected_program.block_count = 2u64;
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.functions[0u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 10u64,
+        entry_block_id: 1u64,
+        parameter_count: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.selected_program.functions[1u64] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 20u64,
+        entry_block_id: 1u64,
+        parameter_count: 1u64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.selected_program.arguments.count = 1u64;
+    bufs.selected_program.arguments.vregs[0u64] = 1u64;
+    bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.selected_program.blocks[1u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 1u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        call_target_id: 20u64,
+        destination_vreg: 2u16,
+        arguments: |selected_ir|::CallArgumentSpan { start: 0u16, count: 1u16 },
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u16,
+        source_left_vreg: 1u16,
+        memory_width_bytes: 8u8,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    bufs.selected_program.terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let s_neg: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
+    require_ok(s_neg == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    let neg_start: u64 = bufs.selected_program.blocks[0u64].instructions_start;
+    require_ok(neg_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && bufs.selected_program.instructions[neg_start].opcode == |selected_ir|::SEL_OP_CALL_DIRECT);
+}

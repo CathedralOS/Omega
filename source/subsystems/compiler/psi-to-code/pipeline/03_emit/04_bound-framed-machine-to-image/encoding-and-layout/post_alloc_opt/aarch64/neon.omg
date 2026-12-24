@@ -5,7 +5,7 @@
 // Also provides the bounded CFG vector-register deadness proof (`vector_unused_in_cfg`)
 // used by `aarch64_neon` and `aarch64_lanes`.
 
-use post_alloc_opt/aarch64/ldpstp.omg as ldp;
+use ldpstp.omg as ldp;
 
 const A64_REG_MASK: u32 = 31u32;
 const A64_RET_WORD: u32 = 0xd65f_03c0u32;

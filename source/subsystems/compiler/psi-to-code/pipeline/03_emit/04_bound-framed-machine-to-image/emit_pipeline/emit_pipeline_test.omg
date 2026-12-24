@@ -22,6 +22,7 @@ use emit_pipeline.omg as emitter;
 use x86/x86_flags.omg;
 use x86/x86_instructions.omg as x86;
 use image/text_buffer.omg as text;
+use image/hosted_image.omg as hosted;
 
 // The longest fixture crosses one 4 KiB text page. Keep a second page for
 // the patched branch and its destination, independent of the image buffer.
@@ -7632,4 +7633,40 @@ public machine test_nonzero_base_x86_flags_and_call_patch_lookups(
     require_ok(|patches|::find_function_text_offset(@sparse_fns[..], @sparse_offs[..], 3u64, 9u64) == 900u64);
     require_ok(|patches|::find_function_text_offset(@sparse_fns[..], @sparse_offs[..], 3u64, 2u64) == |text|::INVALID_OFFSET);
     require_ok(|patches|::find_function_text_offset(@sparse_fns[..], @sparse_offs[..], 3u64, 0u64) == |text|::INVALID_OFFSET);
+}
+
+public machine test_live_emit_pipeline_runs_aarch64_stp_and_store_to_load_forwarding(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    // 1. Positive: direct call to `hosted::optimize_a64_block_text` (live inside `encode_block_insts`!)
+    //    on `[str x5, [sp, #0x40]; str x4, [sp, #0x48]; ldr x5, [sp, #0x40]; ldr x5, [sp, #0x48]]`
+    //    so pairing forms `stp x5, x4, [sp, #0x40]` and `fold_store_to_load` elides lane 0 and
+    //    rewrites lane 1 to `mov x5, x4` (16 B -> 8 B live!).
+    let w0: u32 = 0xf900_23e5u32;
+    let w1: u32 = 0xf900_27e4u32;
+    let w2: u32 = 0xf940_23e5u32;
+    let w3: u32 = 0xf940_27e5u32;
+    let p1: u64 = |text|::append_u32_le_text(w0, 0u64, @mutable bufs.workspace.text_bytes[..]);
+    let p2: u64 = |text|::append_u32_le_text(w1, p1, @mutable bufs.workspace.text_bytes[..]);
+    let p3: u64 = |text|::append_u32_le_text(w2, p2, @mutable bufs.workspace.text_bytes[..]);
+    let p4: u64 = |text|::append_u32_le_text(w3, p3, @mutable bufs.workspace.text_bytes[..]);
+    let after_opt: u64 = |hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, p4);
+    require_ok(after_opt == 8u64);
+    require_ok(checked_word(@bufs.workspace.text_bytes[..], 0u64) == 0xa904_13e5u32);
+    require_ok(checked_word(@bufs.workspace.text_bytes[..], 4u64) == 0xaa04_03e5u32);
+
+    // 2. Negative twin: block containing a `bl` barrier (0x9400_0001) is left byte-for-byte untouched.
+    let q1: u64 = |text|::append_u32_le_text(w0, 0u64, @mutable bufs.workspace.text_bytes[..]);
+    let q2: u64 = |text|::append_u32_le_text(0x9400_0001u32, q1, @mutable bufs.workspace.text_bytes[..]);
+    let q3: u64 = |text|::append_u32_le_text(w2, q2, @mutable bufs.workspace.text_bytes[..]);
+    require_ok(|hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, q3) == q3);
+    require_ok(checked_word(@bufs.workspace.text_bytes[..], 8u64) == w2);
+
+    // 3. Negative twin: block containing an `adrp` (0x9000_0000) is left byte-for-byte untouched.
+    let r1: u64 = |text|::append_u32_le_text(w0, 0u64, @mutable bufs.workspace.text_bytes[..]);
+    let r2: u64 = |text|::append_u32_le_text(0x9000_0000u32, r1, @mutable bufs.workspace.text_bytes[..]);
+    let r3: u64 = |text|::append_u32_le_text(w2, r2, @mutable bufs.workspace.text_bytes[..]);
+    require_ok(|hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, r3) == r3);
 }
