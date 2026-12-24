@@ -194,3 +194,116 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
     );
     require_ok(!missing_target.ok);
 }
+
+public machine test_hoisted_scratch_isolates_consecutive_machines(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    crashes? Trap {
+    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+
+    // Machine 1 (entry, 0 params) binds wire ValueIds 10 (u64), 20 (u64), and 30 (u64).
+    // Machine 2 (2 bool8 params) reuses wire ValueIds 10 and 20 as bool8 and compares them.
+    // If `BridgeMachineScratch` leaks `direct_probe` entries, `ValueTypeTable`
+    // slots, or `LocalFields` state across machines, Machine 2 fails or gets the
+    // wrong operand/result types.
+    bufs.program.identity.vocabulary_marker = 143u16;
+    bufs.program.identity.program_fingerprint[0u64] = 2u8;
+    bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    bufs.program.count = 2u64;
+
+    bufs.program.machines[0u64].id = 1u64;
+    bufs.program.machines[0u64].first_parameter = 0u64;
+    bufs.program.machines[0u64].first_operation = 0u64;
+    bufs.program.machines[0u64].body.ok = true;
+    bufs.program.machines[0u64].body.parameter_count = 0u64;
+    bufs.program.machines[0u64].body.operation_count = 3u64;
+    bufs.program.machines[0u64].body.argument_end = 0u64;
+    bufs.program.machines[0u64].body.entry_block = 1u64;
+    bufs.program.machines[0u64].body.first_block = 0u64;
+    bufs.program.machines[0u64].body.block_count = 1u64;
+    bufs.program.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 30u64, scalar_type: u64_ty };
+
+    bufs.program.machines[1u64].id = 2u64;
+    bufs.program.machines[1u64].first_parameter = 0u64;
+    bufs.program.machines[1u64].first_operation = 3u64;
+    bufs.program.machines[1u64].body.ok = true;
+    bufs.program.machines[1u64].body.parameter_count = 2u64;
+    bufs.program.machines[1u64].body.operation_count = 1u64;
+    bufs.program.machines[1u64].body.argument_end = 0u64;
+    bufs.program.machines[1u64].body.entry_block = 1u64;
+    bufs.program.machines[1u64].body.first_block = 1u64;
+    bufs.program.machines[1u64].body.block_count = 1u64;
+    bufs.program.machines[1u64].body.result = |scalar_body|::ScalarValue { id: 40u64, scalar_type: bool_ty };
+
+    bufs.parameters[0u64] = |scalar_body|::ScalarValue { id: 10u64, scalar_type: bool_ty };
+    bufs.parameters[1u64] = |scalar_body|::ScalarValue { id: 20u64, scalar_type: bool_ty };
+
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 10u64, scalar_type: u64_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 7u64,
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        result: |scalar_body|::ScalarValue { id: 20u64, scalar_type: u64_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 9u64,
+        ..
+    };
+    bufs.operations[2u64] = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        result: |scalar_body|::ScalarValue { id: 30u64, scalar_type: u64_ty },
+        kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+        left: 10u64,
+        right: 20u64,
+        ..
+    };
+    bufs.operations[3u64] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 40u64, scalar_type: bool_ty },
+        kind: |scalar_body|::BOOLEAN_EQUAL,
+        left: 10u64,
+        right: 20u64,
+        ..
+    };
+
+    bufs.program.blocks.count = 2u64;
+    bufs.program.blocks.param_count = 0u64;
+    bufs.program.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 3u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 30u64 }
+    };
+    bufs.program.blocks.rows[1u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 1u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 40u64 }
+    };
+
+    let status: |bridge|::BlockTranslationStatus = |bridge|::lower_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.input_program
+    );
+    require_ok(status.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.operation_count == 4u64);
+    require_ok(bufs.input_program.operations[2u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
+    require_ok(bufs.input_program.operations[3u64].operation_kind == |abstract_ir|::ADMIT_OP_COMPARE);
+    require_ok(bufs.input_program.operations[3u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+    require_ok(bufs.input_program.operations[3u64].comparison.left_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+    require_ok(bufs.input_program.operations[3u64].comparison.right_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+}
