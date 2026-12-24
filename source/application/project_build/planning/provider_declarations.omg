@@ -2,15 +2,341 @@
 // Stage 06 uses the resulting requirement-to-machine edges for call progress.
 use project_build/inputs/build_sources.omg as sources;
 use project_build/inputs/slab_views.omg as page_slabs;
-use {compiler_source_to_psi}/driver/source_batch/provider_members.omg as members;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {backend_target}/target_profile.omg as targets;
 use {build_entry}/activation/returned_providers.omg as providers;
+use {build_entry}/host/dependencies/package_closure.omg as packages;
 use {build_entry}/product/declarations/provider_declarations.omg as declarations;
 use {build_entry}/product/local_product.omg as local;
+use {build_entry}/product/product_imports.omg as imports;
+use {build_inputs}/dependency_graph.omg as graph;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {compiler_facade}/source_imports.omg as syntax;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_source_to_psi}/driver/source_batch/provider_members.omg as members;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+public machine collect_missing_root_providers(
+    build: @|sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    planning: @|local|::Planning,
+    pages: @|sources|::Workspace,
+    extras: @mutable |sources|::ExtraMembers
+) -> bool8 {
+    let policy: @|providers|::Targeted = @planning.providers;
+    let count: u64 = policy.requests.count;
+    let length: u64 = build.source_length;
+    let import_count: u64 = roots.import_count;
+    let used: u64 = roots.used as u64;
+    transition {
+        count == 0 -> true,
+        count > policy.requests.rows.length || length == 0 || length > build.pool.length || import_count > roots.imports.length || used > roots.members.length ->
+            false,
+        build.files[0].source.start != 0 || build.files[0].source.len != length -> false,
+        pages.packages.count > pages.packages.packages.length -> false,
+        _ ->
+            collect_missing_rows(
+                @build.pool[..length],
+                build.files[0].source_id.index,
+                @roots.imports[..import_count],
+                @roots.members[..used],
+                policy,
+                pages,
+                extras,
+                0
+            )
+    }
+
+    machine collect_missing_rows(
+        source: @[u8],
+        build_id: u64,
+        items: @[|syntax|::Row],
+        members: @[|ids|::Identifier],
+        policy: @|providers|::Targeted,
+        pages: @|sources|::Workspace,
+        extras: @mutable |sources|::ExtraMembers,
+        index: u64
+    ) -> bool8
+        requires index <= policy.requests.count
+        terminates by policy.requests.count - index {
+        transition {
+            index == policy.requests.count -> true,
+            index >= policy.requests.rows.length -> false,
+            _ -> {
+                let row: |providers|::Selection = policy.requests.rows[index];
+                transition !|providers|::applies(row, policy.target) {
+                    true -> collect_missing_rows(source, build_id, items, members, policy, pages, extras, index + 1),
+                    false -> {
+                        let path: @[u8] = |imports|::spelling(source, row.request.provider, @policy.requests.names);
+                        mutable selected: |authored|::EntryImports;
+                        let ok: bool8 = path.length != 0 && |imports|::request_operand(source, build_id, 1, items, members, path, true, @mutable selected);
+                        transition !ok {
+                            true -> collect_missing_rows(source, build_id, items, members, policy, pages, extras, index + 1),
+                            false -> {
+                                let limit: u64 = total_pages(pages);
+                                let page_index: u64 = find_operand_page(pages, limit, @selected);
+                                transition page_index < limit {
+                                    true -> collect_missing_rows(source, build_id, items, members, policy, pages, extras, index + 1),
+                                    false -> {
+                                        transition enqueue_missing_operand(pages, @selected, extras) {
+                                            false -> false,
+                                            true -> collect_missing_rows(source, build_id, items, members, policy, pages, extras, index + 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine enqueue_missing_operand(
+    pages: @|sources|::Workspace,
+    selected: @|authored|::EntryImports,
+    extras: @mutable |sources|::ExtraMembers
+) -> bool8 {
+    transition {
+        selected.package_count == 1 && selected.count == 0 -> {
+            let pending: |authored|::PendingPackage = selected.packages[0];
+            let root: |custody|::TextSpan = pending.root;
+            let path: |custody|::TextSpan = pending.path;
+            let closure: @|packages|::Closure = @pages.packages;
+            transition {
+                root.len == 0 || path.len <= 4 || selected.used > selected.paths.length -> true,
+                root.start > selected.used || root.len > selected.used - root.start || path.start > selected.used || path.len > selected.used - path.start ->
+                    false,
+                !(closure.status in |packages|::Status::Closed) || closure.requires_admission -> false,
+                closure.length > closure.edges.length || closure.used > closure.aliases.length || closure.count > closure.packages.length -> false,
+                _ -> {
+                    let at: u64 = |graph|::product_edge(
+                        @closure.edges[..closure.length],
+                        @closure.aliases[..closure.used],
+                        @closure.root,
+                        @selected.paths[root.start..root.start + root.len]
+                    );
+                    transition at >= closure.length || at >= closure.edges.length {
+                        true -> false,
+                        false -> {
+                            let target: |graph|::PackageKeyDigest = closure.edges[at].target;
+                            let owner: u64 = 1 +| |graph|::binary_search_package(@closure.packages[..closure.count], @target);
+                            let stem_len: u64 = path.len - 4;
+                            let stem_end: u64 = path.start +| stem_len;
+                            transition owner > closure.count || stem_end < path.start || stem_end > selected.paths.length {
+                                true -> false,
+                                false -> {
+                                    let stem: @[u8] = @selected.paths[path.start..stem_end];
+                                    has_extra(extras, owner, stem, 0) || push_extra(extras, owner, stem)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        selected.count == 1 && selected.package_count == 0 -> {
+            transition selected.edges[0].target in |authored|::Target::Installed {
+                true -> true,
+                false -> {
+                    let rel_path: @[u8] = |imports|::selected_path(selected);
+                    transition rel_path.length <= 4 {
+                        true -> true,
+                        false -> {
+                            let stem: @[u8] = @rel_path[..rel_path.length - 4];
+                            has_extra(extras, 0, stem, 0) || push_extra(extras, 0, stem)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> true
+    }
+}
+
+machine has_extra(
+    extras: @|sources|::ExtraMembers,
+    owner: u64,
+    stem: @[u8],
+    index: u64
+) -> bool8
+    requires index <= extras.count
+    terminates by extras.count - index {
+    transition {
+        index == extras.count -> false,
+        index >= extras.rows.length || extras.used > extras.text.length -> false,
+        extras.rows[index].owner != owner -> has_extra(extras, owner, stem, index + 1),
+        _ -> {
+            let span: |custody|::TextSpan = extras.rows[index].stem;
+            transition span.start <= extras.used && span.len <= extras.used - span.start && |targets|::bytes_eq(
+                    @extras.text[span.start..span.start + span.len],
+                    stem
+                ) {
+                true -> true,
+                false -> has_extra(extras, owner, stem, index + 1)
+            }
+        }
+    }
+}
+
+machine push_extra(
+    extras: @mutable |sources|::ExtraMembers,
+    owner: u64,
+    stem: @[u8]
+) -> bool8 {
+    let at: u64 = extras.count;
+    let start: u64 = extras.used;
+    transition {
+        at >= extras.rows.length || start > extras.text.length || stem.length == 0 || stem.length > extras.text.length - start -> false,
+        _ -> {
+            let mut_ok: bool8 = copy_stem(@mutable extras.text[..], start, stem, 0);
+            transition mut_ok {
+                false -> false,
+                true -> {
+                    extras.rows[at] = |sources|::ExtraMember {
+                        owner: owner,
+                        stem: |custody|::TextSpan { start: start, len: stem.length }
+                    };
+                    extras.count = at + 1;
+                    extras.used = start +| stem.length;
+                    true
+                }
+            }
+        }
+    }
+
+    machine copy_stem(
+        dst: @mutable [u8],
+        start: u64,
+        src: @[u8],
+        i: u64
+    ) -> bool8
+        requires i <= src.length
+        terminates by src.length - i {
+        transition {
+            i == src.length -> true,
+            start +| i >= dst.length -> false,
+            _ -> {
+                dst[start +| i] = src[i];
+                copy_stem(dst, start, src, i + 1)
+            }
+        }
+    }
+}
+
+public machine request_root_providers(
+    build: @|sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    planning: @|local|::Planning,
+    pages: @|sources|::Workspace,
+    page_slabs: @|page_slabs|::PageSlabs,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> bool8 {
+    let policy: @|providers|::Targeted = @planning.providers;
+    let count: u64 = policy.requests.count;
+    let length: u64 = build.source_length;
+    let import_count: u64 = roots.import_count;
+    let used: u64 = roots.used as u64;
+    transition {
+        count == 0 -> true,
+        !|symbols|::is_ok(resolved) || !resolved.has_file_selection -> false,
+        count > policy.requests.rows.length || length == 0 || length > build.pool.length || import_count > roots.imports.length || used > roots.members.length ->
+            false,
+        build.files[0].source.start != 0 || build.files[0].source.len != length -> false,
+        _ ->
+            request_rows(
+                @build.pool[..length],
+                build.files[0].source_id.index,
+                @roots.imports[..import_count],
+                @roots.members[..used],
+                policy,
+                pages,
+                @page_slabs.additional_bindings[..],
+                resolved,
+                0
+            )
+    }
+
+    machine request_rows(
+        source: @[u8],
+        build_id: u64,
+        items: @[|syntax|::Row],
+        members: @[|ids|::Identifier],
+        policy: @|providers|::Targeted,
+        pages: @|sources|::Workspace,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        index: u64
+    ) -> bool8
+        requires index <= policy.requests.count
+        terminates by policy.requests.count - index {
+        transition {
+            index == policy.requests.count -> true,
+            index >= policy.requests.rows.length -> false,
+            _ -> {
+                let row: |providers|::Selection = policy.requests.rows[index];
+                match |providers|::applies(row, policy.target) {
+                    false -> {},
+                    true -> {
+                        let hit: OperandSymbol = resolve_operand_mode(
+                            source,
+                            build_id,
+                            items,
+                            members,
+                            row.request.provider,
+                            @policy.requests.names,
+                            pages,
+                            total_pages(pages),
+                            additional_bindings,
+                            resolved,
+                            |symbols|::KIND_CONFORMANCE,
+                            true
+                        );
+                        match hit.symbol != 0 {
+                            true -> request_members(resolved, |symbols|::first_child_symbol(resolved, hit.symbol), resolved.symbol_count),
+                            false -> {}
+                        };
+                    }
+                };
+                request_rows(source, build_id, items, members, policy, pages, additional_bindings, resolved, index + 1)
+            }
+        }
+    }
+
+    machine request_members(
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        member: u32,
+        remaining: u32
+    )
+        terminates by remaining {
+        let slot: u64 = (member as u64) -| 1u64;
+        transition {
+            member == 0u32 || remaining == 0u32 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.machine_bodies.length -> {},
+            _ -> {
+                match resolved.symbol_kind[slot] == |symbols|::KIND_MACHINE {
+                    true -> {
+                        resolved.call_demanded[slot] = false;
+                        match resolved.machine_bodies[slot] in |symbols|::MachineBody::Deferred {
+                            true -> {
+                                resolved.machine_bodies[slot] = |symbols|::MachineBody::Requested;
+                                resolved.outstanding_bodies = resolved.outstanding_bodies +| 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                request_members(resolved, |symbols|::next_sibling_symbol(resolved, member), remaining - 1u32)
+            }
+        }
+    }
+}
 
 public machine bind(
     build: @|sources|::Workspace,
@@ -110,39 +436,66 @@ machine lookup_in_bindings(
     additional_bindings: @[|resolution|::ResolvedPage],
     resolved: @|symbols|::ResolvedSyntaxSideTable
 ) -> |declarations|::Resolution {
-    let n: u64 = pages.retained;
+    let n: u64 = total_pages(pages);
     let count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
     let length: u64 = build.source_length;
+    let request: |types|::ProductOperands = row.request;
+    let id: u64 = build.files[0].source_id.index;
     transition {
         length == 0 || length > build.pool.length || build.files[0].source.start != 0 || build.files[0].source.len != length ->
             |declarations|::Resolution::InvalidSubject,
-        count > roots.imports.length || used > roots.members.length || n == 0 || n > pages.files.length || n > pages.prepared.file_count ->
+        count > roots.imports.length || used > roots.members.length || n == 0 || n > pages.files.length -> |declarations|::Resolution::InvalidSubject,
+        !|symbols|::is_ok(resolved) || !resolved.has_file_selection -> |declarations|::Resolution::InvalidSubject,
+        request.source_span.source_id != id || request.source_span.span.start >= request.source_span.span.end || request.source_span.span.end >= request.subject.written.start ->
             |declarations|::Resolution::InvalidSubject,
+        request.subject.written.end >= request.provider.written.start -> |declarations|::Resolution::InvalidProvider,
         _ -> {
-            let selected: |declarations|::Page = |declarations|::select(
-                @build.pool[..],
-                @build.files[0],
-                @roots.imports[..count],
-                @roots.members[..used],
-                row.request,
+            let source: @[u8] = @build.pool[..length];
+            let items: @[|syntax|::Row] = @roots.imports[..count];
+            let members: @[|ids|::Identifier] = @roots.members[..used];
+            let subject_hit: OperandSymbol = resolve_operand(
+                source,
+                id,
+                items,
+                members,
+                request.subject,
                 @policy.requests.names,
-                @pages.pool[..],
-                @pages.files[..n]
+                pages,
+                n,
+                additional_bindings,
+                resolved,
+                |symbols|::KIND_TRAIT
             );
-            transition selected {
-                |declarations|::Page::Refused -> |declarations|::Resolution::InvalidSubject,
-                |declarations|::Page::Selected { index, alias } -> {
-                    transition {
-                        index >= n || index > additional_bindings.length || alias.start >= alias.end || alias.end > length ->
-                            |declarations|::Resolution::InvalidSubject,
-                        _ -> {
-                            let source: @[u8] = @build.pool[..length];
-                            let name: @[u8] = @build.pool[alias.start..alias.end];
-                            let id: u64 = build.files[0].source_id.index;
-                            transition index == 0 {
-                                true -> resolve_page(source, id, name, row, @policy.requests.names, resolved, index, @pages.entry_binding),
-                                false -> resolve_page(source, id, name, row, @policy.requests.names, resolved, index, @additional_bindings[index - 1])
+            let subject: u32 = subject_hit.symbol;
+            let outer: u64 = (subject as u64) -| 1;
+            transition subject == 0 || outer >= resolved.symbol_is_boundary_trait.length || !resolved.symbol_is_boundary_trait[outer] {
+                true -> |declarations|::Resolution::InvalidSubject,
+                false -> {
+                    let provider_hit: OperandSymbol = resolve_operand(
+                        source,
+                        id,
+                        items,
+                        members,
+                        request.provider,
+                        @policy.requests.names,
+                        pages,
+                        n,
+                        additional_bindings,
+                        resolved,
+                        |symbols|::KIND_CONFORMANCE
+                    );
+                    let provider: u32 = provider_hit.symbol;
+                    let slot: u64 = (provider as u64) -| 1;
+                    transition provider == 0 || slot >= resolved.implementation_heads.length {
+                        true -> |declarations|::Resolution::InvalidProvider,
+                        false -> {
+                            let head: |symbols|::ImplementationHead = resolved.implementation_heads[slot];
+                            transition {
+                                head.source_id != provider_hit.page || head.name == 0 -> |declarations|::Resolution::InvalidProvider,
+                                head.selected_trait != subject && (head.qualifier != 0 || |symbols|::lookup_lexical(resolved, provider, head.name, |symbols|::NS_TYPE) != subject) ->
+                                    |declarations|::Resolution::Mismatch,
+                                _ -> |declarations|::Resolution::Selected { subject: subject, provider: provider }
                             }
                         }
                     }
@@ -152,19 +505,249 @@ machine lookup_in_bindings(
     }
 }
 
-machine resolve_page(
+data OperandSymbol [copy] {
+    page: u64;
+    symbol: u32;
+}
+
+machine total_pages(
+    pages: @|sources|::Workspace
+) -> u64 {
+    let prepared: u64 = pages.prepared.file_count;
+    match prepared > pages.retained && prepared <= pages.files.length {
+        true -> prepared,
+        false ->
+            match pages.retained <= pages.files.length {
+                true -> pages.retained,
+                false -> pages.files.length
+            }
+    }
+}
+
+machine resolve_operand(
     source: @[u8],
-    id: u64,
-    alias: @[u8],
-    row: |providers|::Selection,
+    build_id: u64,
+    items: @[|syntax|::Row],
+    members: @[|ids|::Identifier],
+    operand: |types|::ProductOperand,
     names: @|symbols|::NamePool,
+    pages: @|sources|::Workspace,
+    limit: u64,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    kind: u8
+) -> OperandSymbol {
+    resolve_operand_mode(source, build_id, items, members, operand, names, pages, limit, additional_bindings, resolved, kind, false)
+}
+
+machine resolve_operand_mode(
+    source: @[u8],
+    build_id: u64,
+    items: @[|syntax|::Row],
+    members: @[|ids|::Identifier],
+    operand: |types|::ProductOperand,
+    names: @|symbols|::NamePool,
+    pages: @|sources|::Workspace,
+    limit: u64,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    kind: u8,
+    allow_headers_only: bool8
+) -> OperandSymbol {
+    let none: OperandSymbol = OperandSymbol { page: limit, symbol: 0 };
+    let path: @[u8] = |imports|::spelling(source, operand, names);
+    let ordinal: u64 = |imports|::operand_import(source, build_id, 1, items, members, path);
+    transition {
+        path.length == 0 || ordinal >= items.length -> none,
+        _ -> {
+            let route: |syntax|::Route = |syntax|::route(items[ordinal]);
+            let alias: @[u8] = match route.alias_start < route.alias_end && route.alias_end <= source.length {
+                true -> @source[route.alias_start..route.alias_end],
+                false -> @source[..0]
+            };
+            let member: @[u8] = |imports|::member(path, alias);
+            transition member.length == 0 {
+                true -> none,
+                false -> {
+                    mutable selected: |authored|::EntryImports;
+                    transition !|imports|::request_operand(source, build_id, 1, items, members, path, true, @mutable selected) {
+                        true -> none,
+                        false -> {
+                            let page_index: u64 = find_operand_page(pages, limit, @selected);
+                            transition page_index >= limit || page_index > additional_bindings.length {
+                                true -> none,
+                                false -> {
+                                    let symbol: u32 = match page_index == 0 {
+                                        true -> lookup_in_page(member, resolved, page_index, @pages.entry_binding, kind, allow_headers_only),
+                                        false -> lookup_in_page(member, resolved, page_index, @additional_bindings[page_index - 1], kind, allow_headers_only)
+                                    };
+                                    OperandSymbol { page: page_index, symbol: symbol }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_operand_page(
+    pages: @|sources|::Workspace,
+    limit: u64,
+    selected: @|authored|::EntryImports
+) -> u64 {
+    transition {
+        selected.package_count == 1 && selected.count == 0 -> {
+            let pending: |authored|::PendingPackage = selected.packages[0];
+            let root: |custody|::TextSpan = pending.root;
+            let path: |custody|::TextSpan = pending.path;
+            let closure: @|packages|::Closure = @pages.packages;
+            transition {
+                root.len == 0 || path.len == 0 || selected.used > selected.paths.length -> limit,
+                root.start > selected.used || root.len > selected.used - root.start || path.start > selected.used || path.len > selected.used - path.start ->
+                    limit,
+                !(closure.status in |packages|::Status::Closed) || closure.requires_admission -> limit,
+                closure.length > closure.edges.length || closure.used > closure.aliases.length -> limit,
+                _ -> {
+                    let at: u64 = |graph|::product_edge(
+                        @closure.edges[..closure.length],
+                        @closure.aliases[..closure.used],
+                        @closure.root,
+                        @selected.paths[root.start..root.start + root.len]
+                    );
+                    transition at >= closure.length || at >= closure.edges.length {
+                        true -> limit,
+                        false -> {
+                            let target_key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: closure.edges[at].target.bytes };
+                            find_unique_page(pages, limit, target_key, false, @selected.paths[path.start..path.start + path.len], 0, limit)
+                        }
+                    }
+                }
+            }
+        },
+        selected.count == 1 && selected.package_count == 0 -> {
+            let is_toolchain: bool8 = selected.edges[0].target in |authored|::Target::Installed;
+            let rel_path: @[u8] = |imports|::selected_path(selected);
+            transition rel_path.length == 0 {
+                true -> limit,
+                false -> find_unique_page(pages, limit, pages.files[0].package_identity, is_toolchain, rel_path, 0, limit)
+            }
+        },
+        _ -> limit
+    }
+}
+
+machine find_unique_page(
+    pages: @|sources|::Workspace,
+    limit: u64,
+    package_key: |provenance|::PackageKeyIdentity,
+    is_toolchain: bool8,
+    rel_path: @[u8],
+    index: u64,
+    found: u64
+) -> u64
+    requires index <= limit
+    terminates by limit - index {
+    transition {
+        index == limit -> found,
+        index >= pages.files.length -> limit,
+        _ -> {
+            let file: @|custody|::SourceFile = @pages.files[index];
+            let owner_matches: bool8 = match is_toolchain {
+                true -> !file.has_package_identity && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+                false ->
+                    match |provenance|::package_key_is_valid(package_key) {
+                        true -> file.has_package_identity && |provenance|::package_key_eq(file.package_identity, package_key),
+                        false -> !file.has_package_identity && file.origin == |custody|::SOURCE_ORIGIN_USER
+                    }
+            };
+            let matches: bool8 = owner_matches && page_path_matches(file, @pages.pool[..], is_toolchain, rel_path);
+            transition {
+                matches && (found != limit || file.source_id.index != index) -> limit,
+                _ ->
+                    find_unique_page(
+                        pages,
+                        limit,
+                        package_key,
+                        is_toolchain,
+                        rel_path,
+                        index + 1,
+                        match matches {
+                            true -> index,
+                            false -> found
+                        }
+                    )
+            }
+        }
+    }
+}
+
+machine page_path_matches(
+    file: @|custody|::SourceFile,
+    pool: @[u8],
+    is_toolchain: bool8,
+    rel_path: @[u8]
+) -> bool8 {
+    let start: u64 = file.path.start;
+    let len: u64 = file.path.len;
+    let direct: bool8 = start <= pool.length && len <= pool.length - start && |targets|::bytes_eq(@pool[start..start + len], rel_path);
+    transition direct {
+        true -> true,
+        false -> {
+            transition is_toolchain {
+                true -> false,
+                false -> {
+                    mutable buf: [u8; 4096];
+                    mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
+                    mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
+                    let logical: |custody|::LogicalFilenameResult = |custody|::logical_filename(
+                        $file,
+                        pool,
+                        @mutable buf[..],
+                        @mutable starts[..],
+                        @mutable lengths[..]
+                    );
+                    logical.status == |custody|::CUSTODY_OK && logical.written <= buf.length && logical.written == rel_path.length && |targets|::bytes_eq(
+                        @buf[..logical.written],
+                        rel_path
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine lookup_in_page(
+    member: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     index: u64,
-    page: @|resolution|::ResolvedPage
-) -> |declarations|::Resolution {
+    page: @|resolution|::ResolvedPage,
+    kind: u8,
+    allow_headers_only: bool8
+) -> u32 {
+    let scope: u32 = page.module_scope;
+    let module_slot: u64 = (scope as u64) -| 1;
     transition {
-        page.headers_only || page.source_id != index || page.generation == 0 || (page.module_scope == |symbols|::ROOT_SYMBOL) != (index == 0) ->
-            |declarations|::Resolution::InvalidSubject,
-        _ -> |declarations|::resolve(source, id, alias, row.request, names, resolved, page.source_id, page.module_scope, @page.root_syms[..])
+        (!allow_headers_only && page.headers_only) || page.source_id != index || page.generation == 0 || (scope == |symbols|::ROOT_SYMBOL) != (index == 0) -> 0,
+        scope == 0 || scope > resolved.symbol_count || module_slot >= |symbols|::MAX_SYMBOLS -> 0,
+        (scope != |symbols|::ROOT_SYMBOL && resolved.symbol_kind[module_slot] != |symbols|::KIND_MODULE) || resolved.module_in_build_scope[module_slot] -> 0,
+        _ -> {
+            let id: u32 = |symbols|::lookup_name_id(@resolved.names, member);
+            let symbol: u32 = |symbols|::find_child_by_name_and_kind(resolved, scope, id, kind);
+            let slot: u64 = (symbol as u64) -| 1;
+            transition {
+                id == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
+                resolved.symbol_parent[slot] != scope || resolved.symbol_name[slot] != id || resolved.symbol_kind[slot] != kind -> 0,
+                resolved.type_parameters[slot].count != 0 -> 0,
+                _ -> {
+                    let decl: u64 = resolved.symbol_decl_index[slot] as u64;
+                    match decl < page.root_syms.length && page.root_syms[decl] == symbol {
+                        true -> symbol,
+                        false -> 0
+                    }
+                }
+            }
+        }
     }
 }

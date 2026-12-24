@@ -139,10 +139,16 @@ public data ProductPass [copy] {
     case Finished(result: ProductResolution);
 }
 
-public machine resolve_retained_product(
+public data RootProviders<'build> [copy] {
+    case None;
+    case Active(build: @'build |build_sources|::Workspace, roots: @'build |parser|::ParsedRootItems, planning: @'build |local|::Planning);
+}
+
+public machine resolve_retained_product<'build>(
     captured: |batch|::BatchResult,
     roots: @|parser|::ParsedRootItems,
     retained_children: @|child_selections|::Retained,
+    root_providers: RootProviders<'build>,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
@@ -156,17 +162,38 @@ public machine resolve_retained_product(
         |batch|::BatchResult::Complete { .. } -> {
             let result: |resolver|::ModuleResult = |build_sources|::resolve_entry(roots, inputs, slabs, resolved);
             let previous: u64 = extras.count;
+            let root_missing_ok: bool8 = match root_providers {
+                RootProviders::None -> true,
+                RootProviders::Active { build, roots as build_roots, planning } ->
+                    |providers|::collect_missing_root_providers(build, build_roots, planning, inputs, extras)
+            };
             transition {
-                !(result in |resolver|::ModuleResult::Complete) || retained_children.provider_count == 0 -> finished(result),
-                !|child_selections|::collect_missing_providers(retained_children, inputs, slabs, resolved, extras) ->
+                !(result in |resolver|::ModuleResult::Complete) -> finished(result),
+                retained_children.provider_count != 0 && !|child_selections|::collect_missing_providers(retained_children, inputs, slabs, resolved, extras) ->
                     ProductPass::Finished { result: ProductResolution::MissingProviders },
+                !root_missing_ok -> ProductPass::Finished { result: ProductResolution::MissingProviders },
                 extras.count > previous -> ProductPass::RetainMore,
-                !|child_selections|::request_providers(retained_children, inputs, slabs, resolved) -> finished(|resolver|::ModuleResult::Capacity),
+                retained_children.provider_count != 0 && !|child_selections|::request_providers(retained_children, inputs, slabs, resolved) ->
+                    finished(|resolver|::ModuleResult::Capacity),
+                !request_root(root_providers, inputs, slabs, resolved) -> finished(|resolver|::ModuleResult::Capacity),
                 resolved.outstanding_bodies > 0u64 -> finished(|build_sources|::complete_deferred_bodies(inputs, slabs, resolved)),
                 _ -> finished(result)
             }
         },
         _ -> ProductPass::Finished { result: ProductResolution::RetainInvalid }
+    }
+
+    machine request_root<'active>(
+        root_providers: RootProviders<'active>,
+        inputs: @|build_sources|::Workspace,
+        slabs: @|slab_views|::PageSlabs,
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+    ) -> bool8 {
+        match root_providers {
+            RootProviders::None -> true,
+            RootProviders::Active { build, roots as build_roots, planning } ->
+                |providers|::request_root_providers(build, build_roots, planning, inputs, slabs, resolved)
+        }
     }
 
     machine finished(
@@ -1233,7 +1260,7 @@ machine prepare_snapshot(
                 MemberParse::Parsed -> {
                     mutable extras: |build_sources|::ExtraMembers;
                     transition {
-                        !resolve_snapshot(inputs, bytes, entries, inventory, path, body, used, product, pages, slabs, children, @mutable extras, |child_selections|::MAX_CHILD_PROVIDERS) ->
+                        !resolve_snapshot(inputs, roots, bytes, entries, inventory, path, body, used, product, pages, slabs, children, @mutable extras, |child_selections|::MAX_CHILD_PROVIDERS) ->
                             |bound|::Preparation::InvalidSources,
                         !(lower_resolved(pages, slabs, @mutable product.checked) in ProductStep::Ready) -> |bound|::Preparation::InvalidSources,
                         _ -> {
@@ -1254,6 +1281,7 @@ machine prepare_snapshot(
 
 machine resolve_snapshot(
     inputs: @|build_sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
     bytes: @[u8],
     entries: @[|member|::Entry],
     inventory: @[|member|::Entry],
@@ -1270,7 +1298,16 @@ machine resolve_snapshot(
     terminates?
     crashes? Trap {
     let captured: |batch|::BatchResult = retain_bound_snapshot(inputs, bytes, entries, inventory, path, body, used, product, pages, slabs, extras);
-    transition resolve_retained_product(captured, @product.checked.parsed.roots, children, pages, slabs, @mutable product.checked.resolved, extras) {
+    transition resolve_retained_product(
+            captured,
+            @product.checked.parsed.roots,
+            children,
+            RootProviders::Active { build: inputs, roots: roots, planning: @product.planning },
+            pages,
+            slabs,
+            @mutable product.checked.resolved,
+            extras
+        ) {
         ProductPass::Finished { result } -> {
             match result {
                 ProductResolution::Resolved { resolved } -> resolved in |resolver|::ModuleResult::Complete,
@@ -1280,7 +1317,7 @@ machine resolve_snapshot(
         ProductPass::RetainMore -> {
             transition remaining == 0 {
                 true -> false,
-                false -> resolve_snapshot(inputs, bytes, entries, inventory, path, body, used, product, pages, slabs, children, extras, remaining - 1)
+                false -> resolve_snapshot(inputs, roots, bytes, entries, inventory, path, body, used, product, pages, slabs, children, extras, remaining - 1)
             }
         }
     }
