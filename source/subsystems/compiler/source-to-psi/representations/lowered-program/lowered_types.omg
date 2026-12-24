@@ -651,7 +651,7 @@ public machine runtime_types_equal(
     actual: u32
 ) -> bool8 {
     let carrier: u32 = runtime_carrier(facts, expected);
-    carrier != TYPE_NONE && (actual == expected || actual == carrier)
+    carrier != TYPE_NONE && actual == expected
 }
 
 public machine runtime_types_compatible(
