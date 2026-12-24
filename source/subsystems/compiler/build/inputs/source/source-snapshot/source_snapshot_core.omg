@@ -172,7 +172,7 @@ public machine compare_spans(
         false -> {
             let min_len: u64 = match a.len < b.len {
                 true -> a.len,
-                _ -> b.len
+                false -> b.len
             };
             compare_bytes_step(pool, a.offset, a.len, b.offset, b.len, 0u64, min_len)
         }
@@ -564,13 +564,13 @@ machine binary_search_first_ge(
                             let next_lo: u64 = mid + 1u64;
                             transition hi - next_lo < hi - lo {
                                 true -> binary_search_first_ge(pool, rows, next_lo, hi, target),
-                                _ -> hi
+                                false -> hi
                             }
                         },
                         false -> {
                             transition mid - lo < hi - lo {
                                 true -> binary_search_first_ge(pool, rows, lo, mid, target),
-                                _ -> lo
+                                false -> lo
                             }
                         }
                     }
@@ -751,7 +751,7 @@ machine compare_to_dir_prefix(
                 false -> {
                     let min_len: u64 = match cand.len < dir_name.len {
                         true -> cand.len,
-                        _ -> dir_name.len
+                        false -> dir_name.len
                     };
                     compare_to_dir_prefix_step(pool, cand.offset, cand.len, dir_name.offset, dir_name.len, 0u64, min_len)
                 }
@@ -780,13 +780,13 @@ machine binary_search_dir_prefix_start(
                     let next_lo: u64 = mid + 1u64;
                     transition hi - next_lo < hi - lo {
                         true -> binary_search_dir_prefix_start(pool, rows, next_lo, hi, dir_name),
-                        _ -> hi
+                        false -> hi
                     }
                 },
                 false -> {
                     transition mid - lo < hi - lo {
                         true -> binary_search_dir_prefix_start(pool, rows, lo, mid, dir_name),
-                        _ -> lo
+                        false -> lo
                     }
                 }
             }
@@ -886,7 +886,7 @@ public machine direct_children_of_dir(
         false -> {
             let start: u64 = match dir_name.len == 0u64 {
                 true -> 0u64,
-                _ -> binary_search_dir_prefix_start(pool, available, 0u64, count, dir_name)
+                false -> binary_search_dir_prefix_start(pool, available, 0u64, count, dir_name)
             };
             scan_direct_children(pool, available, start, count, dir_name, out_indices, 0u64)
         }
@@ -976,7 +976,7 @@ public machine admit_physical_row(
                         false -> {
                             let is_exec: bool8 = match spec.is_unix {
                                 true -> mode_low == UNIX_MODE_FILE_EXEC,
-                                _ -> spec.executable_flag
+                                false -> spec.executable_flag
                             };
                             let charged: ChargeResult = charge_canonical_source_content(aggregate_content_bytes, spec.byte_length);
                             transition charged.status != SNAP_OK {
@@ -1092,7 +1092,7 @@ machine encode_commitment_rows(
                                             |dde|::dde_byte(enc, 1u8);
                                             let exec_byte: u8 = match row.executable {
                                                 true -> 1u8,
-                                                _ -> 0u8
+                                                false -> 0u8
                                             };
                                             |dde|::dde_byte(enc, exec_byte);
                                             |dde|::dde_u64(enc, row.logical_byte_length);
@@ -1215,7 +1215,7 @@ machine ingest_retained_entries_step(
                                         false -> {
                                             let content_amount: u64 = match row.kind == ROW_KIND_DIRECTORY {
                                                 true -> 0u64,
-                                                _ -> row.logical_byte_length
+                                                false -> row.logical_byte_length
                                             };
                                             let charged_content: ChargeResult = charge_canonical_source_content(agg_content_bytes, content_amount);
                                             transition charged_content.status != SNAP_OK {
@@ -1465,7 +1465,7 @@ machine check_req_dups_and_nesting(
             let cur: NameSpan = entries[idx].name;
             let is_dup: bool8 = match idx > 0u64 {
                 true -> compare_spans(pool, entries[idx - 1u64].name, cur) == 0i8,
-                _ -> false
+                false -> false
             };
             transition is_dup {
                 true -> SNAP_ERR_DUPLICATE_NAME,

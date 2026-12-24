@@ -84,11 +84,11 @@ public machine cmp_byte_refs(
                 true -> {
                     let limit: u64 = match a.len < b.len {
                         true -> a.len,
-                        _ -> b.len
+                        false -> b.len
                     };
                     transition limit <= pool.length - a.offset && limit <= pool.length - b.offset {
                         true -> walk(pool, a.offset, b.offset, a.len, b.len, limit, 0u64),
-                        _ -> 2i8
+                        false -> 2i8
                     }
                 }
             }
@@ -114,23 +114,23 @@ public machine cmp_byte_refs(
             true -> {
                 transition a_len < b_len {
                     true -> -1i8,
-                    _ -> {
+                    false -> {
                         transition a_len > b_len {
                             true -> 1i8,
-                            _ -> 0i8
+                            false -> 0i8
                         }
                     }
                 }
             },
-            _ -> {
+            false -> {
                 let ca: u8 = pool[a_off + idx];
                 let cb: u8 = pool[b_off + idx];
                 transition ca < cb {
                     true -> -1i8,
-                    _ -> {
+                    false -> {
                         transition ca > cb {
                             true -> 1i8,
-                            _ -> walk(pool, a_off, b_off, a_len, b_len, limit, idx + 1u64)
+                            false -> walk(pool, a_off, b_off, a_len, b_len, limit, idx + 1u64)
                         }
                     }
                 }
@@ -150,34 +150,34 @@ machine search_expected_rows(
     ensures result.index <= len {
     transition len == 0u64 {
         true -> SearchSlot { found: false, index: 0u64 },
-        _ -> {
+        false -> {
             let c0: i8 = cmp_byte_refs(pool, rows[0u64].key, key);
             transition c0 == 2i8 {
                 true -> SearchSlot { found: false, index: len },
-                _ -> {
+                false -> {
                     transition c0 == 0i8 {
                         true -> SearchSlot { found: true, index: 0u64 },
-                        _ -> {
+                        false -> {
                             transition c0 > 0i8 {
                                 true -> SearchSlot { found: false, index: 0u64 },
-                                _ -> {
+                                false -> {
                                     let last_idx: u64 = len - 1u64;
                                     transition last_idx == 0u64 {
                                         true -> SearchSlot { found: false, index: 1u64 },
-                                        _ -> {
+                                        false -> {
                                             let cl: i8 = cmp_byte_refs(pool, rows[last_idx].key, key);
                                             transition cl == 2i8 {
                                                 true -> SearchSlot { found: false, index: len },
-                                                _ -> {
+                                                false -> {
                                                     transition cl == 0i8 {
                                                         true -> SearchSlot { found: true, index: last_idx },
-                                                        _ -> {
+                                                        false -> {
                                                             transition cl < 0i8 {
                                                                 true -> SearchSlot { found: false, index: len },
-                                                                _ -> {
+                                                                false -> {
                                                                     transition last_idx == 1u64 {
                                                                         true -> SearchSlot { found: false, index: 1u64 },
-                                                                        _ -> bsearch(pool, rows, len, key, 1u64, last_idx - 1u64)
+                                                                        false -> bsearch(pool, rows, len, key, 1u64, last_idx - 1u64)
                                                                     }
                                                                 }
                                                             }
@@ -211,7 +211,7 @@ machine search_expected_rows(
         terminates by span {
         transition span == 0u64 {
             true -> SearchSlot { found: false, index: lo },
-            _ -> {
+            false -> {
                 let half: u64 = span / 2u64;
                 transition half < span && half <= len - lo {
                     true -> {
@@ -219,26 +219,26 @@ machine search_expected_rows(
                         let c: i8 = cmp_byte_refs(pool, rows[mid].key, key);
                         transition c == 2i8 {
                             true -> SearchSlot { found: false, index: len },
-                            _ -> {
+                            false -> {
                                 transition c == 0i8 {
                                     true -> SearchSlot { found: true, index: mid },
-                                    _ -> {
+                                    false -> {
                                         transition c < 0i8 {
                                             true -> {
                                                 let rem: u64 = span - half;
                                                 transition rem >= 1u64 {
                                                     true -> bsearch(pool, rows, len, key, mid + 1u64, rem - 1u64),
-                                                    _ -> SearchSlot { found: false, index: lo }
+                                                    false -> SearchSlot { found: false, index: lo }
                                                 }
                                             },
-                                            _ -> bsearch(pool, rows, len, key, lo, half)
+                                            false -> bsearch(pool, rows, len, key, lo, half)
                                         }
                                     }
                                 }
                             }
                         }
                     },
-                    _ -> SearchSlot { found: false, index: lo }
+                    false -> SearchSlot { found: false, index: lo }
                 }
             }
         }
@@ -260,7 +260,7 @@ machine shift_expected_right(
         true -> {
             out[pos] = val;
         },
-        _ -> {
+        false -> {
             out[cur] = out[cur - 1u64];
             shift_expected_right(out, len, pos, cur - 1u64, val)
         }
@@ -273,7 +273,7 @@ machine ref_in_pool(
 ) -> bool8 {
     match span.offset <= pool_len {
         true -> span.len <= pool_len - span.offset,
-        _ -> false
+        false -> false
     }
 }
 
@@ -289,10 +289,10 @@ machine key_seen_before_in_input(
     terminates by limit - idx {
     transition idx == limit {
         true -> false,
-        _ -> {
+        false -> {
             transition cmp_byte_refs(pool, input[idx].key, target_key) == 0i8 {
                 true -> true,
-                _ -> key_seen_before_in_input(pool, input, limit, target_key, idx + 1u64)
+                false -> key_seen_before_in_input(pool, input, limit, target_key, idx + 1u64)
             }
         }
     }
@@ -310,23 +310,23 @@ machine precheck_expected_input(
     terminates by input_len - idx {
     transition idx == input_len {
         true -> VERIFY_OK,
-        _ -> {
+        false -> {
             let row: ExpectedEntryRow = input[idx];
             transition !ref_in_pool(row.key, pool.length) || !ref_in_pool(row.content, pool.length) {
                 true -> VERIFY_ERR_INVALID_SPAN,
-                _ -> {
+                false -> {
                     transition row.kind == |cm|::ENTRY_SYMLINK {
                         true -> VERIFY_ERR_SYMLINK,
-                        _ -> {
+                        false -> {
                             transition row.kind != |cm|::ENTRY_DIR && row.kind != |cm|::ENTRY_FILE {
                                 true -> VERIFY_ERR_WRONG_KIND,
-                                _ -> {
+                                false -> {
                                     transition key_seen_before_in_input(pool, input, idx, row.key, 0u64) {
                                         true -> precheck_expected_input(pool, input, input_len, idx + 1u64, rem_cap),
-                                        _ -> {
+                                        false -> {
                                             transition rem_cap == 0u64 {
                                                 true -> VERIFY_ERR_CAPACITY,
-                                                _ -> precheck_expected_input(pool, input, input_len, idx + 1u64, rem_cap - 1u64)
+                                                false -> precheck_expected_input(pool, input, input_len, idx + 1u64, rem_cap - 1u64)
                                             }
                                         }
                                     }
@@ -359,16 +359,16 @@ machine table_strictly_sorted(
         terminates by table_len - idx {
         transition idx == table_len {
             true -> true,
-            _ -> {
+            false -> {
                 transition !ref_in_pool(table[idx].key, pool.length) {
                     true -> false,
-                    _ -> {
+                    false -> {
                         transition idx > 0u64 {
                             false -> walk_sorted(pool, table, table_len, idx + 1u64),
                             true -> {
                                 transition cmp_byte_refs(pool, table[idx - 1u64].key, table[idx].key) == -1i8 {
                                     true -> walk_sorted(pool, table, table_len, idx + 1u64),
-                                    _ -> false
+                                    false -> false
                                 }
                             }
                         }
@@ -391,7 +391,7 @@ public machine build_expected_entry_table(
     let pre: u8 = precheck_expected_input(pool, input, input_len, 0u64, out.length);
     transition pre != VERIFY_OK {
         true -> TableBuildResult { status: pre, len: 0u64 },
-        _ -> walk(pool, input, input_len, out, 0u64, 0u64)
+        false -> walk(pool, input, input_len, out, 0u64, 0u64)
     }
 
     machine walk(
@@ -408,7 +408,7 @@ public machine build_expected_entry_table(
         terminates by input_len - idx {
         transition idx == input_len {
             true -> TableBuildResult { status: VERIFY_OK, len: len },
-            _ -> {
+            false -> {
                 let row: ExpectedEntryRow = input[idx];
                 let hit: SearchSlot = search_expected_rows(pool, @out[..], len, row.key);
                 transition hit.found {
@@ -418,13 +418,13 @@ public machine build_expected_entry_table(
                                 out[hit.index] = row;
                                 walk(pool, input, input_len, out, idx + 1u64, len)
                             },
-                            _ -> TableBuildResult { status: VERIFY_ERR_CAPACITY, len: len }
+                            false -> TableBuildResult { status: VERIFY_ERR_CAPACITY, len: len }
                         }
                     },
-                    _ -> {
+                    false -> {
                         transition len == out.length {
                             true -> TableBuildResult { status: VERIFY_ERR_CAPACITY, len: len },
-                            _ -> {
+                            false -> {
                                 shift_expected_right(out, len, hit.index, len, row);
                                 walk(pool, input, input_len, out, idx + 1u64, len + 1u64)
                             }
@@ -452,7 +452,7 @@ public machine take_expected_entry(
                 content: |cm|::ByteSliceRef { offset: 0u64, len: 0u64 },
                 executable: false
             },
-        _ -> {
+        false -> {
             let hit: SearchSlot = search_expected_rows(pool, @table[..], table_len, key);
             transition !hit.found || hit.index >= table_len {
                 true -> EntryTakeResult {
@@ -461,7 +461,7 @@ public machine take_expected_entry(
                         content: |cm|::ByteSliceRef { offset: 0u64, len: 0u64 },
                         executable: false
                     },
-                _ -> {
+                false -> {
                     let row: ExpectedEntryRow = table[hit.index];
                     transition !row.present {
                         true -> EntryTakeResult {
@@ -470,7 +470,7 @@ public machine take_expected_entry(
                                 content: |cm|::ByteSliceRef { offset: 0u64, len: 0u64 },
                                 executable: false
                             },
-                        _ -> {
+                        false -> {
                             table[hit.index].present = false;
                             EntryTakeResult {
                                 found: true,
@@ -504,10 +504,10 @@ public machine first_missing_entry(
         terminates by table_len - idx {
         transition idx == table_len {
             true -> MissingEntryResult { has_missing: false, index: 0u64 },
-            _ -> {
+            false -> {
                 transition table[idx].present {
                     true -> MissingEntryResult { has_missing: true, index: idx },
-                    _ -> walk(table, table_len, idx + 1u64)
+                    false -> walk(table, table_len, idx + 1u64)
                 }
             }
         }
@@ -524,12 +524,12 @@ public machine metadata_matches_completed(
         && initial.modified_nanos == observed.modified_nanos && initial.is_unix == observed.is_unix;
     transition !basic_ok {
         true -> false,
-        _ -> {
+        false -> {
             transition initial.is_unix {
                 true -> {
                     initial.dev == observed.dev && initial.ino == observed.ino && initial.ctime_secs == observed.ctime_secs && initial.ctime_nanos == observed.ctime_nanos
                 },
-                _ -> {
+                false -> {
                     initial.has_windows_id && observed.has_windows_id && initial.volume_serial == observed.volume_serial && initial.file_index == observed.file_index
                 }
             }
@@ -544,7 +544,7 @@ machine is_executable_mode(
         true -> {
             (meta.permissions_mode & 73u32) != 0u32
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -558,10 +558,10 @@ machine bytes_equal_slices(
     terminates by a.length - idx {
     transition idx == a.length {
         true -> true,
-        _ -> {
+        false -> {
             transition a[idx] != b[idx] {
                 true -> false,
-                _ -> bytes_equal_slices(a, b, idx + 1u64)
+                false -> bytes_equal_slices(a, b, idx + 1u64)
             }
         }
     }
@@ -582,35 +582,35 @@ public machine verify_completed_file_entry(
 ) -> u8 {
     transition classified.is_symlink {
         true -> VERIFY_ERR_SYMLINK,
-        _ -> {
+        false -> {
             transition !classified.is_file {
                 true -> VERIFY_ERR_WRONG_KIND,
-                _ -> {
+                false -> {
                     transition !metadata_matches_completed(classified, initial_open) {
                         true -> VERIFY_ERR_METADATA_CHANGED,
-                        _ -> {
+                        false -> {
                             let mode_len_ok: bool8 = initial_open.byte_length == expected_bytes.length && is_executable_mode(initial_open) == expected_executable;
                             transition !mode_len_ok {
                                 true -> VERIFY_ERR_MODE_OR_LENGTH,
-                                _ -> {
+                                false -> {
                                     transition initial_open.nlink != 1u64 {
                                         true -> VERIFY_ERR_HARDLINK_ALIAS,
-                                        _ -> {
+                                        false -> {
                                             transition observed_bytes.length < expected_bytes.length {
                                                 true -> VERIFY_ERR_TRUNCATED,
-                                                _ -> {
+                                                false -> {
                                                     transition observed_bytes.length > expected_bytes.length {
                                                         true -> VERIFY_ERR_BYTES_MISMATCH,
-                                                        _ -> {
+                                                        false -> {
                                                             transition !bytes_equal_slices(expected_bytes, observed_bytes, 0u64) {
                                                                 true -> VERIFY_ERR_BYTES_MISMATCH,
-                                                                _ -> {
+                                                                false -> {
                                                                     transition !metadata_matches_completed(initial_open, after_read_open) {
                                                                         true -> VERIFY_ERR_METADATA_CHANGED,
-                                                                        _ -> {
+                                                                        false -> {
                                                                             transition !metadata_matches_completed(initial_open, final_lstat) {
                                                                                 true -> VERIFY_ERR_METADATA_CHANGED,
-                                                                                _ -> VERIFY_OK
+                                                                                false -> VERIFY_OK
                                                                             }
                                                                         }
                                                                     }

@@ -192,25 +192,25 @@ public machine collect_opaque_producer_availability(
                 let c: ProducerConformanceInput = cs[idx];
                 match !c.is_public || c.core_vocab_tag != |cv|::CV_OPAQUE_REPRESENTATION || !|ar|::bytes_eq(@c.owner_package[..], @pkg[..]) {
                     true -> walk(cs, pkg, dst, idx + 1u64, out_len),
-                    _ ->
+                    false ->
                         match c.in_build_scope {
                             true -> OpaqueProducerOutcome { status: REPR_ERR_BUILD_SCOPE_PRODUCER, count: out_len },
-                            _ ->
+                            false ->
                                 match c.type_param_count != 0u32 || c.lifetime_param_count != 0u32 || c.trait_lifetime_arg_count != 0u32 || c.row_count != 0u32 {
                                     true -> OpaqueProducerOutcome { status: REPR_ERR_NOT_CLOSED_MEMBERLESS, count: out_len },
-                                    _ ->
+                                    false ->
                                         match c.arg_count != 2u32 {
                                             true -> OpaqueProducerOutcome { status: REPR_ERR_ARG_COUNT, count: out_len },
-                                            _ ->
+                                            false ->
                                                 match !c.opaque_arg_is_named {
                                                     true -> OpaqueProducerOutcome { status: REPR_ERR_UNNAMED_OPAQUE, count: out_len },
-                                                    _ ->
+                                                    false ->
                                                         match c.opaque_supply_mode != |ss|::SUPPLY_BOUNDARY_OPAQUE {
                                                             true -> OpaqueProducerOutcome { status: REPR_ERR_NOT_BOUNDARY_OPAQUE, count: out_len },
-                                                            _ ->
+                                                            false ->
                                                                 match !c.carrier_is_closed_data {
                                                                     true -> OpaqueProducerOutcome { status: REPR_ERR_NON_CONCRETE_CARRIER, count: out_len },
-                                                                    _ ->
+                                                                    false ->
                                                                         match out_len < dst.length {
                                                                             true -> {
                                                                                 dst[out_len] = OpaqueProducerRow {
@@ -221,7 +221,7 @@ public machine collect_opaque_producer_availability(
                                                                                 };
                                                                                 walk(cs, pkg, dst, idx + 1u64, out_len + 1u64)
                                                                             },
-                                                                            _ -> OpaqueProducerOutcome { status: REPR_ERR_CAPACITY, count: out_len }
+                                                                            false -> OpaqueProducerOutcome { status: REPR_ERR_CAPACITY, count: out_len }
                                                                         }
                                                                 }
                                                         }
@@ -231,7 +231,7 @@ public machine collect_opaque_producer_availability(
                         }
                 }
             },
-            _ -> {
+            false -> {
                 heapsort_producer_rows(dst, out_len);
                 OpaqueProducerOutcome { status: REPR_OK, count: out_len }
             }
@@ -303,9 +303,9 @@ machine typed_has_commitment(
         true ->
             match |ar|::bytes_eq(@typed_selections[idx].selected_application_commitment[..], commitment) {
                 true -> true,
-                _ -> typed_has_commitment(typed_selections, commitment, idx + 1u64)
+                false -> typed_has_commitment(typed_selections, commitment, idx + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -320,9 +320,9 @@ machine check_config_selections_present(
         true ->
             match typed_has_commitment(typed_selections, @config_commitments[idx].bytes[..], 0u64) {
                 true -> check_config_selections_present(config_commitments, typed_selections, idx + 1u64),
-                _ -> false
+                false -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -342,9 +342,9 @@ machine records_match_relation(
                     rel_conformance
                 ) {
                 true -> true,
-                _ -> records_match_relation(records, count, rel_selected, rel_conformance, idx + 1u64)
+                false -> records_match_relation(records, count, rel_selected, rel_conformance, idx + 1u64)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -361,10 +361,10 @@ machine check_terminal_relations_present(
             let rel: TerminalOpaqueRelationInput = relations[idx];
             match records_match_relation(records, record_count, @rel.selected_application_commitment[..], @rel.conformance_application_commitment[..], 0u64) {
                 true -> check_terminal_relations_present(relations, records, record_count, idx + 1u64),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -482,20 +482,20 @@ public machine collect_opaque_selected_availability(
 ) -> OpaqueSelectionOutcome {
     match !check_config_selections_present(config_commitments, typed_selections, 0u64) {
         true -> OpaqueSelectionOutcome { status: REPR_ERR_CONFIG_ABSENT_FROM_PRODUCT, count: 0u64 },
-        _ ->
+        false ->
             match typed_selections.length > out.length {
                 true -> OpaqueSelectionOutcome { status: REPR_ERR_CAPACITY, count: 0u64 },
-                _ -> {
+                false -> {
                     let built: OpaqueSelectionOutcome = build_records(typed_selections, reviewed_package, out, 0u64);
                     match built.status != REPR_OK {
                         true -> built,
-                        _ ->
+                        false ->
                             match !check_terminal_relations_present(terminal_relations, @out[..], built.count, 0u64) {
                                 true -> OpaqueSelectionOutcome {
                                         status: REPR_ERR_TERMINAL_ABSENT_FROM_BUILD,
                                         count: built.count
                                     },
-                                _ -> {
+                                false -> {
                                     heapsort_selected_records(out, built.count);
                                     OpaqueSelectionOutcome { status: REPR_OK, count: built.count }
                                 }
@@ -519,19 +519,19 @@ public machine collect_opaque_selected_availability(
                 let s: TypedOpaqueSelectionInput = sels[idx];
                 match !|ar|::bytes_eq(@s.rederived_selected_application_commitment[..], @s.selected_application_commitment[..]) {
                     true -> OpaqueSelectionOutcome { status: REPR_ERR_COMMITMENT_MISMATCH, count: idx },
-                    _ ->
+                    false ->
                         match s.lifetime_arg_count != 0u32 || s.const_arg_count != 0u32 || s.machine_arg_count != 0u32 || s.trait_lifetime_arg_count != 0u32
                                 || s.row_count != 0u32 || s.trait_arg_count != 2u32 {
                             true -> OpaqueSelectionOutcome { status: REPR_ERR_SELECTION_NOT_CLOSED_MEMBERLESS, count: idx },
-                            _ ->
+                            false ->
                                 match s.selection_owner_kind != OWNER_KIND_PACKAGE || !|ar|::bytes_eq(@s.selection_owner_package[..], @pkg[..]) {
                                     true -> OpaqueSelectionOutcome { status: REPR_ERR_SELECTION_OWNER_MISMATCH, count: idx },
-                                    _ -> {
+                                    false -> {
                                         let valid_disp: bool8 = s.origin == OPAQUE_ORIGIN_NAMED_CONFORMANCE && s.lifecycle == OPAQUE_LIFECYCLE_INERT
                                             && (s.copy_disposition == OPAQUE_COPY_PLACEMENT_ONLY || s.copy_disposition == OPAQUE_COPY_CHECKED_SEMANTIC_COPY);
                                         match !valid_disp {
                                             true -> OpaqueSelectionOutcome { status: REPR_ERR_INVALID_DISPOSITION, count: idx },
-                                            _ -> {
+                                            false -> {
                                                 dst[idx] = SelectedOpaqueRecordRow {
                                                     opaque_symbol: s.opaque_symbol,
                                                     carrier_symbol: s.carrier_symbol,
@@ -552,7 +552,7 @@ public machine collect_opaque_selected_availability(
                         }
                 }
             },
-            _ -> OpaqueSelectionOutcome { status: REPR_OK, count: sels.length }
+            false -> OpaqueSelectionOutcome { status: REPR_OK, count: sels.length }
         }
     }
 }
@@ -579,22 +579,22 @@ machine demand_less(
 ) -> bool8 {
     match a.opaque_sort_key < b.opaque_sort_key {
         true -> true,
-        _ ->
+        false ->
             match a.opaque_sort_key > b.opaque_sort_key {
                 true -> false,
-                _ ->
+                false ->
                     match a.calling_sort_key < b.calling_sort_key {
                         true -> true,
-                        _ ->
+                        false ->
                             match a.calling_sort_key > b.calling_sort_key {
                                 true -> false,
-                                _ ->
+                                false ->
                                     match a.opaque_symbol < b.opaque_symbol {
                                         true -> true,
-                                        _ ->
+                                        false ->
                                             match a.opaque_symbol > b.opaque_symbol {
                                                 true -> false,
-                                                _ -> a.calling_index < b.calling_index
+                                                false -> a.calling_index < b.calling_index
                                             }
                                     }
                             }
@@ -712,11 +712,11 @@ machine dedup_demands(
                     rows[0u64] = cur;
                     dedup_demands(rows, n, read_idx + 1u64, 1u64)
                 },
-                _ -> {
+                false -> {
                     let prev_idx: u64 = write_len - 1u64;
                     match demand_eq(rows[prev_idx], cur) {
                         true -> dedup_demands(rows, n, read_idx + 1u64, write_len),
-                        _ -> {
+                        false -> {
                             rows[write_len] = cur;
                             dedup_demands(rows, n, read_idx + 1u64, write_len + 1u64)
                         }
@@ -724,7 +724,7 @@ machine dedup_demands(
                 }
             }
         },
-        _ -> write_len
+        false -> write_len
     }
 }
 
@@ -736,7 +736,7 @@ public machine collect_representation_demands(
 ) -> CollectDemandsOutcome {
     match raw.length > out.length {
         true -> CollectDemandsOutcome { status: REPR_ERR_CAPACITY, count: 0u64 },
-        _ -> {
+        false -> {
             copy_rows(raw, out, 0u64);
             heapsort_demands(out, raw.length);
             let unique_len: u64 = dedup_demands(out, raw.length, 0u64, 0u64);
@@ -756,7 +756,7 @@ public machine collect_representation_demands(
                 dst[idx] = src[idx];
                 copy_rows(src, dst, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

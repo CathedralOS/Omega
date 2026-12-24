@@ -69,20 +69,20 @@ public machine seal_source_custody(
         has_package_purpose: has_package_inputs,
         package_purpose: match has_package_inputs {
             true -> package_purpose,
-            _ -> 0u8
+            false -> 0u8
         },
         has_package_subject: has_package_inputs,
         package_root: match has_package_inputs {
             true -> package_root,
-            _ -> 0u64
+            false -> 0u64
         },
         closure_digest: match has_package_inputs {
             true -> closure_digest,
-            _ -> 0u64
+            false -> 0u64
         },
         consumption_commitment_digest: match has_package_inputs {
             true -> consumption_commitment_digest,
-            _ -> 0u64
+            false -> 0u64
         },
         toolchain_source_count: toolchain_source_count
     }
@@ -95,7 +95,7 @@ public machine custody_require_owner(
 ) -> u8 {
     match |views|::view_bytes_equal(@custody.owner_token[..], |views|::FieldSpan { offset: 0, length: 32 }, @program_owner_token[..]) {
         true -> CUSTODY_OK,
-        _ -> CUSTODY_ERR_WRONG_OWNER
+        false -> CUSTODY_ERR_WRONG_OWNER
     }
 }
 
@@ -117,16 +117,16 @@ public machine custody_find_semantic_binding(
         terminates by bindings.length - idx {
         transition idx == bindings.length {
             true -> SemanticBindingLookup { found: matched, binding_id: matched_binding_id },
-            _ -> {
+            false -> {
                 let row: SemanticBindingRow = bindings[idx];
                 transition row.role == role {
                     true -> {
                         transition matched {
                             true -> SemanticBindingLookup { found: false, binding_id: 0u64 },
-                            _ -> walk(bindings, role, idx + 1u64, true, row.binding_id)
+                            false -> walk(bindings, role, idx + 1u64, true, row.binding_id)
                         }
                     },
-                    _ -> walk(bindings, role, idx + 1u64, matched, matched_binding_id)
+                    false -> walk(bindings, role, idx + 1u64, matched, matched_binding_id)
                 }
             }
         }
@@ -151,7 +151,7 @@ public machine custody_build_handoff(
                 closure_digest: 0u64,
                 consumption_commitment_digest: 0u64
             },
-        _ -> {
+        false -> {
             transition !has_selected_target {
                 true ->
                     HandoffBuildResult {
@@ -164,7 +164,7 @@ public machine custody_build_handoff(
                         closure_digest: 0u64,
                         consumption_commitment_digest: 0u64
                     },
-                _ -> {
+                false -> {
                     transition !custody.has_package_purpose || custody.package_purpose > 1u8 {
                         true ->
                             HandoffBuildResult {
@@ -177,7 +177,7 @@ public machine custody_build_handoff(
                                 closure_digest: 0u64,
                                 consumption_commitment_digest: 0u64
                             },
-                        _ ->
+                        false ->
                             HandoffBuildResult {
                                 status: CUSTODY_OK,
                                 root_package: custody.package_root,

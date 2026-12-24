@@ -166,50 +166,8 @@ public data ObservationIdentityResult [copy] {
 machine observation_identity_domain(
 ) -> [u8; 44] {
     [
-        79u8,
-        77u8,
-        69u8,
-        71u8,
-        65u8,
-        45u8,
-        80u8,
-        65u8,
-        67u8,
-        75u8,
-        65u8,
-        71u8,
-        69u8,
-        45u8,
-        66u8,
-        85u8,
-        73u8,
-        76u8,
-        68u8,
-        45u8,
-        79u8,
-        66u8,
-        83u8,
-        69u8,
-        82u8,
-        86u8,
-        65u8,
-        84u8,
-        73u8,
-        79u8,
-        78u8,
-        45u8,
-        67u8,
-        79u8,
-        77u8,
-        80u8,
-        65u8,
-        82u8,
-        73u8,
-        83u8,
-        79u8,
-        78u8,
-        92u8,
-        48u8
+        79u8, 77u8, 69u8, 71u8, 65u8, 45u8, 80u8, 65u8, 67u8, 75u8, 65u8, 71u8, 69u8, 45u8, 66u8, 85u8, 73u8, 76u8, 68u8, 45u8, 79u8, 66u8, 83u8, 69u8, 82u8,
+        86u8, 65u8, 84u8, 73u8, 79u8, 78u8, 45u8, 67u8, 79u8, 77u8, 80u8, 65u8, 82u8, 73u8, 83u8, 79u8, 78u8, 92u8, 48u8
     ]
 }
 
@@ -224,7 +182,7 @@ machine encode_retained_tree(
             |dde|::dde_u64(enc, tree.entry_count);
             |dde|::dde_u64(enc, tree.file_bytes);
         },
-        _ -> |dde|::dde_byte(enc, 0u8)
+        false -> |dde|::dde_byte(enc, 0u8)
     }
 }
 
@@ -300,14 +258,14 @@ public machine compute_build_observation_identity(
     mutable empty_fail: ObservationIdentityResult;
     transition !valid_decl_role(header.activation.root_role) {
         true -> empty_fail,
-        _ -> {
+        false -> {
             let target_name: @[u8] = match header.activation.has_build_execution_profile {
                 true -> |tp|::profile_target_name(header.activation.build_execution_profile),
-                _ -> ""
+                false -> ""
             };
             transition header.activation.has_build_execution_profile && target_name.length == 0u64 {
                 true -> empty_fail,
-                _ -> {
+                false -> {
                     let domain: [u8; 44] = observation_identity_domain();
                     |dde|::dde_init(enc, @domain[..]);
                     |dde|::dde_u32(enc, header.schema_version);
@@ -319,14 +277,14 @@ public machine compute_build_observation_identity(
                             |dde|::dde_u32(enc, header.canonical_source_metadata.policy_version);
                             |dde|::dde_raw(enc, @header.canonical_source_metadata.source_content_commitment[..]);
                         },
-                        _ -> |dde|::dde_byte(enc, 0u8)
+                        false -> |dde|::dde_byte(enc, 0u8)
                     };
                     match header.activation.has_root_package_identity {
                         true -> {
                             |dde|::dde_byte(enc, 1u8);
                             |dde|::dde_raw(enc, @header.activation.root_package_identity[..]);
                         },
-                        _ -> |dde|::dde_byte(enc, 0u8)
+                        false -> |dde|::dde_byte(enc, 0u8)
                     };
                     |dde|::dde_byte(enc, header.activation.root_role);
                     match header.activation.has_build_execution_profile {
@@ -334,7 +292,7 @@ public machine compute_build_observation_identity(
                             |dde|::dde_byte(enc, 1u8);
                             |dde|::dde_bytes(enc, target_name);
                         },
-                        _ -> |dde|::dde_byte(enc, 0u8)
+                        false -> |dde|::dde_byte(enc, 0u8)
                     };
                     match header.captured_source_inventory.present {
                         true -> {
@@ -344,18 +302,18 @@ public machine compute_build_observation_identity(
                             |dde|::dde_u32(enc, header.captured_source_inventory.policy_version);
                             |dde|::dde_raw(enc, @header.captured_source_inventory.source_content_commitment[..]);
                         },
-                        _ -> |dde|::dde_byte(enc, 0u8)
+                        false -> |dde|::dde_byte(enc, 0u8)
                     };
                     |dde|::dde_u64(enc, generated_sources.length);
                     let ok_gen: bool8 = encode_generated(enc, bytes_pool, generated_sources, 0u64);
                     transition ok_gen {
                         false -> empty_fail,
-                        _ -> {
+                        true -> {
                             |dde|::dde_u64(enc, settlements.length);
                             let ok_set: bool8 = encode_settlements(enc, bytes_pool, settlements, 0u64);
                             transition ok_set {
                                 false -> empty_fail,
-                                _ -> {
+                                true -> {
                                     encode_retained_tree(enc, header.staged_output_tree);
                                     encode_retained_tree(enc, header.product_source_tree);
                                     |dde|::dde_bytes(enc, build_log);
@@ -372,7 +330,7 @@ public machine compute_build_observation_identity(
                                     );
                                     match ok_att {
                                         true -> ObservationIdentityResult { ok: true, digest: |dde|::dde_finish(enc) },
-                                        _ -> empty_fail
+                                        false -> empty_fail
                                     }
                                 }
                             }
@@ -402,10 +360,10 @@ public machine compute_build_observation_identity(
                         |dde|::dde_raw(enc, @row.digest[..]);
                         encode_generated(enc, pool, rows, idx + 1u64)
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -429,10 +387,10 @@ public machine compute_build_observation_identity(
                         |dde|::dde_u64(enc, row.sealed_attempt_ordinal);
                         encode_settlements(enc, pool, rows, idx + 1u64)
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -457,10 +415,10 @@ public machine compute_build_observation_identity(
                         |dde|::dde_bytes(enc, @pool[row.rel_start..rel_end]);
                         encode_authorized(enc, pool, rows, idx + 1u64, end)
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -482,14 +440,14 @@ public machine compute_build_observation_identity(
                         |dde|::dde_byte(enc, row.resolution);
                         match row.resolution == FS_HANDLE_RES_RESOLVED {
                             true -> |dde|::dde_u64(enc, row.resolved_identity),
-                            _ -> {}
+                            false -> {}
                         };
                         encode_handle_inputs(enc, rows, idx + 1u64, end)
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -506,7 +464,7 @@ public machine compute_build_observation_identity(
                 |dde|::dde_u64(enc, rows[idx]);
                 encode_retired(enc, rows, idx + 1u64, end)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -528,10 +486,10 @@ public machine compute_build_observation_identity(
                         |dde|::dde_byte(enc, row.reason);
                         encode_refusals(enc, rows, idx + 1u64, end)
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -563,7 +521,7 @@ public machine compute_build_observation_identity(
                                 |dde|::dde_byte(enc, 0u8);
                                 |dde|::dde_i64(enc, att.result_scalar);
                             },
-                            _ -> {
+                            false -> {
                                 |dde|::dde_byte(enc, 1u8);
                                 |dde|::dde_u64(enc, att.result_handle);
                             }
@@ -586,10 +544,10 @@ public machine compute_build_observation_identity(
                                                 |dde|::dde_byte(enc, att.handle_output.source_kind);
                                                 match att.handle_output.source_kind != FS_HANDLE_SRC_CREATED {
                                                     true -> |dde|::dde_u64(enc, att.handle_output.source_identity),
-                                                    _ -> {}
+                                                    false -> {}
                                                 }
                                             },
-                                            _ -> |dde|::dde_byte(enc, 0u8)
+                                            false -> |dde|::dde_byte(enc, 0u8)
                                         };
                                         |dde|::dde_u64(enc, att.retired_len);
                                         encode_retired(enc, retired_handles, att.retired_start, att.retired_start + att.retired_len);
@@ -607,19 +565,19 @@ public machine compute_build_observation_identity(
                                                     grant_refusals,
                                                     idx + 1u64
                                                 ),
-                                            _ -> false
+                                            false -> false
                                         }
                                     },
-                                    _ -> false
+                                    false -> false
                                 }
                             },
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

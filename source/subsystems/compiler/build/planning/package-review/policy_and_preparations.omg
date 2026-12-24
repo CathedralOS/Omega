@@ -251,10 +251,13 @@ public machine admit_source_free_policy_source(
     owner_token: [u8; 32],
     is_invocation: bool8
 ) -> u8 {
-    match {
-        |checked|::custody_require_owner(sources, owner_token) != |checked|::CUSTODY_OK -> POLICY_SOURCE_ERR_OWNER_MISMATCH,
-        is_invocation || !sources.has_package_subject -> POLICY_SOURCE_ERR_INCOMPLETE_PACKAGE,
-        _ -> POLICY_SOURCE_OK
+    match |checked|::custody_require_owner(sources, owner_token) != |checked|::CUSTODY_OK {
+        true -> POLICY_SOURCE_ERR_OWNER_MISMATCH,
+        false ->
+            match is_invocation || !sources.has_package_subject {
+                true -> POLICY_SOURCE_ERR_INCOMPLETE_PACKAGE,
+                false -> POLICY_SOURCE_OK
+            }
     }
 }
 
@@ -986,12 +989,13 @@ public machine external_provider_applies_to_target(
     match has_declared_target && !declared_target_matches {
         true -> false,
         false ->
-            match sealed_intrinsic_family {
-                2u8 -> target_is_wasm,
-                3u8 -> target_is_fixed_image,
-                1u8 -> true,
-                0u8 -> true,
-                _ -> true
+            match sealed_intrinsic_family == SEALED_FAMILY_WASM {
+                true -> target_is_wasm,
+                false ->
+                    match sealed_intrinsic_family == SEALED_FAMILY_FIXED_IMAGE {
+                        true -> target_is_fixed_image,
+                        false -> true
+                    }
             }
     }
 }
@@ -1072,12 +1076,9 @@ machine any_writable_borrow_parameter(
         true -> false,
         false -> {
             let access: u8 = parameter_accesses[index];
-            match access {
-                2u8 -> true,
-                3u8 -> true,
-                0u8 -> any_writable_borrow_parameter(parameter_accesses, index + 1u64),
-                1u8 -> any_writable_borrow_parameter(parameter_accesses, index + 1u64),
-                _ -> true
+            match access == 0u8 || access == 1u8 {
+                true -> any_writable_borrow_parameter(parameter_accesses, index + 1u64),
+                false -> true
             }
         }
     }

@@ -36,7 +36,7 @@ public machine bytes_eq(
 ) -> bool8 {
     match a.length == b.length {
         true -> walk(a, b, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine walk(
@@ -46,23 +46,27 @@ public machine bytes_eq(
     ) -> bool8
         requires x.length == y.length && i <= x.length
         terminates by x.length - i {
-        transition {
-            x.length >= 8u64 && i <= x.length - 8u64 ->
-                match |byte_obs|::load_u64_le(x, i) == |byte_obs|::load_u64_le(y, i) {
-                    true -> walk(x, y, i + 8u64),
-                    _ -> false
-                },
-            x.length >= 4u64 && i <= x.length - 4u64 ->
-                match |byte_obs|::load_u32_le(x, i) == |byte_obs|::load_u32_le(y, i) {
-                    true -> walk(x, y, i + 4u64),
-                    _ -> false
-                },
-            i < x.length ->
-                match x[i] == y[i] {
-                    true -> walk(x, y, i + 1u64),
-                    _ -> false
-                },
-            _ -> true
+        transition i < x.length {
+            false -> true,
+            true -> {
+                transition {
+                    x.length >= 8u64 && i <= x.length - 8u64 ->
+                        match |byte_obs|::load_u64_le(x, i) == |byte_obs|::load_u64_le(y, i) {
+                            true -> walk(x, y, i + 8u64),
+                            false -> false
+                        },
+                    x.length >= 4u64 && i <= x.length - 4u64 ->
+                        match |byte_obs|::load_u32_le(x, i) == |byte_obs|::load_u32_le(y, i) {
+                            true -> walk(x, y, i + 4u64),
+                            false -> false
+                        },
+                    _ ->
+                        match x[i] == y[i] {
+                            true -> walk(x, y, i + 1u64),
+                            false -> false
+                        }
+                }
+            }
         }
     }
 }
@@ -169,20 +173,20 @@ public machine hosted_supplier(
                                 supplier: plan.provider_pkg,
                                 role: |acc|::ROLE_PROCESS_EXIT
                             },
-                        _ ->
+                        false ->
                             match plan.has_trait_pkg && bytes_eq(@plan.trait_pkg[..], @plan.provider_pkg[..]) && bytes_eq(trait_name, @con[..]) {
                                 true -> HostedSupplierResult {
                                         matched: true,
                                         supplier: plan.provider_pkg,
                                         role: |acc|::ROLE_CONSOLE_IO
                                     },
-                                _ -> none_res
+                                false -> none_res
                             }
                     }
                 },
-                _ -> none_res
+                false -> none_res
             },
-        _ -> none_res
+        false -> none_res
     }
 }
 
@@ -207,7 +211,7 @@ public machine hosted_method_expectation(
                         intrinsic_tag: INTRINSIC_HOSTED_EXIT_PROCESS_I32,
                         authority_bit: |acc|::AUTH_PROCESS_TERMINATION
                     },
-                _ -> none_exp
+                false -> none_exp
             },
         10u8 ->
             match bytes_eq(method_name, @m_write[..]) {
@@ -216,7 +220,7 @@ public machine hosted_method_expectation(
                         intrinsic_tag: INTRINSIC_HOSTED_WRITE_BYTE_I32,
                         authority_bit: |acc|::AUTH_PROCESS_OUTPUT
                     },
-                _ -> none_exp
+                false -> none_exp
             },
         _ -> none_exp
     }
@@ -709,7 +713,7 @@ public machine unsafe_admission_range_for_callable(
             let end: u64 = scan_end(rows, callable, start);
             AdmissionRange { start: start, end: end }
         },
-        _ -> AdmissionRange { start: rows.length, end: rows.length }
+        false -> AdmissionRange { start: rows.length, end: rows.length }
     }
 
     machine lower_bound(
@@ -731,16 +735,16 @@ public machine unsafe_admission_range_for_callable(
                                 let mid: u64 = lo + half;
                                 match callable_lt(rs[mid].origin, target) {
                                     true -> lower_bound(rs, target, mid + 1u64, rem - 1u64),
-                                    _ -> lower_bound(rs, target, lo, half)
+                                    false -> lower_bound(rs, target, lo, half)
                                 }
                             },
-                            _ -> lo
+                            false -> lo
                         }
                     },
-                    _ -> lo
+                    false -> lo
                 }
             },
-            _ -> lo
+            false -> lo
         }
     }
 
@@ -755,9 +759,9 @@ public machine unsafe_admission_range_for_callable(
             true ->
                 match callable_node_eq(rs[i].origin, target) {
                     true -> scan_end(rs, target, i + 1u64),
-                    _ -> i
+                    false -> i
                 },
-            _ -> i
+            false -> i
         }
     }
 }
@@ -782,7 +786,7 @@ public machine review_build_request_for_target(
 ) -> TargetScopeResult {
     match req.has_selected_target && req.selected_target != target {
         true -> TargetScopeResult { ok: false, scoped: req },
-        _ ->
+        false ->
             TargetScopeResult {
                 ok: true,
                 scoped: ScopedBuildRequest {

@@ -87,9 +87,9 @@ machine scope_slice_has_binder(
         true ->
             match binders[binder_index].symbol_id == symbol_id {
                 true -> true,
-                _ -> scope_slice_has_binder(binders, symbol_id, binder_index + 1u64, binder_count)
+                false -> scope_slice_has_binder(binders, symbol_id, binder_index + 1u64, binder_count)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -105,9 +105,9 @@ machine slice_has_u32(
         true ->
             match values[idx] == symbol_id {
                 true -> true,
-                _ -> slice_has_u32(values, symbol_id, idx + 1u64, count)
+                false -> slice_has_u32(values, symbol_id, idx + 1u64, count)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -130,14 +130,14 @@ public machine signature_scope_extend_slices(
                 binder_count: binder_count,
                 lifetime_count: lifetime_count
             },
-        _ ->
+        false ->
             match binder_count > binders.length || lifetime_count > lifetimes.length {
                 true -> SignatureScopeExtendOutcome {
                         status: TT_ERR_CAPACITY,
                         binder_count: binder_count,
                         lifetime_count: lifetime_count
                     },
-                _ -> {
+                false -> {
                     let check_status: u8 = validate_binders(@binders[..], binder_count, binder_symbols, 0u64);
                     match check_status != TT_OK {
                         true -> SignatureScopeExtendOutcome {
@@ -145,17 +145,17 @@ public machine signature_scope_extend_slices(
                                 binder_count: binder_count,
                                 lifetime_count: lifetime_count
                             },
-                        _ ->
+                        false ->
                             match binder_symbols.length > binders.length - binder_count || (add_lifetime_count as u64) > lifetimes.length - lifetime_count {
                                 true -> SignatureScopeExtendOutcome {
                                         status: TT_ERR_CAPACITY,
                                         binder_count: binder_count,
                                         lifetime_count: lifetime_count
                                     },
-                                _ -> {
+                                false -> {
                                     let base_ordinal: u64 = match namespace_kind == BINDER_NS_DECLARATION {
                                         true -> binder_count,
-                                        _ -> 0u64
+                                        false -> 0u64
                                     };
                                     add_binders(binders, binder_count, binder_symbols, namespace_kind, base_ordinal, 0u64);
                                     add_lifetimes(lifetimes, lifetime_count, owner_symbol, 0u64, add_lifetime_count as u64);
@@ -184,14 +184,14 @@ public machine signature_scope_extend_slices(
                 let symbol: u32 = symbols[symbol_index];
                 match symbol == 0u32 {
                     true -> TT_ERR_INVALID_OR_DUP_BINDER,
-                    _ ->
+                    false ->
                         match scope_slice_has_binder(existing_binders, symbol, 0u64, existing_count) || slice_has_u32(symbols, symbol, 0u64, symbol_index) {
                             true -> TT_ERR_INVALID_OR_DUP_BINDER,
-                            _ -> validate_binders(existing_binders, existing_count, symbols, symbol_index + 1u64)
+                            false -> validate_binders(existing_binders, existing_count, symbols, symbol_index + 1u64)
                         }
                 }
             },
-            _ -> TT_OK
+            false -> TT_OK
         }
     }
 
@@ -211,7 +211,7 @@ public machine signature_scope_extend_slices(
             true -> {
                 let ordinal_u64: u64 = match base_ordinal <= 4294967295u64 && symbol_index <= 4294967295u64 - base_ordinal {
                     true -> base_ordinal + symbol_index,
-                    _ -> 0u64
+                    false -> 0u64
                 };
                 target_binders[base_count + symbol_index] = ScopeBinderRow {
                     symbol_id: symbols[symbol_index],
@@ -220,7 +220,7 @@ public machine signature_scope_extend_slices(
                 };
                 add_binders(target_binders, base_count, symbols, namespace_tag, base_ordinal, symbol_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -240,7 +240,7 @@ public machine signature_scope_extend_slices(
                 let slot_index: u64 = base_count + cursor_index;
                 let assigned_ordinal_u32: u32 = match slot_index <= 4294967295u64 {
                     true -> slot_index as u32,
-                    _ -> 0u32
+                    false -> 0u32
                 };
                 target_lifetimes[slot_index] = ScopeLifetimeRow {
                     declaration_symbol: owner,
@@ -249,7 +249,7 @@ public machine signature_scope_extend_slices(
                 };
                 add_lifetimes(target_lifetimes, base_count, owner, cursor_index + 1u64, total_count)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -289,13 +289,13 @@ public machine validate_structural_machine_parameter_contract(
         && (service_reach_is_installation_bound || service_reach_count != 0u32));
     match invalid_shape {
         true -> TT_ERR_STRUCTURAL_CONTRACT,
-        _ ->
+        false ->
             match termination_kind == TERMINATION_NO_GUARANTEE {
                 true -> TT_OK,
-                _ ->
+                false ->
                     match termination_kind == TERMINATION_TERMINATES && termination_premise_count == 0u32 {
                         true -> TT_OK,
-                        _ -> TT_ERR_PREMISED_TERMINATION
+                        false -> TT_ERR_PREMISED_TERMINATION
                     }
             }
     }
@@ -335,9 +335,9 @@ machine find_u32_index(
         true ->
             match haystack[idx] == needle {
                 true -> idx,
-                _ -> find_u32_index(haystack, needle, idx + 1u64)
+                false -> find_u32_index(haystack, needle, idx + 1u64)
             },
-        _ -> haystack.length
+        false -> haystack.length
     }
 }
 
@@ -347,25 +347,25 @@ machine bound_less(
 ) -> bool8 {
     match a.binder_ordinal < b.binder_ordinal {
         true -> true,
-        _ ->
+        false ->
             match a.binder_ordinal > b.binder_ordinal {
                 true -> false,
-                _ ->
+                false ->
                     match a.trait_symbol < b.trait_symbol {
                         true -> true,
-                        _ ->
+                        false ->
                             match a.trait_symbol > b.trait_symbol {
                                 true -> false,
-                                _ ->
+                                false ->
                                     match !a.has_lifetime_arg && b.has_lifetime_arg {
                                         true -> true,
-                                        _ ->
+                                        false ->
                                             match a.has_lifetime_arg && !b.has_lifetime_arg {
                                                 true -> false,
-                                                _ ->
+                                                false ->
                                                     match a.has_lifetime_arg {
                                                         true -> a.lifetime_ordinal < b.lifetime_ordinal,
-                                                        _ -> false
+                                                        false -> false
                                                     }
                                             }
                                     }
@@ -470,7 +470,7 @@ public machine resolve_conformance_bounds(
 ) -> ResolveBoundsOutcome {
     match bounds.length > out.length {
         true -> ResolveBoundsOutcome { status: TT_ERR_CAPACITY, count: 0u64 },
-        _ -> walk(decl_param_symbols, decl_lifetime_ids, bounds, out, 0u64)
+        false -> walk(decl_param_symbols, decl_lifetime_ids, bounds, out, 0u64)
     }
 
     machine walk(
@@ -501,10 +501,10 @@ public machine resolve_conformance_bounds(
                                         };
                                         walk(params, lifetimes, bs, dst, idx + 1u64)
                                     },
-                                    _ -> ResolveBoundsOutcome { status: TT_ERR_MISSING_BOUND_LIFETIME, count: idx }
+                                    false -> ResolveBoundsOutcome { status: TT_ERR_MISSING_BOUND_LIFETIME, count: idx }
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 dst[idx] = ConformanceBoundRow {
                                     binder_ordinal: p_idx as u32,
                                     trait_symbol: b.trait_symbol,
@@ -514,10 +514,10 @@ public machine resolve_conformance_bounds(
                                 walk(params, lifetimes, bs, dst, idx + 1u64)
                             }
                         },
-                    _ -> ResolveBoundsOutcome { status: TT_ERR_MISSING_BOUND_BINDER, count: idx }
+                    false -> ResolveBoundsOutcome { status: TT_ERR_MISSING_BOUND_BINDER, count: idx }
                 }
             },
-            _ -> {
+            false -> {
                 heapsort_bounds(dst, bs.length);
                 ResolveBoundsOutcome { status: TT_OK, count: bs.length }
             }
@@ -537,10 +537,10 @@ public machine validate_public_trait_shape(
 ) -> u8 {
     match in_build_scope {
         true -> TT_ERR_BUILD_SCOPE_TRAIT,
-        _ ->
+        false ->
             match has_refines || refinement_clause_count != 0u32 {
                 true -> TT_ERR_TRAIT_REFINEMENT,
-                _ -> TT_OK
+                false -> TT_OK
             }
     }
 }
@@ -562,18 +562,18 @@ public machine validate_trait_parent(
 ) -> TraitParentVerdict {
     match actual_arg_count != formal_arg_count || actual_lifetime_count != formal_lifetime_count {
         true -> TraitParentVerdict { status: TT_ERR_PARENT_TELESCOPE, composition_kind: 0u8 },
-        _ ->
+        false ->
             match !all_impl_args_closed_or_param {
                 true -> TraitParentVerdict { status: TT_ERR_PARENT_IMPL_ARG, composition_kind: 0u8 },
-                _ ->
+                false ->
                     match !all_lifetimes_declared {
                         true -> TraitParentVerdict { status: TT_ERR_PARENT_LIFETIME, composition_kind: 0u8 },
-                        _ ->
+                        false ->
                             TraitParentVerdict {
                                 status: TT_OK,
                                 composition_kind: match parent_is_boundary {
                                     true -> TRAIT_COMP_SERVICE_REACH,
-                                    _ -> TRAIT_COMP_POLICY
+                                    false -> TRAIT_COMP_POLICY
                                 }
                             }
                     }
@@ -606,23 +606,23 @@ public machine validate_trait_requirement(
                 exposure: 0u8,
                 termination_kind: TERMINATION_NO_GUARANTEE
             },
-        _ ->
+        false ->
             match formal_param_count != metadata_param_type_count {
                 true -> TraitRequirementVerdict {
                         status: TT_ERR_REQUIREMENT_FORMAL_COUNT,
                         exposure: 0u8,
                         termination_kind: TERMINATION_NO_GUARANTEE
                     },
-                _ ->
+                false ->
                     TraitRequirementVerdict {
                         status: TT_OK,
                         exposure: match trait_is_public {
                             true -> |dr|::EXPOSURE_PUBLIC_INTERFACE,
-                            _ -> |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION
+                            false -> |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION
                         },
                         termination_kind: match metadata_terminates {
                             true -> TERMINATION_TERMINATES,
-                            _ -> TERMINATION_NO_GUARANTEE
+                            false -> TERMINATION_NO_GUARANTEE
                         }
                     }
             }
@@ -704,20 +704,20 @@ machine search_u32_sorted(
                             let cur: u32 = sorted[mid];
                             match cur == target {
                                 true -> mid,
-                                _ ->
+                                false ->
                                     match cur < target {
                                         true -> search_u32_sorted(sorted, target, mid + 1u64, rem - 1u64),
-                                        _ -> search_u32_sorted(sorted, target, lo, half)
+                                        false -> search_u32_sorted(sorted, target, lo, half)
                                     }
                             }
                         },
-                        _ -> sorted.length
+                        false -> sorted.length
                     }
                 },
-                _ -> sorted.length
+                false -> sorted.length
             }
         },
-        _ -> sorted.length
+        false -> sorted.length
     }
 }
 
@@ -727,10 +727,10 @@ machine qual_less(
 ) -> bool8 {
     match a.structural_index < b.structural_index {
         true -> true,
-        _ ->
+        false ->
             match a.structural_index > b.structural_index {
                 true -> false,
-                _ -> a.domain_symbol < b.domain_symbol
+                false -> a.domain_symbol < b.domain_symbol
             }
     }
 }
@@ -844,11 +844,11 @@ machine dedup_quals(
                     rows[0u64] = cur;
                     dedup_quals(rows, n, read_idx + 1u64, 1u64)
                 },
-                _ -> {
+                false -> {
                     let prev_idx: u64 = write_len - 1u64;
                     match qual_eq(rows[prev_idx], cur) {
                         true -> dedup_quals(rows, n, read_idx + 1u64, write_len),
-                        _ -> {
+                        false -> {
                             rows[write_len] = cur;
                             dedup_quals(rows, n, read_idx + 1u64, write_len + 1u64)
                         }
@@ -856,7 +856,7 @@ machine dedup_quals(
                 }
             }
         },
-        _ -> write_len
+        false -> write_len
     }
 }
 
@@ -893,12 +893,12 @@ public machine project_parameter_qualifications(
                                 };
                                 walk(spos, ins, dst, idx + 1u64, out_len + 1u64)
                             },
-                            _ -> ProjectQualificationsOutcome { status: TT_ERR_CAPACITY, count: out_len }
+                            false -> ProjectQualificationsOutcome { status: TT_ERR_CAPACITY, count: out_len }
                         },
-                    _ -> walk(spos, ins, dst, idx + 1u64, out_len)
+                    false -> walk(spos, ins, dst, idx + 1u64, out_len)
                 }
             },
-            _ -> {
+            false -> {
                 heapsort_quals(dst, out_len);
                 let unique: u64 = dedup_quals(dst, out_len, 0u64, 0u64);
                 ProjectQualificationsOutcome { status: TT_OK, count: unique }

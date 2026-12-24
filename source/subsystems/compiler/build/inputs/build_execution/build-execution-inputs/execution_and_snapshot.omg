@@ -79,7 +79,7 @@ public machine snapshot_for_activation(
 ) -> BuildSnapshotState {
     let cap: u8 = match dependency_activation {
         true -> CAPTURE_PACKAGE_INVENTORY,
-        _ -> CAPTURE_REQUIRED_SOURCES
+        false -> CAPTURE_REQUIRED_SOURCES
     };
     BuildSnapshotState {
         capture_kind: cap,
@@ -128,7 +128,7 @@ public machine resolve_compilation_defaults(
             out.profile_id = host_profile_id;
             finish_snapshot(out, has_root_canonical_metadata, has_anonymous_source)
         },
-        _ -> finish_snapshot(out, has_root_canonical_metadata, has_anonymous_source)
+        false -> finish_snapshot(out, has_root_canonical_metadata, has_anonymous_source)
     }
 
     machine finish_snapshot(
@@ -143,7 +143,7 @@ public machine resolve_compilation_defaults(
                 res.snapshot = snapshot_for_activation(res.dependency_activation);
                 res
             },
-            _ -> res
+            false -> res
         }
     }
 }
@@ -159,10 +159,10 @@ public machine product_source_dir_is_canonical(
 ) -> bool8 {
     transition bytes.length == 0u64 {
         true -> true,
-        _ -> {
+        false -> {
             transition bytes[0u64] == 47u8 || bytes[bytes.length - 1u64] == 47u8 {
                 true -> false,
-                _ -> walk(bytes, 0u64, 0u64)
+                false -> walk(bytes, 0u64, 0u64)
             }
         }
     }
@@ -177,7 +177,7 @@ public machine product_source_dir_is_canonical(
         let seg_len: u64 = end - start;
         transition seg_len == 0u64 {
             true -> false,
-            _ -> {
+            false -> {
                 transition start < bytes.length {
                     false -> false,
                     true -> {
@@ -185,7 +185,7 @@ public machine product_source_dir_is_canonical(
                             true -> {
                                 bytes[start] != 46u8
                             },
-                            _ -> {
+                            false -> {
                                 transition seg_len == 2u64 {
                                     true -> {
                                         let p1: u64 = start + 1u64;
@@ -193,10 +193,10 @@ public machine product_source_dir_is_canonical(
                                             true -> {
                                                 !(bytes[start] == 46u8 && bytes[p1] == 46u8)
                                             },
-                                            _ -> false
+                                            false -> false
                                         }
                                     },
-                                    _ -> true
+                                    false -> true
                                 }
                             }
                         }
@@ -216,19 +216,19 @@ public machine product_source_dir_is_canonical(
         terminates by bytes.length - idx {
         transition idx == bytes.length {
             true -> segment_ok(bytes, seg_start, idx),
-            _ -> {
+            false -> {
                 let b: u8 = bytes[idx];
                 transition b == 0u8 || b == 92u8 {
                     true -> false,
-                    _ -> {
+                    false -> {
                         transition b == 47u8 {
                             true -> {
                                 transition !segment_ok(bytes, seg_start, idx) {
                                     true -> false,
-                                    _ -> walk(bytes, idx + 1u64, idx + 1u64)
+                                    false -> walk(bytes, idx + 1u64, idx + 1u64)
                                 }
                             },
-                            _ -> walk(bytes, idx + 1u64, seg_start)
+                            false -> walk(bytes, idx + 1u64, seg_start)
                         }
                     }
                 }
@@ -243,7 +243,7 @@ public machine validate_product_source_dir(
 ) -> u8 {
     transition product_source_dir_is_canonical(bytes) {
         true -> ADMIT_OK,
-        _ -> ADMIT_ERR_INVALID_PRODUCT_DIR
+        false -> ADMIT_ERR_INVALID_PRODUCT_DIR
     }
 }
 
@@ -276,18 +276,18 @@ public machine select_unique_build_machine(
             true -> {
                 transition found_one {
                     true -> BuildMachineSelectResult { status: ADMIT_OK, symbol_id: matched_sym },
-                    _ -> BuildMachineSelectResult { status: ADMIT_ERR_NO_MATCH, symbol_id: 0u64 }
+                    false -> BuildMachineSelectResult { status: ADMIT_ERR_NO_MATCH, symbol_id: 0u64 }
                 }
             },
-            _ -> {
+            false -> {
                 let c: TypedMachineCandidate = candidates[idx];
                 let matches: bool8 = c.source_is_selected && c.has_source_span && c.source_id == src_id && c.span_start == s_start && c.span_end == s_end;
                 transition !matches {
                     true -> walk(candidates, cand_len, src_id, s_start, s_end, idx + 1u64, found_one, matched_sym),
-                    _ -> {
+                    false -> {
                         transition found_one {
                             true -> BuildMachineSelectResult { status: ADMIT_ERR_AMBIGUOUS, symbol_id: 0u64 },
-                            _ -> walk(candidates, cand_len, src_id, s_start, s_end, idx + 1u64, true, c.symbol_id)
+                            false -> walk(candidates, cand_len, src_id, s_start, s_end, idx + 1u64, true, c.symbol_id)
                         }
                     }
                 }
@@ -302,6 +302,6 @@ public machine decide_build_execution_mode(
 ) -> u8 {
     transition filesystem_reachable {
         true -> MODE_GRANTED,
-        _ -> MODE_PURE
+        false -> MODE_PURE
     }
 }

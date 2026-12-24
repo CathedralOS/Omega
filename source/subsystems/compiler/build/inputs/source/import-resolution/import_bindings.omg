@@ -87,7 +87,7 @@ public machine scope_order(
 ) -> u8 {
     match scope == |fi|::SCOPE_PRODUCT {
         true -> 0u8,
-        _ -> 1u8
+        false -> 1u8
     }
 }
 
@@ -97,16 +97,16 @@ machine cmp_source_ordinal(
 ) -> i8 {
     transition a.source_id < b.source_id {
         true -> -1i8,
-        _ -> {
+        false -> {
             transition a.source_id > b.source_id {
                 true -> 1i8,
-                _ -> {
+                false -> {
                     transition a.ordinal < b.ordinal {
                         true -> -1i8,
-                        _ -> {
+                        false -> {
                             transition a.ordinal > b.ordinal {
                                 true -> 1i8,
-                                _ -> 0i8
+                                false -> 0i8
                             }
                         }
                     }
@@ -123,28 +123,28 @@ public machine lookup_sorted_source_ordinal(
 ) -> SortedSearchHit {
     transition sorted.length == 0u64 {
         true -> SortedSearchHit { found: false, index: 0u64 },
-        _ -> {
+        false -> {
             let c0: i8 = cmp_source_ordinal(sorted[0u64], target);
             transition c0 == 0i8 {
                 true -> SortedSearchHit { found: true, index: 0u64 },
-                _ -> {
+                false -> {
                     transition c0 > 0i8 {
                         true -> SortedSearchHit { found: false, index: 0u64 },
-                        _ -> {
+                        false -> {
                             let last: u64 = sorted.length - 1u64;
                             transition last == 0u64 {
                                 true -> SortedSearchHit { found: false, index: 0u64 },
-                                _ -> {
+                                false -> {
                                     let cl: i8 = cmp_source_ordinal(sorted[last], target);
                                     transition cl == 0i8 {
                                         true -> SortedSearchHit { found: true, index: last },
-                                        _ -> {
+                                        false -> {
                                             transition cl < 0i8 {
                                                 true -> SortedSearchHit { found: false, index: 0u64 },
-                                                _ -> {
+                                                false -> {
                                                     transition last > 1u64 {
                                                         true -> bsearch(sorted, target, 1u64, last - 1u64),
-                                                        _ -> SortedSearchHit { found: false, index: 0u64 }
+                                                        false -> SortedSearchHit { found: false, index: 0u64 }
                                                     }
                                                 }
                                             }
@@ -170,7 +170,7 @@ public machine lookup_sorted_source_ordinal(
         terminates by len {
         transition len == 0u64 {
             true -> SortedSearchHit { found: false, index: 0u64 },
-            _ -> {
+            false -> {
                 let half: u64 = len / 2u64;
                 transition half < len && half <= sorted.length - lo {
                     true -> {
@@ -178,21 +178,21 @@ public machine lookup_sorted_source_ordinal(
                         let c: i8 = cmp_source_ordinal(sorted[mid], target);
                         transition c == 0i8 {
                             true -> SortedSearchHit { found: true, index: mid },
-                            _ -> {
+                            false -> {
                                 transition c < 0i8 {
                                     true -> {
                                         let rem: u64 = len - half;
                                         transition rem >= 1u64 {
                                             true -> bsearch(sorted, target, mid + 1u64, rem - 1u64),
-                                            _ -> SortedSearchHit { found: false, index: 0u64 }
+                                            false -> SortedSearchHit { found: false, index: 0u64 }
                                         }
                                     },
-                                    _ -> bsearch(sorted, target, lo, half)
+                                    false -> bsearch(sorted, target, lo, half)
                                 }
                             }
                         }
                     },
-                    _ -> SortedSearchHit { found: false, index: 0u64 }
+                    false -> SortedSearchHit { found: false, index: 0u64 }
                 }
             }
         }
@@ -207,20 +207,20 @@ public machine first_sorted_index_for_file(
     ensures result <= sources.length {
     transition sources.length == 0u64 {
         true -> 0u64,
-        _ -> {
+        false -> {
             transition !(sources[0u64].file_id < target_file_id) {
                 true -> 0u64,
-                _ -> {
+                false -> {
                     let last: u64 = sources.length - 1u64;
                     transition last == 0u64 {
                         true -> 1u64,
-                        _ -> {
+                        false -> {
                             transition sources[last].file_id < target_file_id {
                                 true -> sources.length,
-                                _ -> {
+                                false -> {
                                     transition last == 1u64 || sources[last - 1u64].file_id < target_file_id {
                                         true -> last,
-                                        _ -> lower_bound(sources, target_file_id, 1u64, last - 1u64)
+                                        false -> lower_bound(sources, target_file_id, 1u64, last - 1u64)
                                     }
                                 }
                             }
@@ -243,7 +243,7 @@ public machine first_sorted_index_for_file(
         terminates by len {
         transition len == 0u64 {
             true -> lo,
-            _ -> {
+            false -> {
                 let half: u64 = len / 2u64;
                 transition half < len && half <= sources.length - lo {
                     true -> {
@@ -253,13 +253,13 @@ public machine first_sorted_index_for_file(
                                 let rem: u64 = len - half;
                                 transition rem >= 1u64 {
                                     true -> lower_bound(sources, target_file_id, mid + 1u64, rem - 1u64),
-                                    _ -> lo
+                                    false -> lo
                                 }
                             },
-                            _ -> lower_bound(sources, target_file_id, lo, half)
+                            false -> lower_bound(sources, target_file_id, lo, half)
                         }
                     },
-                    _ -> lo
+                    false -> lo
                 }
             }
         }
@@ -277,7 +277,7 @@ machine is_sorted_source_ordinals(
 ) -> bool8 {
     transition sorted.length <= 1u64 {
         true -> true,
-        _ -> scan(sorted, 1u64)
+        false -> scan(sorted, 1u64)
     }
 
     machine scan(
@@ -292,7 +292,7 @@ machine is_sorted_source_ordinals(
             true -> {
                 transition cmp_source_ordinal(xs[idx - 1u64], xs[idx]) <= 0i8 {
                     true -> scan(xs, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
             }
         }
@@ -304,7 +304,7 @@ machine is_sorted_sources_by_file(
 ) -> bool8 {
     transition sources.length <= 1u64 {
         true -> true,
-        _ -> scan(sources, 1u64)
+        false -> scan(sources, 1u64)
     }
 
     machine scan(
@@ -319,7 +319,7 @@ machine is_sorted_sources_by_file(
             true -> {
                 transition xs[idx - 1u64].file_id <= xs[idx].file_id {
                     true -> scan(xs, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
             }
         }
@@ -331,7 +331,7 @@ machine is_sorted_imports(
 ) -> bool8 {
     transition imports.length <= 1u64 {
         true -> true,
-        _ -> scan(imports, 1u64)
+        false -> scan(imports, 1u64)
     }
 
     machine scan(
@@ -349,7 +349,7 @@ machine is_sorted_imports(
                 let ordered: bool8 = a.importer_source_id < b.importer_source_id || (a.importer_source_id == b.importer_source_id && a.ordinal <= b.ordinal);
                 transition ordered {
                     true -> scan(xs, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
             }
         }
@@ -370,7 +370,7 @@ public machine resolve_pending_package_import(
 ) -> PendingResolveResult {
     transition !is_valid_scope(scope) {
         true -> PendingResolveResult { status: RESOLVE_ERR_MISSING, selected_file_id: 0u64 },
-        _ -> {
+        false -> {
             mutable distinct_count: u64 = 0u64;
             mutable first_id: u64 = 0u64;
             match has_physical {
@@ -378,13 +378,13 @@ public machine resolve_pending_package_import(
                     distinct_count = 1u64;
                     first_id = physical_file_id;
                 },
-                _ ->
+                false ->
                     match has_emitted_non_base {
                         true -> {
                             distinct_count = 1u64;
                             first_id = emitted_file_id;
                         },
-                        _ -> {}
+                        false -> {}
                     }
             };
             scan_handoffs(scope, handoff_file_ids, 0u64, distinct_count, first_id)
@@ -406,25 +406,25 @@ public machine resolve_pending_package_import(
                     true -> {
                         transition scope == |fi|::SCOPE_BUILD {
                             true -> PendingResolveResult { status: RESOLVE_OK_UNBOUND_BUILD, selected_file_id: 0u64 },
-                            _ -> PendingResolveResult { status: RESOLVE_ERR_MISSING, selected_file_id: 0u64 }
+                            false -> PendingResolveResult { status: RESOLVE_ERR_MISSING, selected_file_id: 0u64 }
                         }
                     },
-                    _ -> {
+                    false -> {
                         transition count == 1u64 {
                             true -> PendingResolveResult { status: RESOLVE_OK_SINGLE, selected_file_id: first_id },
-                            _ -> PendingResolveResult { status: RESOLVE_ERR_AMBIGUOUS, selected_file_id: 0u64 }
+                            false -> PendingResolveResult { status: RESOLVE_ERR_AMBIGUOUS, selected_file_id: 0u64 }
                         }
                     }
                 }
             },
-            _ -> {
+            false -> {
                 let fid: u64 = handoff_file_ids[idx];
                 transition count == 0u64 {
                     true -> scan_handoffs(scope, handoff_file_ids, idx + 1u64, 1u64, fid),
-                    _ -> {
+                    false -> {
                         transition fid == first_id {
                             true -> scan_handoffs(scope, handoff_file_ids, idx + 1u64, count, first_id),
-                            _ -> PendingResolveResult { status: RESOLVE_ERR_AMBIGUOUS, selected_file_id: 0u64 }
+                            false -> PendingResolveResult { status: RESOLVE_ERR_AMBIGUOUS, selected_file_id: 0u64 }
                         }
                     }
                 }
@@ -454,11 +454,11 @@ machine contains_pending_row(
         terminates by len - idx {
         transition idx == len {
             true -> false,
-            _ -> {
+            false -> {
                 let r: PendingBuildImportRow = rows[idx];
                 transition r.source_id == source_id && r.target_id == target_id {
                     true -> true,
-                    _ -> walk(rows, len, source_id, target_id, idx + 1u64)
+                    false -> walk(rows, len, source_id, target_id, idx + 1u64)
                 }
             }
         }
@@ -474,11 +474,11 @@ public machine collect_pending_build_imports(
 ) -> PendingCollectResult {
     transition !is_sorted_source_ordinals(resolved_sorted) {
         true -> PendingCollectResult { count: 0u64, overflow: true },
-        _ -> {
+        false -> {
             let check: PendingCollectResult = validate_capacity(resolved_sorted, candidates, out_rows.length, 0u64, 0u64);
             transition check.overflow {
                 true -> PendingCollectResult { count: 0u64, overflow: true },
-                _ -> walk(resolved_sorted, candidates, out_rows, 0u64, 0u64)
+                false -> walk(resolved_sorted, candidates, out_rows, 0u64, 0u64)
             }
         }
     }
@@ -496,12 +496,12 @@ public machine collect_pending_build_imports(
         terminates by limit - idx {
         transition idx == limit {
             true -> false,
-            _ -> {
+            false -> {
                 let prev: BuildImportCandidate = candidates[idx];
                 let same_pair: bool8 = prev.source_is_selected && prev.requires_build_binding && prev.source_id == source_id && prev.target_id == target_id;
                 transition same_pair && !lookup_sorted_source_ordinal(resolved_sorted, SourceOrdinalKey { source_id: prev.source_id, ordinal: prev.ordinal }).found {
                     true -> true,
-                    _ -> earlier_pending_duplicate(resolved_sorted, candidates, limit, source_id, target_id, idx + 1u64)
+                    false -> earlier_pending_duplicate(resolved_sorted, candidates, limit, source_id, target_id, idx + 1u64)
                 }
             }
         }
@@ -519,22 +519,22 @@ public machine collect_pending_build_imports(
         terminates by candidates.length - idx {
         transition idx == candidates.length {
             true -> PendingCollectResult { count: needed, overflow: false },
-            _ -> {
+            false -> {
                 let cand: BuildImportCandidate = candidates[idx];
                 let need: bool8 = cand.source_is_selected && cand.requires_build_binding;
                 transition !need {
                     true -> validate_capacity(resolved_sorted, candidates, capacity, idx + 1u64, needed),
-                    _ -> {
+                    false -> {
                         let hit: SortedSearchHit = lookup_sorted_source_ordinal(
                             resolved_sorted,
                             SourceOrdinalKey { source_id: cand.source_id, ordinal: cand.ordinal }
                         );
                         transition hit.found || earlier_pending_duplicate(resolved_sorted, candidates, idx, cand.source_id, cand.target_id, 0u64) {
                             true -> validate_capacity(resolved_sorted, candidates, capacity, idx + 1u64, needed),
-                            _ -> {
+                            false -> {
                                 transition needed == capacity {
                                     true -> PendingCollectResult { count: 0u64, overflow: true },
-                                    _ -> validate_capacity(resolved_sorted, candidates, capacity, idx + 1u64, needed + 1u64)
+                                    false -> validate_capacity(resolved_sorted, candidates, capacity, idx + 1u64, needed + 1u64)
                                 }
                             }
                         }
@@ -556,25 +556,25 @@ public machine collect_pending_build_imports(
         terminates by candidates.length - idx {
         transition idx == candidates.length {
             true -> PendingCollectResult { count: written, overflow: false },
-            _ -> {
+            false -> {
                 let cand: BuildImportCandidate = candidates[idx];
                 let need: bool8 = cand.source_is_selected && cand.requires_build_binding;
                 transition !need {
                     true -> walk(resolved_sorted, candidates, out_rows, idx + 1u64, written),
-                    _ -> {
+                    false -> {
                         let hit: SortedSearchHit = lookup_sorted_source_ordinal(
                             resolved_sorted,
                             SourceOrdinalKey { source_id: cand.source_id, ordinal: cand.ordinal }
                         );
                         transition hit.found {
                             true -> walk(resolved_sorted, candidates, out_rows, idx + 1u64, written),
-                            _ -> {
+                            false -> {
                                 transition contains_pending_row(@out_rows[..], written, cand.source_id, cand.target_id) {
                                     true -> walk(resolved_sorted, candidates, out_rows, idx + 1u64, written),
-                                    _ -> {
+                                    false -> {
                                         transition written == out_rows.length {
                                             true -> PendingCollectResult { count: 0u64, overflow: true },
-                                            _ -> {
+                                            false -> {
                                                 out_rows[written] = PendingBuildImportRow { source_id: cand.source_id, target_id: cand.target_id };
                                                 walk(resolved_sorted, candidates, out_rows, idx + 1u64, written + 1u64)
                                             }
@@ -607,19 +607,19 @@ machine scan_scope_matches(
     terminates by sources_sorted.length - idx {
     transition idx == sources_sorted.length {
         true -> ScopeMatchResult { count: found_count, first_index: first_index },
-        _ -> {
+        false -> {
             let row: SelectedSourceEntry = sources_sorted[idx];
             transition row.file_id != file_id {
                 true -> ScopeMatchResult { count: found_count, first_index: first_index },
-                _ -> {
+                false -> {
                     transition row.dependency_scope == scope {
                         true -> {
                             transition found_count == 0u64 {
                                 true -> scan_scope_matches(sources_sorted, file_id, scope, idx + 1u64, 1u64, idx),
-                                _ -> ScopeMatchResult { count: 2u64, first_index: first_index }
+                                false -> ScopeMatchResult { count: 2u64, first_index: first_index }
                             }
                         },
-                        _ -> scan_scope_matches(sources_sorted, file_id, scope, idx + 1u64, found_count, first_index)
+                        false -> scan_scope_matches(sources_sorted, file_id, scope, idx + 1u64, found_count, first_index)
                     }
                 }
             }
@@ -647,14 +647,14 @@ public machine retain_import_bindings(
     };
     transition !is_sorted_sources_by_file(sources_sorted) {
         true -> RetainBindingsResult { status: RETAIN_ERR_MISSING_SELECTED_SOURCE, count: 0u64 },
-        _ -> {
+        false -> {
             transition !is_sorted_imports(imports_sorted) {
                 true -> RetainBindingsResult { status: RETAIN_ERR_CONFLICTING_OCCURRENCE, count: 0u64 },
-                _ -> {
+                false -> {
                     let check: RetainBindingsResult = validate_walk(sources_sorted, imports_sorted, out_bindings.length, 0u64, 0u64, false, empty_row, 0u64);
                     transition check.status != RETAIN_OK {
                         true -> RetainBindingsResult { status: check.status, count: 0u64 },
-                        _ -> walk(sources_sorted, imports_sorted, out_bindings, 0u64, 0u64, false, empty_row, 0u64)
+                        false -> walk(sources_sorted, imports_sorted, out_bindings, 0u64, 0u64, false, empty_row, 0u64)
                     }
                 }
             }
@@ -676,19 +676,19 @@ public machine retain_import_bindings(
         terminates by imports_sorted.length - idx {
         transition idx == imports_sorted.length {
             true -> RetainBindingsResult { status: RETAIN_OK, count: written },
-            _ -> {
+            false -> {
                 let imp: ResolvedImportRow = imports_sorted[idx];
                 transition !is_valid_scope(imp.importer_scope) {
                     true -> RetainBindingsResult { status: RETAIN_ERR_MISSING_SELECTED_SOURCE, count: 0u64 },
-                    _ -> {
+                    false -> {
                         let pos: u64 = first_sorted_index_for_file(sources_sorted, imp.target_file_id);
                         let matched: ScopeMatchResult = scan_scope_matches(sources_sorted, imp.target_file_id, imp.importer_scope, pos, 0u64, 0u64);
                         transition matched.count == 0u64 {
                             true -> RetainBindingsResult { status: RETAIN_ERR_MISSING_SELECTED_SOURCE, count: 0u64 },
-                            _ -> {
+                            false -> {
                                 transition matched.count > 1u64 {
                                     true -> RetainBindingsResult { status: RETAIN_ERR_AMBIGUOUS_SELECTED_SOURCE, count: 0u64 },
-                                    _ -> {
+                                    false -> {
                                         transition matched.first_index < sources_sorted.length {
                                             true -> {
                                                 let decl: SelectedSourceEntry = sources_sorted[matched.first_index];
@@ -700,7 +700,7 @@ public machine retain_import_bindings(
                                                             && prev_decl_source_id == decl.source_id;
                                                         transition !exact_same {
                                                             true -> RetainBindingsResult { status: RETAIN_ERR_CONFLICTING_OCCURRENCE, count: 0u64 },
-                                                            _ ->
+                                                            false ->
                                                                 validate_walk(
                                                                     sources_sorted,
                                                                     imports_sorted,
@@ -713,10 +713,10 @@ public machine retain_import_bindings(
                                                                 )
                                                         }
                                                     },
-                                                    _ -> {
+                                                    false -> {
                                                         transition written == capacity {
                                                             true -> RetainBindingsResult { status: RETAIN_ERR_CAPACITY, count: 0u64 },
-                                                            _ ->
+                                                            false ->
                                                                 validate_walk(
                                                                     sources_sorted,
                                                                     imports_sorted,
@@ -731,7 +731,7 @@ public machine retain_import_bindings(
                                                     }
                                                 }
                                             },
-                                            _ -> RetainBindingsResult { status: RETAIN_ERR_MISSING_SELECTED_SOURCE, count: 0u64 }
+                                            false -> RetainBindingsResult { status: RETAIN_ERR_MISSING_SELECTED_SOURCE, count: 0u64 }
                                         }
                                     }
                                 }
@@ -758,16 +758,16 @@ public machine retain_import_bindings(
         terminates by imports_sorted.length - idx {
         transition idx == imports_sorted.length {
             true -> RetainBindingsResult { status: RETAIN_OK, count: written },
-            _ -> {
+            false -> {
                 let imp: ResolvedImportRow = imports_sorted[idx];
                 let pos: u64 = first_sorted_index_for_file(sources_sorted, imp.target_file_id);
                 let matched: ScopeMatchResult = scan_scope_matches(sources_sorted, imp.target_file_id, imp.importer_scope, pos, 0u64, 0u64);
                 transition matched.count == 0u64 {
                     true -> RetainBindingsResult { status: RETAIN_ERR_MISSING_SELECTED_SOURCE, count: 0u64 },
-                    _ -> {
+                    false -> {
                         transition matched.count > 1u64 {
                             true -> RetainBindingsResult { status: RETAIN_ERR_AMBIGUOUS_SELECTED_SOURCE, count: 0u64 },
-                            _ -> {
+                            false -> {
                                 transition matched.first_index < sources_sorted.length {
                                     true -> {
                                         let decl: SelectedSourceEntry = sources_sorted[matched.first_index];
@@ -779,7 +779,7 @@ public machine retain_import_bindings(
                                                     && prev_decl_source_id == decl.source_id;
                                                 transition !exact_same {
                                                     true -> RetainBindingsResult { status: RETAIN_ERR_CONFLICTING_OCCURRENCE, count: 0u64 },
-                                                    _ ->
+                                                    false ->
                                                         walk(
                                                             sources_sorted,
                                                             imports_sorted,
@@ -792,10 +792,10 @@ public machine retain_import_bindings(
                                                         )
                                                 }
                                             },
-                                            _ -> {
+                                            false -> {
                                                 transition written == out_bindings.length {
                                                     true -> RetainBindingsResult { status: RETAIN_ERR_CAPACITY, count: 0u64 },
-                                                    _ -> {
+                                                    false -> {
                                                         let has_dep: bool8 = imp.has_package_alias && decl.has_package_identity;
                                                         out_bindings[written] = RetainedImportBinding {
                                                             importer_source_id: imp.importer_source_id,
@@ -804,11 +804,11 @@ public machine retain_import_bindings(
                                                             has_dependency_custody: has_dep,
                                                             package_alias_id: match has_dep {
                                                                 true -> imp.package_alias_id,
-                                                                _ -> 0u64
+                                                                false -> 0u64
                                                             },
                                                             package_identity: match has_dep {
                                                                 true -> decl.package_identity,
-                                                                _ -> 0u64
+                                                                false -> 0u64
                                                             }
                                                         };
                                                         walk(
@@ -826,7 +826,7 @@ public machine retain_import_bindings(
                                             }
                                         }
                                     },
-                                    _ -> RetainBindingsResult { status: RETAIN_ERR_MISSING_SELECTED_SOURCE, count: 0u64 }
+                                    false -> RetainBindingsResult { status: RETAIN_ERR_MISSING_SELECTED_SOURCE, count: 0u64 }
                                 }
                             }
                         }

@@ -61,9 +61,9 @@ machine find_supplier_slice(
         true ->
             match |ar|::bytes_eq(@suppliers[supplier_index].package_digest[..], package_digest) {
                 true -> supplier_index,
-                _ -> find_supplier_slice(suppliers, package_digest, supplier_index + 1u64, supplier_count)
+                false -> find_supplier_slice(suppliers, package_digest, supplier_index + 1u64, supplier_count)
             },
-        _ -> supplier_count
+        false -> supplier_count
     }
 }
 
@@ -80,9 +80,9 @@ machine find_use_slice(
         true ->
             match |ar|::bytes_eq(@uses[use_index].owner_package[..], owner_package) && |ar|::bytes_eq(@uses[use_index].declaration_hash[..], declaration_hash) {
                 true -> use_index,
-                _ -> find_use_slice(uses, owner_package, declaration_hash, use_index + 1u64, use_count)
+                false -> find_use_slice(uses, owner_package, declaration_hash, use_index + 1u64, use_count)
             },
-        _ -> use_count
+        false -> use_count
     }
 }
 
@@ -101,7 +101,7 @@ public machine carried_add_supplier_slices(
                 status: CARRIED_ERR_TARGET_MISMATCH,
                 supplier_count: supplier_count
             },
-        _ ->
+        false ->
             match supplier_count <= suppliers.length {
                 true ->
                     match find_supplier_slice(@suppliers[..], @package_digest[..], 0u64, supplier_count) < supplier_count {
@@ -109,7 +109,7 @@ public machine carried_add_supplier_slices(
                                 status: CARRIED_ERR_DUPLICATE_SUPPLIER,
                                 supplier_count: supplier_count
                             },
-                        _ ->
+                        false ->
                             match supplier_count < suppliers.length {
                                 true -> {
                                     suppliers[supplier_count] = SupplierCommitment {
@@ -118,10 +118,10 @@ public machine carried_add_supplier_slices(
                                     };
                                     CarriedAddSupplierOutcome { status: CARRIED_OK, supplier_count: supplier_count + 1u64 }
                                 },
-                                _ -> CarriedAddSupplierOutcome { status: CARRIED_ERR_CAPACITY, supplier_count: supplier_count }
+                                false -> CarriedAddSupplierOutcome { status: CARRIED_ERR_CAPACITY, supplier_count: supplier_count }
                             }
                     },
-                _ -> CarriedAddSupplierOutcome { status: CARRIED_ERR_CAPACITY, supplier_count: supplier_count }
+                false -> CarriedAddSupplierOutcome { status: CARRIED_ERR_CAPACITY, supplier_count: supplier_count }
             }
     }
 }
@@ -139,7 +139,7 @@ public machine carried_retain_slices(
     ensures result.status != CARRIED_OK || result.use_count <= uses.length {
     match exposure != EXPOSURE_PRIVATE_IMPLEMENTATION && exposure != EXPOSURE_PUBLIC_INTERFACE {
         true -> CarriedRetainOutcome { status: CARRIED_ERR_INVALID_EXPOSURE, use_count: use_count },
-        _ ->
+        false ->
             match supplier_count <= suppliers.length && use_count <= uses.length {
                 true -> {
                     let supplier_index: u64 = find_supplier_slice(suppliers, @owner_package[..], 0u64, supplier_count);
@@ -153,11 +153,11 @@ public machine carried_retain_slices(
                                         true -> {
                                             uses[existing_use_index].exposure = EXPOSURE_PUBLIC_INTERFACE;
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     CarriedRetainOutcome { status: CARRIED_OK, use_count: use_count }
                                 },
-                                _ ->
+                                false ->
                                     match use_count < uses.length {
                                         true -> {
                                             uses[use_count] = CarriedTypeUse {
@@ -168,14 +168,14 @@ public machine carried_retain_slices(
                                             };
                                             CarriedRetainOutcome { status: CARRIED_OK, use_count: use_count + 1u64 }
                                         },
-                                        _ -> CarriedRetainOutcome { status: CARRIED_ERR_CAPACITY, use_count: use_count }
+                                        false -> CarriedRetainOutcome { status: CARRIED_ERR_CAPACITY, use_count: use_count }
                                     }
                             }
                         },
-                        _ -> CarriedRetainOutcome { status: CARRIED_ERR_MISSING_SUPPLIER, use_count: use_count }
+                        false -> CarriedRetainOutcome { status: CARRIED_ERR_MISSING_SUPPLIER, use_count: use_count }
                     }
                 },
-                _ -> CarriedRetainOutcome { status: CARRIED_ERR_CAPACITY, use_count: use_count }
+                false -> CarriedRetainOutcome { status: CARRIED_ERR_CAPACITY, use_count: use_count }
             }
     }
 }
@@ -201,7 +201,7 @@ public machine arena_visited_init_slice(
                 slots[slot_index] = 0u64;
                 zero_generations(slots, slot_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -218,13 +218,13 @@ public machine arena_visited_insert_slice(
             let stamp: u64 = (generation as u64) + 1u64;
             match generations[slot_index] == stamp {
                 true -> ARENA_VISITED_ALREADY_SEEN,
-                _ -> {
+                false -> {
                     generations[slot_index] = stamp;
                     ARENA_VISITED_INSERTED
                 }
             }
         },
-        _ -> ARENA_VISITED_ERR_CAPACITY
+        false -> ARENA_VISITED_ERR_CAPACITY
     }
 }
 
@@ -276,16 +276,16 @@ public machine unique_declaration_by_key(
                 true -> {
                     let has_dup: bool8 = match start + 1u64 < rows.length {
                         true -> rows[start + 1u64].key_id == key_id,
-                        _ -> false
+                        false -> false
                     };
                     match has_dup {
                         true -> UniqueJoinResult { found_unique: false, owner_symbol: 0u32 },
-                        _ -> UniqueJoinResult { found_unique: true, owner_symbol: rows[start].owner_symbol }
+                        false -> UniqueJoinResult { found_unique: true, owner_symbol: rows[start].owner_symbol }
                     }
                 },
-                _ -> UniqueJoinResult { found_unique: false, owner_symbol: 0u32 }
+                false -> UniqueJoinResult { found_unique: false, owner_symbol: 0u32 }
             },
-        _ -> UniqueJoinResult { found_unique: false, owner_symbol: 0u32 }
+        false -> UniqueJoinResult { found_unique: false, owner_symbol: 0u32 }
     }
 
     machine lower_bound(
@@ -307,16 +307,16 @@ public machine unique_declaration_by_key(
                                 let mid: u64 = lo + half;
                                 match rs[mid].key_id < target {
                                     true -> lower_bound(rs, target, mid + 1u64, rem - 1u64),
-                                    _ -> lower_bound(rs, target, lo, half)
+                                    false -> lower_bound(rs, target, lo, half)
                                 }
                             },
-                            _ -> lo
+                            false -> lo
                         }
                     },
-                    _ -> lo
+                    false -> lo
                 }
             },
-            _ -> lo
+            false -> lo
         }
     }
 }
@@ -392,20 +392,20 @@ public machine reviewed_service_lookup(
                                 let cur: u32 = rs[mid].service_id;
                                 match cur == target {
                                     true -> ReviewedServiceLookup { found: true, slot: mid },
-                                    _ ->
+                                    false ->
                                         match cur < target {
                                             true -> search(rs, target, mid + 1u64, rem - 1u64),
-                                            _ -> search(rs, target, lo, half)
+                                            false -> search(rs, target, lo, half)
                                         }
                                 }
                             },
-                            _ -> ReviewedServiceLookup { found: false, slot: lo }
+                            false -> ReviewedServiceLookup { found: false, slot: lo }
                         }
                     },
-                    _ -> ReviewedServiceLookup { found: false, slot: lo }
+                    false -> ReviewedServiceLookup { found: false, slot: lo }
                 }
             },
-            _ -> ReviewedServiceLookup { found: false, slot: lo }
+            false -> ReviewedServiceLookup { found: false, slot: lo }
         }
     }
 }

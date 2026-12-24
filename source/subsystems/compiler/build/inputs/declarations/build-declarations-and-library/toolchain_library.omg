@@ -65,7 +65,7 @@ public machine toolchain_recover_development_root(
 ) -> DevRootRecovery {
     transition has_recorded && recorded_has_core_dir {
         true -> DevRootRecovery { kind: DEV_ROOT_RECORDED, ancestor_index: 0u64 },
-        _ -> walk(has_recorded, ancestors_have_core_dir, 0u64)
+        false -> walk(has_recorded, ancestors_have_core_dir, 0u64)
     }
 
     machine walk(
@@ -79,13 +79,13 @@ public machine toolchain_recover_development_root(
             true -> {
                 transition has_recorded {
                     true -> DevRootRecovery { kind: DEV_ROOT_RECORDED, ancestor_index: 0u64 },
-                    _ -> DevRootRecovery { kind: DEV_ROOT_NONE, ancestor_index: 0u64 }
+                    false -> DevRootRecovery { kind: DEV_ROOT_NONE, ancestor_index: 0u64 }
                 }
             },
-            _ -> {
+            false -> {
                 transition ancestors_have_core_dir[idx] {
                     true -> DevRootRecovery { kind: DEV_ROOT_ANCESTOR, ancestor_index: idx },
-                    _ -> walk(has_recorded, ancestors_have_core_dir, idx + 1u64)
+                    false -> walk(has_recorded, ancestors_have_core_dir, idx + 1u64)
                 }
             }
         }
@@ -105,8 +105,11 @@ public machine validate_capture(
         !root_is_absolute -> TOOLCHAIN_ERR_RELATIVE_ROOT,
         !has_core_dir -> TOOLCHAIN_ERR_MISSING_CORE,
         contains_symlink -> TOOLCHAIN_ERR_CONTAINS_SYMLINK,
-        has_expected_digest && expected_digest != actual_digest -> TOOLCHAIN_ERR_DIGEST_MISMATCH,
-        _ -> TOOLCHAIN_OK
+        _ ->
+            match has_expected_digest && expected_digest != actual_digest {
+                true -> TOOLCHAIN_ERR_DIGEST_MISMATCH,
+                false -> TOOLCHAIN_OK
+            }
     }
 }
 
@@ -121,15 +124,15 @@ public machine toolchain_once_select(
             cell.selected_root_id = root_id;
             TOOLCHAIN_OK
         },
-        _ -> {
+        false -> {
             transition cell.state == LOCK_SELECTED {
                 true -> {
                     transition cell.selected_root_id == root_id {
                         true -> TOOLCHAIN_OK,
-                        _ -> TOOLCHAIN_ERR_ALREADY_SELECTED_DIFFERENT
+                        false -> TOOLCHAIN_ERR_ALREADY_SELECTED_DIFFERENT
                     }
                 },
-                _ -> TOOLCHAIN_ERR_DISCOVERY_ALREADY_FAILED
+                false -> TOOLCHAIN_ERR_DISCOVERY_ALREADY_FAILED
             }
         }
     }

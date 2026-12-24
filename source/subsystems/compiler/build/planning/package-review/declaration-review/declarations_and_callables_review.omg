@@ -182,20 +182,20 @@ public machine lookup_toolchain_source(
                                 let cur: u32 = rows[mid].source_id;
                                 match cur == target {
                                     true -> ToolchainLookupResult { status: DC_OK, slot: mid },
-                                    _ ->
+                                    false ->
                                         match cur < target {
                                             true -> search(rows, target, mid + 1u64, rem - 1u64),
-                                            _ -> search(rows, target, lo, half)
+                                            false -> search(rows, target, lo, half)
                                         }
                                 }
                             },
-                            _ -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: lo }
+                            false -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: lo }
                         }
                     },
-                    _ -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: lo }
+                    false -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: lo }
                 }
             },
-            _ -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: lo }
+            false -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: lo }
         }
     }
 }
@@ -235,10 +235,10 @@ public machine evaluate_dependency_custody(
                         action: DEP_ACTION_SKIP_UNOWNED,
                         effective_exposure: requested_exposure
                     },
-                _ -> {
+                false -> {
                     let eff_exp: u8 = match requested_exposure == |dr|::EXPOSURE_PUBLIC_INTERFACE && !owner_exposes_contract {
                         true -> |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION,
-                        _ -> requested_exposure
+                        false -> requested_exposure
                     };
                     match !symbol_is_valid {
                         true -> DependencyCustodyVerdict {
@@ -246,7 +246,7 @@ public machine evaluate_dependency_custody(
                                 action: DEP_ACTION_SKIP_NON_NOMINAL,
                                 effective_exposure: eff_exp
                             },
-                        _ -> {
+                        false -> {
                             let skip_kind: bool8 = symbol_kind == SYM_KIND_BUILTIN_TYPE || symbol_kind == SYM_KIND_PARAMETER || symbol_kind == SYM_KIND_TYPE_PARAMETER
                                 || symbol_kind == SYM_KIND_CONFORMANCE_PARAMETER || is_fixed_core_decl;
                             match skip_kind {
@@ -255,7 +255,7 @@ public machine evaluate_dependency_custody(
                                         action: DEP_ACTION_SKIP_NON_NOMINAL,
                                         effective_exposure: eff_exp
                                     },
-                                _ ->
+                                false ->
                                     match dep_has_package_owner && eff_exp == |dr|::EXPOSURE_PUBLIC_INTERFACE && !dep_is_public {
                                         true ->
                                             DependencyCustodyVerdict {
@@ -263,7 +263,7 @@ public machine evaluate_dependency_custody(
                                                 action: DEP_ACTION_SKIP_NON_NOMINAL,
                                                 effective_exposure: eff_exp
                                             },
-                                        _ ->
+                                        false ->
                                             match dep_has_package_owner && !|ar|::bytes_eq(@dep_owner_package[..], @reviewed_package[..]) {
                                                 true ->
                                                     match !owner_in_product || !dep_in_product_scope {
@@ -273,14 +273,14 @@ public machine evaluate_dependency_custody(
                                                                 action: DEP_ACTION_SKIP_NON_NOMINAL,
                                                                 effective_exposure: eff_exp
                                                             },
-                                                        _ ->
+                                                        false ->
                                                             DependencyCustodyVerdict {
                                                                 status: DC_OK,
                                                                 action: DEP_ACTION_RETAIN_CARRIED,
                                                                 effective_exposure: eff_exp
                                                             }
                                                     },
-                                                _ -> DependencyCustodyVerdict {
+                                                false -> DependencyCustodyVerdict {
                                                         status: DC_OK,
                                                         action: DEP_ACTION_LOCAL_OK,
                                                         effective_exposure: eff_exp
@@ -303,7 +303,7 @@ public machine validate_contract_domain_visibility(
 ) -> u8 {
     match !domain_is_public && (!same_owner_as_declaring || declaring_exposes_contract) {
         true -> DC_ERR_PRIVATE_CONTRACT_DOMAIN,
-        _ -> DC_OK
+        false -> DC_OK
     }
 }
 
@@ -444,9 +444,9 @@ machine math_param_seen_before(
         true ->
             match params[idx].symbol_id == symbol_id {
                 true -> true,
-                _ -> math_param_seen_before(params, symbol_id, idx + 1u64, limit)
+                false -> math_param_seen_before(params, symbol_id, idx + 1u64, limit)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -461,20 +461,20 @@ public machine validate_public_math_definition(
 ) -> u8 {
     match !is_definition_body {
         true -> DC_ERR_MATH_NON_DEFINITION,
-        _ ->
+        false ->
             match binder_count != 0u64 {
                 true -> DC_ERR_MATH_HAS_BINDERS,
-                _ ->
+                false ->
                     match params.length != expected_param_count {
                         true -> DC_ERR_MATH_STALE_PARAMS,
-                        _ -> {
+                        false -> {
                             let pst: u8 = check_params(definition_symbol, params, 0u64);
                             match pst != DC_OK {
                                 true -> pst,
-                                _ ->
+                                false ->
                                     match !result_is_ordinary_type {
                                         true -> DC_ERR_MATH_HIGHER_ORDER_TYPE,
-                                        _ -> DC_OK
+                                        false -> DC_OK
                                     }
                             }
                         }
@@ -495,14 +495,14 @@ public machine validate_public_math_definition(
                 let bad_param: bool8 = !p.is_relevant || !p.symbol_valid || p.parent_symbol != def_sym || math_param_seen_before(ps, p.symbol_id, 0u64, idx);
                 match bad_param {
                     true -> DC_ERR_MATH_INVALID_PARAM,
-                    _ ->
+                    false ->
                         match !p.is_ordinary_type {
                             true -> DC_ERR_MATH_HIGHER_ORDER_TYPE,
-                            _ -> check_params(def_sym, ps, idx + 1u64)
+                            false -> check_params(def_sym, ps, idx + 1u64)
                         }
                 }
             },
-            _ -> DC_OK
+            false -> DC_OK
         }
     }
 }
@@ -521,15 +521,15 @@ public machine validate_public_data_and_cleanup(
 ) -> u8 {
     match conformance_bound_count != 0u32 || has_quotient {
         true -> DC_ERR_DATA_BOUNDS_OR_QUOTIENT,
-        _ ->
+        false ->
             match !has_cleanup {
                 true -> DC_OK,
-                _ -> {
+                false -> {
                     let ok_cleanup: bool8 = cleanup_app_valid && cleanup_lexical_owner_matches && cleanup_reg_matches_binding && !cleanup_has_extra_args
                         && cleanup_machine_has_no_generics_or_bounds && cleanup_lifetimes_empty_or_ordered;
                     match ok_cleanup {
                         true -> DC_OK,
-                        _ -> DC_ERR_DATA_CLEANUP_ARGS
+                        false -> DC_ERR_DATA_CLEANUP_ARGS
                     }
                 }
             }
@@ -549,13 +549,13 @@ public machine classify_const_meaning(
 ) -> ConstMeaningVerdict {
     match pending_target_observation {
         true -> ConstMeaningVerdict { status: DC_OK, meaning_kind: CONST_MEANING_TARGET_DEPENDENT },
-        _ ->
+        false ->
             match !has_evaluated_value {
                 true -> ConstMeaningVerdict { status: DC_ERR_MISSING_CONST_VALUE, meaning_kind: 0u8 },
-                _ ->
+                false ->
                     match is_undetermined_nan {
                         true -> ConstMeaningVerdict { status: DC_OK, meaning_kind: CONST_MEANING_SEMANTIC_NAN },
-                        _ -> ConstMeaningVerdict { status: DC_OK, meaning_kind: CONST_MEANING_ENCODED }
+                        false -> ConstMeaningVerdict { status: DC_OK, meaning_kind: CONST_MEANING_ENCODED }
                     }
             }
     }
@@ -583,7 +583,7 @@ public machine classify_callable_role(
                 status: DC_OK,
                 role: match is_private_checked_body {
                     true -> CALL_ROLE_PRIVATE_CHECKED,
-                    _ -> CALL_ROLE_PUBLIC
+                    false -> CALL_ROLE_PUBLIC
                 },
                 supply: CALL_SUPPLY_CHECKED_BODY
             },
@@ -602,7 +602,7 @@ public machine classify_callable_role(
                 status: DC_OK,
                 role: match exposes_interface {
                     true -> CALL_ROLE_BOUNDARY,
-                    _ -> CALL_ROLE_PRIVATE_ASSUMPTION
+                    false -> CALL_ROLE_PRIVATE_ASSUMPTION
                 },
                 supply: CALL_SUPPLY_ADMISSION_CLAIM
             },
@@ -627,15 +627,15 @@ public machine validate_callable_header_contract(
 ) -> u8 {
     match !has_body && satisfies_count != 0u32 {
         true -> DC_ERR_BODYLESS_CONFORMANCE,
-        _ -> {
+        false -> {
             let hidden_ok: bool8 = header_param_count >= source_param_count && (header_param_count - source_param_count) == rigid_value_parameters
                 && all_hidden_params_scalar;
             match !hidden_ok {
                 true -> DC_ERR_HIDDEN_PARAMS,
-                _ ->
+                false ->
                     match role == CALL_ROLE_BUILD && has_contract_clauses {
                         true -> DC_ERR_BUILD_CONTRACT_CLAUSES,
-                        _ -> DC_OK
+                        false -> DC_OK
                     }
             }
         }
@@ -656,7 +656,7 @@ public machine validate_mathematical_claim_header(
         || type_param_count != 0u32;
     match invalid {
         true -> DC_ERR_CLAIM_EFFECT_OR_BINDER,
-        _ -> DC_OK
+        false -> DC_OK
     }
 }
 
@@ -666,7 +666,7 @@ public machine classify_write_frame_completeness(
 ) -> u8 {
     match has_portable_write_frame {
         true -> WRITE_FRAME_COMPLETE,
-        _ -> WRITE_FRAME_OPAQUE
+        false -> WRITE_FRAME_OPAQUE
     }
 }
 
@@ -688,10 +688,10 @@ machine crash_key_less(
 ) -> bool8 {
     match a.cause < b.cause {
         true -> true,
-        _ ->
+        false ->
             match a.cause > b.cause {
                 true -> false,
-                _ -> !a.contains_truth && b.contains_truth
+                false -> !a.contains_truth && b.contains_truth
             }
     }
 }
@@ -805,11 +805,11 @@ machine dedup_crash_keys(
                     rows[0u64] = cur;
                     dedup_crash_keys(rows, n, read_idx + 1u64, 1u64)
                 },
-                _ -> {
+                false -> {
                     let prev_idx: u64 = write_len - 1u64;
                     match crash_key_eq(rows[prev_idx], cur) {
                         true -> dedup_crash_keys(rows, n, read_idx + 1u64, write_len),
-                        _ -> {
+                        false -> {
                             rows[write_len] = cur;
                             dedup_crash_keys(rows, n, read_idx + 1u64, write_len + 1u64)
                         }
@@ -817,7 +817,7 @@ machine dedup_crash_keys(
                 }
             }
         },
-        _ -> write_len
+        false -> write_len
     }
 }
 
@@ -831,9 +831,9 @@ machine crash_causes_valid(
         true ->
             match rs[idx].cause == REVIEW_CRASH_TRAP || rs[idx].cause == REVIEW_CRASH_ABORT {
                 true -> crash_causes_valid(rs, idx + 1u64),
-                _ -> false
+                false -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -859,14 +859,14 @@ public machine reconcile_published_crash_routes(
                         route_count: checked.length,
                         used_fast_all_truth: true
                     },
-                _ ->
+                false ->
                     match checked.length > scratch.length {
                         true -> CrashReconcileOutcome {
                                 status: DC_ERR_CAPACITY,
                                 route_count: 0u64,
                                 used_fast_all_truth: false
                             },
-                        _ -> {
+                        false -> {
                             copy_checked(checked, scratch, 0u64);
                             heapsort_crash_keys(scratch, checked.length);
                             let unique: u64 = dedup_crash_keys(scratch, checked.length, 0u64, 0u64);
@@ -878,13 +878,13 @@ public machine reconcile_published_crash_routes(
                                                 route_count: unique,
                                                 used_fast_all_truth: false
                                             },
-                                        _ -> CrashReconcileOutcome {
+                                        false -> CrashReconcileOutcome {
                                                 status: DC_ERR_CRASH_GUARD_MISMATCH,
                                                 route_count: 0u64,
                                                 used_fast_all_truth: false
                                             }
                                     },
-                                _ -> CrashReconcileOutcome {
+                                false -> CrashReconcileOutcome {
                                         status: DC_ERR_CRASH_GUARD_MISMATCH,
                                         route_count: 0u64,
                                         used_fast_all_truth: false
@@ -905,9 +905,9 @@ public machine reconcile_published_crash_routes(
             true ->
                 match rs[idx].is_truth_only {
                     true -> all_truth_only(rs, idx + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -923,7 +923,7 @@ public machine reconcile_published_crash_routes(
                 dst[idx] = src[idx];
                 copy_checked(src, dst, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -939,9 +939,9 @@ public machine reconcile_published_crash_routes(
             true ->
                 match chk[idx].cause == rev[idx].cause && chk[idx].contains_truth == rev[idx].is_truth_only {
                     true -> matches_source(chk, rev, n, idx + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
