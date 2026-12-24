@@ -7,9 +7,8 @@ public data ReviewAuditTestBufs {
     base_lines: [|au|::SourceLine; 32];
     cand_lines: [|au|::SourceLine; 32];
     edits: [|au|::Edit; 64];
-    ranges: [|au|::HunkRange; 64];
-    myers: |au|::MyersScratch;
-    render_scratch: |sn|::EntryRenderScratch;
+    frontier: [u64; 129];
+    trace: [u64; 4096];
     changed: [|sn|::ChangedEntry; 16];
 }
 
@@ -152,7 +151,7 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
     assert_true(|au|::diff_budget_add_lines(@mutable budget, b_cnt.value, c_cnt.value) == |au|::AUDIT_OK);
 
     mutable e_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
-    assert_true(|au|::myers_diff(
+    assert_true(|au|::myers_diff_into(
         @base_s[..],
         @bufs.base_lines[..],
         b_cnt.value,
@@ -160,7 +159,8 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
         @bufs.cand_lines[..],
         c_cnt.value,
         @mutable budget,
-        @mutable bufs.myers,
+        @mutable bufs.frontier[..],
+        @mutable bufs.trace[..],
         @mutable bufs.edits[..],
         @mutable e_cnt
     ) == |au|::AUDIT_OK);
@@ -170,7 +170,7 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
     assert_true(budget.trace_cells == 53u64);
 
     mutable out_st: |au|::BoundedOutputState = |au|::bounded_output_new(4096u64);
-    assert_true(|au|::render_hunks(
+    assert_true(|au|::render_hunks_streaming(
         @mutable out_st,
         @mutable bufs.out_buf[..],
         @base_s[..],
@@ -180,8 +180,7 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
         @bufs.cand_lines[..],
         9u64,
         @bufs.edits[..],
-        11u64,
-        @mutable bufs.ranges[..]
+        11u64
     ) == |au|::AUDIT_OK);
     let expected_exact: [u8; 170] = "hunk 1 4 1 4\nremoved lf a\nadded lf A\ncontext lf 1\ncontext lf 2\ncontext lf 3\nend_hunk\nhunk 6 4 6 4\ncontext lf 5\ncontext lf 6\ncontext lf 7\nremoved lf b\nadded lf B\nend_hunk\n";
     assert_true(out_st.len == 170u64);
@@ -190,7 +189,7 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
     // Identical inputs reach distance 0 with zero trace rows saved beyond the frontier (37).
     mutable identical_budget: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 100000u64, 100000u64);
     mutable identical_count: |au|::CountOut = |au|::CountOut { value: 0u64 };
-    assert_true(|au|::myers_diff(
+    assert_true(|au|::myers_diff_into(
         @base_s[..],
         @bufs.base_lines[..],
         b_cnt.value,
@@ -198,7 +197,8 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
         @bufs.base_lines[..],
         b_cnt.value,
         @mutable identical_budget,
-        @mutable bufs.myers,
+        @mutable bufs.frontier[..],
+        @mutable bufs.trace[..],
         @mutable bufs.edits[..],
         @mutable identical_count
     ) == |au|::AUDIT_OK);
@@ -214,7 +214,7 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
     assert_true(mb_cnt.value == 8u64 && mc_cnt.value == 8u64);
     mutable merge_budget: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 100000u64, 100000u64);
     mutable merge_edits: |au|::CountOut = |au|::CountOut { value: 0u64 };
-    assert_true(|au|::myers_diff(
+    assert_true(|au|::myers_diff_into(
         @merge_base[..],
         @bufs.base_lines[..],
         mb_cnt.value,
@@ -222,7 +222,8 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
         @bufs.cand_lines[..],
         mc_cnt.value,
         @mutable merge_budget,
-        @mutable bufs.myers,
+        @mutable bufs.frontier[..],
+        @mutable bufs.trace[..],
         @mutable bufs.edits[..],
         @mutable merge_edits
     ) == |au|::AUDIT_OK);
@@ -253,7 +254,7 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
     assert_true(|au|::diff_budget_add_lines(@mutable low_lines, 9u64, 9u64) == |au|::AUDIT_ERR_TOO_MANY_LINES);
 
     mutable low_work: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 3u64, 100000u64);
-    assert_true(|au|::myers_diff(
+    assert_true(|au|::myers_diff_into(
         @base_s[..],
         @bufs.base_lines[..],
         b_cnt.value,
@@ -261,13 +262,14 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
         @bufs.cand_lines[..],
         c_cnt.value,
         @mutable low_work,
-        @mutable bufs.myers,
+        @mutable bufs.frontier[..],
+        @mutable bufs.trace[..],
         @mutable bufs.edits[..],
         @mutable e_cnt
     ) == |au|::AUDIT_ERR_DIFF_WORK_EXCEEDED);
 
     mutable low_trace: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 100000u64, 20u64);
-    assert_true(|au|::myers_diff(
+    assert_true(|au|::myers_diff_into(
         @base_s[..],
         @bufs.base_lines[..],
         b_cnt.value,
@@ -275,7 +277,8 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
         @bufs.cand_lines[..],
         c_cnt.value,
         @mutable low_trace,
-        @mutable bufs.myers,
+        @mutable bufs.frontier[..],
+        @mutable bufs.trace[..],
         @mutable bufs.edits[..],
         @mutable e_cnt
     ) == |au|::AUDIT_ERR_DIFF_TRACE_EXCEEDED);
@@ -389,7 +392,7 @@ public machine test_snapshot_merge_and_render_entry_text_binary_symlink(
     // Render a.txt (exec-only change => content_review unchanged).
     mutable st_a: |au|::BoundedOutputState = |au|::bounded_output_new(4096u64);
     mutable budget: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 100000u64, 100000u64);
-    assert_true(|sn|::render_entry(
+    assert_true(|sn|::render_entry_into(
         @mutable st_a,
         @mutable bufs.out_buf[..],
         @mutable budget,
@@ -400,14 +403,18 @@ public machine test_snapshot_merge_and_render_entry_text_binary_symlink(
         @cand_pool[..],
         true,
         cand_entries[0u64],
-        @mutable bufs.render_scratch
+        @mutable bufs.base_lines[..],
+        @mutable bufs.cand_lines[..],
+        @mutable bufs.frontier[..],
+        @mutable bufs.trace[..],
+        @mutable bufs.edits[..]
     ) == |au|::AUDIT_OK);
     let exp_a: [u8; 138] = "entry a.txt\nbaseline_kind file\ncandidate_kind file\nbaseline_executable false\ncandidate_executable true\ncontent_review unchanged\nend_entry\n";
     assert_true(st_a.len == 138u64 && |au|::bytes_equal(@bufs.out_buf[0u64..st_a.len], @exp_a[..]));
 
     // Render c.txt (added text file => complete_text_patch with 1 hunk).
     mutable st_c: |au|::BoundedOutputState = |au|::bounded_output_new(4096u64);
-    assert_true(|sn|::render_entry(
+    assert_true(|sn|::render_entry_into(
         @mutable st_c,
         @mutable bufs.out_buf[..],
         @mutable budget,
@@ -418,14 +425,18 @@ public machine test_snapshot_merge_and_render_entry_text_binary_symlink(
         @cand_pool[..],
         true,
         cand_entries[2u64],
-        @mutable bufs.render_scratch
+        @mutable bufs.base_lines[..],
+        @mutable bufs.cand_lines[..],
+        @mutable bufs.frontier[..],
+        @mutable bufs.trace[..],
+        @mutable bufs.edits[..]
     ) == |au|::AUDIT_OK);
     let exp_c: [u8; 186] = "entry c.txt\nbaseline_kind absent\ncandidate_kind file\nbaseline_executable absent\ncandidate_executable false\ncontent_review complete_text_patch\nhunk 1 0 1 1\nadded lf ok\nend_hunk\nend_entry\n";
     assert_true(st_c.len == 186u64 && |au|::bytes_equal(@bufs.out_buf[0u64..st_c.len], @exp_c[..]));
 
     // Render b.bin (binary payload => unavailable_binary_or_non_utf8).
     mutable st_b: |au|::BoundedOutputState = |au|::bounded_output_new(4096u64);
-    assert_true(|sn|::render_entry(
+    assert_true(|sn|::render_entry_into(
         @mutable st_b,
         @mutable bufs.out_buf[..],
         @mutable budget,
@@ -436,7 +447,11 @@ public machine test_snapshot_merge_and_render_entry_text_binary_symlink(
         @cand_pool[..],
         true,
         cand_entries[1u64],
-        @mutable bufs.render_scratch
+        @mutable bufs.base_lines[..],
+        @mutable bufs.cand_lines[..],
+        @mutable bufs.frontier[..],
+        @mutable bufs.trace[..],
+        @mutable bufs.edits[..]
     ) == |au|::AUDIT_OK);
     let exp_b: [u8; 195] = "entry b.bin\nbaseline_kind file\ncandidate_kind file\nbaseline_executable false\ncandidate_executable false\ncontent_review unavailable_binary_or_non_utf8\nbaseline_bytes 2\ncandidate_bytes 2\nend_entry\n";
     assert_true(st_b.len == 195u64 && |au|::bytes_equal(@bufs.out_buf[0u64..st_b.len], @exp_b[..]));
@@ -479,9 +494,9 @@ public machine test_snapshot_merge_and_render_entry_text_binary_symlink(
     assert_true(|sn|::classify_file_content_review(@base_pool[..], true, oob_file, @cand_pool[..], false, cand_entries[0u64]) == |sn|::CONTENT_REVIEW_UNAVAILABLE_BINARY_OR_NON_UTF8);
     assert_true(|sn|::file_content_requires_standalone_audit(@base_pool[..], true, oob_file, @cand_pool[..], false, cand_entries[0u64]));
 
-    // Negative twin: unknown entry kind fails closed in render_entry without emitting partial output.
+    // Negative twin: unknown entry kind fails closed in render_entry_into without emitting partial output.
     mutable st_bad: |au|::BoundedOutputState = |au|::bounded_output_new(4096u64);
-    assert_true(|sn|::render_entry(
+    assert_true(|sn|::render_entry_into(
         @mutable st_bad,
         @mutable bufs.out_buf[..],
         @mutable budget,
@@ -492,7 +507,11 @@ public machine test_snapshot_merge_and_render_entry_text_binary_symlink(
         @cand_pool[..],
         false,
         cand_entries[0u64],
-        @mutable bufs.render_scratch
+        @mutable bufs.base_lines[..],
+        @mutable bufs.cand_lines[..],
+        @mutable bufs.frontier[..],
+        @mutable bufs.trace[..],
+        @mutable bufs.edits[..]
     ) == |au|::AUDIT_ERR_INVALID_INPUT);
     assert_true(st_bad.len == 0u64);
 
@@ -802,24 +821,6 @@ public machine test_snapshot_merge_and_render_entry_unbounded_slices(
     );
     assert_true(render_ok == |au|::AUDIT_OK && out_st.len > 100u64);
 
-    // Legacy 32-line `render_entry` fails closed with AUDIT_ERR_TOO_MANY_LINES on the 48-line file.
-    mutable legacy_out: |au|::BoundedOutputState = |au|::bounded_output_new(bufs.out_buf.length);
-    mutable legacy_budget: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 10000u64, 10000u64);
-    let render_legacy: u8 = |sn|::render_entry(
-        @mutable legacy_out,
-        @mutable bufs.out_buf[..],
-        @mutable legacy_budget,
-        @path_bytes[..],
-        @base_bytes[..],
-        true,
-        base_e,
-        @cand_bytes[..],
-        true,
-        cand_e,
-        @mutable bufs.render_scratch
-    );
-    assert_true(render_legacy == |au|::AUDIT_ERR_TOO_MANY_LINES);
-
     // Undersized caller slices (`base_lines` 32 < 48, `frontier` 129 < 193, `edits` 20 < 50) fail closed.
     mutable out_b1: |au|::BoundedOutputState = |au|::bounded_output_new(bufs.out_buf.length);
     mutable bud_b1: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 10000u64, 10000u64);
@@ -1030,7 +1031,7 @@ public machine test_audit_atomicity_and_snapshot_order_hardening(
     assert_true(|au|::split_lines(@cand_s[..], @mutable bufs.cand_lines[..], @mutable c_cnt) == |au|::AUDIT_OK);
     mutable b_diff: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 100000u64, 100000u64);
     mutable e_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
-    assert_true(|au|::myers_diff(
+    assert_true(|au|::myers_diff_into(
         @base_s[..],
         @bufs.base_lines[..],
         9u64,
@@ -1038,7 +1039,8 @@ public machine test_audit_atomicity_and_snapshot_order_hardening(
         @bufs.cand_lines[..],
         9u64,
         @mutable b_diff,
-        @mutable bufs.myers,
+        @mutable bufs.frontier[..],
+        @mutable bufs.trace[..],
         @mutable bufs.edits[..],
         @mutable e_cnt
     ) == |au|::AUDIT_OK);
@@ -1146,7 +1148,7 @@ public machine test_audit_atomicity_and_snapshot_order_hardening(
     fill_audit_sentinel(@mutable bufs.out_buf[0u64..256u64], 165u8, 0u64);
     mutable st_oob: |au|::BoundedOutputState = |au|::bounded_output_new(256u64);
     mutable bud_r: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 100000u64, 100000u64);
-    assert_true(|sn|::render_entry(
+    assert_true(|sn|::render_entry_into(
         @mutable st_oob,
         @mutable bufs.out_buf[0u64..256u64],
         @mutable bud_r,
@@ -1157,13 +1159,17 @@ public machine test_audit_atomicity_and_snapshot_order_hardening(
         @c_pool[..],
         true,
         c_oob_e,
-        @mutable bufs.render_scratch
+        @mutable bufs.base_lines[..],
+        @mutable bufs.cand_lines[..],
+        @mutable bufs.frontier[..],
+        @mutable bufs.trace[..],
+        @mutable bufs.edits[..]
     ) == |au|::AUDIT_ERR_CAPACITY);
     assert_true(st_oob.len == 0u64 && all_audit_bytes_eq(@bufs.out_buf[0u64..256u64], 165u8, 0u64));
 
     // Line budget failure (`maximum_lines = 0`) leaves `out_buf` and `out_state.len` untouched.
     mutable bud_zero: |au|::DiffBudget = |au|::diff_budget_new(0u64, 100000u64, 100000u64);
-    assert_true(|sn|::render_entry(
+    assert_true(|sn|::render_entry_into(
         @mutable st_oob,
         @mutable bufs.out_buf[0u64..256u64],
         @mutable bud_zero,
@@ -1174,13 +1180,17 @@ public machine test_audit_atomicity_and_snapshot_order_hardening(
         @c_pool[..],
         true,
         c_ok_e,
-        @mutable bufs.render_scratch
+        @mutable bufs.base_lines[..],
+        @mutable bufs.cand_lines[..],
+        @mutable bufs.frontier[..],
+        @mutable bufs.trace[..],
+        @mutable bufs.edits[..]
     ) == |au|::AUDIT_ERR_TOO_MANY_LINES);
     assert_true(st_oob.len == 0u64 && all_audit_bytes_eq(@bufs.out_buf[0u64..256u64], 165u8, 0u64));
 
     // 1-byte-short output ceiling (185 < 186) leaves `out_buf` and `out_state.len` untouched; exact 186 succeeds.
     mutable st_ent_short: |au|::BoundedOutputState = |au|::bounded_output_new(185u64);
-    assert_true(|sn|::render_entry(
+    assert_true(|sn|::render_entry_into(
         @mutable st_ent_short,
         @mutable bufs.out_buf[0u64..256u64],
         @mutable bud_r,
@@ -1191,12 +1201,16 @@ public machine test_audit_atomicity_and_snapshot_order_hardening(
         @c_pool[..],
         true,
         c_ok_e,
-        @mutable bufs.render_scratch
+        @mutable bufs.base_lines[..],
+        @mutable bufs.cand_lines[..],
+        @mutable bufs.frontier[..],
+        @mutable bufs.trace[..],
+        @mutable bufs.edits[..]
     ) == |au|::AUDIT_ERR_OUTPUT_EXCEEDED);
     assert_true(st_ent_short.len == 0u64 && all_audit_bytes_eq(@bufs.out_buf[0u64..256u64], 165u8, 0u64));
 
     mutable st_ent_exact: |au|::BoundedOutputState = |au|::bounded_output_new(186u64);
-    assert_true(|sn|::render_entry(
+    assert_true(|sn|::render_entry_into(
         @mutable st_ent_exact,
         @mutable bufs.out_buf[0u64..256u64],
         @mutable bud_r,
@@ -1207,7 +1221,11 @@ public machine test_audit_atomicity_and_snapshot_order_hardening(
         @c_pool[..],
         true,
         c_ok_e,
-        @mutable bufs.render_scratch
+        @mutable bufs.base_lines[..],
+        @mutable bufs.cand_lines[..],
+        @mutable bufs.frontier[..],
+        @mutable bufs.trace[..],
+        @mutable bufs.edits[..]
     ) == |au|::AUDIT_OK);
     assert_true(st_ent_exact.len == 186u64 && all_audit_bytes_eq(@bufs.out_buf[186u64..256u64], 165u8, 0u64));
 }

@@ -34,13 +34,6 @@ public data ChangedEntry [copy] {
     cand_idx: u64;
 }
 
-public data EntryRenderScratch {
-    base_lines: [|au|::SourceLine; 32];
-    cand_lines: [|au|::SourceLine; 32];
-    edits: [|au|::Edit; 64];
-    myers: |au|::MyersScratch;
-}
-
 machine cmp_bytes(
     a: @[u8],
     b: @[u8]
@@ -1007,38 +1000,4 @@ public machine render_entry_into(
             }
         }
     }
-}
-
-// Mirrors `snapshot.rs::render_entry` for changed package entries over the fixed
-// 32-line compatibility scratch.
-public machine render_entry(
-    out_state: @mutable |au|::BoundedOutputState,
-    out_buf: @mutable [u8],
-    budget: @mutable |au|::DiffBudget,
-    path: @[u8],
-    base_pool: @[u8],
-    has_base: bool8,
-    base_e: SnapshotEntry,
-    cand_pool: @[u8],
-    has_cand: bool8,
-    cand_e: SnapshotEntry,
-    scratch: @mutable EntryRenderScratch
-) -> u8 {
-    render_entry_into(
-        out_state,
-        out_buf,
-        budget,
-        path,
-        base_pool,
-        has_base,
-        base_e,
-        cand_pool,
-        has_cand,
-        cand_e,
-        @mutable scratch.base_lines[..],
-        @mutable scratch.cand_lines[..],
-        @mutable scratch.myers.frontier[..],
-        @mutable scratch.myers.trace[..],
-        @mutable scratch.edits[..]
-    )
 }
