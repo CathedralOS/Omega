@@ -43,6 +43,7 @@ use {pm_catalog_and_accepted}/accepted_source_admission.omg as accepted_admissio
 use {pm_restricted_build_grants}/restricted_build_grants.omg as build_grants;
 use {pm_reviewed_host_packages}/reviewed_host_packages.omg as host_packages;
 use {pm_subject_validation_and_pins}/git_pin_policy.omg as git_pins;
+use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_policy;
 use {pm_transaction_planning_and_proposal}/command_lifecycle.omg as tx_life;
 use {source_acquisition_selection}/selection.omg as acq_selection;
 
@@ -563,6 +564,15 @@ public machine pm_verify_compiler_identity_pair(
     after: @[u8; 32]
 ) -> u64 {
     |txdrv|::verify_compiler_identity_pair(expected, before, after)
+}
+
+public machine pm_verify_hardened_git_policy(
+    policy: |git_policy|::HardenedGitPolicySnapshot,
+    active_transport: u64,
+    target_transport: u64,
+    allow_test_file: bool8
+) -> u64 {
+    |git_policy|::verify_hardened_git_policy(policy, active_transport, target_transport, allow_test_file)
 }
 
 public machine pm_recover_and_verify_lock_v4_with_scratch(

@@ -463,12 +463,16 @@ public machine run_artifact(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition options.build_dir_mapping_count > 0u64 || options.run_dir_mapping_count > 0u64 {
-        true -> {
+    transition {
+        options.build_dir_mapping_count > 0u64 || options.run_dir_mapping_count > 0u64 -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: directory mapping options are not yet wired in the hosted compiler");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         },
-        false -> {
+        options.run_allow_program_launch -> {
+            |err|::ErrorConsole::write_line("Psi execution FAILED: --run-allow ProgramLaunch is not yet wired in the hosted compiler");
+            |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
+        },
+        _ -> {
             transition |vm_pages|::allocate_zeroed::<RunScratch>(1u64) {
                 |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
                     mutable storage: |vm_pages|::PageBuffer<RunScratch> = move owned;
@@ -1061,58 +1065,55 @@ public machine run_source(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition options.build_dir_mapping_count > 0u64 || options.run_dir_mapping_count > 0u64 {
-        true -> {
+    transition {
+        options.build_dir_mapping_count > 0u64 || options.run_dir_mapping_count > 0u64 -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: directory mapping options are not yet wired in the hosted compiler");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         },
-        false -> {
-            transition !|exec_policy|::validate_work_budget(options.has_work_budget, options.work_budget) {
+        options.run_allow_program_launch -> {
+            |err|::ErrorConsole::write_line("Psi execution FAILED: --run-allow ProgramLaunch is not yet wired in the hosted compiler");
+            |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
+        },
+        !|exec_policy|::validate_work_budget(options.has_work_budget, options.work_budget) -> {
+            |err|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
+            |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
+        },
+        _ -> {
+            let mode_valid: bool8 = |run_policy|::validate_compilation_mode_inputs(false, false, false) in |run_policy|::CompilationInputStatus::Valid
+                && |run_policy|::compiled_product_matches_request(|run_policy|::ExecutionProductKind::Runtime, |run_policy|::ExecutionProductKind::Runtime);
+            transition !mode_valid {
                 true -> {
-                    |err|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
+                    |err|::ErrorConsole::write_line("Psi execution FAILED: source execution policy rejected");
                     |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
                 },
                 false -> {
-                    let mode_valid: bool8 = |run_policy|::validate_compilation_mode_inputs(false, false, false) in |run_policy|::CompilationInputStatus::Valid
-                        && |run_policy|::compiled_product_matches_request(
-                        |run_policy|::ExecutionProductKind::Runtime,
-                        |run_policy|::ExecutionProductKind::Runtime
-                    );
-                    transition !mode_valid {
-                        true -> {
-                            |err|::ErrorConsole::write_line("Psi execution FAILED: source execution policy rejected");
-                            |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
-                        },
-                        false -> {
-                            transition |vm_pages|::allocate_zeroed::<SourceRunScratch>(1u64) {
-                                |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
-                                    mutable storage: |vm_pages|::PageBuffer<SourceRunScratch> = move owned;
-                                    let budget: u64 = match tests {
-                                        true -> |test_schedule|::resolve_test_work_budget(options.has_work_budget, options.work_budget),
-                                        false -> |exec_policy|::resolve_run_work_budget(options.has_work_budget, options.work_budget, false)
-                                    };
-                                    let exit_code: i32 = blocks? run_source_in_slots(
-                                        inventory,
-                                        path,
-                                        run_target(options.target_arg_index),
-                                        budget,
-                                        options,
-                                        tests,
-                                        |vm_pages|::as_mut_slice::<SourceRunScratch>(@mutable storage)
-                                    );
-                                    |vm_pages|::release_plain::<SourceRunScratch>(move storage);
-                                    match exit_code == |run_policy|::RUN_OK_EXIT {
-                                        true -> {},
-                                        false -> {
-                                            |process_exit|::ProcessExit::exit_process(exit_code);
-                                        }
-                                    };
-                                },
-                                |vm_pages|::ZeroedAllocation::Failed -> {
-                                    |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
-                                    |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
+                    transition |vm_pages|::allocate_zeroed::<SourceRunScratch>(1u64) {
+                        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+                            mutable storage: |vm_pages|::PageBuffer<SourceRunScratch> = move owned;
+                            let budget: u64 = match tests {
+                                true -> |test_schedule|::resolve_test_work_budget(options.has_work_budget, options.work_budget),
+                                false -> |exec_policy|::resolve_run_work_budget(options.has_work_budget, options.work_budget, false)
+                            };
+                            let exit_code: i32 = blocks? run_source_in_slots(
+                                inventory,
+                                path,
+                                run_target(options.target_arg_index),
+                                budget,
+                                options,
+                                tests,
+                                |vm_pages|::as_mut_slice::<SourceRunScratch>(@mutable storage)
+                            );
+                            |vm_pages|::release_plain::<SourceRunScratch>(move storage);
+                            match exit_code == |run_policy|::RUN_OK_EXIT {
+                                true -> {},
+                                false -> {
+                                    |process_exit|::ProcessExit::exit_process(exit_code);
                                 }
-                            }
+                            };
+                        },
+                        |vm_pages|::ZeroedAllocation::Failed -> {
+                            |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+                            |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
                         }
                     }
                 }
