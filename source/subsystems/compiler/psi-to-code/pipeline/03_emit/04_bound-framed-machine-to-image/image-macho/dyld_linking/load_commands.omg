@@ -5,6 +5,7 @@ use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use isa.omg as misa;
 use code_signature.omg as cs;
 use plan.omg as mplan;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const LC_SYMTAB: u32 = 0x2u32;
 public const LC_DYSYMTAB: u32 = 0xbu32;
@@ -174,12 +175,19 @@ machine copy_bytes_at(
         requires base <= out.length && src.length <= out.length - base && i <= src.length
         reaches none
         terminates by src.length - i {
-        transition i < src.length {
+        transition src.length >= 8u64 && i <= src.length - 8u64 && out.length >= 8u64 && base <= out.length - 8u64 && i <= out.length - base - 8u64 {
             true -> {
-                out[base + i] = src[i];
-                loop (out, base, src, i + 1u64)
+                |byte_obs|::store_u64_le(out, base + i, |byte_obs|::load_u64_le(src, i));
+                loop (out, base, src, i + 8u64)
             },
-            false -> {}
+            false ->
+                match i < src.length {
+                    true -> {
+                        out[base + i] = src[i];
+                        loop (out, base, src, i + 1u64)
+                    },
+                    false -> {}
+                }
         }
     }
 }

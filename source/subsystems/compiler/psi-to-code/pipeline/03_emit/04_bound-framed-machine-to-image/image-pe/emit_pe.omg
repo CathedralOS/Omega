@@ -59,12 +59,19 @@ machine zero_range(
         requires i <= end && end <= dst.length
         reaches none
         terminates by end - i {
-        transition i < end {
+        transition end >= 8u64 && i <= end - 8u64 {
             true -> {
-                dst[i] = 0u8;
-                loop (dst, i + 1u64, end)
+                |byte_obs|::store_u64_le(dst, i, 0u64);
+                loop (dst, i + 8u64, end)
             },
-            false -> {}
+            false ->
+                match i < end {
+                    true -> {
+                        dst[i] = 0u8;
+                        loop (dst, i + 1u64, end)
+                    },
+                    false -> {}
+                }
         }
     }
 }

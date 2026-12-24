@@ -12,6 +12,7 @@ use plan.omg as mplan;
 use dyld_linking/load_commands.omg as mlc;
 use dyld_linking/rebases.omg as mreb;
 use dyld_linking/imports.omg as mimp;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const EMIT_OK: u8 = 0u8;
 public const EMIT_ERR_INVALID_INPUT: u8 = 1u8;
@@ -93,12 +94,19 @@ machine copy_slice_at(
         requires i <= src.length && dst_pos <= dst.length
         reaches none
         terminates by src.length - i {
-        transition i < src.length && dst_pos < dst.length {
+        transition src.length >= 8u64 && i <= src.length - 8u64 && dst.length >= 8u64 && dst_pos <= dst.length - 8u64 {
             true -> {
-                dst[dst_pos] = src[i];
-                loop (src, dst, dst_pos + 1u64, i + 1u64)
+                |byte_obs|::store_u64_le(dst, dst_pos, |byte_obs|::load_u64_le(src, i));
+                loop (src, dst, dst_pos + 8u64, i + 8u64)
             },
-            false -> {}
+            false ->
+                match i < src.length && dst_pos < dst.length {
+                    true -> {
+                        dst[dst_pos] = src[i];
+                        loop (src, dst, dst_pos + 1u64, i + 1u64)
+                    },
+                    false -> {}
+                }
         }
     }
 }
@@ -122,26 +130,19 @@ machine zero_range(
         terminates by limit - offset {
         transition {
             limit >= 8u64 && offset <= limit - 8u64 -> {
-                bytes[offset] = 0;
-                bytes[offset + 1] = 0;
-                bytes[offset + 2] = 0;
-                bytes[offset + 3] = 0;
-                bytes[offset + 4] = 0;
-                bytes[offset + 5] = 0;
-                bytes[offset + 6] = 0;
-                bytes[offset + 7] = 0;
-                clear(bytes, offset + 8, limit)
+                |byte_obs|::store_u64_le(bytes, offset, 0u64);
+                clear(bytes, offset + 8u64, limit)
             },
-_ -> {
-transition offset < limit {
-true -> {
-                bytes[offset] = 0;
-                clear(bytes, offset + 1, limit)
-            },
-false -> {}
-}
-}
-}
+            _ -> {
+                transition offset < limit {
+                    true -> {
+                        bytes[offset] = 0;
+                        clear(bytes, offset + 1, limit)
+                    },
+                    false -> {}
+                }
+            }
+        }
     }
 }
 

@@ -70,6 +70,7 @@ public data VregAllocationState {
     defined: [bool8; MAX_TRACKED_VREGS];
     assigned_preg: [u8; MAX_TRACKED_VREGS];
     assigned_spill: [u16; MAX_TRACKED_VREGS];
+    edges: ConflictEdges;
     pool_reg_codes: [u8; 16];
     pool_is_callee_saved: [bool8; 16];
     pool_in_use_by_vreg: [u64; 16];
@@ -769,13 +770,12 @@ machine copies_coalesced(
 machine place_with_exchanges(
     state: @mutable VregAllocationState
 ) -> bool8 {
-    mutable edges: ConflictEdges;
-    edges.count = 0u64;
+    state.edges.count = 0u64;
     let count: u64 = state.problem.domain_count;
-    transition count <= MAX_DOMAINS && collect_edges(@state.graph, @mutable edges, count, 0u64) {
+    transition count <= MAX_DOMAINS && collect_edges(@state.graph, @mutable state.edges, count, 0u64) {
         false -> false,
         true -> {
-            let conflicts: u64 = edges.count;
+            let conflicts: u64 = state.edges.count;
             let copies: u64 = state.problem.copies_len;
             let views: u64 = state.pool_len;
             transition conflicts <= 4096u64 && copies <= 1024u64 && views <= MAX_PHYS_POOL {
@@ -784,8 +784,8 @@ machine place_with_exchanges(
                     |production|::place_homes(
                         @state.problem.views[0u64..views],
                         @state.problem.domain_masks[0u64..count],
-                        @edges.rows[0u64..conflicts],
-                        @edges.rows[0u64..0u64],
+                        @state.edges.rows[0u64..conflicts],
+                        @state.edges.rows[0u64..0u64],
                         @state.problem.copies[0u64..copies],
                         false,
                         @mutable state.homes[0u64..count]

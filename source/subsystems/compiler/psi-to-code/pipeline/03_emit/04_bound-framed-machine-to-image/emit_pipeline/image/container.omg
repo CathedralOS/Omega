@@ -10,6 +10,7 @@ use {native_machine_forms}/entry.omg as publication;
 use {image_macho}/emit_macho.omg as macho_emit;
 use {image_macho}/dyld_linking/imports.omg as macho_imports;
 use {image_macho}/isa.omg as macho_isa;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {image_macho}/plan.omg as macho_plan;
 
 machine build_pe_import_specs(
@@ -53,12 +54,20 @@ machine copy_bytes_at(
 )
     requires index <= count && count <= src.length && dst_offset <= dst.length && count <= dst.length - dst_offset
     terminates by count - index {
-    transition index < count {
+    transition count >= 8u64 && index <= count - 8u64 && src.length >= 8u64 && index <= src.length - 8u64 && dst.length >= 8u64 && dst_offset <= dst.length - 8u64
+            && index <= dst.length - dst_offset - 8u64 {
         true -> {
-            dst[dst_offset + index] = src[index];
-            copy_bytes_at(src, count, dst, dst_offset, index + 1u64)
+            |byte_obs|::store_u64_le(dst, dst_offset + index, |byte_obs|::load_u64_le(src, index));
+            copy_bytes_at(src, count, dst, dst_offset, index + 8u64)
         },
-        false -> {}
+        false ->
+            match index < count {
+                true -> {
+                    dst[dst_offset + index] = src[index];
+                    copy_bytes_at(src, count, dst, dst_offset, index + 1u64)
+                },
+                false -> {}
+            }
     }
 }
 
@@ -69,12 +78,19 @@ machine zero_bytes_prefix(
 )
     requires index <= count && count <= dst.length
     terminates by count - index {
-    transition index < count {
+    transition count >= 8u64 && index <= count - 8u64 {
         true -> {
-            dst[index] = 0u8;
-            zero_bytes_prefix(dst, count, index + 1u64)
+            |byte_obs|::store_u64_le(dst, index, 0u64);
+            zero_bytes_prefix(dst, count, index + 8u64)
         },
-        false -> {}
+        false ->
+            match index < count {
+                true -> {
+                    dst[index] = 0u8;
+                    zero_bytes_prefix(dst, count, index + 1u64)
+                },
+                false -> {}
+            }
     }
 }
 

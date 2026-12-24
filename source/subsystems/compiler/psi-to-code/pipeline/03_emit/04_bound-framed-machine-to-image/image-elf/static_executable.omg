@@ -6,6 +6,7 @@ use {native_stack_demand}/model/linux_stack.omg;
 use {encoding_and_layout_entry_encoders}/entry_encoders.omg as enc;
 use {backend_target}/target_profile.omg as tp;
 use dynamic/relocation.omg as rel;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const ELF_HEADER_SIZE: u64 = 64u64;
 public const PROGRAM_HEADER_SIZE: u64 = 56u64;
@@ -334,23 +335,9 @@ machine zero_range(
     terminates by end - start {
     transition end >= 16u64 && start <= end - 16u64 {
         true -> {
-            // Unroll 16 bytes per iteration to avoid 1-byte recursion over 64 KiB ELF padding.
-            out[start] = 0u8;
-            out[start + 1u64] = 0u8;
-            out[start + 2u64] = 0u8;
-            out[start + 3u64] = 0u8;
-            out[start + 4u64] = 0u8;
-            out[start + 5u64] = 0u8;
-            out[start + 6u64] = 0u8;
-            out[start + 7u64] = 0u8;
-            out[start + 8u64] = 0u8;
-            out[start + 9u64] = 0u8;
-            out[start + 10u64] = 0u8;
-            out[start + 11u64] = 0u8;
-            out[start + 12u64] = 0u8;
-            out[start + 13u64] = 0u8;
-            out[start + 14u64] = 0u8;
-            out[start + 15u64] = 0u8;
+            // Zero 16 bytes per step with two u64 stores over 64 KiB ELF padding.
+            |byte_obs|::store_u64_le(out, start, 0u64);
+            |byte_obs|::store_u64_le(out, start + 8u64, 0u64);
             zero_range(out, start + 16u64, end)
         },
         false -> {
