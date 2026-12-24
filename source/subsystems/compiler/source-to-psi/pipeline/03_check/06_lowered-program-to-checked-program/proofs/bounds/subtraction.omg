@@ -75,7 +75,8 @@ machine order(
                         |bounds|::stable_local(program, inst.arg_a),
                         a,
                         branches,
-                        dominators
+                        dominators,
+                        history
                     ));
                     let rhs_sub_minuend: u32 = match !is_signed && rhs > 0u32 && (rhs as u64) <= program.insts.length && ((rhs - 1u32) as u64) < verdict.exact_arithmetic_proved.length
                             && verdict.exact_arithmetic_proved[(rhs - 1u32) as u64] && program.insts[(rhs - 1u32) as u64].op == |ir|::OP_SUB && (program.insts[(rhs - 1u32) as u64].imm_u64 == 0u64
@@ -103,7 +104,8 @@ machine order(
                         |bounds|::stable_local(program, inst.arg_a),
                         a,
                         branches,
-                        dominators
+                        dominators,
+                        history
                     ) || (a.length && inst.type_id == |types|::TYPE_U64 && |order_proof|::at_most(
                         program,
                         machine_idx,
@@ -581,7 +583,8 @@ machine direct_value_at_most_upper(
     upper_local: u32,
     upper_subject: Subject,
     branches: @[|bounds|::Branch],
-    dominators: @|check_workspace|::Dominators
+    dominators: @|check_workspace|::Dominators,
+    history: @|projection|::History
 ) -> bool8 {
     let id: u64 = value as u64;
     transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
@@ -592,7 +595,13 @@ machine direct_value_at_most_upper(
             let zero_range: bool8 = slot < |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, slot) && |checks|::value_range_at(verdict, slot).minimum == 0i128
                 && |checks|::value_range_at(verdict, slot).maximum == 0i128;
             let zero_val: bool8 = zero_range || is_zero_const(program, value) || is_zero_const(program, init);
-            let exact_match: bool8 = matches_scalar_upper(program, value, upper_raw, upper_init, upper_local);
+            let exact_match: bool8 = matches_scalar_upper(program, value, upper_raw, upper_init, upper_local) || same_sub_expr(
+                program,
+                facts,
+                history,
+                value,
+                upper_raw
+            );
             zero_val || exact_match || sub_chain_at_most_upper(program, verdict, carrier, init, upper_raw, upper_init, upper_local, 6u64) || call_result_at_most_upper(
                 program,
                 facts,
@@ -607,6 +616,12 @@ machine direct_value_at_most_upper(
     }
 }
 
+data SubPhiWork [copy] {
+    val: u32;
+    block: u64;
+    has_block: bool8;
+}
+
 machine push_sub_phi_arms(
     program: @|ir|::LoweredProgram,
     workspace: @|check_workspace|::MachineCheckWorkspace,
@@ -615,7 +630,7 @@ machine push_sub_phi_arms(
     pid: u64,
     edge: u64,
     end: u64,
-    stack: @mutable [u32; 16],
+    stack: @mutable [SubPhiWork; 16],
     count: u64,
     pushed_any: bool8
 ) -> u64
@@ -640,7 +655,7 @@ machine push_sub_phi_arms(
                             || program.insts[val_id - 1u64].type_id != carrier || count >= stack.length {
                         true -> 0u64,
                         false -> {
-                            stack[count] = jump.term_val_a;
+                            stack[count] = SubPhiWork { val: jump.term_val_a, block: source, has_block: true };
                             push_sub_phi_arms(program, workspace, row, carrier, pid, edge + 1u64, end, stack, count + 1u64, true)
                         }
                     }
@@ -656,7 +671,7 @@ machine expand_sub_phi(
     row: |ir|::LoweredMachine,
     carrier: u32,
     init_id: u64,
-    stack: @mutable [u32; 16],
+    stack: @mutable [SubPhiWork; 16],
     top_slot: u64
 ) -> u64
     requires top_slot <= stack.length {
@@ -685,6 +700,39 @@ machine expand_sub_phi(
     }
 }
 
+machine arm_dominator_proves_le(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    carrier: u32,
+    cur: u32,
+    arm_block: u64,
+    upper_raw: u32,
+    upper_init: u32,
+    upper_local: u32,
+    upper_subject: Subject,
+    branches: @[|bounds|::Branch],
+    history: @|projection|::History
+) -> bool8 {
+    transition arm_block >= workspace.dominators.length {
+        true -> false,
+        false -> {
+            let arm_dom: @|check_workspace|::Dominators = @workspace.dominators[arm_block];
+            let left_op: |bounds|::Operand = |bounds|::operand(program, facts, verdict, upper_raw);
+            let right_op: |bounds|::Operand = |bounds|::operand(program, facts, verdict, cur);
+            direct_value_at_most_upper(program, facts, verdict, carrier, cur, upper_raw, upper_init, upper_local, upper_subject, branches, arm_dom, history)
+                || scan_structural_le_branches(program, facts, history, carrier, cur, upper_raw, branches, arm_dom, 0u64) || !|bounds|::relative(
+                branches,
+                @arm_dom.positive,
+                @arm_dom.negative,
+                left_op,
+                right_op
+            ).less
+        }
+    }
+}
+
 machine block_param_at_most_upper(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -698,7 +746,8 @@ machine block_param_at_most_upper(
     upper_local: u32,
     upper_subject: Subject,
     branches: @[|bounds|::Branch],
-    dominators: @|check_workspace|::Dominators
+    dominators: @|check_workspace|::Dominators,
+    history: @|projection|::History
 ) -> bool8 {
     let owner: u64 = (machine_idx as u64) -| 1u64;
     let id: u64 = param_val as u64;
@@ -707,8 +756,8 @@ machine block_param_at_most_upper(
             || program.insts[id - 1u64].type_id != carrier {
         true -> false,
         false -> {
-            mutable stack: [u32; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-            stack[0] = param_val;
+            mutable stack: [SubPhiWork; 16];
+            stack[0] = SubPhiWork { val: param_val, block: 0u64, has_block: false };
             drain(
                 program,
                 facts,
@@ -722,6 +771,7 @@ machine block_param_at_most_upper(
                 upper_subject,
                 branches,
                 dominators,
+                history,
                 @mutable stack,
                 1u64,
                 16u64
@@ -742,7 +792,8 @@ machine block_param_at_most_upper(
         upper_subject: Subject,
         branches: @[|bounds|::Branch],
         dominators: @|check_workspace|::Dominators,
-        stack: @mutable [u32; 16],
+        history: @|projection|::History,
+        stack: @mutable [SubPhiWork; 16],
         count: u64,
         budget: u64
     ) -> bool8
@@ -753,20 +804,37 @@ machine block_param_at_most_upper(
             budget == 0u64 -> false,
             _ -> {
                 let top_slot: u64 = count - 1u64;
-                let cur: u32 = stack[top_slot];
-                transition direct_value_at_most_upper(
-                        program,
-                        facts,
-                        verdict,
-                        carrier,
-                        cur,
-                        upper_raw,
-                        upper_init,
-                        upper_local,
-                        upper_subject,
-                        branches,
-                        dominators
-                    ) {
+                let item: SubPhiWork = stack[top_slot];
+                let cur: u32 = item.val;
+                let arm_ok: bool8 = direct_value_at_most_upper(
+                    program,
+                    facts,
+                    verdict,
+                    carrier,
+                    cur,
+                    upper_raw,
+                    upper_init,
+                    upper_local,
+                    upper_subject,
+                    branches,
+                    dominators,
+                    history
+                ) || (item.has_block && arm_dominator_proves_le(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    carrier,
+                    cur,
+                    item.block,
+                    upper_raw,
+                    upper_init,
+                    upper_local,
+                    upper_subject,
+                    branches,
+                    history
+                ));
+                transition arm_ok {
                     true ->
                         drain(
                             program,
@@ -781,6 +849,7 @@ machine block_param_at_most_upper(
                             upper_subject,
                             branches,
                             dominators,
+                            history,
                             stack,
                             top_slot,
                             budget - 1u64
@@ -804,6 +873,7 @@ machine block_param_at_most_upper(
                                     upper_subject,
                                     branches,
                                     dominators,
+                                    history,
                                     stack,
                                     next_count,
                                     budget - 1u64
@@ -832,7 +902,8 @@ machine value_at_most_upper(
     upper_local: u32,
     upper_subject: Subject,
     branches: @[|bounds|::Branch],
-    dominators: @|check_workspace|::Dominators
+    dominators: @|check_workspace|::Dominators,
+    history: @|projection|::History
 ) -> bool8 {
     let direct: bool8 = direct_value_at_most_upper(
         program,
@@ -845,7 +916,8 @@ machine value_at_most_upper(
         upper_local,
         upper_subject,
         branches,
-        dominators
+        dominators,
+        history
     );
     transition direct {
         true -> true,
@@ -864,7 +936,8 @@ machine value_at_most_upper(
                 upper_local,
                 upper_subject,
                 branches,
-                dominators
+                dominators,
+                history
             )
         }
     }
