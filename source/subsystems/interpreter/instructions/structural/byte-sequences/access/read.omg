@@ -225,20 +225,24 @@ machine zeroed_fill_loop(
     requires byte_index <= byte_length
     requires byte_length <= destination.length
     terminates by byte_length - byte_index {
-    transition {
-        byte_length - byte_index >= 8u64 -> {
-            |byte_obs|::store_u64_le(destination, byte_index, 0u64);
-            zeroed_fill_loop(destination, byte_index + 8u64, byte_length)
-        },
-        byte_length - byte_index >= 4u64 -> {
-            |byte_obs|::store_u32_le(destination, byte_index, 0u32);
-            zeroed_fill_loop(destination, byte_index + 4u64, byte_length)
-        },
-        byte_index < byte_length -> {
-            destination[byte_index] = 0u8;
-            zeroed_fill_loop(destination, byte_index + 1u64, byte_length)
-        },
-        _ -> |st|::BS_OK
+    match byte_index == byte_length {
+        true -> |st|::BS_OK,
+        false -> {
+            transition {
+                byte_length - byte_index >= 8u64 -> {
+                    |byte_obs|::store_u64_le(destination, byte_index, 0u64);
+                    zeroed_fill_loop(destination, byte_index + 8u64, byte_length)
+                },
+                byte_length - byte_index >= 4u64 -> {
+                    |byte_obs|::store_u32_le(destination, byte_index, 0u32);
+                    zeroed_fill_loop(destination, byte_index + 4u64, byte_length)
+                },
+                _ -> {
+                    destination[byte_index] = 0u8;
+                    zeroed_fill_loop(destination, byte_index + 1u64, byte_length)
+                }
+            }
+        }
     }
 }
 
