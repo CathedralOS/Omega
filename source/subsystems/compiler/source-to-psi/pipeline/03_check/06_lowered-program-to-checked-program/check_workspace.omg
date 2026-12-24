@@ -60,7 +60,7 @@ public data EstablishedEmbed [copy] {
 // Loan handles are one-based positions in registration order. A loan
 // refers to the checked origin of its target, including inherited borrows
 // whose registering instruction is a block parameter.
-data ActiveLoan [copy] {
+public data ActiveLoan [copy] {
     instruction: u32;
     target: u32;
     access: u32;
@@ -77,7 +77,7 @@ public data LocalStateTable {
     kb_width: [u32; |lpir|::MAX_LOWERED_LOCALS];
 }
 
-data CrashContract [copy] {
+public data CrashContract [copy] {
     trap: |s6_crash|::RouteLookupOut;
     abort: |s6_crash|::RouteLookupOut;
     guaranteed: bool8;
@@ -347,7 +347,7 @@ machine clear_block_set(
     }
 }
 
-data Dominators [copy] {
+public data Dominators [copy] {
     blocks: |branch_bounds|::BlockSet;
     positive: |branch_bounds|::BlockSet;
     negative: |branch_bounds|::BlockSet;

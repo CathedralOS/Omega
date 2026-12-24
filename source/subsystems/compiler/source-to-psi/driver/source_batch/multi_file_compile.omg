@@ -220,7 +220,7 @@ machine find_loaded_slot(
 
 // Slots are assigned in first-use order. A repeated import records another
 // binding to the same slot, including a reference back to the entry.
-data ImportQueue {
+public data ImportQueue {
     catalog: [u64; IMPORT_CAPACITY + 1u64];
     bindings: [|sources|::SourceImportBinding; IMPORT_CAPACITY];
     files: u64;

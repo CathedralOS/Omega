@@ -10,7 +10,7 @@ use {build_entry}/host/dependencies/path_requests.omg as paths;
 use {build_entry}/host/dependencies/staged_children.omg as children;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 
-data Completed [copy] {
+public data Completed [copy] {
     case Pending;
     case Package(invocation: |receiver|::Invocation, member: |children|::Member);
 }

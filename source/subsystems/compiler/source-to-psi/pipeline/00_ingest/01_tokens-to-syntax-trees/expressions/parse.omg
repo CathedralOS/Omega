@@ -4411,7 +4411,7 @@ machine missing_bracket(
 
 // Both calls and arrays publish only their own suffix. Nested arrays,
 // UTF-16 elements and calls can all advance the shared handle page.
-data Published [copy] {
+public data Published [copy] {
     case List(handles: |rel|::PageHandleSpan);
     case Full;
 }

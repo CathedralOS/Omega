@@ -106,7 +106,7 @@ public data NamePool = |rside|::NamePool;
 public data ResolveRefusal = |rside|::ResolveRefusal;
 public data ResolvedSyntaxSideTable = |rside|::ResolvedSyntaxSideTable;
 
-data WorkItem [copy] {
+public data WorkItem [copy] {
     kind: u8;
     handle: |rel|::PageHandle;
     scope_symbol: u32;

@@ -30,7 +30,7 @@ const FRAME_ALIGN_BYTES: u64 = 16u64;
 
 // Each selected copy contributes a preference, including separate edge
 // moves into the same block parameter. Calls carry positional scalar operands.
-data SelectedDomains {
+public data SelectedDomains {
     domain_count: u64;
     copies_len: u64;
     domain_masks: [u64; MAX_DOMAINS];
@@ -41,7 +41,7 @@ data SelectedDomains {
 
 // Scratch for one liveness word, recycled for every word and function.
 // The solver initializes the rows named by the current graph.
-data LivenessScratch {
+public data LivenessScratch {
     predecessors: [u32; |selected_ir|::MAX_SELECTED_BLOCKS + 1];
     cursors: [u32; |selected_ir|::MAX_SELECTED_BLOCKS];
     sources: [u32; MAX_FLOW_EDGES];
@@ -604,7 +604,7 @@ machine exclude_views(
 // assigned to each slot and the union of their outgoing conflict rows.
 // A new domain must be compatible in both directions, even when a block
 // appears before its predecessor in layout order.
-data ScalarSlots {
+public data ScalarSlots {
     occupants: [DomainSet; MAX_PHYS_POOL];
     blocked: [DomainSet; MAX_PHYS_POOL];
 }
@@ -927,13 +927,13 @@ machine prefer_return_register(
 }
 
 // A row is indexed by dense definition order, independent of the Vreg ID.
-data DomainSet {
+public data DomainSet {
     words: [u64; DOMAIN_WORDS];
 }
 
 // Solve each word of the function-local interference graph independently.
 // Selection has already materialized the edge moves.
-data ControlFlow {
+public data ControlFlow {
     // Nonzero when the function's blocks carry contiguous block IDs starting at
     // `dense_base`; zero falls back to linear scans.
     dense_base: u64;

@@ -65,7 +65,7 @@ public data Result [copy] {
     case Incomplete;
 }
 
-data Row {
+public data Row {
     duplicate: |tokens|::TokenSpan;
     fields: [|flow|::DispatchPattern; 128];
     bindings: [|rows|::BindingSubjectEntry; 128];
