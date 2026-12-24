@@ -329,10 +329,13 @@ public machine validate_darwin_open_request(
     mount_writable: bool8
 ) -> i32 {
     let unsupported_mask: u32 = DARWIN_SUPPORTED_OPEN_FLAGS ^ 4294967295u32;
-    transition {
-        (flags & unsupported_mask) != 0u32 -> DARWIN_EOPNOTSUPP,
-        (flags & DARWIN_WRITE_INTENT_FLAGS) != 0u32 && !mount_writable -> DARWIN_EACCES,
-        _ -> DARWIN_OK
+    match (flags & unsupported_mask) != 0u32 {
+        true -> DARWIN_EOPNOTSUPP,
+        false ->
+            match (flags & DARWIN_WRITE_INTENT_FLAGS) != 0u32 && !mount_writable {
+                true -> DARWIN_EACCES,
+                false -> DARWIN_OK
+            }
     }
 }
 
@@ -346,19 +349,18 @@ public machine validate_darwin_existing_object_open(
         true -> DARWIN_EEXIST,
         false ->
             match object_kind {
-                MappedObjectKind::RegularFile -> {
-                    transition {
-                        (flags & DARWIN_O_DIRECTORY) != 0u32 -> DARWIN_ENOTDIR,
-                        _ -> DARWIN_OK
-                    }
-                },
-                MappedObjectKind::DirectoryObject -> {
-                    transition {
-                        (flags & (DARWIN_O_TRUNC | DARWIN_O_ACCMODE)) != 0u32 -> DARWIN_EISDIR,
-                        _ -> DARWIN_OK
-                    }
-                },
-                _ -> DARWIN_EACCES
+                MappedObjectKind::RegularFile ->
+                    match (flags & DARWIN_O_DIRECTORY) != 0u32 {
+                        true -> DARWIN_ENOTDIR,
+                        false -> DARWIN_OK
+                    },
+                MappedObjectKind::DirectoryObject ->
+                    match (flags & (DARWIN_O_TRUNC | DARWIN_O_ACCMODE)) != 0u32 {
+                        true -> DARWIN_EISDIR,
+                        false -> DARWIN_OK
+                    },
+                MappedObjectKind::SymbolicLink -> DARWIN_EACCES,
+                MappedObjectKind::SpecialNode -> DARWIN_EACCES
             }
     }
 }
@@ -395,13 +397,25 @@ public machine validate_darwin_rename_or_link(
     destination_is_root: bool8,
     same_mount: bool8
 ) -> i32 {
-    transition {
-        !source_writable -> DARWIN_EACCES,
-        source_is_root -> DARWIN_EBUSY,
-        !destination_writable -> DARWIN_EACCES,
-        destination_is_root -> DARWIN_EBUSY,
-        !same_mount -> DARWIN_EXDEV,
-        _ -> DARWIN_OK
+    match !source_writable {
+        true -> DARWIN_EACCES,
+        false ->
+            match source_is_root {
+                true -> DARWIN_EBUSY,
+                false ->
+                    match !destination_writable {
+                        true -> DARWIN_EACCES,
+                        false ->
+                            match destination_is_root {
+                                true -> DARWIN_EBUSY,
+                                false ->
+                                    match !same_mount {
+                                        true -> DARWIN_EXDEV,
+                                        false -> DARWIN_OK
+                                    }
+                            }
+                    }
+            }
     }
 }
 
@@ -973,11 +987,17 @@ public machine validate_darwin_unlinkat_request(
     is_root: bool8
 ) -> i32 {
     let unsupported: u32 = flags & (4294967295u32 ^ DARWIN_AT_REMOVEDIR);
-    transition {
-        unsupported != 0u32 -> DARWIN_EINVAL,
-        !mount_writable -> DARWIN_EACCES,
-        is_root -> DARWIN_EBUSY,
-        _ -> DARWIN_OK
+    match unsupported != 0u32 {
+        true -> DARWIN_EINVAL,
+        false ->
+            match !mount_writable {
+                true -> DARWIN_EACCES,
+                false ->
+                    match is_root {
+                        true -> DARWIN_EBUSY,
+                        false -> DARWIN_OK
+                    }
+            }
     }
 }
 
@@ -986,10 +1006,13 @@ public machine validate_darwin_mkdir_request(
     mount_writable: bool8,
     is_root: bool8
 ) -> i32 {
-    transition {
-        !mount_writable -> DARWIN_EACCES,
-        is_root -> DARWIN_EEXIST,
-        _ -> DARWIN_OK
+    match !mount_writable {
+        true -> DARWIN_EACCES,
+        false ->
+            match is_root {
+                true -> DARWIN_EEXIST,
+                false -> DARWIN_OK
+            }
     }
 }
 

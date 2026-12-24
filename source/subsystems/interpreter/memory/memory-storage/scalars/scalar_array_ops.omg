@@ -129,10 +129,13 @@ public machine admit_prepare_resident_install(
 ) -> u32 {
     let valid_resident: bool8 = index < array_len && incoming_is_resident && type_matches && value_matches && (!previous_is_resident || previous_eq_incoming)
         && shared_refcount > 0u64;
-    transition {
-        !valid_resident -> SAO_ERR_MALFORMED,
-        shared_refcount > 1u64 && array_len > remaining_cell_budget -> SAO_ERR_STORAGE_LIMIT,
-        _ -> SAO_OK
+    match !valid_resident {
+        true -> SAO_ERR_MALFORMED,
+        false ->
+            match shared_refcount > 1u64 && array_len > remaining_cell_budget {
+                true -> SAO_ERR_STORAGE_LIMIT,
+                false -> SAO_OK
+            }
     }
 }
 
@@ -165,10 +168,13 @@ public machine admit_scalar_array_snapshot(
     remaining_cell_budget: u64
 ) -> u32 {
     let valid: bool8 = has_leaf_shape && type_matches && len_matches_count && all_cell_types_match && !slot_is_claimed && !in_structural_values;
-    transition {
-        !valid -> SAO_ERR_MALFORMED,
-        count > remaining_cell_budget -> SAO_ERR_STORAGE_LIMIT,
-        _ -> SAO_OK
+    match !valid {
+        true -> SAO_ERR_MALFORMED,
+        false ->
+            match count > remaining_cell_budget {
+                true -> SAO_ERR_STORAGE_LIMIT,
+                false -> SAO_OK
+            }
     }
 }
 
@@ -539,10 +545,13 @@ machine tbl2_lookup_byte(
     sel: u64
 ) -> u8
     requires t0.length == 16u64 && t1.length == 16u64 {
-    transition {
-        sel < 16u64 -> t0[sel],
-        sel < 32u64 -> t1[sel - 16u64],
-        _ -> 0u8
+    match sel < 16u64 {
+        true -> t0[sel],
+        false ->
+            match sel < 32u64 {
+                true -> t1[sel - 16u64],
+                false -> 0u8
+            }
     }
 }
 

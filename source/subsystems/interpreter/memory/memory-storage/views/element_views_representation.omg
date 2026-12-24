@@ -175,10 +175,13 @@ public machine validate_of_byte_binding(
     binding_kind: u8,
     layout_size: u64
 ) -> u8 {
-    match {
-        binding_kind != BINDING_MUTABLE_ARRAY && binding_kind != BINDING_IMMUTABLE -> EVR_ERR_UNSUPPORTED_VARIANT,
-        layout_size != 1u64 -> EVR_ERR_MALFORMED,
-        _ -> EVR_OK
+    match binding_kind != BINDING_MUTABLE_ARRAY && binding_kind != BINDING_IMMUTABLE {
+        true -> EVR_ERR_UNSUPPORTED_VARIANT,
+        false ->
+            match layout_size != 1u64 {
+                true -> EVR_ERR_MALFORMED,
+                false -> EVR_OK
+            }
     }
 }
 
