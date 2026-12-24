@@ -9920,6 +9920,13 @@ pub fn lower_side_table_declaration_forms_for_sources(
     // 1d. Open carrier-family generic machine checks (e.g. `requires |integer|::is_integer::<T>()`
     //     or `requires |integer|::is_fixed_width_integer::<T>()`).
     if !primary_generic_machines.is_empty() {
+        let mut root_by_symbol: arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle> =
+            arena::FlatFnvMap::with_capacity(input.syntax.roots.items.len());
+        for &item in &input.syntax.roots.items {
+            if let Some(sym) = input.resolved.item_symbol(input.dense_index, item) {
+                root_by_symbol.insert(sym.raw(), item);
+            }
+        }
         for &(idx, handle) in &primary_generic_machines {
             let Item::Machine(machine_def) = input.syntax.items.item(handle) else {
                 continue;
@@ -9960,6 +9967,7 @@ pub fn lower_side_table_declaration_forms_for_sources(
             }
             fn detect_carrier_family(
                 input: &SideTableLoweringInput<'_>,
+                root_by_symbol: &arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>,
                 owner_source_id: source_text::SourceId,
                 expr: syntax_trees::expression::ExpressionHandle,
                 depth: usize,
@@ -9971,9 +9979,22 @@ pub fn lower_side_table_declaration_forms_for_sources(
                     syntax_trees::expression::ExpressionNode::Binary(b)
                         if b.operator == syntax_trees::expression::BinaryOperator::And =>
                     {
-                        detect_carrier_family(input, owner_source_id, b.left, depth + 1).or_else(
-                            || detect_carrier_family(input, owner_source_id, b.right, depth + 1),
+                        detect_carrier_family(
+                            input,
+                            root_by_symbol,
+                            owner_source_id,
+                            b.left,
+                            depth + 1,
                         )
+                        .or_else(|| {
+                            detect_carrier_family(
+                                input,
+                                root_by_symbol,
+                                owner_source_id,
+                                b.right,
+                                depth + 1,
+                            )
+                        })
                     }
                     syntax_trees::expression::ExpressionNode::Call(call) => {
                         let sym = input
@@ -9996,24 +10017,20 @@ pub fn lower_side_table_declaration_forms_for_sources(
                                     })
                                     .flatten()
                             })?;
-                        input.syntax.roots.items.iter().find_map(|&item| {
-                            if input.resolved.item_symbol(input.dense_index, item) != Some(sym) {
-                                return None;
-                            }
-                            let Item::Machine(m) = input.syntax.items.item(item) else {
-                                return None;
-                            };
-                            if m.name.source_span().source_id == owner_source_id {
-                                return None;
-                            }
-                            match m.name.as_str(input.syntax) {
-                                "is_integer" => Some("is_integer"),
-                                "is_signed_integer" => Some("is_signed_integer"),
-                                "is_unsigned_integer" => Some("is_unsigned_integer"),
-                                "is_fixed_width_integer" => Some("is_fixed_width_integer"),
-                                _ => None,
-                            }
-                        })
+                        let &item = root_by_symbol.get(sym.raw())?;
+                        let Item::Machine(m) = input.syntax.items.item(item) else {
+                            return None;
+                        };
+                        if m.name.source_span().source_id == owner_source_id {
+                            return None;
+                        }
+                        match m.name.as_str(input.syntax) {
+                            "is_integer" => Some("is_integer"),
+                            "is_signed_integer" => Some("is_signed_integer"),
+                            "is_unsigned_integer" => Some("is_unsigned_integer"),
+                            "is_fixed_width_integer" => Some("is_fixed_width_integer"),
+                            _ => None,
+                        }
                     }
                     _ => None,
                 }
@@ -10053,7 +10070,9 @@ pub fn lower_side_table_declaration_forms_for_sources(
             }
             let owner_source_id = machine_def.name.source_span().source_id;
             let Some(family) = requires_facts.iter().find_map(|fact| match fact {
-                ProofFact::Expression(e) => detect_carrier_family(&input, owner_source_id, *e, 0),
+                ProofFact::Expression(e) => {
+                    detect_carrier_family(&input, &root_by_symbol, owner_source_id, *e, 0)
+                }
                 _ => None,
             }) else {
                 continue;
@@ -10095,17 +10114,15 @@ pub fn lower_side_table_declaration_forms_for_sources(
                                 })
                                 .flatten()
                         });
-                    sym.is_some_and(|s| {
-                        input.syntax.roots.items.iter().any(|&item| {
-                            input.resolved.item_symbol(input.dense_index, item) == Some(s)
-                                && matches!(input.syntax.items.item(item), Item::Machine(m)
-                                if m.name.source_span().source_id != owner_source_id
-                                    && matches!(
-                                        m.name.as_str(input.syntax),
-                                        "width_bits" | "min" | "max" | "is_signed"
-                                    ))
+                    sym.and_then(|s| root_by_symbol.get(s.raw()).copied())
+                        .is_some_and(|item| {
+                            matches!(input.syntax.items.item(item), Item::Machine(m)
+                            if m.name.source_span().source_id != owner_source_id
+                                && matches!(
+                                    m.name.as_str(input.syntax),
+                                    "width_bits" | "min" | "max" | "is_signed"
+                                ))
                         })
-                    })
                 });
                 if calls_fixed_width_query {
                     return Err(crate::reject(

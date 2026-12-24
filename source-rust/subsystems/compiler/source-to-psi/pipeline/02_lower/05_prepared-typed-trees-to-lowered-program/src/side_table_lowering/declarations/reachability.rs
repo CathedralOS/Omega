@@ -910,19 +910,31 @@ fn collect_refs_in_stmt(
                                 && let [ident] =
                                     context.syntax.expressions.identifier_path_members(*members)
                             {
-                                let target_name = ident.as_str(context.syntax);
-                                for &root_item in context.syntax.root_item_handles() {
-                                    if let Item::Machine(machine) =
-                                        context.syntax.items.item(root_item)
-                                        && machine.name.source_span().source_id == asm_source_id
-                                        && machine.name.as_str(context.syntax) == target_name
-                                        && let Some(sym) = context
-                                            .resolved
-                                            .item_symbol(context.dense_index, root_item)
-                                    {
-                                        symbols.push(sym.raw());
-                                        if let Some(sites) = call_sites.as_deref_mut() {
-                                            sites.providers.push((sym.raw(), None));
+                                if let Some(sym) = context
+                                    .resolved
+                                    .expression_symbol(context.dense_index, operand)
+                                    && let Some(item) = context.item_for_symbol(sym.raw())
+                                    && matches!(context.syntax.items.item(item), Item::Machine(_))
+                                {
+                                    symbols.push(sym.raw());
+                                    if let Some(sites) = call_sites.as_deref_mut() {
+                                        sites.providers.push((sym.raw(), None));
+                                    }
+                                } else {
+                                    let target_name = ident.as_str(context.syntax);
+                                    for &root_item in context.syntax.root_item_handles() {
+                                        if let Item::Machine(machine) =
+                                            context.syntax.items.item(root_item)
+                                            && machine.name.source_span().source_id == asm_source_id
+                                            && machine.name.as_str(context.syntax) == target_name
+                                            && let Some(sym) = context
+                                                .resolved
+                                                .item_symbol(context.dense_index, root_item)
+                                        {
+                                            symbols.push(sym.raw());
+                                            if let Some(sites) = call_sites.as_deref_mut() {
+                                                sites.providers.push((sym.raw(), None));
+                                            }
                                         }
                                     }
                                 }
