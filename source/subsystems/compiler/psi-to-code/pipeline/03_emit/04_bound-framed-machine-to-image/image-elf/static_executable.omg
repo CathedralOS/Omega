@@ -562,3 +562,160 @@ public machine emit_linux_framed_executable(
         }
     }
 }
+
+// Appends `.symtab` (`Elf64_Sym` 24 B), `.strtab`, `.shstrtab`, and 5 `Elf64_Shdr`
+// entries to a static ELF64 executable without altering `PT_LOAD` segments or
+// entry/text addresses. Returns `base_size` unchanged if `out` has no headroom.
+public machine append_elf64_local_symtab(
+    out: @mutable [u8],
+    base_size: u64,
+    text_address: u64,
+    text_offset: u64,
+    text_len: u64,
+    symtab: @[u8],
+    strtab: @[u8],
+    nsyms: u64
+) -> u64 {
+    let shstrtab: [u8; 33] = [
+        0u8, 46u8, 116u8, 101u8, 120u8, 116u8, 0u8, 46u8, 115u8, 121u8, 109u8, 116u8, 97u8, 98u8, 0u8, 46u8, 115u8, 116u8, 114u8, 116u8, 97u8, 98u8, 0u8, 46u8,
+        115u8, 104u8, 115u8, 116u8, 114u8, 116u8, 97u8, 98u8, 0u8
+    ];
+    transition base_size < ELF_HEADER_SIZE || base_size > out.length || nsyms == 0u64 || symtab.length == 0u64 || strtab.length == 0u64 || nsyms > 4294967295u64
+            || symtab.length != nsyms * ELF64_SYMBOL_SIZE {
+        true -> base_size,
+        false -> {
+            let sym_off_opt: |cb|::OptU64 = checked_align_u64(base_size, 8u64);
+            let sym_off: u64 = sym_off_opt.value;
+            transition !sym_off_opt.some || sym_off < base_size || symtab.length > 18446744073709551615u64 - sym_off {
+                true -> base_size,
+                false -> {
+                    let str_off: u64 = sym_off + symtab.length;
+                    transition strtab.length > 18446744073709551615u64 - str_off {
+                        true -> base_size,
+                        false -> {
+                            let shstr_off: u64 = str_off + strtab.length;
+                            let shstr_len: u64 = 33u64;
+                            transition shstr_len > 18446744073709551615u64 - shstr_off {
+                                true -> base_size,
+                                false -> {
+                                    let shoff_opt: |cb|::OptU64 = checked_align_u64(shstr_off + shstr_len, 8u64);
+                                    let shoff: u64 = shoff_opt.value;
+                                    let shdrs_bytes: u64 = 5u64 * ELF64_SECTION_HEADER_SIZE;
+                                    transition !shoff_opt.some || shoff < shstr_off + shstr_len || shdrs_bytes > 18446744073709551615u64 - shoff {
+                                        true -> base_size,
+                                        false -> {
+                                            let total: u64 = shoff + shdrs_bytes;
+                                            transition total > out.length {
+                                                true -> base_size,
+                                                false -> {
+                                                    zero_range(out, base_size, sym_off);
+                                                    let w_sym: |cb|::WriteResult = |cb|::write_bytes(out, sym_off, symtab);
+                                                    let w_str: |cb|::WriteResult = |cb|::write_bytes(out, str_off, strtab);
+                                                    let w_shstr: |cb|::WriteResult = |cb|::write_bytes(out, shstr_off, @shstrtab[..]);
+                                                    zero_range(out, shstr_off + shstr_len, shoff);
+                                                    zero_range(out, shoff, total);
+                                                    let s1: bool8 = write_elf64_shdr(
+                                                        out,
+                                                        shoff + 64u64,
+                                                        1u32,
+                                                        1u32,
+                                                        SHF_ALLOC | SHF_EXECINSTR,
+                                                        text_address,
+                                                        text_offset,
+                                                        text_len,
+                                                        0u32,
+                                                        0u32,
+                                                        16u64,
+                                                        0u64
+                                                    );
+                                                    let s2: bool8 = write_elf64_shdr(
+                                                        out,
+                                                        shoff + 128u64,
+                                                        7u32,
+                                                        2u32,
+                                                        0u64,
+                                                        0u64,
+                                                        sym_off,
+                                                        symtab.length,
+                                                        3u32,
+                                                        nsyms as u32,
+                                                        8u64,
+                                                        ELF64_SYMBOL_SIZE
+                                                    );
+                                                    let s3: bool8 = write_elf64_shdr(
+                                                        out,
+                                                        shoff + 192u64,
+                                                        15u32,
+                                                        3u32,
+                                                        0u64,
+                                                        0u64,
+                                                        str_off,
+                                                        strtab.length,
+                                                        0u32,
+                                                        0u32,
+                                                        1u64,
+                                                        0u64
+                                                    );
+                                                    let s4: bool8 = write_elf64_shdr(
+                                                        out,
+                                                        shoff + 256u64,
+                                                        23u32,
+                                                        3u32,
+                                                        0u64,
+                                                        0u64,
+                                                        shstr_off,
+                                                        shstr_len,
+                                                        0u32,
+                                                        0u32,
+                                                        1u64,
+                                                        0u64
+                                                    );
+                                                    let p0: |cb|::WriteResult = |cb|::write_u64(out, 40u64, shoff);
+                                                    let p1: |cb|::WriteResult = |cb|::write_u16(out, 58u64, ELF64_SECTION_HEADER_SIZE as u16);
+                                                    let p2: |cb|::WriteResult = |cb|::write_u16(out, 60u64, 5u16);
+                                                    let p3: |cb|::WriteResult = |cb|::write_u16(out, 62u64, 4u16);
+                                                    match w_sym.ok && w_str.ok && w_shstr.ok && s1 && s2 && s3 && s4 && p0.ok && p1.ok && p2.ok
+                                                            && p3.ok {
+                                                        true -> total,
+                                                        false -> base_size
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_elf64_shdr(
+        buf: @mutable [u8],
+        pos: u64,
+        sh_name: u32,
+        sh_type: u32,
+        sh_flags: u64,
+        sh_addr: u64,
+        sh_offset: u64,
+        sh_size: u64,
+        sh_link: u32,
+        sh_info: u32,
+        sh_addralign: u64,
+        sh_entsize: u64
+    ) -> bool8 {
+        let r0: |cb|::WriteResult = |cb|::write_u32(buf, pos, sh_name);
+        let r1: |cb|::WriteResult = |cb|::write_u32(buf, r0.next_pos, sh_type);
+        let r2: |cb|::WriteResult = |cb|::write_u64(buf, r1.next_pos, sh_flags);
+        let r3: |cb|::WriteResult = |cb|::write_u64(buf, r2.next_pos, sh_addr);
+        let r4: |cb|::WriteResult = |cb|::write_u64(buf, r3.next_pos, sh_offset);
+        let r5: |cb|::WriteResult = |cb|::write_u64(buf, r4.next_pos, sh_size);
+        let r6: |cb|::WriteResult = |cb|::write_u32(buf, r5.next_pos, sh_link);
+        let r7: |cb|::WriteResult = |cb|::write_u32(buf, r6.next_pos, sh_info);
+        let r8: |cb|::WriteResult = |cb|::write_u64(buf, r7.next_pos, sh_addralign);
+        let r9: |cb|::WriteResult = |cb|::write_u64(buf, r8.next_pos, sh_entsize);
+        r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok && r8.ok && r9.ok
+    }
+}

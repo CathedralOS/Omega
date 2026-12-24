@@ -172,7 +172,9 @@ public machine plan_macho_container(
     let export_offset: u64 = |cs|::align_up(bind_offset + inp.bind_size, 8u64);
     let symtab_offset: u64 = |cs|::align_up(export_offset + inp.export_size, 8u64);
     let strtab_offset: u64 = |cs|::align_up(symtab_offset + inp.symtab_size, 8u64);
-    let code_signature_offset: u64 = |cs|::align_up(strtab_offset + inp.strtab_size, page_size);
+    // Apple's `ld64`, `bitcode_strip`, and `codesign_allocate` require `LC_CODE_SIGNATURE`
+    // to follow the preceding `__LINKEDIT` payload at 16-byte alignment (matches Rust `plan.rs`).
+    let code_signature_offset: u64 = |cs|::align_up(strtab_offset + inp.strtab_size, 16u64);
     let linkedit_vmaddr: u64 = match has_data_segment {
         true -> data_address + data_vm_size,
         false -> MACHO_EXECUTABLE_BASE + bind_offset

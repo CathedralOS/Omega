@@ -447,6 +447,228 @@ machine build_macho_local_symtab(
     }
 }
 
+// Writes ELF64 `Elf64_Sym` (24 B) records (leading mandatory `STN_UNDEF` zero row)
+// in `sym_buf[0..sym_cap]` and a NUL-prefixed `.strtab` in `sym_buf[sym_cap..]`.
+machine build_elf64_local_symtab(
+    functions: @[|physical|::PhysicalStackFunction],
+    function_offsets: @[u32],
+    text_address: u64,
+    text_length: u64,
+    sym_buf: @mutable [u8],
+    sym_cap: u64,
+    strtab_cap: u64
+) -> LocalSymtabCounts
+    ensures result.nlist_len <= sym_cap && result.strtab_len <= strtab_cap {
+    transition sym_cap >= sym_buf.length || strtab_cap > sym_buf.length - sym_cap || sym_cap < 48u64 || strtab_cap < 16u64 || functions.length == 0u64 {
+        true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
+        false -> {
+            // Mandatory index-0 STN_UNDEF symbol (24 zero bytes).
+            zero_bytes_prefix(@mutable sym_buf[0u64..24u64], 24u64, 0u64);
+            sym_buf[sym_cap] = 0u8;
+            let raw: LocalSymtabCounts = elf_sym_loop(
+                functions,
+                function_offsets,
+                text_address,
+                text_length,
+                sym_buf,
+                sym_cap,
+                strtab_cap,
+                0u64,
+                24u64,
+                1u64,
+                1u64
+            );
+            transition raw.nsyms <= 1u64 || raw.nlist_len > sym_cap || raw.strtab_len > strtab_cap {
+                true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
+                false -> raw
+            }
+        }
+    }
+
+    machine elf_sym_loop(
+        funcs: @[|physical|::PhysicalStackFunction],
+        offsets: @[u32],
+        base_addr: u64,
+        text_len: u64,
+        buf: @mutable [u8],
+        n_cap: u64,
+        s_cap: u64,
+        idx: u64,
+        npos: u64,
+        spos: u64,
+        nsyms: u64
+    ) -> LocalSymtabCounts
+        requires idx <= funcs.length && npos <= n_cap && spos <= s_cap
+        ensures result.nlist_len <= n_cap && result.strtab_len <= s_cap
+        terminates by funcs.length - idx {
+        transition idx >= funcs.length || idx >= offsets.length || n_cap > buf.length || s_cap > buf.length - n_cap || n_cap - npos < 24u64 || s_cap - spos < 40u64
+                || nsyms >= 4294967295u64 {
+            true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
+            false -> {
+                let fn_off: u64 = offsets[idx] as u64;
+                let machine_id: u64 = funcs[idx].machine_id;
+                let empty_buf: [u8; 1] = [0u8];
+                transition fn_off >= text_len || base_addr > 18446744073709551615u64 - fn_off || spos > 4294967295u64 {
+                    true -> elf_sym_loop(funcs, offsets, base_addr, text_len, buf, n_cap, s_cap, idx + 1u64, npos, spos, nsyms),
+                    false -> {
+                        let str_start: u64 = n_cap + spos;
+                        let str_end: u64 = buf.length - 1u64;
+                        transition str_start >= str_end {
+                            true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
+                            false -> {
+                                let written: |obj_tm|::WriteNameResult = |obj_names|::write_readable_machine_symbol_name(
+                                    machine_id,
+                                    @empty_buf[0u64..0u64],
+                                    @mutable buf[str_start..str_end]
+                                );
+                                transition !written.ok || written.len == 0u64 || written.len >= s_cap - spos {
+                                    true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
+                                    false -> {
+                                        transition str_start >= buf.length || written.len >= buf.length - str_start || str_start > 18446744073709551615u64 - written.len
+                                                || npos > buf.length - 24u64 {
+                                            true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
+                                            false -> {
+                                                let nul_pos: u64 = str_start + written.len;
+                                                buf[nul_pos] = 0u8;
+                                                // Elf64_Sym: st_name(4), st_info(1)=STT_FUNC(2)|STB_LOCAL(0), st_other(1)=0, st_shndx(2)=1(.text), st_value(8), st_size(8)=0
+                                                let p1: u64 = write_le_u32_sym(buf, npos, spos as u32);
+                                                buf[p1] = 2u8;
+                                                buf[p1 + 1u64] = 0u8;
+                                                buf[p1 + 2u64] = 1u8;
+                                                buf[p1 + 3u64] = 0u8;
+                                                let p2: u64 = write_le_u64_sym(buf, p1 + 4u64, base_addr + fn_off);
+                                                let p3: u64 = write_le_u64_sym(buf, p2, 0u64);
+                                                elf_sym_loop(
+                                                    funcs,
+                                                    offsets,
+                                                    base_addr,
+                                                    text_len,
+                                                    buf,
+                                                    n_cap,
+                                                    s_cap,
+                                                    idx + 1u64,
+                                                    p3,
+                                                    spos + written.len + 1u64,
+                                                    nsyms + 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Writes COFF `IMAGE_SYMBOL` (18 B) records in `sym_buf[0..sym_cap]` and a
+// 4-byte-LE-length-prefixed string table in `sym_buf[sym_cap..]`.
+machine build_pe_coff_local_symtab(
+    functions: @[|physical|::PhysicalStackFunction],
+    function_offsets: @[u32],
+    text_length: u64,
+    sym_buf: @mutable [u8],
+    sym_cap: u64,
+    strtab_cap: u64
+) -> LocalSymtabCounts
+    ensures result.nlist_len <= sym_cap && result.strtab_len <= strtab_cap {
+    transition sym_cap >= sym_buf.length || strtab_cap > sym_buf.length - sym_cap || sym_cap < 18u64 || strtab_cap < 48u64 || functions.length == 0u64 {
+        true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
+        false -> {
+            let raw: LocalSymtabCounts = coff_sym_loop(functions, function_offsets, text_length, sym_buf, sym_cap, strtab_cap, 0u64, 0u64, 4u64, 0u64);
+            transition raw.nsyms == 0u64 || raw.nlist_len > sym_cap || raw.strtab_len > strtab_cap || raw.strtab_len > 4294967295u64 || sym_buf.length < 4u64
+                    || sym_cap > sym_buf.length - 4u64 {
+                true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
+                false -> {
+                    _ = write_le_u32_sym(sym_buf, sym_cap, raw.strtab_len as u32);
+                    raw
+                }
+            }
+        }
+    }
+
+    machine coff_sym_loop(
+        funcs: @[|physical|::PhysicalStackFunction],
+        offsets: @[u32],
+        text_len: u64,
+        buf: @mutable [u8],
+        n_cap: u64,
+        s_cap: u64,
+        idx: u64,
+        npos: u64,
+        spos: u64,
+        nsyms: u64
+    ) -> LocalSymtabCounts
+        requires idx <= funcs.length && npos <= n_cap && spos <= s_cap
+        ensures result.nlist_len <= n_cap && result.strtab_len <= s_cap
+        terminates by funcs.length - idx {
+        transition idx >= funcs.length || idx >= offsets.length || n_cap > buf.length || s_cap > buf.length - n_cap || n_cap - npos < 18u64 || s_cap - spos < 40u64
+                || nsyms >= 4294967295u64 {
+            true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
+            false -> {
+                let fn_off: u64 = offsets[idx] as u64;
+                let machine_id: u64 = funcs[idx].machine_id;
+                let empty_buf: [u8; 1] = [0u8];
+                transition fn_off >= text_len || fn_off > 4294967295u64 || spos > 4294967295u64 {
+                    true -> coff_sym_loop(funcs, offsets, text_len, buf, n_cap, s_cap, idx + 1u64, npos, spos, nsyms),
+                    false -> {
+                        let str_start: u64 = n_cap + spos;
+                        let str_end: u64 = buf.length - 1u64;
+                        transition str_start >= str_end {
+                            true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
+                            false -> {
+                                let written: |obj_tm|::WriteNameResult = |obj_names|::write_readable_machine_symbol_name(
+                                    machine_id,
+                                    @empty_buf[0u64..0u64],
+                                    @mutable buf[str_start..str_end]
+                                );
+                                transition !written.ok || written.len == 0u64 || written.len >= s_cap - spos {
+                                    true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
+                                    false -> {
+                                        transition str_start >= buf.length || written.len >= buf.length - str_start || str_start > 18446744073709551615u64 - written.len
+                                                || npos > buf.length - 18u64 {
+                                            true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
+                                            false -> {
+                                                let nul_pos: u64 = str_start + written.len;
+                                                buf[nul_pos] = 0u8;
+                                                // IMAGE_SYMBOL: zeroes(4), strtab_off(4), value(4), section(2)=1(.text), type(2)=0x0020(DT_FUNCTION), storage(1)=3(STATIC), aux(1)=0
+                                                let p1: u64 = write_le_u32_sym(buf, npos, 0u32);
+                                                let p2: u64 = write_le_u32_sym(buf, p1, spos as u32);
+                                                let p3: u64 = write_le_u32_sym(buf, p2, fn_off as u32);
+                                                buf[p3] = 1u8;
+                                                buf[p3 + 1u64] = 0u8;
+                                                buf[p3 + 2u64] = 32u8;
+                                                buf[p3 + 3u64] = 0u8;
+                                                buf[p3 + 4u64] = 3u8;
+                                                buf[p3 + 5u64] = 0u8;
+                                                coff_sym_loop(
+                                                    funcs,
+                                                    offsets,
+                                                    text_len,
+                                                    buf,
+                                                    n_cap,
+                                                    s_cap,
+                                                    idx + 1u64,
+                                                    p3 + 6u64,
+                                                    spos + written.len + 1u64,
+                                                    nsyms + 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine emit_container(
     functions: @[|physical|::PhysicalStackFunction],
     function_offsets: @[u32],
@@ -478,7 +700,32 @@ machine emit_container(
                 16u64
             );
             transition emitted.status {
-                |elf_static|::ELF_OK ->
+                |elf_static|::ELF_OK -> {
+                    let elf_sym_cap: u64 = (workspace.pe_rdata_scratch.length / 48u64) * 24u64;
+                    let elf_str_cap: u64 = workspace.pe_rdata_scratch.length - elf_sym_cap;
+                    let elf_syms: LocalSymtabCounts = build_elf64_local_symtab(
+                        functions,
+                        function_offsets,
+                        emitted.sections.text_address,
+                        text_length,
+                        @mutable workspace.pe_rdata_scratch[..],
+                        elf_sym_cap,
+                        elf_str_cap
+                    );
+                    let final_bytes: u64 = match elf_syms.nsyms > 1u64 {
+                        true ->
+                            |elf_static|::append_elf64_local_symtab(
+                                image_output,
+                                emitted.total_bytes,
+                                emitted.sections.text_address,
+                                emitted.sections.text_offset,
+                                text_length,
+                                @workspace.pe_rdata_scratch[0u64..elf_syms.nlist_len],
+                                @workspace.pe_rdata_scratch[elf_sym_cap..elf_sym_cap + elf_syms.strtab_len],
+                                elf_syms.nsyms
+                            ),
+                        false -> emitted.total_bytes
+                    };
                     |pipeline|::EmittedNativeImage {
                         admitted: true,
                         status: |pipeline|::EMIT_OK,
@@ -490,8 +737,9 @@ machine emit_container(
                         text_byte_length: text_length,
                         text_file_offset: emitted.sections.text_offset,
                         entry_address: emitted.entry_address,
-                        image_byte_length: emitted.total_bytes
-                    },
+                        image_byte_length: final_bytes
+                    }
+                },
                 |elf_static|::ELF_ERR_BUFFER_TOO_SMALL -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
                 _ -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
             }
@@ -551,7 +799,28 @@ machine emit_container(
                                         selected_profile
                                     )
                             },
-                        true ->
+                        true -> {
+                            let pe_sym_cap: u64 = (workspace.pe_rdata_scratch.length / 36u64) * 18u64;
+                            let pe_str_cap: u64 = workspace.pe_rdata_scratch.length - pe_sym_cap;
+                            let pe_syms: LocalSymtabCounts = build_pe_coff_local_symtab(
+                                functions,
+                                function_offsets,
+                                text_length,
+                                @mutable workspace.pe_rdata_scratch[..],
+                                pe_sym_cap,
+                                pe_str_cap
+                            );
+                            let final_bytes: u64 = match pe_syms.nsyms > 0u64 {
+                                true ->
+                                    |pe_emit|::append_pe_coff_symtab(
+                                        image_output,
+                                        emitted.bytes_written,
+                                        @workspace.pe_rdata_scratch[0u64..pe_syms.nlist_len],
+                                        @workspace.pe_rdata_scratch[pe_sym_cap..pe_sym_cap + pe_syms.strtab_len],
+                                        pe_syms.nsyms
+                                    ),
+                                false -> emitted.bytes_written
+                            };
                             |pipeline|::EmittedNativeImage {
                                 admitted: true,
                                 status: |pipeline|::EMIT_OK,
@@ -563,8 +832,9 @@ machine emit_container(
                                 text_byte_length: text_length,
                                 text_file_offset: emitted.plan.text_raw,
                                 entry_address: emitted.entry_rva as u64,
-                                image_byte_length: emitted.bytes_written
+                                image_byte_length: final_bytes
                             }
+                        }
                     }
                 },
                 _ -> {
@@ -598,7 +868,28 @@ machine emit_container(
                                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
                                 false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
                             },
-                        true ->
+                        true -> {
+                            let pe_sym_cap: u64 = (workspace.pe_rdata_scratch.length / 36u64) * 18u64;
+                            let pe_str_cap: u64 = workspace.pe_rdata_scratch.length - pe_sym_cap;
+                            let pe_syms: LocalSymtabCounts = build_pe_coff_local_symtab(
+                                functions,
+                                function_offsets,
+                                text_length,
+                                @mutable workspace.pe_rdata_scratch[..],
+                                pe_sym_cap,
+                                pe_str_cap
+                            );
+                            let final_bytes: u64 = match pe_syms.nsyms > 0u64 {
+                                true ->
+                                    |pe_emit|::append_pe_coff_symtab(
+                                        image_output,
+                                        emitted.bytes_written,
+                                        @workspace.pe_rdata_scratch[0u64..pe_syms.nlist_len],
+                                        @workspace.pe_rdata_scratch[pe_sym_cap..pe_sym_cap + pe_syms.strtab_len],
+                                        pe_syms.nsyms
+                                    ),
+                                false -> emitted.bytes_written
+                            };
                             |pipeline|::EmittedNativeImage {
                                 admitted: true,
                                 status: |pipeline|::EMIT_OK,
@@ -610,8 +901,9 @@ machine emit_container(
                                 text_byte_length: text_length,
                                 text_file_offset: emitted.plan.text_raw,
                                 entry_address: emitted.entry_rva as u64,
-                                image_byte_length: emitted.bytes_written
+                                image_byte_length: final_bytes
                             }
+                        }
                     }
                 }
             }

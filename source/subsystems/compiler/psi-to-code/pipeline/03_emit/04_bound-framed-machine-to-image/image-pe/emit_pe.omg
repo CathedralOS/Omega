@@ -671,3 +671,47 @@ public machine emit_pe_executable_with_imports(
             }
     }
 }
+
+public const COFF_SYMBOL_SIZE: u64 = 18u64;
+
+// Appends COFF `IMAGE_SYMBOL` records (18 B each) and the COFF string table
+// (4-byte LE total length + NUL-terminated strings) past the last PE section,
+// patching `PointerToSymbolTable` and `NumberOfSymbols` in the COFF header.
+// Returns `base_size` unchanged if `out` has no headroom.
+public machine append_pe_coff_symtab(
+    out: @mutable [u8],
+    base_size: u64,
+    symtab: @[u8],
+    strtab: @[u8],
+    nsyms: u64
+) -> u64
+    requires base_size <= out.length
+    ensures result <= out.length {
+    transition base_size < 64u64 || nsyms == 0u64 || symtab.length == 0u64 || strtab.length < 4u64 || nsyms > 4294967295u64 || symtab.length != nsyms * COFF_SYMBOL_SIZE {
+        true -> base_size,
+        false -> {
+            let lfanew: u64 = (out[60u64] as u64) | ((out[61u64] as u64) << 8u64) | ((out[62u64] as u64) << 16u64) | ((out[63u64] as u64) << 24u64);
+            transition lfanew > 4294967200u64 || base_size > 4294967295u64 || symtab.length > out.length - base_size || base_size > 18446744073709551615u64 - symtab.length {
+                true -> base_size,
+                false -> {
+                    let sym_ptr_off: u64 = lfanew + 12u64;
+                    let sym_cnt_off: u64 = lfanew + 16u64;
+                    let str_off: u64 = base_size + symtab.length;
+                    transition sym_cnt_off > base_size - 4u64 || strtab.length > out.length - str_off || str_off > 18446744073709551615u64 - strtab.length {
+                        true -> base_size,
+                        false -> {
+                            let w_sym: |cb|::WriteResult = |cb|::write_bytes(out, base_size, symtab);
+                            let w_str: |cb|::WriteResult = |cb|::write_bytes(out, str_off, strtab);
+                            let p0: |cb|::WriteResult = |cb|::write_u32(out, sym_ptr_off, base_size as u32);
+                            let p1: |cb|::WriteResult = |cb|::write_u32(out, sym_cnt_off, nsyms as u32);
+                            match w_sym.ok && w_str.ok && p0.ok && p1.ok {
+                                true -> str_off + strtab.length,
+                                false -> base_size
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
