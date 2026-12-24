@@ -940,7 +940,8 @@ machine lower_function_blocks_loop(
             let block_input: @|abstract_ir|::AdmittedBlockInput = @input.blocks[block_cursor];
             let ops_start: u64 = block_input.operations_start;
             let ops_len: u64 = block_input.operations_len;
-            transition ops_start <= total_op_count && ops_len <= total_op_count - ops_start {
+            transition ops_start <= total_op_count && ops_len <= total_op_count - ops_start && block_cursor < 4294967295u64 && block_input.structural_param_count <= 4294967295u64
+                    && ops_len <= 4294967295u64 {
                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, block_cursor),
                 true -> {
                     let ops_status: u32 = lower_block_operations_loop(machine_id, input, ops_start, ops_start + ops_len, out_program);
@@ -949,10 +950,10 @@ machine lower_function_blocks_loop(
                         false -> {
                             out_program.blocks[block_cursor] = |abstract_ir|::AbstractBlockEntry {
                                 row: |abstract_cf|::AbstractBlockRow {
-                                    block_id: block_cursor + 1,
-                                    struct_params_start: 0u64,
-                                    struct_params_len: block_input.structural_param_count,
-                                    op_count: ops_len
+                                    block_id: (block_cursor + 1) as u32,
+                                    struct_params_start: 0u32,
+                                    struct_params_len: block_input.structural_param_count as u32,
+                                    op_count: ops_len as u32
                                 },
                                 operations_start: ops_start,
                                 operations_len: ops_len,
@@ -1092,17 +1093,17 @@ machine emit_function_with_lookup(
                         function_input.result_fields,
                         @mutable out_program.scalar_types
                     );
-                    transition !copied_params.ok || !copied_results.ok {
+                    transition !copied_params.ok || !copied_results.ok || entry_id > 4294967295u64 || blocks_start > 4294967295u64 || blocks_len > 4294967295u64 {
                         true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
                         false -> {
                             out_program.functions[function_cursor] = |abstract_ir|::AbstractFunctionEntry {
                                 row: |abstract_cf|::AbstractFunctionRow {
                                     machine_id: function_input.machine_id,
-                                    entry_block_id: entry_id,
-                                    struct_params_start: 0u64,
-                                    struct_params_len: 0u64,
-                                    blocks_start: blocks_start,
-                                    blocks_len: blocks_len
+                                    entry_block_id: entry_id as u32,
+                                    struct_params_start: 0u32,
+                                    struct_params_len: 0u32,
+                                    blocks_start: blocks_start as u32,
+                                    blocks_len: blocks_len as u32
                                 },
                                 signature: |abstract_calls|::AbstractCallSignature {
                                     kind: |abstract_calls|::SIG_MACHINE,

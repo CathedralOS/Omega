@@ -2347,7 +2347,7 @@ machine select_function_blocks_loop(
                 true -> {
                     state.current_block = (block_cursor + 1u64) as u32;
                     let inst_start: u64 = out_selected.instruction_count;
-                    let capture: bool8 = state.result_pointer != 0 && state.result_pointer < MAX_TRACKED_VREGS && block_entry.row.block_id == state.entry_block;
+                    let capture: bool8 = state.result_pointer != 0 && state.result_pointer < MAX_TRACKED_VREGS && (block_entry.row.block_id as u64) == state.entry_block;
                     let ops_status: u32 = match capture && !|word|::append(
                             out_selected,
                             |selected_ir|::SelectedInstructionEntry {
@@ -2405,7 +2405,7 @@ machine select_function_blocks_loop(
                                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                                         true -> {
                                             out_selected.blocks[dest] = |selected_ir|::SelectedBlockEntry {
-                                                block_id: block_entry.row.block_id,
+                                                block_id: (block_entry.row.block_id as u64),
                                                 instructions_start: inst_start,
                                                 instructions_len: after_shift_len,
                                                 branch_clone_plan: 0u8,
@@ -2531,80 +2531,89 @@ machine select_functions_loop(
             let fn_entry: @|abstract_ir|::AbstractFunctionEntry = @abstract_program.functions[function_cursor];
             let param_start: u64 = fn_entry.signature.scalar_params.start as u64;
             let count: u64 = fn_entry.signature.scalar_params.count as u64;
-            let blocks_start: u64 = fn_entry.row.blocks_start;
-            let blocks_len: u64 = fn_entry.row.blocks_len;
+            let blocks_start: u64 = (fn_entry.row.blocks_start as u64);
+            let blocks_len: u64 = (fn_entry.row.blocks_len as u64);
+            let blocks_end: u64 = blocks_start +| blocks_len;
             transition index < |selected_ir|::MAX_SELECTED_FUNCTIONS && |abstract_ir|::scalar_type_span_valid(
                     @abstract_program.scalar_types,
                     fn_entry.signature.scalar_params
                 ) && param_start <= abstract_program.scalar_types.types.length && count <= abstract_program.scalar_types.types.length - param_start
-                    && blocks_len > 0u64 && blocks_start <= block_limit && blocks_len <= block_limit - blocks_start {
+                    && blocks_len > 0u64 && blocks_start <= block_limit && blocks_len <= block_limit - blocks_start && blocks_start <= blocks_end
+                    && blocks_end <= block_limit {
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
                 true -> {
                     match |sel_funcs|::functions_table_push_slice(fn_header, fn_pages, fn_entries, fn_entry.row.machine_id) {
                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_FUNCTION_TABLE, function_cursor),
                         true -> {
-                            init_block_state(state, count);
-                            state.current_block = 0u32;
-                            state.machine_id = fn_entry.row.machine_id;
-                            collect_use_owners(abstract_program, state, blocks_start, blocks_start + blocks_len);
-                            state.entry_block = fn_entry.row.entry_block_id;
-                            state.result_pointer = 0;
-                            let fields: u64 = fn_entry.signature.result_fields.count as u64;
-                            match fields > 1 && result_layout(abstract_program, fn_entry.row.machine_id, fields).indirect {
+                            transition blocks_start <= blocks_end && blocks_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS {
+                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
                                 true -> {
-                                    let pointer: u64 = match
-                                    state.highest_vreg == 0 {
-                                        true -> 1, false -> state.highest_vreg
-                                    }
-                                    ;
-                                    state.result_pointer = pointer;
-                                    _ = note_vreg_defined(state, pointer);
-                                },
-                                false -> {}
-                            };
-                            let block_status: u32 = select_function_blocks_loop(
-                                abstract_program,
-                                blocks_start,
-                                blocks_start,
-                                blocks_start + blocks_len,
-                                state,
-                                scratch,
-                                out_selected
-                            );
-                            transition {
-                                block_status != |selected_ir|::SELECT_OK -> block_status,
-                                out_selected.block_count < start -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
-                                _ -> {
-                                    out_selected.function_count = index + 1;
-                                    out_selected.functions[index] = |selected_ir|::SelectedFunctionEntry {
-                                        indirect_result: state.result_pointer != 0,
-                                        machine_id: fn_entry.row.machine_id,
-                                        entry_block_id: fn_entry.row.entry_block_id,
-                                        parameter_count: count,
-                                        blocks_start: start,
-                                        blocks_len: out_selected.block_count - start,
-                                        storage_id: fn_header.next_storage_id,
-                                        ..
-                                    };
-                                    transition select_parameter_carriers(
-                                            @abstract_program.scalar_types.types[param_start..param_start + count],
-                                            @mutable out_selected.functions[index],
-                                            0
-                                        ) {
-                                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL, function_cursor),
+                                    init_block_state(state, count);
+                                    state.current_block = 0u32;
+                                    state.machine_id = fn_entry.row.machine_id;
+                                    collect_use_owners(abstract_program, state, blocks_start, blocks_end);
+                                    state.entry_block = (fn_entry.row.entry_block_id as u64);
+                                    state.result_pointer = 0;
+                                    let fields: u64 = fn_entry.signature.result_fields.count as u64;
+                                    match fields > 1 && result_layout(abstract_program, fn_entry.row.machine_id, fields).indirect {
                                         true -> {
-                                            select_functions_loop(
-                                                abstract_program,
-                                                function_cursor + 1u64,
-                                                function_limit,
-                                                block_limit,
-                                                fn_header,
-                                                fn_pages,
-                                                fn_entries,
-                                                state,
-                                                scratch,
-                                                out_selected
-                                            )
+                                            let pointer: u64 = match
+                                            state.highest_vreg == 0 {
+                                                true -> 1, false -> state.highest_vreg
+                                            }
+                                            ;
+                                            state.result_pointer = pointer;
+                                            _ = note_vreg_defined(state, pointer);
+                                        },
+                                        false -> {}
+                                    };
+                                    let block_status: u32 = select_function_blocks_loop(
+                                        abstract_program,
+                                        blocks_start,
+                                        blocks_start,
+                                        blocks_end,
+                                        state,
+                                        scratch,
+                                        out_selected
+                                    );
+                                    transition {
+                                        block_status != |selected_ir|::SELECT_OK -> block_status,
+                                        out_selected.block_count < start ->
+                                            record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
+                                        _ -> {
+                                            out_selected.function_count = index + 1;
+                                            out_selected.functions[index] = |selected_ir|::SelectedFunctionEntry {
+                                                indirect_result: state.result_pointer != 0,
+                                                machine_id: fn_entry.row.machine_id,
+                                                entry_block_id: (fn_entry.row.entry_block_id as u64),
+                                                parameter_count: count,
+                                                blocks_start: start,
+                                                blocks_len: out_selected.block_count - start,
+                                                storage_id: fn_header.next_storage_id,
+                                                ..
+                                            };
+                                            transition select_parameter_carriers(
+                                                    @abstract_program.scalar_types.types[param_start..param_start + count],
+                                                    @mutable out_selected.functions[index],
+                                                    0
+                                                ) {
+                                                false ->
+                                                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL, function_cursor),
+                                                true -> {
+                                                    select_functions_loop(
+                                                        abstract_program,
+                                                        function_cursor + 1u64,
+                                                        function_limit,
+                                                        block_limit,
+                                                        fn_header,
+                                                        fn_pages,
+                                                        fn_entries,
+                                                        state,
+                                                        scratch,
+                                                        out_selected
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

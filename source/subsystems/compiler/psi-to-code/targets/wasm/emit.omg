@@ -565,8 +565,8 @@ machine bind_function_locals(
     locals_start: u64,
     workspace: @mutable WasmWorkspace
 ) -> FunctionBindingsPlan {
-    let start: u64 = f.row.blocks_start;
-    let count: u64 = f.row.blocks_len;
+    let start: u64 = (f.row.blocks_start as u64);
+    let count: u64 = (f.row.blocks_len as u64);
     let pstart: u64 = f.signature.scalar_params.start as u64;
     let params: u64 = f.signature.scalar_params.count as u64;
     workspace.bindings = LocalBindings { .. };
@@ -1819,9 +1819,9 @@ machine lower_one_machine_to_wasm(
     requires machine_index < MAX_FUNCTIONS && program.function_count <= MAX_FUNCTIONS && locals_start <= MAX_LOCALS_POOL && ops_start <= MAX_OPS_POOL
     ensures result.next_locals_cursor <= MAX_LOCALS_POOL && result.next_ops_cursor <= MAX_OPS_POOL {
     let f: |ir|::AbstractFunctionEntry = program.functions[machine_index];
-    let first: u64 = f.row.blocks_start;
-    let count: u64 = f.row.blocks_len;
-    let entry: u64 = f.row.entry_block_id;
+    let first: u64 = (f.row.blocks_start as u64);
+    let count: u64 = (f.row.blocks_len as u64);
+    let entry: u64 = (f.row.entry_block_id as u64);
     mutable flow: LocalFlowPlan;
     let ready: bool8 = entry > first && entry - first <= count && first <= program.terminators.length && count <= program.terminators.length - first
         && plan_local_flow(@program.terminators[first..first + count], first, entry - first - 1, @mutable flow);

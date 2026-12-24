@@ -7397,7 +7397,7 @@ public machine test_caller_sized_hosted_rows(
     ws.current_frame = |hosted_stack|::frame(1, 16, 0);
     ws.call_patch_count = 0;
     forward_calls(ws, code, @mutable sites[..], @mutable calls[..], 0);
-    require_ok(ws.call_patch_count == 1025 && ws.current_frame.call_count == 1025);
+    require_ok(ws.call_patch_count == 1025 && ws.current_frame.call_count == 1025u32);
     require_ok(!|patches|::record_call_patch(ws, @mutable sites[..], @mutable calls[..], 0, 257, 8));
     require_ok(!|hosted_stack|::insert_function(@mutable functions[..256], @mutable offsets[..], 256, ws.current_frame, 0));
     require_ok(|hosted_stack|::insert_function(@mutable functions[..], @mutable offsets[..], 256, ws.current_frame, 0));

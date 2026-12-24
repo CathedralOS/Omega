@@ -245,8 +245,14 @@ machine emit_hosted_image(
                                     true -> aligned_frame | 8u64,
                                     false -> aligned_frame
                                 };
-                                ws.current_frame = |hosted_stack|::frame(func.machine_id, frame_bytes, ws.call_patch_count);
-                                let saved_entry: u64 = match frame_bytes > 2147483647 {
+                                let call_start_ok: bool8 = ws.call_patch_count <= 4294967295u64;
+                                match call_start_ok {
+                                    true -> {
+                                        ws.current_frame = |hosted_stack|::frame(func.machine_id, frame_bytes, ws.call_patch_count);
+                                    },
+                                    false -> {}
+                                };
+                                let saved_entry: u64 = match !call_start_ok || frame_bytes > 2147483647 {
                                     true -> |text|::INVALID_OFFSET,
                                     false ->
                                         |frames|::emit_function_prologue(

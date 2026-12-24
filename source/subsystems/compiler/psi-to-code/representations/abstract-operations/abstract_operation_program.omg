@@ -720,7 +720,7 @@ public machine abstract_program_total_operations(
         requires block_index <= limit && limit <= MAX_ABSTRACT_BLOCKS
         terminates by limit - block_index {
         transition block_index < limit {
-            true -> sum_block_ops(source_program, block_index + 1u64, limit, acc +| source_program.blocks[block_index].row.op_count),
+            true -> sum_block_ops(source_program, block_index + 1u64, limit, acc +| (source_program.blocks[block_index].row.op_count as u64)),
             false -> acc
         }
     }
@@ -776,7 +776,7 @@ public machine abstract_program_find_block(
     transition block_id >= 1u64 {
         true -> {
             let guess: u64 = block_id - 1u64;
-            transition guess < bounded_blocks && program.blocks[guess].row.block_id == block_id {
+            transition guess < bounded_blocks && (program.blocks[guess].row.block_id as u64) == block_id {
                 true -> |control_defs|::OptIndex { found: true, index: guess },
                 false -> scan_blocks(program, block_id, 0u64, bounded_blocks)
             }
@@ -794,7 +794,7 @@ public machine abstract_program_find_block(
         terminates by limit - block_index {
         transition block_index < limit {
             true -> {
-                transition source_program.blocks[block_index].row.block_id == target_block {
+                transition (source_program.blocks[block_index].row.block_id as u64) == target_block {
                     true -> |control_defs|::OptIndex { found: true, index: block_index },
                     false -> scan_blocks(source_program, target_block, block_index + 1u64, limit)
                 }

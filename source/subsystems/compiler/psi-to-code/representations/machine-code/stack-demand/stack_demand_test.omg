@@ -33,21 +33,21 @@ public machine test_diamond_call_graph_ceiling_and_peak_path()
         |ps|::PhysicalStackFunction {
             machine_id: 10,
             local: |ps|::local_finite(64),
-            call_count: 2,
+            call_count: 2u32,
             ..
         },
         |ps|::PhysicalStackFunction {
             machine_id: 20,
             local: |ps|::local_finite(128),
-            call_start: 2,
-            call_count: 1,
+            call_start: 2u32,
+            call_count: 1u32,
             ..
         },
         |ps|::PhysicalStackFunction {
             machine_id: 30,
             local: |ps|::local_finite(256),
-            call_start: 3,
-            call_count: 1,
+            call_start: 3u32,
+            call_count: 1u32,
             ..
         },
         |ps|::PhysicalStackFunction { machine_id: 40, local: |ps|::local_finite(80), .. }
@@ -131,7 +131,7 @@ public machine test_diamond_call_graph_ceiling_and_peak_path()
 public machine test_foreign_callback_composition_and_hosted_flags()
     satisfies NativeStackDemandTests::run
     crashes? Trap {
-    let functions: [|ps|::PhysicalStackFunction; 1] = [|ps|::PhysicalStackFunction { machine_id: 1, local: |ps|::local_finite(32), foreign_count: 1,.. }];
+    let functions: [|ps|::PhysicalStackFunction; 1] = [|ps|::PhysicalStackFunction { machine_id: 1, local: |ps|::local_finite(32), foreign_count: 1u32,.. }];
     let calls: [|ps|::PhysicalStackCall; 0] = [];
     let foreign_calls: [|ps|::PhysicalForeignStackCall; 1] = [|ps|::PhysicalForeignStackCall { owner_id: 7, caller_live_bytes: 48, extent_kind: |ps|::FOREIGN_ADMITTED, has_extent_bytes: true, extent_bytes: 64, callback_count: 2,.. }];
     let callbacks: [u64; 2] = [200, 100];
@@ -206,14 +206,14 @@ public machine test_cycle_and_missing_entry_rejection()
         |ps|::PhysicalStackFunction {
             machine_id: 1,
             local: |ps|::local_finite(32),
-            call_count: 1,
+            call_count: 1u32,
             ..
         },
         |ps|::PhysicalStackFunction {
             machine_id: 2,
             local: |ps|::local_finite(48),
-            call_start: 1,
-            call_count: 1,
+            call_start: 1u32,
+            call_count: 1u32,
             ..
         }
     ];
@@ -243,7 +243,7 @@ public machine test_cycle_and_missing_entry_rejection()
         @mutable contributing[..]
     );
     require_ok(cycle.status == |dm|::ERR_CYCLE);
-    functions[1].call_count = 0;
+    functions[1].call_count = 0u32;
     let reused: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
         1u64,
         |dm|::StackEntry::Primary { primary: 1u64 },
@@ -316,7 +316,7 @@ public machine test_stack_composition_checks_physical_ranges_and_byte_overflow()
         |ps|::PhysicalStackFunction {
             machine_id: 1,
             local: |ps|::local_finite(32),
-            call_count: 2,
+            call_count: 2u32,
             ..
         },
         |ps|::PhysicalStackFunction {
@@ -348,7 +348,7 @@ public machine test_stack_composition_checks_physical_ranges_and_byte_overflow()
         @mutable contributing[..]
     );
     require_ok(bad_range.status == |dm|::ERR_CONFLICTING_EVIDENCE);
-    functions[0].call_count = 1;
+    functions[0].call_count = 1u32;
     let overflow: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
         1u64,
         |dm|::StackEntry::Primary { primary: 1u64 },
@@ -433,10 +433,10 @@ public machine test_invalid_physical_evidence_fails_closed()
     let ps_fn0: |ps|::PhysicalStackFunction = |ps|::PhysicalStackFunction {
         machine_id: 0u64,
         local: |ps|::local_finite(32u64),
-        call_start: 0u64,
-        call_count: 0u64,
-        foreign_start: 0u64,
-        foreign_count: 0u64
+        call_start: 0u32,
+        call_count: 0u32,
+        foreign_start: 0u32,
+        foreign_count: 0u32
     };
     let dup_zero_fns: [|ps|::PhysicalStackFunction; 2] = [ps_fn0, ps_fn0];
     let ps_no_calls: [|ps|::PhysicalStackCall; 0] = [];
@@ -482,7 +482,7 @@ public machine test_invalid_physical_evidence_fails_closed()
     require_ok(r_bad_loc.status == |dm|::ERR_CONFLICTING_EVIDENCE);
 
     single_fn[0u64].local = |ps|::local_finite(32u64);
-    single_fn[0u64].foreign_count = 1u64;
+    single_fn[0u64].foreign_count = 1u32;
     let ps_bad_foreign: [|ps|::PhysicalForeignStackCall; 1] = [|ps|::PhysicalForeignStackCall { owner_id: 7u64, caller_live_bytes: 16u32, extent_kind: 99u8, has_extent_bytes: true, extent_bytes: 16u64, has_hosted_receipt: true, admitted_has_hosted_frames: false, compiler_import_target: 1u32, callback_start: 0u64, callback_count: 0u64 }];
     let r_bad_for: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
         0u64,
@@ -514,21 +514,21 @@ public machine test_reachable_hosted_instructions_keep_frame_and_require_host_st
         |ps|::PhysicalStackFunction {
             machine_id: 1u64,
             local: |ps|::local_finite(32u64),
-            call_start: 0u64,
-            call_count: 1u64,
-            foreign_start: 0u64,
-            foreign_count: 0u64
+            call_start: 0u32,
+            call_count: 1u32,
+            foreign_start: 0u32,
+            foreign_count: 0u32
         },
         |ps|::PhysicalStackFunction {
             machine_id: 2u64,
             local: |ps|::local_hosted_instruction(688u64),
-            call_start: 0u64,
-            call_count: 0u64,
-            foreign_start: 0u64,
-            foreign_count: 0u64
+            call_start: 0u32,
+            call_count: 0u32,
+            foreign_start: 0u32,
+            foreign_count: 0u32
         }
     ];
-    let ps_calls: [|ps|::PhysicalStackCall; 1] = [|ps|::PhysicalStackCall { target: 2u64, owner_id: 10u64, caller_live_bytes: 48u32 }];
+    let ps_calls: [|ps|::PhysicalStackCall; 1] = [|ps|::PhysicalStackCall { target: 2u64, owner_id: 10u32, caller_live_bytes: 48u32 }];
     let ps_no_foreign: [|ps|::PhysicalForeignStackCall; 0] = [];
     let ps_no_cbs: [u64; 0] = [];
     let ps_no_privs: [|ps|::PrivateDemandEntry; 0] = [];
@@ -558,7 +558,7 @@ public machine test_reachable_hosted_instructions_keep_frame_and_require_host_st
     require_ok(!reachable.has_hosted_bindings && !reachable.has_compiler_imports && reachable.has_hosted_instruction);
 
     // Unreachable probe: clearing entry's call leaves entry finite (32B) with same-stack supply.
-    ps_fns[0u64].call_count = 0u64;
+    ps_fns[0u64].call_count = 0u32;
     let unrelated: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
         1u64,
         |dm|::StackEntry::Primary { primary: 1u64 },
@@ -581,7 +581,7 @@ public machine test_reachable_hosted_instructions_keep_frame_and_require_host_st
     require_ok(!unrelated.has_hosted_instruction);
 
     // Callback with `has_hosted_instruction` propagates host-stack requirement across foreign call.
-    ps_fns[0u64].foreign_count = 1u64;
+    ps_fns[0u64].foreign_count = 1u32;
     let ps_foreign: [|ps|::PhysicalForeignStackCall; 1] = [|ps|::PhysicalForeignStackCall { owner_id: 20u64, caller_live_bytes: 16u32, extent_kind: |ps|::FOREIGN_ADMITTED, has_extent_bytes: true, extent_bytes: 64u64, has_hosted_receipt: true, admitted_has_hosted_frames: false, compiler_import_target: 1u32, callback_start: 0u64, callback_count: 1u64 }];
     let ps_cbs: [u64; 1] = [500u64];
     let ps_privs: [|ps|::PrivateDemandEntry; 1] = [|ps|::PrivateDemandEntry { identity_id: 500u64, ceiling_bytes: 128u64, has_hosted_bindings: false, has_compiler_imports: false, has_hosted_instruction: true, compiler_import_target: 1u32 }];
