@@ -42,27 +42,15 @@ struct ElaborationTermTable {
 impl ElaborationTermTable {
     pub(super) fn clear(&mut self) {
         if !self.scoped_entries.is_empty() {
-            if self.scoped_entries.capacity() > 256 || self.scoped_buckets.len() > 512 {
-                self.scoped_entries = Vec::new();
-                self.scoped_buckets = Vec::new();
-                self.scoped_dirty_buckets = Vec::new();
-            } else {
-                self.scoped_entries.clear();
-                for bucket_index in self.scoped_dirty_buckets.drain(..) {
-                    self.scoped_buckets[bucket_index as usize] = EMPTY_TERM_BUCKET;
-                }
+            self.scoped_entries.clear();
+            for bucket_index in self.scoped_dirty_buckets.drain(..) {
+                self.scoped_buckets[bucket_index as usize] = EMPTY_TERM_BUCKET;
             }
         }
         if !self.ambient_entries.is_empty() {
-            if self.ambient_entries.capacity() > 256 || self.ambient_buckets.len() > 512 {
-                self.ambient_entries = Vec::new();
-                self.ambient_buckets = Vec::new();
-                self.ambient_dirty_buckets = Vec::new();
-            } else {
-                self.ambient_entries.clear();
-                for bucket_index in self.ambient_dirty_buckets.drain(..) {
-                    self.ambient_buckets[bucket_index as usize] = EMPTY_TERM_BUCKET;
-                }
+            self.ambient_entries.clear();
+            for bucket_index in self.ambient_dirty_buckets.drain(..) {
+                self.ambient_buckets[bucket_index as usize] = EMPTY_TERM_BUCKET;
             }
         }
     }

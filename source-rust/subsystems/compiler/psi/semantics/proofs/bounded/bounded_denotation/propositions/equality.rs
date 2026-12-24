@@ -933,6 +933,14 @@ impl Denotation {
         &mut self,
         goal: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let current_version = self.transport_no_redex_version();
+        if self.no_inhabitant_version != current_version {
+            self.no_inhabitant.clear();
+            self.no_inhabitant_version = current_version;
+        }
+        if self.no_inhabitant.contains(goal.arena_index()) {
+            return Ok(None);
+        }
         enum P {
             First(TermHandle),
             Second(TermHandle),
@@ -942,44 +950,59 @@ impl Denotation {
         }
         let mut pending = Vec::new();
         let mut cur = goal;
+        let mut hit_budget = false;
         'descend: loop {
-            let mut inhabitant = if let Some(inh) = self.closed_atomic_inhabitant(cur)? {
+            let mut inhabitant = if self.no_inhabitant.contains(cur.arena_index()) {
+                None
+            } else if let Some(inh) = self.closed_atomic_inhabitant(cur)? {
                 Some(inh)
             } else if self.identity_parts(cur).is_some() || self.integer_relation(cur).is_some() {
-                let mut rem = MAX_ELABORATION_NODES;
-                let mut scratch_seen = std::mem::take(&mut self.transport_seen);
-                let mut scratch_no_redex = std::mem::take(&mut self.transport_no_redex);
-                let mut scratch_replacements = std::mem::take(&mut self.transport_replacements);
-                scratch_seen.reset_for_arena(&self.arena);
-                scratch_replacements.clear();
-                let mut no_redex_version = self.transport_no_redex_version;
-                let current_version = self.transport_no_redex_version();
-                if no_redex_version != current_version {
-                    scratch_no_redex.clear();
-                    no_redex_version = current_version;
-                }
-                let normalized = self.normalize_transport_term_with_scratch(
-                    cur,
-                    &mut rem,
-                    &mut scratch_seen,
-                    &mut scratch_no_redex,
-                    &mut no_redex_version,
-                    &mut scratch_replacements,
-                );
-                self.transport_seen = scratch_seen;
-                self.transport_no_redex = scratch_no_redex;
-                self.transport_no_redex_version = no_redex_version;
-                self.transport_replacements = scratch_replacements;
-                if let Some((norm, reps)) = normalized?
-                    && !reps.is_empty()
-                    && let Some(mut inh) = self.closed_atomic_inhabitant(norm)?
+                if self.transport_no_redex_version == current_version
+                    && self.transport_no_redex.contains(cur.arena_index())
                 {
-                    for rep in reps.into_iter().rev() {
-                        inh = self.replace_evidence(rep, inh, true);
-                    }
-                    Some(inh)
-                } else {
                     None
+                } else {
+                    let mut rem = MAX_ELABORATION_NODES;
+                    let mut scratch_seen = std::mem::take(&mut self.transport_seen);
+                    let mut scratch_no_redex = std::mem::take(&mut self.transport_no_redex);
+                    let mut scratch_replacements = std::mem::take(&mut self.transport_replacements);
+                    scratch_seen.reset_for_arena(&self.arena);
+                    scratch_replacements.clear();
+                    let mut no_redex_version = self.transport_no_redex_version;
+                    if no_redex_version != current_version {
+                        scratch_no_redex.clear();
+                        no_redex_version = current_version;
+                    }
+                    let normalized = self.normalize_transport_term_with_scratch(
+                        cur,
+                        &mut rem,
+                        &mut scratch_seen,
+                        &mut scratch_no_redex,
+                        &mut no_redex_version,
+                        &mut scratch_replacements,
+                    );
+                    self.transport_seen = scratch_seen;
+                    self.transport_no_redex = scratch_no_redex;
+                    self.transport_no_redex_version = no_redex_version;
+                    self.transport_replacements = scratch_replacements;
+                    match normalized? {
+                        Some((norm, reps)) => {
+                            if !reps.is_empty()
+                                && let Some(mut inh) = self.closed_atomic_inhabitant(norm)?
+                            {
+                                for rep in reps.into_iter().rev() {
+                                    inh = self.replace_evidence(rep, inh, true);
+                                }
+                                Some(inh)
+                            } else {
+                                None
+                            }
+                        }
+                        None => {
+                            hit_budget = true;
+                            None
+                        }
+                    }
                 }
             } else {
                 match self.arena.get(cur) {
@@ -1079,7 +1102,15 @@ impl Denotation {
                             .map(|payload_evidence| self.pair(self.two_one, payload_evidence))
                     }
                     Some(P::Body(d)) => inhabitant = inhabitant.map(|b| self.lam(d, b)),
-                    None => return Ok(inhabitant),
+                    None => {
+                        if inhabitant.is_none()
+                            && !hit_budget
+                            && self.no_inhabitant_version == self.transport_no_redex_version()
+                        {
+                            self.no_inhabitant.insert(goal.arena_index());
+                        }
+                        return Ok(inhabitant);
+                    }
                 }
             }
         }
