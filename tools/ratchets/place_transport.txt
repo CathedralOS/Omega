@@ -16,7 +16,7 @@
 1 source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/fields.rs
 1 source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/terms/content.rs
 1 source-rust/subsystems/compiler/psi/artifact/wire/src/semantic_module/machine_wire.rs
-1 source-rust/subsystems/compiler/psi/execution/suspension.rs
+1 source-rust/subsystems/compiler/psi/execution/semantics/suspension.rs
 1 source-rust/subsystems/compiler/psi/layouts/geometry/layout_reports.rs
 2 source-rust/subsystems/compiler/psi/proofs/evidence/content.rs
 1 source-rust/subsystems/compiler/psi/proofs/evidence/declarations.rs
