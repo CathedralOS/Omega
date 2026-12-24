@@ -1,5 +1,6 @@
 use wasm_envelope_test.omg as wasm_env_test;
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use binary/validator_body_test.omg as vbody_test;
 use binary/validator_sections_test.omg as vs_test;
 use components/component_validator_test.omg as cv_test;
@@ -17,6 +18,9 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "backend_wasm" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/machine-forms" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "components/emit_and_component_wrap" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowering/function_and_coroutine" }));

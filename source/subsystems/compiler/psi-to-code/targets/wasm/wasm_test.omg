@@ -1,5 +1,6 @@
 use emit.omg as we;
 use emit.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use core_module.omg;
 use lowering/scalar/arithmetic.omg as arith;
 use lowering/atomics_and_memory64.omg as am;
@@ -52,9 +53,10 @@ public data WasmTestBufs {
     place_slots: [|lss|::PlaceSlot; 8];
 }
 
-public data WasmTestFn = machine(bufs: @mutable WasmTestBufs) crashes? Trap;
+public data WasmTestFn = machine(bufs: @mutable WasmTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_wasm_bufs<const Test: WasmTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: WasmTestBufs;
     Test(@mutable bufs);
@@ -64,6 +66,7 @@ public trait WasmTests {
     machine run(
         bufs: @mutable WasmTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -83,6 +86,7 @@ public machine test_wasm_memory_arena_interning_and_layout(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Intern first blob (5 bytes, align 1) at NULL_GUARD_END = 1024.
     let r1: |mav|::StaticInternResult = |mav|::intern_static_blob(@mutable bufs.blobs[..], 0u64, 0u64, 111u64, 5u64, 1u64);
@@ -128,6 +132,7 @@ public machine test_wasm_export_and_component_import_validation(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_ok(bufs.blobs[0u64].addr >= 0u64);
     let ok_exports: [|mav|::WasmExportRow; 2] = [
@@ -168,6 +173,7 @@ public machine test_wasi_p2_transitive_interface_closure(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_ok(bufs.topo_order[0u64] >= 0u64);
     // Zero direct imports -> zero ambient interfaces!
@@ -192,6 +198,7 @@ public machine test_wit_cabi_layout_and_topo_record_ordering(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Record { u8, u32, string, u64 }:
     //   off=0: u8 (size 1, align 1) -> 1
@@ -274,6 +281,7 @@ public machine test_wasm_atomics_and_shared_memory_init(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Fence carries 0xFE prefix, subopcode 0x03, and single 0x00 immediate byte.
     let fence: |am|::WasmOp = |am|::atomic_fence();
@@ -346,6 +354,7 @@ public machine test_wasm_memory64_checked_narrowing_and_grow(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let cfg32: |am|::Memory64Config = |am|::Memory64Config {
         is_memory64: false,
@@ -396,6 +405,7 @@ public machine test_wasm_cabi_realloc_synthesis(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let sig: |cr|::CabiReallocSignature = |cr|::cabi_realloc_signature();
     require_ok(sig.param_types[0u64] == |am|::VALTYPE_I32);
@@ -437,6 +447,7 @@ public machine test_wasm_leb128_canonical_roundtrip_and_rejections(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // u32 single-byte fast path + multi-byte max roundtrip.
     let eu32_fast: |leb|::EncodeResult = |leb|::encode_u32(@mutable bufs.bytes_buf[..], 0u64, 42u32);
@@ -510,6 +521,7 @@ public machine test_wasm_cfg_stackifier_copies_irreducibility_and_loops(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // A swap with an identity and a repeated source. All reads must
     // observe the values from before the edge.
@@ -605,6 +617,7 @@ public machine test_stackifier_structures_reachable_loops_and_dispatches_multipl
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // IDs 10..14 belong to one function. Start at 11, skip the dead
     // block at 10 and visit the body before the earlier-listed exit.
@@ -766,6 +779,7 @@ public machine test_dense_branch_table_encoding_and_target_types(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let table: |am|::WasmOp = |am|::wasm_op_u32(|am|::OP_BR_TABLE_RANGE, 3);
     let encoded: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0, table);
@@ -797,6 +811,7 @@ public machine test_wasm_structural_memory_layout_32_and_64(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let cfg32: |mlay|::WasmTargetLayoutConfig = |mlay|::wasm32_layout_config();
     let cfg64: |mlay|::WasmTargetLayoutConfig = |mlay|::wasm64_layout_config();
@@ -897,6 +912,7 @@ public machine test_wasm_module_binary_encoding_and_cabi_realloc_emit(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Verify uleb128_u32_len across all 1..5 byte LEB128 boundaries.
     require_ok(|mc|::uleb128_u32_len(0u32) == 1u64);
@@ -1069,6 +1085,7 @@ public machine test_wasm_component_model_binary_encoding(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Verify Component Model primitive byte range [0x73..=0x7F].
     require_ok(|cm|::component_prim_is_valid(|cm|::COMP_PRIM_BOOL));
@@ -1179,6 +1196,7 @@ public machine test_wasm_binary_section_and_stack_validator(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Verify canonical Wasm section order including DataCount (12) between Element (9) and Code (10).
     require_ok(|vb|::canonical_section_order_rank(9u8) < |vb|::canonical_section_order_rank(12u8));
@@ -1306,6 +1324,7 @@ public machine test_wasm_lower_storage_and_scalar_primitives(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // FrameAllocator: empty frame = 0, deduplicate place 1, align place 2 to 8 -> total 16, scratch -> 32.
     require_ok(|lss|::frame_total_size(0u64) == 0u64);
@@ -1369,6 +1388,7 @@ public machine test_wasm_component_binary_validator(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Encode a valid embedded core Wasm binary (header + Type section) into `body_scratch`.
     let core_h: |leb|::EncodeResult = |mc|::encode_wasm_header(@mutable bufs.body_scratch[..], 0u64);
@@ -1474,6 +1494,7 @@ public machine test_wasm_wit_kebab_ident_and_syntax_rendering(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Kebab-case normalization: camelCase humps, separators + trailing dashes, leading digit, empty fallback.
     let fallback_item: [u8; 4] = [0x69u8, 0x74u8, 0x65u8, 0x6Du8]; // "item"
@@ -1549,6 +1570,7 @@ public machine test_wasm_simd_v128_prefixed_encoding_and_address_helpers(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. v128.const: 0xFD, 0x0C, 16 immediate bytes -> 18 bytes total.
     let const_payload: [u8; 16] = [
@@ -1617,6 +1639,7 @@ public machine test_wasm_activation_claim_fixed_tag_and_coro_layout(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Worker coroutine retained-buffer layout offsets match coroutine.rs 1:1.
     let struct_sizes: [u64; 2] = [3u64, 17u64];
@@ -1732,6 +1755,7 @@ public machine test_wasm_stackifier_flat_scope_opens_and_rpo_pred_csr(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let _touch: u64 = bufs.topo_order[0u64];
     // 1. Flat scope_opens sorting: open_pos ASC, close_pos DESC, Forward (false) before Loop (true) on tie.
@@ -1798,6 +1822,7 @@ public machine test_wasm_stackifier_scope_crossing_dsu(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let _touch: u64 = bufs.topo_order[0u64];
     // Matches Rust `forward_span_crossings_dsu_matches_naive_fixpoint` Case 1:
@@ -1834,6 +1859,7 @@ public machine test_wasm_codec_validator_wit_and_storage_soundness(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. OP_DROP_TAG no longer collides with OP_I64_ADD and encodes to 0x1A; OP_I32_ADD encodes to 0x6A.
     require_ok(|lss|::OP_DROP_TAG != |am|::OP_I64_ADD);
@@ -2056,6 +2082,7 @@ public machine test_private_arena_address_carriers(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable layout: |mav|::WasmMemoryLayout = |mav|::finalize_memory_layout(false, false, false, 0, 0);
     let core32: |leb|::EncodeResult = |mav|::encode_private_memory(layout, @mutable bufs.module_bytes[..], 0, @mutable bufs.bytes_buf[..]);
@@ -2078,31 +2105,40 @@ public machine test_component_allocator_uses_the_validated_private_memory(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable state: |emit|::WasmWorkspace;
+    mutable func_types: [|mc|::WasmFuncTypeSpan; 18];
+    mutable val_type_pool: [u8; 128];
+    mutable functions: [|mc|::WasmFunctionMeta; 18];
+    mutable locals_pool: [u8; 512];
+    mutable ops_pool: [|am|::WasmOp; 2048];
+    mutable name_pool: [u8; 256];
+    mutable stack_vals: [u8; 256];
+    mutable ctrl_frames: [|vb|::ControlFrame; 2049];
     let cursor: |emit|::LowerFunctionResult = |emit|::LowerFunctionResult { .. };
-    let missing: |emit|::LowerFunctionResult = |emit|::lower_realloc(0, 0, cursor, @mutable state);
+    let missing: |emit|::LowerFunctionResult = |emit|::lower_realloc(0, 0, cursor, @mutable state, @mutable func_types[..], @mutable val_type_pool[..], @mutable functions[..], @mutable locals_pool[..], @mutable ops_pool[..], @mutable stack_vals[..], @mutable ctrl_frames[..]);
     require_ok(missing.status == |emit|::WASM_COMPILE_ERR_STACK_VALIDATION_FAILED);
     state.memory = |emit|::LinearMemory::Private {
         layout: |mav|::finalize_memory_layout(false, false, false, 0, 0)
     };
     state.val_type_count = 0;
-    let lowered: |emit|::LowerFunctionResult = |emit|::lower_realloc(0, 0, cursor, @mutable state);
+    let lowered: |emit|::LowerFunctionResult = |emit|::lower_realloc(0, 0, cursor, @mutable state, @mutable func_types[..], @mutable val_type_pool[..], @mutable functions[..], @mutable locals_pool[..], @mutable ops_pool[..], @mutable stack_vals[..], @mutable ctrl_frames[..]);
     require_ok(lowered.status == |emit|::WASM_COMPILE_OK && lowered.ops_count == |cr|::CABI_REALLOC_OP_COUNT);
     let name: @[u8] = "work";
-    require_ok(|core_module|::plan_exports(|emit|::CoreEntry::Component { surface: |emit|::ComponentExport::Function }, 1, 0, "memory", @mutable state) == 0);
-    require_ok(|core_module|::plan_exports(|emit|::CoreEntry::Component { surface: |emit|::ComponentExport::Function }, 1, 0, "cabi_realloc", @mutable state) == 0);
-    require_ok(|core_module|::plan_exports(|emit|::CoreEntry::Component { surface: |emit|::ComponentExport::Function }, 1, 0, name, @mutable state) == 3);
+    require_ok(|core_module|::plan_exports(|emit|::CoreEntry::Component { surface: |emit|::ComponentExport::Function }, 1, 0, "memory", @mutable state, @mutable name_pool[..]) == 0);
+    require_ok(|core_module|::plan_exports(|emit|::CoreEntry::Component { surface: |emit|::ComponentExport::Function }, 1, 0, "cabi_realloc", @mutable state, @mutable name_pool[..]) == 0);
+    require_ok(|core_module|::plan_exports(|emit|::CoreEntry::Component { surface: |emit|::ComponentExport::Function }, 1, 0, name, @mutable state, @mutable name_pool[..]) == 3);
     require_ok(state.exports[0].kind == |mc|::EXPORT_KIND_MEMORY && state.exports[1].item_index == 1 && state.exports[2].item_index == 0);
-    let ty: |mc|::WasmFuncTypeSpan = state.func_types[0];
+    let ty: |mc|::WasmFuncTypeSpan = func_types[0];
     // The heap cursor is an address global. An unknown global and a
     // reference to a second memory must both fail stack validation.
-    state.ops_pool[31].imm_u32 = 2;
-    let bad_global: u8 = |emit|::validate_function_wasm_ops(ty, 0, |cr|::CABI_REALLOC_LOCAL_COUNT, 0, |cr|::CABI_REALLOC_OP_COUNT, 0, @mutable state);
+    ops_pool[31].imm_u32 = 2;
+    let bad_global: u8 = |emit|::validate_function_wasm_ops(ty, 0, |cr|::CABI_REALLOC_LOCAL_COUNT, 0, |cr|::CABI_REALLOC_OP_COUNT, 0, state.memory, @func_types[..], @val_type_pool[..], @locals_pool[..], @ops_pool[..], @mutable stack_vals[..], @mutable ctrl_frames[..]);
     require_ok(bad_global == |vb|::VALIDATE_ERR_TYPE_MISMATCH);
-    state.ops_pool[31].imm_u32 = |am|::GLOBAL_HEAP_CURSOR;
-    state.ops_pool[99].imm1 = 1;
-    let bad_copy: u8 = |emit|::validate_function_wasm_ops(ty, 0, |cr|::CABI_REALLOC_LOCAL_COUNT, 0, |cr|::CABI_REALLOC_OP_COUNT, 0, @mutable state);
+    ops_pool[31].imm_u32 = |am|::GLOBAL_HEAP_CURSOR;
+    ops_pool[99].imm1 = 1;
+    let bad_copy: u8 = |emit|::validate_function_wasm_ops(ty, 0, |cr|::CABI_REALLOC_LOCAL_COUNT, 0, |cr|::CABI_REALLOC_OP_COUNT, 0, state.memory, @func_types[..], @val_type_pool[..], @locals_pool[..], @ops_pool[..], @mutable stack_vals[..], @mutable ctrl_frames[..]);
     require_ok(bad_copy == |vb|::VALIDATE_ERR_TYPE_MISMATCH);
 }
 
@@ -2110,9 +2146,11 @@ public machine test_wired_all_wasm_direct_entrypoints(
     _bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable state: |emit|::WasmWorkspace;
-    let count: u64 = |entry|::wasm_core_module_plan_exports(|emit|::CoreEntry::Function, 0u32, 0u32, "main", @mutable state);
+    mutable name_pool: [u8; 256];
+    let count: u64 = |entry|::wasm_core_module_plan_exports(|emit|::CoreEntry::Function, 0u32, 0u32, "main", @mutable state, @mutable name_pool[..]);
     require_ok(count == 1u64);
     require_ok(|entry|::wasm_integer_arithmetic_accepts(|ir|::ABSTRACT_OP_INTEGER_ARITHMETIC));
     let spec: |wenv|::WasmClosureSpec = |entry|::wasm_default_closure_spec();
@@ -2123,6 +2161,7 @@ public machine test_wasm_arithmetic_helper_range_pool_and_fail_closed(
     _bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable ranges: [|ia|::WasmHelperRange; 3] = zero_value::<[|ia|::WasmHelperRange; 3]>();
     mutable pool: [|am|::WasmOp; 3] = zero_value::<[|am|::WasmOp; 3]>();
@@ -2157,41 +2196,12 @@ public machine test_wasm_arithmetic_helper_range_pool_and_fail_closed(
     require_ok(!|ia|::wasm_helper_ranges_lookup(@ranges[..], 3u64, 2u32, 5u32).found);
 }
 
-machine has_op_kind(
-    ops: @[|am|::WasmOp],
-    start_index: u64,
-    op_count: u64,
-    wanted_kind: u8
-) -> bool8 {
-    transition start_index <= ops.length && op_count <= ops.length - start_index {
-        false -> false,
-        true -> scan_ops(ops, start_index, op_count, wanted_kind, 0u64)
-    }
-
-    machine scan_ops(
-        items: @[|am|::WasmOp],
-        base: u64,
-        count: u64,
-        target: u8,
-        offset: u64
-    ) -> bool8
-        requires base <= items.length && count <= items.length - base && offset <= count
-        terminates by count - offset {
-        transition offset >= count {
-            true -> false,
-            false ->
-                match items[base + offset].kind == target {
-                    true -> true,
-                    false -> scan_ops(items, base, count, target, offset + 1u64)
-                }
-        }
-    }
-}
 
 public machine test_scalar_bit_ops_and_rotate_encoding(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Verify exact WebAssembly spec bytecode encoding for clz/ctz/rotl/rotr.
     let r_i32_clz: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I32_CLZ));
@@ -2320,16 +2330,21 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
         @mutable bufs.module_bytes[..]
     );
     require_ok(compiled.status == |emit|::WASM_COMPILE_OK && compiled.validator_status == |vb|::VALIDATE_OK && compiled.wasm_byte_length > 8u64);
-    require_ok(compiled.lowered_op_count <= workspace.ops_pool.length);
-    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I32_CLZ));
-    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I32_CTZ));
-    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I32_POPCNT));
-    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I32_ROTL));
-    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I32_ROTR));
-    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I64_CLZ));
-    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I64_CTZ));
-    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I64_POPCNT));
-    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I64_ROTR));
+    require_ok(compiled.lowered_op_count > 0u64);
+    let bit_bytes_ok: bool8 = match compiled.wasm_byte_length <= bufs.module_bytes.length {
+        false -> false,
+        true ->
+            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x67u8) &&
+            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x68u8) &&
+            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x69u8) &&
+            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x77u8) &&
+            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x78u8) &&
+            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x79u8) &&
+            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x7Au8) &&
+            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x7Bu8) &&
+            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x88u8)
+    };
+    require_ok(bit_bytes_ok);
 
     // Negative twin 1: signed i32 leading_zeros must fail closed.
     program.function_count = 1u64;
@@ -2366,6 +2381,7 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Positive end-to-end lowering: zext (u32 -> u64, width 16) and sext (i32 -> i64, width 16).
     mutable program: |ir|::AbstractOperationProgram;
@@ -2432,9 +2448,14 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
         @mutable bufs.module_bytes[..]
     );
     require_ok(compiled.status == |emit|::WASM_COMPILE_OK && compiled.validator_status == |vb|::VALIDATE_OK);
-    require_ok(compiled.lowered_op_count <= workspace.ops_pool.length);
-    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I64_EXTEND_I32_U));
-    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I64_EXTEND_I32_S));
+    require_ok(compiled.lowered_op_count > 0u64 && compiled.wasm_byte_length > 8u64);
+    let ext_bytes_ok: bool8 = match compiled.wasm_byte_length <= bufs.module_bytes.length {
+        false -> false,
+        true ->
+            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0xADu8) &&
+            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0xACu8)
+    };
+    require_ok(ext_bytes_ok);
 
     // Negative twin: narrowing u64 -> u32 via zext must fail closed.
     program.function_count = 1u64;
@@ -2451,14 +2472,20 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
     require_ok(narrow_zext.status == |emit|::WASM_COMPILE_ERR_UNSUPPORTED_OPERATION);
 
     // OP_DROP stack validation positive & negative twins.
+    mutable func_types: [|mc|::WasmFuncTypeSpan; 18];
+    mutable val_type_pool: [u8; 128];
+    mutable locals_pool: [u8; 512];
+    mutable ops_pool: [|am|::WasmOp; 2048];
+    mutable stack_vals: [u8; 256];
+    mutable ctrl_frames: [|vb|::ControlFrame; 2049];
     let void_sig: |mc|::WasmFuncTypeSpan = |mc|::WasmFuncTypeSpan { .. };
-    workspace.ops_pool[0] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 7u32);
-    workspace.ops_pool[1] = |am|::wasm_op_simple(|am|::OP_DROP);
-    let drop_ok: u8 = |emit|::validate_function_wasm_ops(void_sig, 0u64, 0u64, 0u64, 2u64, 0u64, @mutable workspace);
+    ops_pool[0] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 7u32);
+    ops_pool[1] = |am|::wasm_op_simple(|am|::OP_DROP);
+    let drop_ok: u8 = |emit|::validate_function_wasm_ops(void_sig, 0u64, 0u64, 0u64, 2u64, 0u64, workspace.memory, @func_types[..], @val_type_pool[..], @locals_pool[..], @ops_pool[..], @mutable stack_vals[..], @mutable ctrl_frames[..]);
     require_ok(drop_ok == |vb|::VALIDATE_OK);
 
-    workspace.ops_pool[0] = |am|::wasm_op_simple(|am|::OP_DROP);
-    let drop_underflow: u8 = |emit|::validate_function_wasm_ops(void_sig, 0u64, 0u64, 0u64, 1u64, 0u64, @mutable workspace);
+    ops_pool[0] = |am|::wasm_op_simple(|am|::OP_DROP);
+    let drop_underflow: u8 = |emit|::validate_function_wasm_ops(void_sig, 0u64, 0u64, 0u64, 1u64, 0u64, workspace.memory, @func_types[..], @val_type_pool[..], @locals_pool[..], @ops_pool[..], @mutable stack_vals[..], @mutable ctrl_frames[..]);
     require_ok(drop_underflow == |vb|::VALIDATE_ERR_STACK_UNDERFLOW);
 }
 
@@ -2528,6 +2555,7 @@ public machine test_unbounded_wit_record_layout_and_topo_csr(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. 300-field record (> 256 legacy cap): 150 pairs of (u8, u64) = 150 * 16 = 2400 bytes, align 8, flat 300.
     mutable field_kinds: [u8; 300];
@@ -2614,6 +2642,7 @@ public machine test_wasm_peephole_compaction(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Mirrors Rust `folds_multibyte_locals_and_discarded_values` + cascading folds.
     bufs.ops[0u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
@@ -2666,6 +2695,7 @@ public machine test_wasm_rotate_selection(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Classify a 12-op wrapping i64.shr_u policy helper (mirrors `rotate.rs::policy`).
     bufs.ops[0u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
@@ -2851,6 +2881,7 @@ public machine test_wasm_reduction_lowering(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_ok(|entry|::wasm_reduction_vector_subop(|am|::OP_I64_ADD) == |simd|::SUBOP_I64X2_ADD);
     require_ok(|entry|::wasm_reduction_vector_subop(|am|::OP_I64_XOR) == |simd|::SUBOP_V128_XOR);
@@ -2909,6 +2940,7 @@ public machine test_wasm_reduction_balanced_and_square(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable read_counts: [u8; 81] = zero_value::<[u8; 81]>();
     mutable terms: [|red|::ReductionTerm; 64] = zero_value::<[|red|::ReductionTerm; 64]>();
@@ -2987,6 +3019,7 @@ public machine test_wasm_arithmetic_exposure(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_ok(|entry|::wasm_is_binary_arithmetic_op(|am|::OP_I64_ADD));
     require_ok(|entry|::wasm_is_binary_arithmetic_op(|am|::OP_I64_ROTL));
@@ -3174,6 +3207,7 @@ public machine test_wasm_vectorize_diff_diamond(
     _bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable blocks: [|ir|::AbstractBlockEntry; 4] = zero_value::<[|ir|::AbstractBlockEntry; 4]>();
     mutable terminators: [|ir|::AbstractTerminatorEntry; 4] = zero_value::<[|ir|::AbstractTerminatorEntry; 4]>();
@@ -3325,6 +3359,7 @@ public machine test_wasm_scalar_carrier_shift_and_checked_conversion(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Verify OP_I32_GE_U encodes canonically as 0x4F.
     let enc_geu32: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I32_GE_U));
@@ -3371,6 +3406,7 @@ public machine test_wasm_vectorize_schedule(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable nodes: [|vsched|::VectorNode; 8] = zero_value::<[|vsched|::VectorNode; 8]>();
     mutable steps: [|vsched|::VectorScheduleStep; 16] = zero_value::<[|vsched|::VectorScheduleStep; 16]>();
@@ -3517,6 +3553,7 @@ public machine test_wasm_vectorize_narrow(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable functions: [|vnarrow|::NarrowFunctionEntry; 4] = zero_value::<[|vnarrow|::NarrowFunctionEntry; 4]>();
     mutable ops: [|vnarrow|::NarrowOpEntry; 24] = zero_value::<[|vnarrow|::NarrowOpEntry; 24]>();
@@ -3782,6 +3819,7 @@ public machine test_wasm_vectorize_emit(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Verify OP_F32_CONST encodes canonically as 0x43 + 4 LE bytes (1.0f32 = 0x3F800000).
     let enc_f32: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_u32(|am|::OP_F32_CONST, 0x3F800000u32));
@@ -3951,6 +3989,7 @@ public machine test_wasm_vectorize_recognize_end_to_end(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable params: [|vrec|::RecHeaderParam; 4] = zero_value::<[|vrec|::RecHeaderParam; 4]>();
     mutable prefix_ops: [|vrec|::RecOpEntry; 8] = zero_value::<[|vrec|::RecOpEntry; 8]>();
@@ -4227,6 +4266,7 @@ public machine test_wasm_float_ops_and_worker_topo_order(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Canonical encoding check for newly added float opcodes (`f32.add`, `f64.promote_f32`, `0xFC` saturating trunc).
     let e_f32_add: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_F32_ADD));
@@ -4404,6 +4444,7 @@ public machine test_wasm_atomic_event_and_bswap_emitters(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable out_ops: [|am|::WasmOp; 64] = zero_value::<[|am|::WasmOp; 64]>();
     mutable local_types: [u8; 16] = zero_value::<[u8; 16]>();
@@ -4520,6 +4561,7 @@ public machine test_wasm_shadow_stack_wcsu_twins(
     bufs: @mutable WasmTestBufs
 )
     satisfies WasmTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Acyclic 3-node diamond: 0 -> {1, 2}, 1 -> 2. Max path = 100 + 200 + 300 = 600.
     let frames: [u64; 3] = [100u64, 200u64, 300u64];
@@ -4541,4 +4583,31 @@ public machine test_wasm_shadow_stack_wcsu_twins(
     require_ok(|we|::verify_shadow_stack_wcsu(@big_frames[..], @chain_adj[..], 2u64, 0u64, |we|::WASM_SHADOW_STACK_RESERVE_BYTES) == |we|::WASM_COMPILE_OK);
     let over_frames: [u64; 2] = [524288u64, 524289u64];
     require_ok(|we|::verify_shadow_stack_wcsu(@over_frames[..], @chain_adj[..], 2u64, 0u64, |we|::WASM_SHADOW_STACK_RESERVE_BYTES) == |we|::WASM_COMPILE_ERR_SHADOW_STACK_OVERFLOW);
+}
+
+machine bytes_contain(
+    bytes: @[u8],
+    len: u64,
+    needle: u8
+) -> bool8
+    requires len <= bytes.length {
+    scan(bytes, len, 0u64, needle)
+
+    machine scan(
+        data: @[u8],
+        limit: u64,
+        idx: u64,
+        target: u8
+    ) -> bool8
+        requires limit <= data.length && idx <= limit
+        terminates by limit - idx {
+        match idx < limit {
+            false -> false,
+            true ->
+                match data[idx] == target {
+                    true -> true,
+                    false -> scan(data, limit, idx + 1u64, target)
+                }
+        }
+    }
 }

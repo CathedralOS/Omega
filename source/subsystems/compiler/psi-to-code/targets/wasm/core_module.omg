@@ -1,6 +1,7 @@
 // Assemble the core module in section order after lowering and validating
 // every function, including the selected entry wrapper or ABI allocator.
 use emit.omg;
+use lowering/atomics_and_memory64.omg as atomics;
 use binary/leb128.omg as leb;
 use binary/memory_arena_and_validator.omg as arena;
 use binary/module_codec.omg;
@@ -10,8 +11,10 @@ machine plan_exports(
     entry: u32,
     helper: u32,
     name: @[u8],
-    state: @mutable |emit|::WasmWorkspace
-) -> u64 {
+    state: @mutable |emit|::WasmWorkspace,
+    name_pool: @mutable [u8]
+) -> u64
+    requires name_pool.length == 256u64 {
     let memory: @[u8] = "memory";
     let realloc: @[u8] = "cabi_realloc";
     let has_memory: bool8 = (state.memory in |emit|::LinearMemory::Private) == true;
@@ -25,12 +28,12 @@ machine plan_exports(
         false -> 0
     };
     transition {
-        name.length == 0 || name.length > state.name_pool.length -> 0,
-        has_memory && (same(name, memory, 0) || !put(state, 0, 0, memory, |module_codec|::EXPORT_KIND_MEMORY, 0)) -> 0,
+        name.length == 0 || name.length > name_pool.length -> 0,
+        has_memory && (same(name, memory, 0) || !put(state, name_pool, 0, 0, memory, |module_codec|::EXPORT_KIND_MEMORY, 0)) -> 0,
         component && same(name, realloc, 0) -> 0,
-        !put(state, slot, start, name, |module_codec|::EXPORT_KIND_FUNC, entry) -> 0,
+        !put(state, name_pool, slot, start, name, |module_codec|::EXPORT_KIND_FUNC, entry) -> 0,
         !component -> slot + 1,
-        put(state, slot + 1, start + name.length, realloc, |module_codec|::EXPORT_KIND_FUNC, helper) -> slot + 2,
+        put(state, name_pool, slot + 1, start + name.length, realloc, |module_codec|::EXPORT_KIND_FUNC, helper) -> slot + 2,
         _ -> 0
     }
 
@@ -51,6 +54,7 @@ machine plan_exports(
 
     machine put(
         module: @mutable |emit|::WasmWorkspace,
+        name_pool: @mutable [u8],
         slot: u64,
         start: u64,
         name: @[u8],
@@ -59,7 +63,7 @@ machine plan_exports(
     ) -> bool8 {
         transition {
             slot >= module.exports.length -> false,
-            |emit|::copy_bytes_bounded(@mutable module.name_pool[..], start, name, name.length).status != |leb|::CODEC_OK -> false,
+            |emit|::copy_bytes_bounded(name_pool, start, name, name.length).status != |leb|::CODEC_OK -> false,
             _ -> {
                 module.exports[slot] = |module_codec|::WasmExportDesc {
                     name_start: start,
@@ -77,6 +81,14 @@ machine encode(
     function_count: u64,
     export_count: u64,
     state: @mutable |emit|::WasmWorkspace,
+    func_types: @[|module_codec|::WasmFuncTypeSpan],
+    val_type_pool: @[u8],
+    functions: @[|module_codec|::WasmFunctionMeta],
+    locals_pool: @[u8],
+    ops_pool: @[|atomics|::WasmOp],
+    name_pool: @[u8],
+    section_scratch: @mutable [u8],
+    body_scratch: @mutable [u8],
     out_bytes: @mutable [u8]
 ) -> |leb|::EncodeResult {
     mutable cursor: |leb|::EncodeResult = |module_codec|::encode_wasm_header(out_bytes, 0);
@@ -85,10 +97,10 @@ machine encode(
             cursor = |module_codec|::encode_type_section(
                 out_bytes,
                 cursor.next_cursor,
-                @mutable state.section_scratch[..],
-                @state.func_types[..],
+                section_scratch,
+                func_types,
                 function_count,
-                @state.val_type_pool[..]
+                val_type_pool
             );
         },
         false -> {}
@@ -98,8 +110,8 @@ machine encode(
             cursor = |module_codec|::encode_function_section(
                 out_bytes,
                 cursor.next_cursor,
-                @mutable state.section_scratch[..],
-                @state.functions[..],
+                section_scratch,
+                functions,
                 function_count
             );
         },
@@ -113,7 +125,7 @@ machine encode(
                     layout,
                     out_bytes,
                     cursor.next_cursor,
-                    @mutable state.section_scratch[..]
+                    section_scratch
                 )
             }
             ;
@@ -125,10 +137,10 @@ machine encode(
             cursor = |module_codec|::encode_export_section(
                 out_bytes,
                 cursor.next_cursor,
-                @mutable state.section_scratch[..],
+                section_scratch,
                 @state.exports[..],
                 export_count,
-                @state.name_pool[..]
+                name_pool
             );
         },
         false -> {}
@@ -138,12 +150,12 @@ machine encode(
             |module_codec|::encode_code_section(
                 out_bytes,
                 cursor.next_cursor,
-                @mutable state.section_scratch[..],
-                @mutable state.body_scratch[..],
-                @state.functions[..],
+                section_scratch,
+                body_scratch,
+                functions,
                 function_count,
-                @state.locals_pool[..],
-                @state.ops_pool[..]
+                locals_pool,
+                ops_pool
             ),
         false -> cursor
     }
