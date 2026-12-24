@@ -13,6 +13,10 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use production/build_requests.omg as requests;
 use publish_canonical_psiart.omg as publisher;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use machine_summary_v2.omg as summary_v2;
+use {psi_artifact_wire}/interface_summary.omg as sec6;
+use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
+use {wire}/hashes/digest_encoder.omg as digest_enc;
 
 public trait CheckedProgramToPsiTests {
     machine run()
@@ -590,4 +594,141 @@ public machine test_stage07_erased_data_type_and_plain_linear_retire_twins()
     require_ok(!|facts|::is_erased_data_symbol(@typed, 0u32));
     require_ok(!|facts|::is_erased_data_type(@typed, 2u32));
     require_ok(!|facts|::is_erased_data_type(@typed, 0u32));
+}
+
+public machine test_stage07_machine_summary_v2_body_edit_isolation_and_refusals()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap {
+    // Two canonical machines inside one flat wire buffer:
+    // machine 0: header [0..4], full body [0..8]
+    // machine 1: header [8..12], full body [8..16]
+    mutable wire_bytes: [u8; 16] = [
+        1u8, 2u8, 3u8, 4u8, 10u8, 11u8, 12u8, 13u8, 5u8, 6u8, 7u8, 8u8, 20u8, 21u8, 22u8, 23u8
+    ];
+    let inputs: [|summary_v2|::MachineSummaryV2Input; 2] = [
+        |summary_v2|::MachineSummaryV2Input {
+            decl_id: 1u64,
+            reaches_mask: 0u64,
+            write_frame: 0u64,
+            ret_lo: 0i64,
+            ret_hi: 10i64,
+            crashes_mask: 0u32,
+            flags: |sec6|::MACHINE_FLAG_CAN_RETURN_NORMALLY | |sec6|::MACHINE_FLAG_IS_PUBLIC,
+            frame_bytes: 32u32,
+            code_offset: 0u32,
+            header_start: 0u32,
+            header_len: 4u32,
+            body_start: 0u32,
+            body_len: 8u32
+        },
+        |summary_v2|::MachineSummaryV2Input {
+            decl_id: 2u64,
+            reaches_mask: 1u64,
+            write_frame: 4u64,
+            ret_lo: -5i64,
+            ret_hi: 5i64,
+            crashes_mask: |sec6|::CRASH_ROUTE_TRAP,
+            flags: |sec6|::MACHINE_FLAG_CAN_RETURN_NORMALLY | |sec6|::MACHINE_FLAG_SUMMARIZED,
+            frame_bytes: 64u32,
+            code_offset: 128u32,
+            header_start: 8u32,
+            header_len: 4u32,
+            body_start: 8u32,
+            body_len: 8u32
+        }
+    ];
+    mutable fp: [u8; 32];
+    fp[0] = 7u8;
+    let semantic: |wire_loading|::TerminalPsiIdentity = |wire_loading|::TerminalPsiIdentity {
+        vocabulary_marker: |wire_loading|::CURRENT_VOCABULARY_MARKER,
+        program_fingerprint: fp
+    };
+    mutable enc: |digest_enc|::DomainDigestEncoder;
+    mutable rows_a: [|sec6|::MachineSummary; 2];
+    mutable digests_a: [[u8; 32]; 2];
+    mutable slab_a: [u8; 256];
+    let emitted_a: |summary_v2|::MachineSummaryV2EmitResult = |summary_v2|::emit_machine_summaries_v2_slab(
+        @mutable enc,
+        semantic,
+        @inputs[..],
+        @wire_bytes[..],
+        @mutable rows_a[..],
+        @mutable digests_a[..],
+        @mutable slab_a[..]
+    );
+    require_ok(emitted_a.status == |sec6|::SUMMARY_OK);
+    require_ok(emitted_a.written_bytes == 256u64);
+
+    // Round-trip verify emitted PSIALN v2 slab.
+    mutable account: |wire_loading|::LoadAccount = |wire_loading|::LoadAccount { limit: |wire_loading|::DEFAULT_LOAD_WORK_UNITS, used: 0u64 };
+    mutable decoded_rows: [|sec6|::MachineSummary; 2];
+    let verified: |sec6|::AlignedMachineSummaryDecodeResult = |summary_v2|::verify_machine_summaries_v2_slab(
+        @mutable enc,
+        @slab_a[..],
+        @mutable account,
+        @mutable decoded_rows[..]
+    );
+    require_ok(verified.status == |sec6|::SUMMARY_OK);
+    require_ok(verified.machines_written == 2u64);
+    require_ok(decoded_rows[0].abi_hash == rows_a[0].abi_hash);
+    require_ok(decoded_rows[1].abi_hash == rows_a[1].abi_hash);
+
+    // Body-edit isolation: mutate 1 byte inside machine 1's body (byte 15, outside header [8..12]).
+    wire_bytes[15] = 99u8;
+    mutable rows_b: [|sec6|::MachineSummary; 2];
+    mutable digests_b: [[u8; 32]; 2];
+    mutable slab_b: [u8; 256];
+    let emitted_b: |summary_v2|::MachineSummaryV2EmitResult = |summary_v2|::emit_machine_summaries_v2_slab(
+        @mutable enc,
+        semantic,
+        @inputs[..],
+        @wire_bytes[..],
+        @mutable rows_b[..],
+        @mutable digests_b[..],
+        @mutable slab_b[..]
+    );
+    require_ok(emitted_b.status == |sec6|::SUMMARY_OK);
+    // Only machine 1's content digest (and aggregate table content digest) change;
+    // machine 0's digest, both rows' abi_hash, and the aligned table abi_hash stay identical.
+    require_ok(|wire_loading|::bytes32_eq(digests_a[0], digests_b[0]));
+    require_ok(!|wire_loading|::bytes32_eq(digests_a[1], digests_b[1]));
+    require_ok(!|wire_loading|::bytes32_eq(emitted_a.table_content_sha256, emitted_b.table_content_sha256));
+    require_ok(rows_a[0].abi_hash == rows_b[0].abi_hash);
+    require_ok(rows_a[1].abi_hash == rows_b[1].abi_hash);
+    require_ok(|wire_loading|::bytes32_eq(emitted_a.header.abi_hash, emitted_b.header.abi_hash));
+
+    // Contract-edit twin: changing machine 1's header byte changes machine 1's abi_hash
+    // and the aligned table abi_hash while leaving machine 0's abi_hash untouched.
+    wire_bytes[9] = 77u8;
+    mutable rows_c: [|sec6|::MachineSummary; 2];
+    mutable digests_c: [[u8; 32]; 2];
+    mutable slab_c: [u8; 256];
+    let emitted_c: |summary_v2|::MachineSummaryV2EmitResult = |summary_v2|::emit_machine_summaries_v2_slab(
+        @mutable enc,
+        semantic,
+        @inputs[..],
+        @wire_bytes[..],
+        @mutable rows_c[..],
+        @mutable digests_c[..],
+        @mutable slab_c[..]
+    );
+    require_ok(emitted_c.status == |sec6|::SUMMARY_OK);
+    require_ok(rows_a[0].abi_hash == rows_c[0].abi_hash);
+    require_ok(rows_a[1].abi_hash != rows_c[1].abi_hash);
+    require_ok(!|wire_loading|::bytes32_eq(emitted_a.header.abi_hash, emitted_c.header.abi_hash));
+
+    // Negative twins: zero decl_id, non-canonical order, and truncated slab all fail closed.
+    mutable zero_inputs: [|summary_v2|::MachineSummaryV2Input; 2] = inputs;
+    zero_inputs[0].decl_id = 0u64;
+    require_ok(|summary_v2|::build_machine_summary_v2_rows(@mutable enc, @zero_inputs[..], @wire_bytes[..], @mutable rows_c[..], @mutable digests_c[..]).status == |sec6|::SUMMARY_ERR_ZERO_IDENTITY);
+    mutable unordered_inputs: [|summary_v2|::MachineSummaryV2Input; 2] = inputs;
+    unordered_inputs[1].decl_id = 1u64;
+    require_ok(|summary_v2|::build_machine_summary_v2_rows(@mutable enc, @unordered_inputs[..], @wire_bytes[..], @mutable rows_c[..], @mutable digests_c[..]).status == |sec6|::SUMMARY_ERR_NON_CANONICAL_ORDER);
+    let truncated: |sec6|::AlignedMachineSummaryDecodeResult = |summary_v2|::verify_machine_summaries_v2_slab(
+        @mutable enc,
+        @slab_a[..200u64],
+        @mutable account,
+        @mutable decoded_rows[..]
+    );
+    require_ok(truncated.status != |sec6|::SUMMARY_OK);
 }
