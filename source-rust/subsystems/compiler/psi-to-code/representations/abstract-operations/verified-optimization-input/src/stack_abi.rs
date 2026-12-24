@@ -154,8 +154,8 @@ impl VerifiedPsiOptimizationInput {
             };
             imports.push(StackImport {
                 boundary: settlement.boundary,
-                module,
-                name,
+                module: module.into(),
+                name: name.into(),
                 provider,
                 parameters,
                 result,

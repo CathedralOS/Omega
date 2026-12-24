@@ -113,7 +113,7 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
         .physical
         .faults
         .as_ref()
-        .map_err(|detail| Error::PhysicalSourceObservation(detail.as_str().into()))?;
+        .map_err(|detail| Error::PhysicalSourceObservation(std::sync::Arc::clone(detail)))?;
     if origins.psi != body.psi()
         || origins.entry != body.compiled_root_entry()
         || origins.target != body.target()

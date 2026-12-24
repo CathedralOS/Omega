@@ -73,8 +73,8 @@ pub struct EmissionFacts {
 /// Machine facts derived together from the allocated instructions and their frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhysicalEmissionFacts {
-    pub termination: Result<(), String>,
-    pub faults: Result<machine_code::fault_origins::PhysicalFaultOrigins, String>,
+    pub termination: Result<(), std::sync::Arc<str>>,
+    pub faults: Result<machine_code::fault_origins::PhysicalFaultOrigins, std::sync::Arc<str>>,
     pub cpu: machine_code::cpu_origins::PhysicalCpuOrigins,
     pub entry_cpu: std::sync::Arc<installation_admission::cpu::EntryCpu>,
     pub internal_calls: machine_code::internal_call_plans::PhysicalInternalCallPlans,

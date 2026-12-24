@@ -3,7 +3,7 @@
 use crate::ProgramEntryPhysicalContractPlan;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProgramStorageEntryDiagnostic(pub String);
+pub struct ProgramStorageEntryDiagnostic(pub std::sync::Arc<str>);
 
 diagnostics::string_diagnostic!(ProgramStorageEntryDiagnostic);
 
@@ -32,26 +32,35 @@ impl SelectedProgramStorageEntryPlan {
                 )
             })?;
         if !slot.owner.recognizes_entry_slot(slot) {
-            return Err(ProgramStorageEntryDiagnostic(format!(
-                "target root slot `{}::{}` does not declare the exact program-storage entry contract",
-                slot.owner.root_slot_owner_name(),
-                slot.slot_name
-            )));
+            return Err(ProgramStorageEntryDiagnostic(
+                format!(
+                    "target root slot `{}::{}` does not declare the exact program-storage entry contract",
+                    slot.owner.root_slot_owner_name(),
+                    slot.slot_name
+                )
+                .into(),
+            ));
         }
         let Some(boundary_schema) = slot.boundary_schema else {
-            return Err(ProgramStorageEntryDiagnostic(format!(
-                "target root slot `{}::{}` has no source boundary schema",
-                slot.owner.root_slot_owner_name(),
-                slot.slot_name
-            )));
+            return Err(ProgramStorageEntryDiagnostic(
+                format!(
+                    "target root slot `{}::{}` has no source boundary schema",
+                    slot.owner.root_slot_owner_name(),
+                    slot.slot_name
+                )
+                .into(),
+            ));
         };
         if schema.identity_text(schema.declaration.trait_name) != boundary_schema {
-            return Err(ProgramStorageEntryDiagnostic(format!(
-                "target root slot `{}::{}` requires boundary schema `{boundary_schema}`, not `{}`",
-                slot.owner.root_slot_owner_name(),
-                slot.slot_name,
-                schema.identity_text(schema.declaration.trait_name)
-            )));
+            return Err(ProgramStorageEntryDiagnostic(
+                format!(
+                    "target root slot `{}::{}` requires boundary schema `{boundary_schema}`, not `{}`",
+                    slot.owner.root_slot_owner_name(),
+                    slot.slot_name,
+                    schema.identity_text(schema.declaration.trait_name)
+                )
+                .into(),
+            ));
         }
         if requirement_identity.is_empty() {
             return Err(ProgramStorageEntryDiagnostic(
@@ -70,14 +79,20 @@ impl SelectedProgramStorageEntryPlan {
             }
         }
         let Some(method) = matched_method.filter(|_| match_count == 1) else {
-            return Err(ProgramStorageEntryDiagnostic(format!(
-                "target program-storage entry schema retains {match_count} copies of exact arrival requirement `{requirement_identity}`",
-            )));
+            return Err(ProgramStorageEntryDiagnostic(
+                format!(
+                    "target program-storage entry schema retains {match_count} copies of exact arrival requirement `{requirement_identity}`",
+                )
+                .into(),
+            ));
         };
         if method.requirement_owner != expected_owner || method.name != expected_method {
-            return Err(ProgramStorageEntryDiagnostic(format!(
-                "target program-storage arrival requirement `{requirement_identity}` drifted from `{expected_owner}::{expected_method}`",
-            )));
+            return Err(ProgramStorageEntryDiagnostic(
+                format!(
+                    "target program-storage arrival requirement `{requirement_identity}` drifted from `{expected_owner}::{expected_method}`",
+                )
+                .into(),
+            ));
         }
 
         let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();

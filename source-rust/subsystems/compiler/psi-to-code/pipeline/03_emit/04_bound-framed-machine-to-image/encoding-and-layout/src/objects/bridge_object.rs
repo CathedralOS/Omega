@@ -114,7 +114,7 @@ fn build_foreign_adapter_object(
         export.clone()
     };
     let entry = object.layout.symbols.insert(crate::SymbolPlan {
-        name: symbol_name,
+        name: symbol_name.into(),
         section: crate::SymbolSection::Section(crate::SectionKind::Text),
         offset: 0,
         size: bridge.bytes().len(),
@@ -123,7 +123,7 @@ fn build_foreign_adapter_object(
     object.layout.entry_symbol = entry;
     let imported = object
         .layout
-        .insert_import("foreign-adapter-import".into(), &locator);
+        .insert_import("foreign-adapter-import", &locator);
     let call = bridge.call_relocation();
     let mut relocations = crate::RelocationPlan::with_record_capacity(target, 1);
     relocations.push_record(crate::RelocationRecord {
@@ -146,7 +146,7 @@ fn build_foreign_adapter_object(
             application,
             object,
             relocations,
-            export,
+            export: export.into(),
             export_commitment,
         },
     ))

@@ -90,14 +90,6 @@
 6 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs
 2 source-rust/subsystems/compiler/foundation/source-provenance/source_provenance.rs
 1 source-rust/subsystems/compiler/foundation/worker-budget/worker_budget.rs
-2 source-rust/subsystems/compiler/psi-to-code/representations/admitted-native-inputs/host-providers/src/wasm.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/admitted-native-inputs/provider-demand/src/lib.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/boundary/cpu_origins.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/object-file/published/src/entries.rs
-3 source-rust/subsystems/compiler/psi-to-code/representations/object-file/src/object_plan.rs
-3 source-rust/subsystems/compiler/psi-to-code/representations/object-file/src/relocation_free_object.rs
-2 source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/body-facts/src/lib.rs
-1 source-rust/subsystems/compiler/psi-to-code/representations/program-entry-contracts/storage_binding.rs
 7 source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/proposal/src/component_inputs/selected_exports.rs
 6 source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/provider_bindings.rs
 4 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/calling/boundary/realizations.rs

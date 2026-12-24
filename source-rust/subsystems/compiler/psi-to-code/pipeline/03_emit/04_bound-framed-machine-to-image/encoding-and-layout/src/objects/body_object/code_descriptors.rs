@@ -69,7 +69,7 @@ pub fn place(
             refuse_symbol_collision(object, &name, "code descriptor symbol collision")?;
         }
         let symbol = object.layout.symbols.insert(SymbolPlan {
-            name,
+            name: name.into(),
             section: SymbolSection::Section(SectionKind::Data),
             offset: data_offset,
             size: byte_count,

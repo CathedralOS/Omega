@@ -55,7 +55,7 @@ pub(crate) fn construct_relocation_free_object_from_text(
             symbol,
             source_function_index: function.source_function_index,
             machine: function.machine,
-            name: canonical_private_machine_symbol_name(function.machine),
+            name: canonical_private_machine_symbol_name(function.machine).into(),
             section_offset: function.section_offset,
             byte_count: function.byte_count,
             linkage: RelocationFreeObjectSymbolLinkage::ObjectLocalV1,
@@ -220,7 +220,7 @@ fn assemble_object(
                     symbol,
                     boundary,
                     ordinal,
-                    name: canonical_normalized_foreign_import_symbol_name(boundary, ordinal),
+                    name: canonical_normalized_foreign_import_symbol_name(boundary, ordinal).into(),
                 });
             }
             unresolved_normalized_foreign_calls.reserve_exact(import_field_count);

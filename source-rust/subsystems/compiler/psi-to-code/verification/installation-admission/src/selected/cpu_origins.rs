@@ -127,7 +127,7 @@ fn capture_function(
                         }),
                     Err(err) => Err(err.clone()),
                 })
-                .map_err(|error| error.to_string());
+                .map_err(|error| error.to_string().into());
             result
                 .model_specific_registers
                 .push(ModelSpecificRegisterSource {

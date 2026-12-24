@@ -96,20 +96,22 @@ pub(super) fn declare(
             "private reference has no function identity",
         ))?;
         let collides = if name.starts_with(PRIVATE_CALLBACK_PREFIX) {
-            existing_callback_names.binary_search(&name).is_ok()
+            existing_callback_names
+                .binary_search_by(|existing| existing.as_ref().cmp(name.as_str()))
+                .is_ok()
         } else {
             object
                 .layout
                 .symbols
                 .iter()
                 .take(initial_symbol_count)
-                .any(|(_, row)| row.name == name)
+                .any(|(_, row)| row.name.as_ref() == name)
         };
         if collides {
             return Err(Error::Mismatch("private function symbol name collision"));
         }
         let symbol = object.layout.symbols.insert(SymbolPlan {
-            name,
+            name: name.into(),
             kind: SymbolKind::Function,
             ..Default::default()
         });

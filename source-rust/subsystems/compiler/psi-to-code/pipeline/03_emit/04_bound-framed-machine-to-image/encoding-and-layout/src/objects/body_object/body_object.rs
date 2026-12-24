@@ -112,7 +112,12 @@ pub(crate) fn refuse_symbol_collision(
     name: &str,
     reason: &'static str,
 ) -> Result<(), Error> {
-    if object.layout.symbols.iter().any(|(_, s)| s.name == name) {
+    if object
+        .layout
+        .symbols
+        .iter()
+        .any(|(_, s)| s.name.as_ref() == name)
+    {
         return Err(Error::Mismatch(reason));
     }
     Ok(())
@@ -129,9 +134,9 @@ pub(crate) fn assemble(source: &ObjectPublication) -> Result<FunctionObjectSecti
         let length = host(placed.byte_count)?;
         let symbol = object.layout.symbols.insert(SymbolPlan {
             name: if placed.machine == text.semantic_entry {
-                entry_symbol_name(text.target)
+                entry_symbol_name(text.target).into()
             } else {
-                format!("omega_terminal_machine_{}", position + 1)
+                format!("omega_terminal_machine_{}", position + 1).into()
             },
             section: SymbolSection::Section(SectionKind::Text),
             offset,

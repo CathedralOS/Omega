@@ -96,8 +96,8 @@ use semantic_vocabulary::{BoundaryMachineId, ScalarType};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StackImport {
     pub boundary: BoundaryMachineId,
-    pub module: String,
-    pub name: String,
+    pub module: std::sync::Arc<str>,
+    pub name: std::sync::Arc<str>,
     pub provider: WasmProvider,
     pub parameters: Vec<StackParameter>,
     pub result: Option<ScalarType>,

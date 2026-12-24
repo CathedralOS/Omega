@@ -33,7 +33,7 @@ pub enum ModelSpecificAccess {
 pub struct ModelSpecificRegisterSource {
     pub instruction: SelectedInstructionId,
     pub access: ModelSpecificAccess,
-    pub selector: Result<Option<u64>, String>, // `Ok(Some(msr))` for constant selector, `Ok(None)` for dynamic, `Err` for rejected origin.
+    pub selector: Result<Option<u64>, std::sync::Arc<str>>, // `Ok(Some(msr))` for constant selector, `Ok(None)` for dynamic, `Err` for rejected origin.
 }
 
 impl PhysicalCpuOrigins {

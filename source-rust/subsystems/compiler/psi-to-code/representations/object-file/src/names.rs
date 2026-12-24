@@ -111,7 +111,7 @@ pub fn normalized_import_symbol_name(locator: target::NormalizedImportLocatorRef
 
 pub fn object_symbol_name(object: &ObjectPlan, symbol: ObjectSymbolHandle) -> &str {
     if object.layout.symbols.is_valid(symbol) {
-        object.layout.symbols.get(symbol).name.as_str()
+        object.layout.symbols.get(symbol).name.as_ref()
     } else {
         ""
     }
@@ -230,9 +230,7 @@ mod tests {
         )
         .expect("valid mutated locator");
         let mut object = ObjectPlan::with_capacity(NativeTarget::windows_x64(), 0, 1);
-        let symbol = object
-            .layout
-            .insert_import("diagnostic-only".into(), &locator);
+        let symbol = object.layout.insert_import("diagnostic-only", &locator);
         assert_eq!(
             object_symbol_handle_by_foreign_locator(&object, &locator),
             symbol

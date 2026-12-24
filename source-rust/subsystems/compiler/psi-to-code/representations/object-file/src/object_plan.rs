@@ -42,7 +42,7 @@ impl ObjectFileLayout {
 
     pub fn insert_import(
         &mut self,
-        name: String,
+        name: impl Into<std::sync::Arc<str>>,
         locator: &target::NormalizedForeignLocator,
     ) -> ObjectSymbolHandle {
         self.insert_normalized_import(name, target::NormalizedImportLocatorRef::Foreign(locator))
@@ -50,11 +50,11 @@ impl ObjectFileLayout {
 
     pub fn insert_normalized_import(
         &mut self,
-        name: String,
+        name: impl Into<std::sync::Arc<str>>,
         locator: target::NormalizedImportLocatorRef<'_>,
     ) -> ObjectSymbolHandle {
         let symbol = self.symbols.insert(SymbolPlan {
-            name,
+            name: name.into(),
             section: SymbolSection::None,
             offset: 0,
             size: 0,
@@ -343,8 +343,8 @@ impl ObjectPlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectContainerOutput {
     pub bytes: Vec<u8>,
-    pub file_name: String,
-    pub format: String,
+    pub file_name: std::sync::Arc<str>,
+    pub format: std::sync::Arc<str>,
     pub text_bytes: usize,
     pub data_bytes: usize,
     pub bss_bytes: usize,
@@ -378,7 +378,7 @@ pub enum SectionKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SymbolPlan {
-    pub name: String,
+    pub name: std::sync::Arc<str>,
     pub section: SymbolSection,
     pub offset: usize,
     pub size: usize,
@@ -411,7 +411,7 @@ impl Default for FunctionSymbolPlan {
 impl Default for SymbolPlan {
     fn default() -> Self {
         Self {
-            name: String::new(),
+            name: "".into(),
             section: SymbolSection::None,
             offset: 0,
             size: 0,
@@ -751,7 +751,7 @@ impl FlatSymbolNameIndex {
             let Some(handle) = self.buckets[bucket_index] else {
                 return false;
             };
-            if object.layout.symbols.get(handle).name == name {
+            if object.layout.symbols.get(handle).name.as_ref() == name {
                 return true;
             }
             bucket_index = (bucket_index + 1) & mask;
@@ -825,7 +825,7 @@ impl ImportRelocationIndexes {
         }
         let new_ordinal = object.layout.normalized_imports.len();
         let symbol = object.layout.insert_normalized_import(name, locator);
-        let inserted_name = object.layout.symbols.get(symbol).name.as_str();
+        let inserted_name = object.layout.symbols.get(symbol).name.as_ref();
         symbols_by_name.insert(object, inserted_name, symbol);
         import_index.insert(object, digest, new_ordinal);
         Ok(symbol)
@@ -920,7 +920,7 @@ mod tests {
         let loc_c_ref = NormalizedImportLocatorRef::Foreign(&loc_c);
         let colliding_name = crate::normalized_import_symbol_name(loc_c_ref);
         object.layout.symbols.insert(SymbolPlan {
-            name: colliding_name,
+            name: colliding_name.into(),
             section: SymbolSection::Section(SectionKind::Text),
             offset: 0,
             size: 0,
@@ -952,7 +952,7 @@ mod tests {
                 MachineFunctionIdentity::callback_thunk(caller, i + 1).expect("valid id")
             };
             let handle = object.layout.symbols.insert(SymbolPlan {
-                name: format!("fn_{i}"),
+                name: format!("fn_{i}").into(),
                 section: SymbolSection::Section(SectionKind::Text),
                 offset: i * 16,
                 size: 16,

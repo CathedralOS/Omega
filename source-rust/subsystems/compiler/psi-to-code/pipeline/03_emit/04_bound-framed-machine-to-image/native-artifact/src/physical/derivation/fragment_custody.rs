@@ -108,7 +108,7 @@ pub(super) fn fragment_normalized_foreign_rejoin<'a>(
                     "normalized foreign D41 child cannot rejoin one declared import symbol",
                 );
             };
-            if import.name
+            if import.name.as_ref()
                 != canonical_normalized_foreign_import_symbol_name(import.boundary, import.ordinal)
             {
                 return Err("normalized foreign D41 import symbol drifted from its canonical name");

@@ -65,8 +65,8 @@ impl WasmImportPlan {
             }
             plan.push_import(
                 import.boundary,
-                import.module.clone(),
-                import.name.clone(),
+                import.module.to_string(),
+                import.name.to_string(),
                 signature,
                 types,
                 import.provider,

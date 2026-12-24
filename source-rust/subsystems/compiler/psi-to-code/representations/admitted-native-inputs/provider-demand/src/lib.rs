@@ -38,7 +38,7 @@ pub enum ProviderDemandInputs {
         logical: ClosedLogicalProviders,
         has_bound_applications: bool,
         bodies: Vec<CallableBoundaryImplementation>,
-        labels: Vec<(BoundaryMachineId, String)>,
+        labels: Vec<(BoundaryMachineId, Arc<str>)>,
         origins: ProviderExecutionOrigins,
         review: Option<PackageReviewRequirements>,
     },
@@ -139,7 +139,10 @@ impl<Publisher> IssuedProviderDemand<Publisher> {
                     logical,
                     bodies,
                     has_bound_applications,
-                    labels,
+                    labels: labels
+                        .into_iter()
+                        .map(|(id, label)| (id, Arc::from(label)))
+                        .collect(),
                     origins,
                     review,
                 }
@@ -332,7 +335,7 @@ impl IssuedProviderDemand<()> {
             if let Some(boundary) = module.boundary_machine(*id)
                 && let Some(text) = module.identities.text(boundary.identity)
             {
-                labels.push((*id, text.to_owned()));
+                labels.push((*id, Arc::from(text)));
             }
         }
         let facts = ProviderDemandInputs::Target {

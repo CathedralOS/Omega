@@ -275,7 +275,9 @@ impl SymbolNameIndex {
 
     fn contains(&mut self, symbols: &arena::Arena<SymbolPlan>, name: &str) -> bool {
         if symbols.len() <= INLINE_COMPOSITION_INDEX_LIMIT && self.slots.is_none() {
-            return symbols.iter().any(|(_, symbol)| symbol.name == name);
+            return symbols
+                .iter()
+                .any(|(_, symbol)| symbol.name.as_ref() == name);
         }
         if self.slots.is_none() {
             self.rebuild(symbols);
@@ -286,7 +288,7 @@ impl SymbolNameIndex {
         loop {
             match slots[slot_index] {
                 None => return false,
-                Some(handle) if symbols.get(handle).name == name => return true,
+                Some(handle) if symbols.get(handle).name.as_ref() == name => return true,
                 Some(_) => slot_index = (slot_index + 1) & mask,
             }
         }
@@ -305,7 +307,7 @@ impl SymbolNameIndex {
             self.rebuild(symbols);
             return;
         }
-        let name = symbols.get(handle).name.as_str();
+        let name = symbols.get(handle).name.as_ref();
         let mask = slots.len() - 1;
         let mut slot_index = hash_bytes(name.as_bytes()) & mask;
         loop {
@@ -315,7 +317,7 @@ impl SymbolNameIndex {
                     self.occupied_count += 1;
                     return;
                 }
-                Some(existing) if symbols.get(existing).name == name => return,
+                Some(existing) if symbols.get(existing).name.as_ref() == name => return,
                 Some(_) => slot_index = (slot_index + 1) & mask,
             }
         }
@@ -464,7 +466,7 @@ fn private_symbol(
         return Err(Error::Mismatch("private function symbol collision"));
     }
     let symbol = object.layout.symbols.insert(SymbolPlan {
-        name,
+        name: name.into(),
         kind: SymbolKind::Function,
         ..SymbolPlan::default()
     });
@@ -617,7 +619,7 @@ fn append_body(
             }
         } else {
             let mut relocated = symbol.clone();
-            relocated.name = format!("{prefix}_{}", symbol.name);
+            relocated.name = format!("{prefix}_{}", symbol.name).into();
             relocated.offset = symbol
                 .offset
                 .checked_add(section_offset(symbol.section, text_offset, data_offset)?)
@@ -793,7 +795,7 @@ fn align_section(
     if padding != 0 {
         let name = format!("{prefix}_{section:?}_alignment");
         let handle = linked.object.layout.symbols.insert(SymbolPlan {
-            name,
+            name: name.into(),
             section: SymbolSection::Section(section),
             offset: bytes.len(),
             size: padding,

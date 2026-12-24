@@ -53,7 +53,7 @@ pub enum RelocationFreeObjectRelocationRequirements {
 
 #[derive(Debug, Clone, Eq)]
 pub struct RelocationFreeObjectTextSection {
-    pub name: String,
+    pub name: std::sync::Arc<str>,
     pub alignment: u64,
     pub byte_count: u64,
     pub(crate) placement: std::sync::Arc<machine_code::RelocationFreeTextSectionPlacement>,
@@ -61,13 +61,13 @@ pub struct RelocationFreeObjectTextSection {
 
 impl RelocationFreeObjectTextSection {
     pub fn new(
-        name: String,
+        name: impl Into<std::sync::Arc<str>>,
         alignment: u64,
         byte_count: u64,
         placement: std::sync::Arc<machine_code::RelocationFreeTextSectionPlacement>,
     ) -> Self {
         Self {
-            name,
+            name: name.into(),
             alignment,
             byte_count,
             placement,
@@ -96,7 +96,7 @@ pub struct RelocationFreeFunctionSymbol {
     pub symbol: ObjectLocalSymbolId,
     pub source_function_index: u64,
     pub machine: MachineId,
-    pub name: String,
+    pub name: std::sync::Arc<str>,
     pub section_offset: u64,
     pub byte_count: u64,
     pub linkage: RelocationFreeObjectSymbolLinkage,
@@ -108,7 +108,7 @@ pub struct RelocationFreeObjectNormalizedImport {
     pub symbol: ObjectLocalSymbolId,
     pub boundary: BoundaryMachineId,
     pub ordinal: u32,
-    pub name: String,
+    pub name: std::sync::Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,7 +237,7 @@ pub fn validate_relocation_free_object(
     if object.target.pointer_size != 8 || object.target.pointer_alignment != 8 {
         return Err(RelocationFreeObjectError::NonCanonicalTarget);
     }
-    if object.text_section.name != policy.text_section_name {
+    if object.text_section.name.as_ref() != policy.text_section_name {
         return Err(RelocationFreeObjectError::WrongTextSectionName);
     }
     if object.text_section.alignment != policy.text_section_alignment {
@@ -457,13 +457,13 @@ pub fn validate_relocation_free_object(
         if !machines.insert(symbol.machine, hash_machine_id) {
             return Err(RelocationFreeObjectError::DuplicateMachine);
         }
-        if !names.insert(symbol.name.as_str(), hash_symbol_name) {
+        if !names.insert(symbol.name.as_ref(), hash_symbol_name) {
             return Err(RelocationFreeObjectError::DuplicateSymbolName);
         }
         if !matches_canonical_private_machine_symbol_name(&symbol.name, symbol.machine) {
             return Err(RelocationFreeObjectError::NonCanonicalSymbolName);
         }
-        if symbol.name == "main" || symbol.name == "_main" {
+        if symbol.name.as_ref() == "main" || symbol.name.as_ref() == "_main" {
             return Err(RelocationFreeObjectError::ReservedProcessEntryName);
         }
         if symbol.section_offset != cursor {
@@ -523,7 +523,7 @@ pub fn validate_relocation_free_object(
         ) {
             return Err(RelocationFreeObjectError::NonCanonicalForeignImportName);
         }
-        if !names.insert(import.name.as_str(), hash_symbol_name) {
+        if !names.insert(import.name.as_ref(), hash_symbol_name) {
             return Err(RelocationFreeObjectError::DuplicateSymbolName);
         }
     }
@@ -680,7 +680,7 @@ mod tests {
             selections: OptimizationSelectionIdentity::from_bytes([6; 32]),
             target: NativeTarget::linux_arm64(),
             text_section: RelocationFreeObjectTextSection {
-                name: ".text".to_owned(),
+                name: ".text".into(),
                 alignment: 4,
                 byte_count: 4,
                 placement: std::sync::Arc::new(text_with_target(NativeTarget::linux_arm64())),
@@ -691,7 +691,7 @@ mod tests {
                 symbol: ObjectLocalSymbolId::new(1).unwrap(),
                 source_function_index: 0,
                 machine,
-                name: canonical_private_machine_symbol_name(machine),
+                name: canonical_private_machine_symbol_name(machine).into(),
                 section_offset: 0,
                 byte_count: 4,
                 linkage: RelocationFreeObjectSymbolLinkage::ObjectLocalV1,
@@ -773,7 +773,7 @@ mod tests {
     #[test]
     fn object_validation_rejects_process_name_relocation_and_interval_corruption() {
         let mut object = plan();
-        object.symbols[0].name = "main".to_owned();
+        object.symbols[0].name = "main".into();
         assert_eq!(
             validate_relocation_free_object(&object),
             Err(RelocationFreeObjectError::NonCanonicalSymbolName)
@@ -817,7 +817,7 @@ mod tests {
                 symbol: ObjectLocalSymbolId::new(1).unwrap(),
                 source_function_index: 0,
                 machine: first_machine,
-                name: canonical_private_machine_symbol_name(first_machine),
+                name: canonical_private_machine_symbol_name(first_machine).into(),
                 section_offset: 0,
                 byte_count: 4,
                 linkage: RelocationFreeObjectSymbolLinkage::ObjectLocalV1,
@@ -827,7 +827,7 @@ mod tests {
                 symbol: ObjectLocalSymbolId::new(2).unwrap(),
                 source_function_index: 1,
                 machine: entry_machine,
-                name: canonical_private_machine_symbol_name(entry_machine),
+                name: canonical_private_machine_symbol_name(entry_machine).into(),
                 section_offset: 4,
                 byte_count: 4,
                 linkage: RelocationFreeObjectSymbolLinkage::ObjectLocalV1,
@@ -862,7 +862,7 @@ mod tests {
             symbol: ObjectLocalSymbolId::new(id).unwrap(),
             boundary,
             ordinal,
-            name: canonical_normalized_foreign_import_symbol_name(boundary, ordinal),
+            name: canonical_normalized_foreign_import_symbol_name(boundary, ordinal).into(),
         };
         let field = |symbol: u64, ordinal: u32, instruction: u32| {
             RelocationFreeObjectUnresolvedForeignCall {
@@ -1001,7 +1001,7 @@ mod tests {
                     symbol: ObjectLocalSymbolId::at(0, index).unwrap(),
                     source_function_index: index as u64,
                     machine: func_machine,
-                    name: canonical_private_machine_symbol_name(func_machine),
+                    name: canonical_private_machine_symbol_name(func_machine).into(),
                     section_offset: (index * 4) as u64,
                     byte_count: 4,
                     linkage: RelocationFreeObjectSymbolLinkage::ObjectLocalV1,
@@ -1018,7 +1018,8 @@ mod tests {
                 symbol: ObjectLocalSymbolId::at(function_count, index).unwrap(),
                 boundary,
                 ordinal: index as u32,
-                name: canonical_normalized_foreign_import_symbol_name(boundary, index as u32),
+                name: canonical_normalized_foreign_import_symbol_name(boundary, index as u32)
+                    .into(),
             })
             .collect::<Vec<_>>();
         let unresolved_normalized_foreign_calls = (0..import_count)
@@ -1086,7 +1087,7 @@ mod tests {
         let mut duplicate_machine = object;
         duplicate_machine.symbols[9].machine = MachineId::new(2).unwrap();
         duplicate_machine.symbols[9].name =
-            canonical_private_machine_symbol_name(MachineId::new(2).unwrap());
+            canonical_private_machine_symbol_name(MachineId::new(2).unwrap()).into();
         assert_eq!(
             validate_relocation_free_object(&duplicate_machine),
             Err(RelocationFreeObjectError::DuplicateMachine)
