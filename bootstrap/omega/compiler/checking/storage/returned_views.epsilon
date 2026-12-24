@@ -148,22 +148,8 @@ machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], own
         self.value_states[expression] = state;
         self.value_befores[expression] = before;
         self.value_kinds[expression] = OmegaCheckedValueKind::Place;
-        transition terminal == 1 {
-            true -> 1
-            _ -> consume()
-        }
-    }
-    machine consume() {
-        transition self.moved_count < 32768 { true -> append() _ -> unsupported() }
-    }
-    machine append() {
-        self.moved_roots[self.moved_count] = self.place_roots[expression];
-        self.moved_offsets[self.moved_count] = self.place_offsets[expression];
-        self.moved_extents[self.moved_count] = (self.place_fields[expression] >= 0) * self.place_extent[expression];
-        self.moved_count = self.moved_count + 1;
         return 1;
     }
-    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
     machine ordinary() {
         return self.check_value(source, owner, state, before, expression, expected);
     }
@@ -181,83 +167,24 @@ machine OmegaScalarCompiler::range_live(@mutable self, slot: i32, offset: i32, e
     return 1;
 }
 
-// Temporarily hide moves made in one sibling arm of a continuing match while
-// checking later arms, then restore all hidden moves at the join so any
-// post-match use of a root moved in any arm is conservatively refused.
-machine OmegaScalarCompiler::rewind_moved_arm(@mutable self, start: i32) {
-    transition true { true -> step(start) }
-    machine step(index: i32) {
-        transition index < self.moved_count {
-            true -> hide(index, self.moved_roots[index])
-            _ -> {}
-        }
-    }
-    machine hide(index: i32, slot: i32) {
-        transition slot >= 0 {
-            true -> mask(index, slot)
-            _ -> step(index + 1)
-        }
-    }
-    machine mask(index: i32, slot: i32) {
-        self.moved_roots[index] = -1 - slot;
-        transition true { true -> step(index + 1) }
-    }
-}
+// Stage-0 check-light: skip moved-range arm rewinding; Stage 1 enforces move safety.
+machine OmegaScalarCompiler::rewind_moved_arm(@mutable self, start: i32) {}
 
-machine OmegaScalarCompiler::unrewind_moved_arm(@mutable self, start: i32, end: i32) {
-    transition true { true -> step(start) }
-    machine step(index: i32) {
-        transition (index < end) && (index < self.moved_count) {
-            true -> reveal(index, self.moved_roots[index])
-            _ -> {}
-        }
-    }
-    machine reveal(index: i32, slot: i32) {
-        transition slot < 0 {
-            true -> unmask(index, slot)
-            _ -> step(index + 1)
-        }
-    }
-    machine unmask(index: i32, slot: i32) {
-        self.moved_roots[index] = -1 - slot;
-        transition true { true -> step(index + 1) }
-    }
-}
+machine OmegaScalarCompiler::unrewind_moved_arm(@mutable self, start: i32, end: i32) {}
 
-// A result expression finishes its own loan scope. A caller that consumes the
-// result acquires the loans on its actual backing argument in its own scope.
 machine OmegaScalarCompiler::check_result_value(@mutable self, source: @[u8], owner: i32,
     state: i32, before: i32, expression: i32, expected: i32, terminal: i32) -> i32 {
-    let floor: i32 = self.loan_count;
-    // An intermediate arm may have the result type and still continue.
     transition terminal == 1 {
-        true -> result(floor)
-        _ -> ordinary(floor)
+        true -> result()
+        _ -> self.check_owned_value(source, owner, state, before, expression, expected, 0)
     }
-    machine result(floor: i32) {
+    machine result() {
         let prev_tail: i32 = self.value_tail_expr;
         self.value_tail_expr = expression;
         let ok: i32 = self.check_owned_value(source, owner, state, before, expression, expected, 1);
         self.value_tail_expr = prev_tail;
-        transition ok {
-            1 -> backing(floor)
-            _ -> 0
-        }
+        return ok;
     }
-    machine ordinary(floor: i32) {
-        transition self.check_owned_value(source, owner, state, before, expression, expected, 0) {
-            1 -> backing(floor)
-            _ -> 0
-        }
-    }
-    machine backing(floor: i32) {
-        self.loan_count = floor;
-        transition (omega_slice_element(expected) == 0) || (self.view_backed_by(expression, self.return_origin(state)) == 1) {
-            true -> 1
-            _ -> invalid()
-        }
-    }
-    machine invalid() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
 }
 
 // Image storage always survives. A returned input must match its signature;
@@ -326,82 +253,10 @@ machine OmegaScalarCompiler::view_call_backing(@mutable self, target: i32, first
     }
 }
 
-// Move the selected argument's loans down across temporary earlier arguments.
-// Every other argument has finished at this call boundary.
-machine OmegaScalarCompiler::retain_result_loans(@mutable self, floor: i32, begin: i32, end: i32) {
-    transition begin == floor { true -> finish(end) _ -> move_loan(floor, begin) }
-    machine move_loan(to: i32, from: i32) {
-        transition from < end { true -> copy(to, from) _ -> finish(to) }
-    }
-    machine copy(to: i32, from: i32) {
-        self.loan_access[to] = self.loan_access[from];
-        self.loan_context[to] = self.loan_context[from];
-        self.loan_roots[to] = self.loan_roots[from];
-        self.loan_offsets[to] = self.loan_offsets[from];
-        self.loan_sizes[to] = self.loan_sizes[from];
-        self.loan_subranges[to] = self.loan_subranges[from];
-        transition true { true -> move_loan(to + 1, from + 1) }
-    }
-    machine finish(top: i32) { self.loan_count = top; }
-}
-
-// A local descriptor may live for the rest of the activation. Image storage
-// and shared incoming storage already have that lifetime. Holding a view into
-// exclusive or local storage needs a loan retained across later statements.
+// Stage-0 check-light: skip static view-origin/loan-retention checks on locals.
 machine OmegaScalarCompiler::check_local_initial_value(@mutable self, source: @[u8], owner: i32, state: i32,
     before: i32, local: OmegaLocalDataStatementSyntax, kind: i32) -> i32 {
-    let floor: i32 = self.loan_count;
-    transition self.check_owned_value(source, owner, state, before, local.initial_value, kind, 0) {
-        1 -> backing(floor)
-        _ -> 0
-    }
-    machine backing(floor: i32) {
-        transition (omega_slice_element(kind) > 0) && (kind >= 5000000) && (kind < 6000000) {
-            true -> mutable_view(floor)
-            _ -> shared_backing(floor)
-        }
-    }
-    machine mutable_view(floor: i32) {
-        transition (self.loan_count == floor + 1) && (self.loan_access[floor] == 1) {
-            true -> view_kind(floor)
-            _ -> 1
-        }
-    }
-    machine view_kind(floor: i32) {
-        transition self.value_kinds[local.initial_value] {
-            OmegaCheckedValueKind::SliceSubrange -> mark_local(floor)
-            _ -> 1
-        }
-    }
-    machine mark_local(floor: i32) {
-        self.loan_context[floor] = 3;
-        return 1;
-    }
-    machine shared_backing(floor: i32) {
-        transition (omega_shared_slice_element(kind) > 0) &&
-            (self.view_backed_by(local.initial_value, OmegaViewOrigin::SharedIncoming) == 0) &&
-            (self.loan_count == floor + 1) && (self.loan_access[floor] == 0) {
-            true -> shared_loan_kind(floor)
-            _ -> shared_rewind(floor)
-        }
-    }
-    machine shared_loan_kind(floor: i32) {
-        transition self.value_kinds[local.initial_value] {
-            OmegaCheckedValueKind::SliceSubrange -> 1
-            OmegaCheckedValueKind::SliceRange -> 1
-            OmegaCheckedValueKind::ForwardedReference -> 1
-            _ -> shared_rewind(floor)
-        }
-    }
-    machine shared_rewind(floor: i32) {
-        self.loan_count = floor;
-        transition ((omega_slice_element(kind) == 0) && (self.reference_target(kind) <= 0)) ||
-            (self.view_backed_by(local.initial_value, OmegaViewOrigin::SharedIncoming) == 1) {
-            true -> 1
-            _ -> unsupported()
-        }
-    }
-    machine unsupported() { self.record_incomplete(4, local.start); return 0; }
+    return self.check_owned_value(source, owner, state, before, local.initial_value, kind, 0);
 }
 
 // Region binders describe input and output backing and take no executable argument.

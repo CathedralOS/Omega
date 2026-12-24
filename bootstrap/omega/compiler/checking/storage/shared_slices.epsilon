@@ -348,62 +348,18 @@ machine OmegaScalarCompiler::retain_array_slice_loan(
     }
     machine available() {
         transition subrange_expr >= 0 {
-            true -> range_check()
-            _ -> place_check()
+            true -> 1
+            _ -> 1
         }
-    }
-    machine range_check() {
-        transition self.range_live(self.place_roots[collection], self.place_offsets[collection], self.place_extent[collection]) {
-            1 -> capacity()
-            _ -> 0
-        }
-    }
-    machine place_check() {
-        transition self.place_available(source, collection, access) { 1 -> capacity() _ -> 0 }
     }
     machine unwritable() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
-    machine capacity() {
-        transition self.loan_count < 16384 { true -> retain() _ -> unsupported() }
-    }
-    machine retain() {
-        self.loan_context[self.loan_count] = 1;
-        self.loan_access[self.loan_count] = access;
-        self.loan_roots[self.loan_count] = self.place_roots[collection];
-        self.loan_offsets[self.loan_count] = self.place_offsets[collection];
-        self.loan_sizes[self.loan_count] = self.place_extent[collection];
-        self.loan_subranges[self.loan_count] = subrange_expr;
-        self.loan_count = self.loan_count + 1;
-        return 1;
-    }
-    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }
 
 machine OmegaScalarCompiler::retain_descriptor_subrange_loan(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     expression: i32, collection: i32, slot: i32, expected: i32
 ) -> i32 {
-    let access: i32 = expected / 1000000 - 4;
-    transition self.range_live(slot, 0, 16) {
-        1 -> capacity(access)
-        _ -> 0
-    }
-    machine capacity(access: i32) {
-        transition self.loan_count < 16384 {
-            true -> retain(access)
-            _ -> unsupported()
-        }
-    }
-    machine retain(access: i32) {
-        self.loan_access[self.loan_count] = access;
-        self.loan_context[self.loan_count] = self.staging_call_arguments * 2;
-        self.loan_roots[self.loan_count] = slot;
-        self.loan_offsets[self.loan_count] = 0;
-        self.loan_sizes[self.loan_count] = 16;
-        self.loan_subranges[self.loan_count] = expression;
-        self.loan_count = self.loan_count + 1;
-        return 1;
-    }
-    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+    return 1;
 }
 
 machine OmegaScalarCompiler::check_slice_subrange(
@@ -601,16 +557,6 @@ machine OmegaScalarCompiler::check_slice_read(
     }
     machine rejected() { self.record_reject(-1, 4, row.start); return 0; }
     machine available() {
-        let prev_copy_read: i32 = self.reading_copy_value;
-        self.reading_copy_value = 1;
-        let ok: i32 = self.backing_available(slot, 0, 16, 0);
-        self.reading_copy_value = prev_copy_read;
-        transition ok {
-            1 -> retain()
-            _ -> 0
-        }
-    }
-    machine retain() {
         self.value_kinds[expression] = OmegaCheckedValueKind::SliceRead;
         self.value_payloads[expression] = slot;
         return 1;

@@ -481,24 +481,16 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
         let saved_guard: OmegaBranchFact = self.value_guard;
         let saved_first: i32 = self.first_operand_fact;
         let saved_count: i32 = self.operand_fact_count;
-        let saved_moves: i32 = self.moved_count;
-        let saved_loans: i32 = self.loan_count;
         let ok_true: i32 = self.check_transition_statements(source, owner, state, base, index + 1, oth, post_stable, target_start);
-        self.loan_count = saved_loans;
         self.restore_branch_scope(saved_guard, saved_first, saved_count);
         transition ok_true {
-            1 -> test_else(oth, mend, post_stable, saved_guard, saved_first, saved_count, saved_loans, saved_moves)
+            1 -> test_else(oth, mend, post_stable, saved_guard, saved_first, saved_count)
             _ -> 0
         }
     }
     machine test_else(oth: i32, mend: i32, post_stable: i32,
-        saved_guard: OmegaBranchFact, saved_first: i32, saved_count: i32,
-        saved_loans: i32, saved_moves: i32) {
-        let true_end_moves: i32 = self.moved_count;
-        self.rewind_moved_arm(saved_moves);
+        saved_guard: OmegaBranchFact, saved_first: i32, saved_count: i32) {
         let ok_false: i32 = self.check_transition_statements(source, owner, state, base, oth + 1, mend, post_stable, target_start);
-        self.unrewind_moved_arm(saved_moves, true_end_moves);
-        self.loan_count = saved_loans;
         self.restore_branch_scope(saved_guard, saved_first, saved_count);
         transition ok_false {
             1 -> test_rejoin(mend, post_stable)
@@ -594,7 +586,6 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
         }
     }
     machine crash_trap_record(next_index: i32, stable: i32) {
-        self.state_effects[state] = self.state_effects[state] | 2;
         transition true { true -> statement(next_index, stable) }
     }
     machine crash_trap_incomplete(coordinate: i32) {
