@@ -1179,12 +1179,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .last()
                         .map(|ident| ident.as_str(self.context.syntax))
                         .unwrap_or_default();
-                    let definition = operand
-                        .result
-                        .and_then(|carrier| {
-                            super::super::access::carrier_domain(self.context, carrier, domain_name)
-                        })
-                        .or_else(|| self.context.domain_definition_by_name(domain_name));
+                    let domain_def = selected.or_else(|| {
+                        operand
+                            .result
+                            .and_then(|carrier| {
+                                super::super::access::carrier_domain(
+                                    self.context,
+                                    carrier,
+                                    domain_name,
+                                )
+                            })
+                            .or_else(|| self.context.domain_definition_by_name(domain_name))
+                    });
                     let effective = if let Some(application) =
                         self.cast_application(&cast, scalar_type)
                     {
@@ -1201,7 +1207,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } else {
                         operand.result
                     };
-                    let domain_def = selected.or(definition);
                     let carrier_label =
                         super::super::contracts::format_scalar_carrier_name(scalar_type);
                     let const_args = self
@@ -1238,12 +1243,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .identifier_path_members(cast.semantic_domain)
                         .last()
                         .map(|ident| ident.as_str(self.context.syntax))
-                    && let Some(definition) = operand
-                        .result
-                        .and_then(|carrier| {
-                            super::super::access::carrier_domain(self.context, carrier, domain_name)
-                        })
-                        .or_else(|| self.context.domain_definition_by_name(domain_name))
+                    && let Some(definition) = selected.or_else(|| {
+                        operand
+                            .result
+                            .and_then(|carrier| {
+                                super::super::access::carrier_domain(
+                                    self.context,
+                                    carrier,
+                                    domain_name,
+                                )
+                            })
+                            .or_else(|| self.context.domain_definition_by_name(domain_name))
+                    })
                     && !definition.facts.is_empty()
                 {
                     let carrier = operand.result.expect("record operand");
@@ -1416,12 +1427,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .unwrap_or("");
                     let mut removed_any = false;
                     let mut failed = false;
-                    if let Some(def) = self.context.domain_definition_by_name(cast_name)
+                    let cast_def = self
+                        .context
+                        .dense_index
+                        .expression_slot(handle)
+                        .and_then(|slot| self.context.typed.carrier_domain(slot))
+                        .or_else(|| {
+                            domain_symbol.map(symbol_resolved_trees::side_table::SymbolId::raw)
+                        })
+                        .and_then(|symbol| self.context.item_for_symbol(symbol))
+                        .and_then(|item| match self.context.syntax.items.item(item) {
+                            syntax_trees::item::Item::Domain(domain) => Some(domain),
+                            _ => None,
+                        })
+                        .or_else(|| self.context.domain_definition_by_name(cast_name));
+                    if let Some(def) = cast_def
                         && def.alias.is_none()
                         && !def.facts.is_empty()
                     {
                         removed_any = true;
-                    } else if let Some(def) = self.context.domain_definition_by_name(cast_name)
+                    } else if let Some(def) = cast_def
                         && def.alias.is_some()
                     {
                         let mut queue = vec![def];
@@ -1762,28 +1787,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             Some(scalar) => ValueType::plain(scalar),
             None => ValueType::record(element),
         };
-        let resolved_symbol = domain_symbol
-            .or_else(|| {
-                self.context
-                    .dense_index
-                    .expression_slot(handle)
-                    .and_then(|slot| self.context.typed.carrier_domain(slot))
-                    .and_then(symbol_resolved_trees::side_table::SymbolId::new)
-            })
-            .or_else(|| {
-                let def = super::super::access::carrier_domain(self.context, elem_carrier, &raw)
-                    .or_else(|| self.context.domain_definition_by_name(&raw))?;
+        let direct_symbol = domain_symbol.or_else(|| {
+            self.context
+                .dense_index
+                .expression_slot(handle)
+                .and_then(|slot| self.context.typed.carrier_domain(slot))
+                .and_then(symbol_resolved_trees::side_table::SymbolId::new)
+        });
+        let (resolved_symbol, definition) = if let Some(symbol) = direct_symbol
+            && let Some(item) = self.context.item_for_symbol(symbol.raw())
+            && let syntax_trees::item::Item::Domain(domain) = self.context.syntax.items.item(item)
+        {
+            (Some(symbol), Some(domain))
+        } else if let Some(def) =
+            super::super::access::carrier_domain(self.context, elem_carrier, &raw)
+                .or_else(|| self.context.domain_definition_by_name(&raw))
+        {
+            let symbol = direct_symbol.or_else(|| {
                 super::super::access::domain_symbol(self.context, def)
                     .and_then(symbol_resolved_trees::side_table::SymbolId::new)
             });
-        let definition = resolved_symbol
-            .and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
-            .and_then(|item| match self.context.syntax.items.item(item) {
-                syntax_trees::item::Item::Domain(domain) => Some(domain),
-                _ => None,
-            })
-            .or_else(|| super::super::access::carrier_domain(self.context, elem_carrier, &raw))
-            .or_else(|| self.context.domain_definition_by_name(&raw));
+            (symbol, Some(def))
+        } else {
+            (direct_symbol, None)
+        };
         let Some(definition) = definition else {
             return Err(crate::reject(
                 self.machine_id,

@@ -72,20 +72,31 @@ impl BodyLowerer<'_, '_> {
             return Ok(None);
         };
         let constraints = syntax.type_references.constraints(*constraints);
-        let Some(constraint) = constraints.iter().find(|constraint| {
-            !constraint.arguments.is_empty()
-                && self
-                    .context
-                    .domain_definition_by_name(constraint.name.as_str(syntax))
-                    .is_some_and(|domain| {
-                        domain.facts.is_empty()
-                            && syntax
-                                .items
-                                .type_parameters(domain.type_parameters)
-                                .iter()
-                                .any(|param| matches!(param.kind, TypeParameterKind::Const { .. }))
-                    })
-        }) else {
+        let Some(constraint) = constraints
+            .iter()
+            .enumerate()
+            .find_map(|(index, constraint)| {
+                (!constraint.arguments.is_empty()
+                    && self
+                        .context
+                        .constraint_definition(reference, index)
+                        .or_else(|| {
+                            self.context
+                                .domain_definition_by_name(constraint.name.as_str(syntax))
+                        })
+                        .is_some_and(|domain| {
+                            domain.facts.is_empty()
+                                && syntax
+                                    .items
+                                    .type_parameters(domain.type_parameters)
+                                    .iter()
+                                    .any(|param| {
+                                        matches!(param.kind, TypeParameterKind::Const { .. })
+                                    })
+                        }))
+                .then_some(constraint)
+            })
+        else {
             return Ok(None);
         };
         let Some(target) = self.marker(constraint.name.as_str(syntax), constraint.arguments) else {
