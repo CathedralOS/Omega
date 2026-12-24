@@ -515,6 +515,46 @@ machine check_generic_instance_binding_domains(
     }
 }
 
+// Match Stage 1 Rust statements.rs::known_supplied_domain: expressions whose
+// domain qualification is not directly known in Stage 03 (members, calls,
+// binary/unary ops, matches, blocks, indexed views over compound bases, etc.)
+// defer to Stage 05/06 on the lowered form rather than refusing as plain.
+machine domain_source_deferred(
+    expressions: @|exprs|::ExpressionTable,
+    handle: |rel|::PageHandle,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    let index: u64 = handle.arena_index as u64;
+    transition {
+        remaining == 0u64 || index == 0u64 || index > expressions.count || index > expressions.nodes.length -> false,
+        _ ->
+            match expressions.nodes[index - 1u64] {
+                |exprs|::ExpressionNode::Indexed { expression } -> domain_source_deferred(expressions, expression.collection, remaining - 1u64),
+                |exprs|::ExpressionNode::Member { .. } -> true,
+                |exprs|::ExpressionNode::Match { .. } -> true,
+                |exprs|::ExpressionNode::Block { .. } -> true,
+                |exprs|::ExpressionNode::SavedSubject { .. } -> true,
+                |exprs|::ExpressionNode::ArrayLiteral { .. } -> true,
+                |exprs|::ExpressionNode::Binary { .. } -> true,
+                |exprs|::ExpressionNode::Call { .. } -> true,
+                |exprs|::ExpressionNode::Borrow { .. } -> true,
+                |exprs|::ExpressionNode::Range { .. } -> true,
+                |exprs|::ExpressionNode::String { .. } -> true,
+                |exprs|::ExpressionNode::Unary { .. } -> true,
+                |exprs|::ExpressionNode::TypeExpression { .. } -> true,
+                |exprs|::ExpressionNode::ZeroValue { .. } -> true,
+                |exprs|::ExpressionNode::Name { .. } -> false,
+                |exprs|::ExpressionNode::Cast { .. } -> false,
+                |exprs|::ExpressionNode::Integer { .. } -> false,
+                |exprs|::ExpressionNode::Float { .. } -> false,
+                |exprs|::ExpressionNode::Boolean { .. } -> false,
+                |exprs|::ExpressionNode::Membership { .. } -> false,
+                |exprs|::ExpressionNode::StructLiteral { .. } -> false
+            }
+    }
+}
+
 machine check_binding_domain(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
@@ -544,7 +584,11 @@ machine check_binding_domain(
                     };
                 },
                 false ->
-                    match (actual == 0 && wanted != 0 && resident_result(source, tables, resolved, symbol, value, wanted, carrier, typed)) {
+                    match actual == 0 && wanted != 0 && (resident_result(source, tables, resolved, symbol, value, wanted, carrier, typed) || domain_source_deferred(
+                            @tables.expressions,
+                            value,
+                            16u64
+                        )) {
                         true -> {},
                         false ->
                             match (actual != wanted) {

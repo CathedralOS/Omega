@@ -36,6 +36,7 @@ use {syntax_trees_text}/types/types.omg as references;
 use {omega_arena}/direct_probe.omg as dp;
 use {omega_source_text}/float_literal.omg as source_lexer;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
 use read/proofs/ranking_inputs.omg;
@@ -3029,9 +3030,27 @@ machine emit_integer128(
         true -> |carrier|::SIGN_SIGNED,
         false -> |carrier|::SIGN_UNSIGNED
     };
+    let landed_value: |numbers|::IntegerLiteral = match !value.has_landing && !value.negative && sign == |carrier|::SIGN_UNSIGNED {
+        true ->
+            |numbers|::IntegerLiteral {
+                magnitude: value.magnitude,
+                is_large: value.is_large,
+                radix: value.radix,
+                negative: value.negative,
+                has_landing: true,
+                landing: |numbers|::IntegerLanding {
+                    landed_type: |numbers|::LandedIntegerType {
+                        kind: |numbers|::LANDED_FIXED,
+                        carrier: |carrier|::FixedInteger { sign: |carrier|::SIGN_UNSIGNED, width: 128u64 }
+                    },
+                    domain: |numeric|::ARITH_EXACT
+                }
+            },
+        false -> value
+    };
     let bits: |numbers|::Integer128 = match digits.start < digits.end && digits.end <= source.length && |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT
-            && |tside|::type_data_b(@typed.pool, ty) == 128 && value.landing.landed_type.carrier.sign == sign {
-        true -> |numbers|::integer128(value, |spelling_pool|::spelling(source, digits.start as u64, digits.end as u64)),
+            && |tside|::type_data_b(@typed.pool, ty) == 128 && landed_value.landing.landed_type.carrier.sign == sign {
+        true -> |numbers|::integer128(landed_value, |spelling_pool|::spelling(source, digits.start as u64, digits.end as u64)),
         false -> |numbers|::Integer128::Invalid
     };
     transition bits {
