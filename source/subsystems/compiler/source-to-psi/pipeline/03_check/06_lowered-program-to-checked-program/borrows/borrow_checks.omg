@@ -1544,6 +1544,202 @@ machine call_arg_type_compatible(
     ))
 }
 
+data DeferredLocalCall [copy] {
+    load_id: u32;
+    call_id: u32;
+    local_id: u32;
+    ref_safe: bool8;
+    peeled: bool8;
+}
+
+machine any_unpeeled_deferred(
+    deferred: @[DeferredLocalCall],
+    count: u64,
+    index: u64
+) -> bool8
+    requires count <= deferred.length && index <= count
+    terminates by count - index {
+    transition index >= count {
+        true -> false,
+        false ->
+            match !deferred[index].peeled {
+                true -> true,
+                false -> any_unpeeled_deferred(deferred, count, index + 1u64)
+            }
+    }
+}
+
+data DeferredPeelStep [copy] {
+    matched: bool8;
+    next_active: u64;
+    next_isolated: bool8;
+    next_peeled: u64;
+    next_peeled_locals: u64;
+}
+
+machine try_peel_one_deferred(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    block_idx: u32,
+    active: u64,
+    isolated: bool8,
+    peeled_values: @mutable [u32],
+    peeled_count: u64,
+    peeled_locals: @mutable [u32],
+    peeled_local_count: u64,
+    deferred: @mutable [DeferredLocalCall],
+    count: u64,
+    index: u64
+) -> DeferredPeelStep
+    requires count <= deferred.length && index <= count
+    terminates by count - index {
+    transition index >= count {
+        true ->
+            DeferredPeelStep {
+                matched: false,
+                next_active: active,
+                next_isolated: isolated,
+                next_peeled: peeled_count,
+                next_peeled_locals: peeled_local_count
+            },
+        false -> {
+            let item: DeferredLocalCall = deferred[index];
+            let cid: u64 = item.call_id as u64;
+            let p: PeelCallLoans = match !item.peeled && cid > 0u64 && cid <= program.insts.length {
+                true ->
+                    peel_call_loans(
+                        program,
+                        facts,
+                        workspace,
+                        program.insts[cid - 1u64],
+                        item.call_id,
+                        block_idx,
+                        program.insts[cid - 1u64].imm_u64,
+                        active,
+                        active,
+                        true
+                    ),
+                false -> PeelCallLoans { ok: false, next_active: active, isolated: false }
+            };
+            transition p.ok && p.next_active < active && peeled_values.length >= 2u64 && peeled_count <= peeled_values.length - 2u64 && peeled_local_count < peeled_locals.length {
+                true -> {
+                    deferred[index].peeled = true;
+                    peeled_values[peeled_count] = item.load_id;
+                    peeled_values[peeled_count + 1u64] = item.call_id;
+                    peeled_locals[peeled_local_count] = item.local_id;
+                    DeferredPeelStep {
+                        matched: true,
+                        next_active: p.next_active,
+                        next_isolated: isolated && item.ref_safe && p.isolated,
+                        next_peeled: peeled_count + 2u64,
+                        next_peeled_locals: peeled_local_count + 1u64
+                    }
+                },
+                false ->
+                    try_peel_one_deferred(
+                        program,
+                        facts,
+                        workspace,
+                        block_idx,
+                        active,
+                        isolated,
+                        peeled_values,
+                        peeled_count,
+                        peeled_locals,
+                        peeled_local_count,
+                        deferred,
+                        count,
+                        index + 1u64
+                    )
+            }
+        }
+    }
+}
+
+machine peel_deferred_local_calls(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    block_idx: u32,
+    active: u64,
+    isolated: bool8,
+    has_other_ref: bool8,
+    peeled_values: @mutable [u32],
+    peeled_count: u64,
+    peeled_locals: @mutable [u32],
+    peeled_local_count: u64,
+    deferred: @mutable [DeferredLocalCall],
+    count: u64,
+    passes: u64
+) -> TemporaryLoansResult
+    requires count <= deferred.length
+    terminates by passes {
+    let none: TemporaryLoansResult = TemporaryLoansResult { released: 0, peeled_count: 0, peeled_local_count: 0 };
+    transition passes == 0u64 {
+        true -> {
+            let final_other: bool8 = has_other_ref || any_unpeeled_deferred(deferred, count, 0u64);
+            let released: u64 = workspace.loan_count -| active;
+            match (released <= 1 && !final_other) || isolated {
+                true -> TemporaryLoansResult {
+                        released: released,
+                        peeled_count: peeled_count,
+                        peeled_local_count: peeled_local_count
+                    },
+                false -> none
+            }
+        },
+        false -> {
+            let step: DeferredPeelStep = try_peel_one_deferred(
+                program,
+                facts,
+                workspace,
+                block_idx,
+                active,
+                isolated,
+                peeled_values,
+                peeled_count,
+                peeled_locals,
+                peeled_local_count,
+                deferred,
+                count,
+                0u64
+            );
+            transition step.matched {
+                true ->
+                    peel_deferred_local_calls(
+                        program,
+                        facts,
+                        workspace,
+                        block_idx,
+                        step.next_active,
+                        step.next_isolated,
+                        has_other_ref,
+                        peeled_values,
+                        step.next_peeled,
+                        peeled_locals,
+                        step.next_peeled_locals,
+                        deferred,
+                        count,
+                        passes - 1u64
+                    ),
+                false -> {
+                    let final_other: bool8 = has_other_ref || any_unpeeled_deferred(deferred, count, 0u64);
+                    let released: u64 = workspace.loan_count -| active;
+                    match (released <= 1 && !final_other) || isolated {
+                        true -> TemporaryLoansResult {
+                                released: released,
+                                peeled_count: peeled_count,
+                                peeled_local_count: peeled_local_count
+                            },
+                        false -> none
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine finish_call_temporaries(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -1560,8 +1756,11 @@ machine finish_call_temporaries(
     peeled_values: @mutable [u32],
     peeled_count: u64,
     peeled_locals: @mutable [u32],
-    peeled_local_count: u64
+    peeled_local_count: u64,
+    deferred: @mutable [DeferredLocalCall],
+    deferred_count: u64
 ) -> TemporaryLoansResult
+    requires deferred_count <= deferred.length
     terminates by remaining {
     let offset: u64 = remaining -| 1;
     let at: u64 = (call.arg_b as u64) +| offset;
@@ -1569,13 +1768,33 @@ machine finish_call_temporaries(
     let none: TemporaryLoansResult = TemporaryLoansResult { released: 0, peeled_count: 0, peeled_local_count: 0 };
     transition {
         remaining == 0 ->
-            match (released <= 1 && !has_other_ref) || isolated {
-                true -> TemporaryLoansResult {
-                        released: released,
-                        peeled_count: peeled_count,
-                        peeled_local_count: peeled_local_count
-                    },
-                false -> none
+            match deferred_count > 0u64 {
+                true ->
+                    peel_deferred_local_calls(
+                        program,
+                        facts,
+                        workspace,
+                        block_idx,
+                        active,
+                        isolated,
+                        has_other_ref,
+                        peeled_values,
+                        peeled_count,
+                        peeled_locals,
+                        peeled_local_count,
+                        deferred,
+                        deferred_count,
+                        deferred_count
+                    ),
+                false ->
+                    match (released <= 1 && !has_other_ref) || isolated {
+                        true -> TemporaryLoansResult {
+                                released: released,
+                                peeled_count: peeled_count,
+                                peeled_local_count: peeled_local_count
+                            },
+                        false -> none
+                    }
             },
         at >= program.args.length || at >= program.arg_count -> none,
         _ -> {
@@ -1622,7 +1841,9 @@ machine finish_call_temporaries(
                                         peeled_values,
                                         peeled_count,
                                         peeled_locals,
-                                        peeled_local_count
+                                        peeled_local_count,
+                                        deferred,
+                                        deferred_count
                                     ),
                                 !has_loan || active == 0 || active > workspace.loans.length || |check_workspace|::first_use_at(workspace, slot) != call_id || workspace.loans[active - 1].access != access ->
                                     none,
@@ -1673,7 +1894,9 @@ machine finish_call_temporaries(
                                                 peeled_values,
                                                 next_peeled,
                                                 peeled_locals,
-                                                peeled_local_count
+                                                peeled_local_count,
+                                                deferred,
+                                                deferred_count
                                             )
                                     }
                                 }
@@ -1697,7 +1920,9 @@ machine finish_call_temporaries(
                                 peeled_values,
                                 peeled_count,
                                 peeled_locals,
-                                peeled_local_count
+                                peeled_local_count,
+                                deferred,
+                                deferred_count
                             ),
                         |lowered_types|::type_kind(@facts.pool, formal) == |lowered_types|::TY_KIND_REFERENCE -> {
                             let formal_access: u32 = |lowered_types|::type_data_b(@facts.pool, formal);
@@ -1747,7 +1972,9 @@ machine finish_call_temporaries(
                                         peeled_values,
                                         peeled_count + 1,
                                         peeled_locals,
-                                        peeled_local_count
+                                        peeled_local_count,
+                                        deferred,
+                                        deferred_count
                                     )
                                 },
                                 peeled.ok && peeled.next_active < active && local_origin.ok && peeled_values.length >= 2u64 && peeled_count <= peeled_values.length - 2u64 && peeled_local_count < peeled_locals.length -> {
@@ -1770,10 +1997,41 @@ machine finish_call_temporaries(
                                         peeled_values,
                                         peeled_count + 2,
                                         peeled_locals,
-                                        peeled_local_count + 1
+                                        peeled_local_count + 1,
+                                        deferred,
+                                        deferred_count
                                     )
                                 },
                                 peeled.ok && peeled.next_active < active -> none,
+                                local_origin.ok && ref_safe && deferred_count < deferred.length -> {
+                                    deferred[deferred_count] = DeferredLocalCall {
+                                        load_id: id,
+                                        call_id: local_origin.call_id,
+                                        local_id: local_origin.local_id,
+                                        ref_safe: ref_safe,
+                                        peeled: false
+                                    };
+                                    finish_call_temporaries(
+                                        program,
+                                        facts,
+                                        workspace,
+                                        call,
+                                        call_id,
+                                        block_idx,
+                                        first,
+                                        remaining - 1,
+                                        active,
+                                        isolated,
+                                        has_other_ref,
+                                        callee_preserves,
+                                        peeled_values,
+                                        peeled_count,
+                                        peeled_locals,
+                                        peeled_local_count,
+                                        deferred,
+                                        deferred_count + 1u64
+                                    )
+                                },
                                 ref_safe ->
                                     finish_call_temporaries(
                                         program,
@@ -1791,7 +2049,9 @@ machine finish_call_temporaries(
                                         peeled_values,
                                         peeled_count,
                                         peeled_locals,
-                                        peeled_local_count
+                                        peeled_local_count,
+                                        deferred,
+                                        deferred_count
                                     ),
                                 _ -> none
                             }
@@ -1824,6 +2084,7 @@ machine finish_call_borrows(
         _ -> {
             mutable peeled_values: [u32; 32];
             mutable peeled_locals: [u32; 32];
+            mutable deferred_direct: [DeferredLocalCall; 8];
             let direct_result: TemporaryLoansResult = finish_call_temporaries(
                 program,
                 facts,
@@ -1840,14 +2101,17 @@ machine finish_call_borrows(
                 @mutable peeled_values[..],
                 0,
                 @mutable peeled_locals[..],
-                0
+                0,
+                @mutable deferred_direct[..],
+                0u64
             );
             let result: TemporaryLoansResult = match direct_result.released == 0u64 && call.op == |lpir|::OP_CALL && callee_preserves_stored_references(
                     program,
                     facts,
                     call
                 ) {
-                true ->
+                true -> {
+                    mutable deferred_preserved: [DeferredLocalCall; 8];
                     finish_call_temporaries(
                         program,
                         facts,
@@ -1864,8 +2128,11 @@ machine finish_call_borrows(
                         @mutable peeled_values[..],
                         0,
                         @mutable peeled_locals[..],
-                        0
-                    ),
+                        0,
+                        @mutable deferred_preserved[..],
+                        0u64
+                    )
+                },
                 false -> direct_result
             };
             match result.released > 0 && result.released <= count {
