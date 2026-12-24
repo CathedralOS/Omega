@@ -14,7 +14,7 @@ use terminal_psi::TerminalModule;
 pub enum InvocationCallKindSummary {
     DirectMachine,
     RequirementContract {
-        expected_contract_callable_identity: String,
+        expected_contract_callable_identity: std::sync::Arc<str>,
     },
 }
 
@@ -22,7 +22,7 @@ pub enum InvocationCallKindSummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InvocationSiteCallSummary {
     Emitted {
-        expected_body_callable_identity: String,
+        expected_body_callable_identity: std::sync::Arc<str>,
         call_kind: InvocationCallKindSummary,
     },
     Description {
@@ -201,7 +201,7 @@ pub fn check_invocation_with_summary(
             .declaration
             .as_ref()
             .and_then(|declaration| module.identities.text(declaration.callable))
-            != Some(expected_body_callable_identity.as_str())
+            != Some(expected_body_callable_identity.as_ref())
         {
             return Err("source invocation site names another executable declaration".into());
         }
@@ -225,7 +225,7 @@ pub fn check_invocation_with_summary(
                     .declaration
                     .as_ref()
                     .and_then(|declaration| module.identities.text(declaration.callable))
-                    != Some(expected_contract_callable_identity.as_str())
+                    != Some(expected_contract_callable_identity.as_ref())
                     || contract.selected_application.is_none()
                 {
                     return Err(

@@ -17,7 +17,7 @@ impl<'a> ValueRef<'a> {
             return Err("function table binding expected its checked record".into());
         };
         // Require an exact unique match so duplicate or missing record members fail closed.
-        let mut matching = fields.iter().filter(|field| field.name == name);
+        let mut matching = fields.iter().filter(|field| field.name.as_ref() == name);
         let (Some(field), None) = (matching.next(), matching.next()) else {
             return Err(format!(
                 "function table binding has no unique `{name}` member"

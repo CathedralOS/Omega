@@ -6,7 +6,7 @@ use semantic_vocabulary::{MachineId, OperationId};
 use std::sync::Arc;
 use terminal_check_tables::program::{Elaboration, LoweredBuildSelectionCall};
 
-fn canonicalize_unsafe_service_identities<Atom: Copy>(identities: &mut Vec<(String, Atom)>) {
+fn canonicalize_unsafe_service_identities<Atom: Copy>(identities: &mut Vec<(Arc<str>, Atom)>) {
     if identities.len() > 1 {
         if !identities.is_sorted_by(|left, right| left.0 <= right.0) {
             identities.sort_by(|left, right| left.0.cmp(&right.0));
@@ -1073,14 +1073,14 @@ pub struct DeclaredBoundaryRequirement {
     pub requirement: symbols::SymbolHandle,
     pub slot: symbols::SymbolHandle,
     pub(crate) application: Option<DeclaredRequirementApplication>,
-    pub name: String,
+    pub name: Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeclaredRequirementApplication {
     pub template: symbols::SymbolHandle,
-    pub receiving_trait: String,
-    pub callable: String,
+    pub receiving_trait: Arc<str>,
+    pub callable: Arc<str>,
 }
 
 /// Source-free summary of one boundary requirement's owning slot, display name,
@@ -1089,7 +1089,7 @@ pub struct DeclaredRequirementApplication {
 pub struct BoundaryRequirementSourceSummary {
     pub slot: symbols::SymbolHandle,
     pub application: Option<DeclaredRequirementApplication>,
-    pub name: String,
+    pub name: Arc<str>,
 }
 
 /// Source context for resolving declared boundary requirements without walking
@@ -1155,11 +1155,11 @@ impl BoundaryRequirementSourceContext for StaticBoundaryRequirementContext {
 pub struct SideTableBoundaryRequirementEntry {
     pub symbol: symbols::SymbolHandle,
     pub is_top_level_requirement: bool,
-    pub display_path: String,
+    pub display_path: Arc<str>,
     pub declaring_owner: symbols::SymbolHandle,
     pub declaring_owner_is_boundary: bool,
-    pub declaring_owner_name: String,
-    pub requirement_name: String,
+    pub declaring_owner_name: Arc<str>,
+    pub requirement_name: Arc<str>,
     pub application: Option<DeclaredRequirementApplication>,
 }
 
@@ -1169,7 +1169,7 @@ pub struct SideTableBoundaryRequirementEntry {
 pub struct SideTableBoundaryRequirementContext {
     pub requirements: Vec<SideTableBoundaryRequirementEntry>,
     /// Flat `(trait_symbol, trait_name)` rows for boundary traits eligible as `boundary_owner`.
-    pub boundary_traits: Vec<(symbols::SymbolHandle, String)>,
+    pub boundary_traits: Vec<(symbols::SymbolHandle, Arc<str>)>,
 }
 
 impl BoundaryRequirementSourceContext for SideTableBoundaryRequirementContext {
@@ -1195,12 +1195,12 @@ impl BoundaryRequirementSourceContext for SideTableBoundaryRequirementContext {
                 self.boundary_traits
                     .iter()
                     .find(|(candidate, _)| *candidate == owner)
-                    .map(|(candidate, name)| (*candidate, name.as_str()))
+                    .map(|(candidate, name)| (*candidate, name.as_ref()))
             })
             .or_else(|| {
                 entry
                     .declaring_owner_is_boundary
-                    .then_some((entry.declaring_owner, entry.declaring_owner_name.as_str()))
+                    .then_some((entry.declaring_owner, entry.declaring_owner_name.as_ref()))
             })
             .ok_or("lost the boundary trait that owns a requirement")?;
         if let Some(application) = &entry.application {
@@ -1214,7 +1214,7 @@ impl BoundaryRequirementSourceContext for SideTableBoundaryRequirementContext {
         Ok(BoundaryRequirementSourceSummary {
             slot: slot_symbol,
             application: entry.application.clone(),
-            name: format!("{slot_name}::{}", entry.requirement_name),
+            name: Arc::from(format!("{slot_name}::{}", entry.requirement_name)),
         })
     }
 }
@@ -1312,7 +1312,7 @@ pub struct BuildBackingSummary {
     pub symbol: symbols::SymbolHandle,
     pub trait_symbol: symbols::SymbolHandle,
     pub package: Option<semantic_vocabulary::PackageKeyIdentity>,
-    pub display_path: String,
+    pub display_path: Arc<str>,
     pub is_public: bool,
     pub trait_is_boundary: bool,
     pub has_type_parameters: bool,
@@ -1344,7 +1344,7 @@ pub fn build_backing_supply_from_summaries(
     let mut candidates = summaries.iter().filter(|summary| {
         summary.is_public
             && summary.package == Some(package)
-            && summary.display_path == declaration_path
+            && summary.display_path.as_ref() == declaration_path
     });
     let selected = candidates.next().ok_or_else(|| {
         refuse("Build backing names no public implementation in its exact dependency package")
@@ -1372,7 +1372,7 @@ pub fn build_backing_supply_from_summaries(
 /// directly from pre-extracted `(identity, atom)` pairs without `FrozenTypedTrees`.
 pub fn unsafe_services_from_identities(
     module: &terminal_psi::TerminalModule,
-    identities: &[(String, language_core::core_vocabulary::UnsafeAtom)],
+    identities: &[(Arc<str>, language_core::core_vocabulary::UnsafeAtom)],
 ) -> Result<semantic_vocabulary::dependency_reach::UnsafeServices, Vec<Diagnostic>> {
     if identities.is_empty() {
         return Ok(Default::default());
@@ -1405,7 +1405,7 @@ pub fn unsafe_services_from_identities(
         previous = raw;
         slots[(raw - 1) as usize] = module.identities.text(row.identity).and_then(|identity| {
             canonical
-                .binary_search_by(|(existing, _)| existing.as_str().cmp(identity))
+                .binary_search_by(|(existing, _)| existing.as_ref().cmp(identity))
                 .ok()
                 .map(|index| canonical[index].1)
         });
@@ -1431,7 +1431,7 @@ pub fn unsafe_services_from_identities(
 // installed Core markers in the checked module even when it supplied no mappings.
 fn summary_unsafe_services(
     module: &terminal_psi::TerminalModule,
-    identities: &[(String, language_core::core_vocabulary::UnsafeAtom)],
+    identities: &[(Arc<str>, language_core::core_vocabulary::UnsafeAtom)],
 ) -> Result<semantic_vocabulary::dependency_reach::UnsafeServices, Vec<Diagnostic>> {
     use diagnostics::PublicationRefusalKind;
     use language_core::core_vocabulary::UnsafeAtom;
@@ -1454,11 +1454,11 @@ fn summary_unsafe_services(
                 .ok_or_else(|| refused("missing retained Core service identity".into()))?;
             if identities
                 .iter()
-                .any(|(name, mapped)| name == identity && *mapped != atom)
+                .any(|(name, mapped)| name.as_ref() == identity && *mapped != atom)
             {
                 return Err(refused("conflicting retained Core service identity".into()));
             }
-            services.to_mut().push((identity.to_owned(), atom));
+            services.to_mut().push((Arc::from(identity), atom));
         }
     }
     unsafe_services_from_identities(module, &services)
@@ -1473,7 +1473,7 @@ pub struct AcceptedTerminalSummary {
     publication: terminal_codec::TerminalPublication,
     symbol_spans: Vec<(symbols::SymbolHandle, source_text::SourceSpan)>,
     dependency_calls: Vec<lowered_source_publication::SourceDependencyCallSummary>,
-    unsafe_service_identities: Vec<(String, language_core::core_vocabulary::UnsafeAtom)>,
+    unsafe_service_identities: Vec<(Arc<str>, language_core::core_vocabulary::UnsafeAtom)>,
     build_backings: Vec<BuildBackingSummary>,
     source_selections: Option<crate::TerminalSourceSelections>,
 }
@@ -1518,7 +1518,7 @@ impl AcceptedTerminalSummary {
 
     pub fn with_unsafe_service_identities(
         mut self,
-        unsafe_service_identities: Vec<(String, language_core::core_vocabulary::UnsafeAtom)>,
+        unsafe_service_identities: Vec<(Arc<str>, language_core::core_vocabulary::UnsafeAtom)>,
     ) -> Self {
         self.unsafe_service_identities = unsafe_service_identities;
         self

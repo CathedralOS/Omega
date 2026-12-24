@@ -34,13 +34,13 @@ mod native_locator {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct TerminalBuildValueCase {
         pub id: StructuralCaseId,
-        pub name: String,
+        pub name: Arc<str>,
         pub fields: Vec<TerminalBuildValueField>,
     }
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct TerminalBuildValueField {
         pub id: StructuralFieldId,
-        pub name: String,
+        pub name: Arc<str>,
         pub shape: Arc<TerminalBuildValueShape>,
     }
 }
@@ -213,14 +213,14 @@ pub(crate) mod build_provider {
     /// The declaration selected at a readiness operand in its author's Build scope.
     pub struct BuildProviderDeclaration {
         pub package: semantic_vocabulary::PackageKeyIdentity,
-        pub path: String,
+        pub path: std::sync::Arc<str>,
         pub(crate) identity: std::sync::Arc<str>,
     }
 
     impl BuildProviderDeclaration {
         pub fn matches(&self, provider: &ProducedBuildProvider) -> bool {
             self.package == provider.package
-                && self.path.as_str() == provider.path.as_ref()
+                && self.path == provider.path
                 && self.identity == provider.declaration
         }
     }

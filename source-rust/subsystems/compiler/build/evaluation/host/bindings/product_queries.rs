@@ -538,7 +538,10 @@ fn description_contents(
     // tracks duplicate result fields without heap allocation.
     let mut used_mask: u16 = 0;
     for field in fields {
-        let Some(index) = values.iter().position(|(name, _)| *name == field.name) else {
+        let Some(index) = values
+            .iter()
+            .position(|(name, _)| *name == field.name.as_ref())
+        else {
             return Err(refuse("declaration query has an unknown result field"));
         };
         let slot_bit = 1u16 << index;
