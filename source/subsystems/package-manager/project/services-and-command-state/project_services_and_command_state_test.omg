@@ -1,5 +1,6 @@
 // Functional tests for `pm_project_services_and_command_state`.
 
+use {omega_arena}/direct_probe.omg as dp;
 use project_services_and_command_state.omg as ps;
 
 public data Bufs {
@@ -21,7 +22,7 @@ public data Bufs {
     large_trans: [u64; 6];
     seen_scratch: [u64; 12];
     hashed_frame: [u64; 10];
-    hash_buckets: [u64; 32];
+    hash_buckets: [|dp|::DirectProbeSlotU64U32; 32];
 }
 
 public trait ProjectServicesAndCommandStateTests {
