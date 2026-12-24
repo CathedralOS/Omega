@@ -8,7 +8,7 @@ use {wire}/codec_bytes.omg as bytes;
 use opaque_representations.omg as orep;
 use conformance_identity.omg as ci;
 use callback_declarations.omg as cb;
-use applications_entrypoints.omg as aep;
+use applications.omg as aep;
 use {psi_application_identity_display_and_package_apps}/callable_display.omg as cdisp;
 
 public data AppIdTestBufs {
@@ -267,38 +267,8 @@ public machine test_named_declaration(
     satisfies PsiApplicationIdentityTests::run
     crashes? Trap {
     let owner: [u8; 32] = [
-        0x31,
-        0xc3,
-        0x87,
-        0x20,
-        0x7f,
-        0x5c,
-        0xbc,
-        0x54,
-        0x12,
-        0xe0,
-        0xc2,
-        0x24,
-        0xe3,
-        0x02,
-        0xcf,
-        0x19,
-        0x81,
-        0x7f,
-        0x5d,
-        0x47,
-        0xf4,
-        0xb2,
-        0xd2,
-        0xf7,
-        0x91,
-        0x92,
-        0x38,
-        0x7a,
-        0xfb,
-        0x94,
-        0x48,
-        0xe5
+        0x31, 0xc3, 0x87, 0x20, 0x7f, 0x5c, 0xbc, 0x54, 0x12, 0xe0, 0xc2, 0x24, 0xe3, 0x02, 0xcf, 0x19, 0x81, 0x7f, 0x5d, 0x47, 0xf4, 0xb2, 0xd2, 0xf7, 0x91,
+        0x92, 0x38, 0x7a, 0xfb, 0x94, 0x48, 0xe5
     ];
     let expected: @[u8] = "package:31c387207f5cbc5412e0c224e302cf19817f5d47f4b2d2f79192387afb9448e5::declaration(path(main.omg::f),named-callable(path(nominal\\(package-owner\\(32:31c387207f5cbc5412e0c224e302cf19817f5d47f4b2d2f79192387afb9448e5\\)\\,path\\(main.omg::f\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(u13\\)\\)\\)\\,parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(i64\\)\\)\\)),result-dispatch()))";
     let path: @[u8] = "main.omg::f";

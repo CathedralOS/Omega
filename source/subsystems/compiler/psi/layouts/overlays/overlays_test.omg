@@ -2,7 +2,7 @@
 
 use overlay.omg as ov;
 use target_layouts.omg as tl;
-use overlays_entrypoints.omg as ep;
+use overlays.omg as ep;
 
 public data TestBufs {
     frags: [|ov|::FragmentSpec; 4];

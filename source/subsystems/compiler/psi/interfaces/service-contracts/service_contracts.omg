@@ -1,5 +1,9 @@
-// Unified entrypoints for all 4 `psi_interfaces_service_contracts` modules:
-// `services`, `non_observation`, `service_schemas`, and `reach_applications`.
+// Entry point for `psi/interfaces/service-contracts`.
+// Directory map:
+// - `services.omg`: service declaration uniqueness checks
+// - `non_observation.omg`: write-only byte and checked non-observation queries
+// - `service_schemas.omg`: service schema merging and normalization
+// - `reach_applications.omg`: reach parameter slot and closed reach identity checks
 
 use services.omg as svc;
 use non_observation.omg as nonobs;

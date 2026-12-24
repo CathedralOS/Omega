@@ -1,3 +1,8 @@
+// Entry point for `psi/identities/applications/const_and_framing`.
+// Directory map:
+// - `const_value_framing.omg`: canonical decimal and constant value framing
+// - `type_framing_and_partitions.omg`: hex byte atom and lifetime partition framing
+
 use const_value_framing.omg as cvf;
 use type_framing_and_partitions.omg as tfp;
 

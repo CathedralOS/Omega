@@ -1,7 +1,7 @@
 use callback_declarations.omg as cd;
 use calling_policies.omg as cp;
 use result_regions.omg as rr;
-use callbacks_entrypoints.omg as cbe;
+use callbacks.omg as cbe;
 
 public trait PsiInterfacesCallbacksTests {
     machine run()

@@ -1,4 +1,8 @@
-// Port of `source-rust/subsystems/compiler/psi/layouts/native_layouts.rs`.
+// Entry point for `psi/layouts/native-layouts` (port of
+// `source-rust/subsystems/compiler/psi/layouts/native_layouts.rs`).
+// Directory map:
+// - `native_layouts.omg`: native record layout descriptors and target realization lookup
+// - `record_storage.omg`: foreign opaque carrier and field storage resolution
 
 public const ABSENT_ID: u32 = 0u32;
 public const NOT_FOUND: u64 = 18446744073709551615u64;

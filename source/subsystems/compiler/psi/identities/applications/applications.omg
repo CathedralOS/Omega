@@ -1,8 +1,12 @@
-// Unified parent facade wiring all 4 nested subpackages (`const_and_framing`,
-// `display_and_package_apps`, `type_identity_grammar`, `type_identity_index`)
-// and all 5 direct `psi_application_identity` modules (`callback_declarations`,
-// `closed_callables`, `conformance_identity`, `encoding`, and
-// `opaque_representations`).
+// Entry point for `psi/identities/applications`.
+// Directory map:
+// - `callback_declarations.omg`: private callback slot validation
+// - `closed_callables.omg`: closed callable contract encoding
+// - `conformance_identity.omg`: machine application commitment helpers
+// - `encoding.omg`: identity byte writer primitives
+// - `opaque_representations.omg`: selected opaque representation commitments
+// - `const_and_framing/`, `display_and_package_apps/`, `type_identity_grammar/`,
+//   `type_identity_index/`: subpackages for framing, display, grammar, and indexing
 
 use {wire}/hashes/digest_encoder.omg as dde;
 use {psi_application_identity_const_and_framing}/const_value_framing.omg as cvf;

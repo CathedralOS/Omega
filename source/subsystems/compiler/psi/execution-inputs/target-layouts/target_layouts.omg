@@ -1,8 +1,8 @@
-// Port of `source-rust/subsystems/compiler/psi/execution-inputs/target-layouts/target_layouts.rs`.
-//
-// Binds the receiving target to an exact Psi program, validates target layout
-// facts and lifecycle target geometry, and performs O(log n) lookups over
-// sorted realizations and resolved structural records.
+// Entry point for `psi/execution-inputs/target-layouts` (port of
+// `source-rust/subsystems/compiler/psi/execution-inputs/target-layouts/target_layouts.rs`).
+// Directory map:
+// - `target_layouts.omg`: target layout binding, lifecycle checks, and O(log n) record lookup
+// - `target_context.omg`: target context identity comparison and metadata helpers
 
 use target_context.omg as tc;
 

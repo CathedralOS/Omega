@@ -1,5 +1,8 @@
-// Canonical facade entrypoints for the psi_scalars package.
-// Wires all 3 sibling modules (folded_constants, scalar_applications, scalar_conditions).
+// Entry point for `psi/scalars`.
+// Directory map:
+// - `folded_constants.omg`: folded scalar plan input validation
+// - `scalar_applications.omg`: scalar application descriptors and defaults
+// - `scalar_conditions.omg`: scalar range condition step validation
 
 use folded_constants.omg as fc;
 use scalar_applications.omg as sa;

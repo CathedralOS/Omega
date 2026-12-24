@@ -2,7 +2,7 @@ use services.omg as svc;
 use non_observation.omg as nonobs;
 use service_schemas.omg as sch;
 use reach_applications.omg as reach;
-use service_contracts_entrypoints.omg as sce;
+use service_contracts.omg as sce;
 
 public trait PsiInterfacesServiceContractsTests {
     machine run()
