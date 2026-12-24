@@ -14,15 +14,33 @@ pub(crate) fn candidates(
     plan: &SelectedInstructionPlan,
     function: usize,
 ) -> Vec<(usize, VirtualRegisterId)> {
-    plan.functions
-        .get(function)
-        .into_iter()
-        .flat_map(|body| {
-            body.virtual_registers
-                .iter()
-                .filter(|register| is_recovery_candidate(body, register))
-                .map(move |register| (function, register.id))
-        })
+    let Some(body) = plan.functions.get(function) else {
+        return Vec::new();
+    };
+    let mut total_insts = 0usize;
+    let mut max_inst_id = 0usize;
+    for block in &body.blocks {
+        total_insts += block.instructions.len();
+        for inst in &block.instructions {
+            max_inst_id = max_inst_id.max(inst.id.0 as usize);
+        }
+    }
+    let dense_limit = total_insts.saturating_mul(4).saturating_add(256);
+    let inst_locs = if max_inst_id <= dense_limit {
+        let mut locs = vec![(u32::MAX, u32::MAX); max_inst_id + 1];
+        for (block_idx, block) in body.blocks.iter().enumerate() {
+            for (inst_idx, inst) in block.instructions.iter().enumerate() {
+                locs[inst.id.0 as usize] = (block_idx as u32, inst_idx as u32);
+            }
+        }
+        Some(locs)
+    } else {
+        None
+    };
+    body.virtual_registers
+        .iter()
+        .filter(|register| is_recovery_candidate_indexed(body, register, inst_locs.as_deref()))
+        .map(|register| (function, register.id))
         .collect()
 }
 
@@ -36,6 +54,14 @@ pub(super) fn is_recovery_candidate(
     body: &selected_instructions::SelectedFunction,
     register: &selected_instructions::VirtualRegister,
 ) -> bool {
+    is_recovery_candidate_indexed(body, register, None)
+}
+
+fn is_recovery_candidate_indexed(
+    body: &selected_instructions::SelectedFunction,
+    register: &selected_instructions::VirtualRegister,
+    inst_locs: Option<&[(u32, u32)]>,
+) -> bool {
     if crate::allocation::rewrites::runtime_spill::is_foreign_call_return_transport(body, register)
     {
         return false;
@@ -46,13 +72,18 @@ pub(super) fn is_recovery_candidate(
         | VirtualRegisterOrigin::StructuralObservation { .. }
         | VirtualRegisterOrigin::AbiTransport { .. } => true,
         VirtualRegisterOrigin::InstructionScratch { instruction, .. } => {
-            let def_inst = body
-                .blocks
-                .instruction_block(instruction)
-                .and_then(|block| {
-                    let index = body.blocks.instruction_index_in_block(block, instruction)?;
-                    body.blocks[block].instructions.get(index)
-                });
+            let def_inst = if let Some(locs) = inst_locs {
+                locs.get(instruction.0 as usize)
+                    .filter(|&&(b, _)| b != u32::MAX)
+                    .and_then(|&(b, i)| body.blocks[b as usize].instructions.get(i as usize))
+            } else {
+                body.blocks
+                    .instruction_block(instruction)
+                    .and_then(|block| {
+                        let index = body.blocks.instruction_index_in_block(block, instruction)?;
+                        body.blocks[block].instructions.get(index)
+                    })
+            };
             register.scalar_type.as_integer().is_some_and(|integer| {
                 matches!(integer.bits(), Some(8 | 16 | 32 | 64 | 128 | 256 | 512))
             }) || (matches!(

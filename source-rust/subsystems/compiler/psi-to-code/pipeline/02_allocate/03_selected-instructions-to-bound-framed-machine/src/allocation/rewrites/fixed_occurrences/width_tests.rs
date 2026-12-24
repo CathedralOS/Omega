@@ -73,6 +73,8 @@ fn suspension_calls_keep_the_execution_owners_incoming_register() {
             packed256: None,
             packed512: None,
         };
+        let mut before = Vec::new();
+        let mut after = Vec::new();
         materialize(
             instruction,
             registers,
@@ -80,7 +82,10 @@ fn suspension_calls_keep_the_execution_owners_incoming_register() {
             &occurrences.instructions[0],
             copy_rows,
             &mut copies,
+            &mut before,
+            &mut after,
         )
+        .map(|()| (before, after))
     };
     let original = call.clone();
     let (before, after) = rewrite(&mut call, &mut registers).unwrap();
@@ -152,7 +157,9 @@ fn repeated_float_scratch_argument_gets_independent_fixed_views() {
         prepared_operands: &[0, 0],
     };
     let mut registers = vec![scratch.clone()];
-    let (before, after) = materialize(
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    materialize(
         &mut call,
         &mut registers,
         &occurrences,
@@ -169,6 +176,8 @@ fn repeated_float_scratch_argument_gets_independent_fixed_views() {
             next_instruction: 2,
             foreign_inputs: Vec::new(),
         },
+        &mut before,
+        &mut after,
     )
     .unwrap();
     assert_eq!(registers[0], scratch);

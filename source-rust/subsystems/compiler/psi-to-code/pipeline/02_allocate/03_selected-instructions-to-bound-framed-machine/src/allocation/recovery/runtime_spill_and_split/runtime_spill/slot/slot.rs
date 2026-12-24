@@ -691,6 +691,22 @@ pub(crate) struct BatchSlotReuseScratch {
 }
 
 impl BatchSlotReuseScratch {
+    pub(crate) fn clear_for_next_function(&mut self) {
+        self.snapshot_function = None;
+        self.block_positions.clear();
+        self.successors.clear();
+        self.all_candidate_slots.clear();
+        self.raw_slots = None;
+        self.touched_load_blocks.clear();
+        self.end_marks.clear();
+        self.touched_end_blocks.clear();
+        self.summary_blocks.clear();
+        self.affinity_slot_indices.clear();
+        self.cold_def_affinity_indices.clear();
+        self.affinity_stamp.clear();
+        self.next_affinity_stamp = 0;
+    }
+
     fn prepare_for_function(
         &mut self,
         function: &SelectedFunction,

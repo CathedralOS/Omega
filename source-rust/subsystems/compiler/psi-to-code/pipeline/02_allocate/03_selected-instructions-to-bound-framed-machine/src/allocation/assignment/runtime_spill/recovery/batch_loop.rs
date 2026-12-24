@@ -445,6 +445,7 @@ fn recover_over_unsealed(
         let callees =
             callees.filter(|_| std::env::var_os("OMEGA_RESEARCH_ISOLATED_RECOVERY").is_none());
         failing.sort_unstable_by_key(|(idx, _, _)| *idx);
+        let mut recovery_scratch = single_function::SingleFunctionRecoveryScratch::default();
         let mut recovered: Vec<(
             usize,
             Result<SingleFunctionRecovered, RuntimeSpillAllocationError>,
@@ -465,6 +466,7 @@ fn recover_over_unsealed(
                     },
                     callees,
                     search,
+                    &mut recovery_scratch,
                 );
                 (func_idx, res)
             })

@@ -236,17 +236,17 @@ pub fn materialize_selected_fixed_occurrences(
             scratch,
         )
     };
-    let updates: Vec<Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError>> = (0
-        ..function_count)
-        .map(|function_index| process_function(function_index, &mut scratch))
-        .collect();
-    let mut transformed = base_plan.clone();
-    for (function_index, update) in updates.into_iter().enumerate() {
-        if let Some(updated) = update? {
-            transformed
-                .functions
-                .replace_shared(function_index, updated);
+    let mut changed_updates: Vec<(usize, Arc<SelectedFunction>)> = Vec::new();
+    for function_index in 0..function_count {
+        if let Some(updated) = process_function(function_index, &mut scratch)? {
+            changed_updates.push((function_index, updated));
         }
+    }
+    let mut transformed = base_plan.clone();
+    for (function_index, updated) in changed_updates {
+        transformed
+            .functions
+            .replace_shared(function_index, updated);
     }
     Ok(super::sealed!(
         ValidatedFixedOccurrences,
@@ -269,22 +269,27 @@ fn block_index_by_id(
 
 // CSR index mapping each block index to its slice of `boundary_settlements`
 // indices so untouched blocks can validate bounds without rescanning all settlements.
-struct BlockSettlements {
-    offsets: Vec<u32>, // Length `block_count + 1` (or empty when there are no settlements).
-    indices: Vec<u32>, // Settlement indices into `function.boundary_settlements`.
+struct BlockSettlements<'a> {
+    offsets: &'a [u32], // Length `block_count + 1` (or empty when there are no settlements).
+    indices: &'a [u32], // Settlement indices into `function.boundary_settlements`.
 }
 
-impl BlockSettlements {
-    fn build(function: &SelectedFunction) -> Self {
+impl<'a> BlockSettlements<'a> {
+    fn build(
+        function: &SelectedFunction,
+        offsets: &'a mut Vec<u32>,
+        indices: &'a mut Vec<u32>,
+        block_indices: &mut Vec<usize>,
+    ) -> Self {
+        offsets.clear();
+        indices.clear();
         if function.boundary_settlements.is_empty() {
-            return Self {
-                offsets: Vec::new(),
-                indices: Vec::new(),
-            };
+            return Self { offsets, indices };
         }
         let block_count = function.blocks.len();
-        let mut offsets = vec![0u32; block_count + 1];
-        let mut block_indices = Vec::with_capacity(function.boundary_settlements.len());
+        offsets.resize(block_count + 1, 0);
+        block_indices.clear();
+        block_indices.reserve(function.boundary_settlements.len());
         for settlement in &function.boundary_settlements {
             let block_index = block_index_by_id(&function.blocks, settlement.block);
             block_indices.push(block_index.unwrap_or(usize::MAX));
@@ -295,7 +300,7 @@ impl BlockSettlements {
         for block_index in 0..block_count {
             offsets[block_index + 1] += offsets[block_index];
         }
-        let mut indices = vec![0u32; offsets[block_count] as usize];
+        indices.resize(offsets[block_count] as usize, 0);
         for (settlement_index, &block_index) in block_indices.iter().enumerate() {
             if block_index != usize::MAX {
                 let slot = offsets[block_index] as usize;
@@ -393,7 +398,7 @@ fn rewrite_function_with_counts(
         bounded_settlements(function)?;
         return Ok(None);
     }
-    let occurrences =
+    let (occurrences, rewrite_scratch) =
         local_occurrence_registers(function, total_instructions, total_operands, scratch)?;
     if occurrences
         .registers
@@ -410,7 +415,12 @@ fn rewrite_function_with_counts(
             .ok_or(FixedOccurrencesError::IdentityOverflow)?,
         foreign_inputs: Vec::new(),
     };
-    let block_settlements = BlockSettlements::build(function);
+    let block_settlements = BlockSettlements::build(
+        function,
+        rewrite_scratch.settlement_offsets,
+        rewrite_scratch.settlement_indices,
+        rewrite_scratch.settlement_block_indices,
+    );
     let mut prepared_instructions = occurrences.instructions.iter();
     let mut registers: Option<Vec<VirtualRegister>> = None;
     let mut block_updates = Vec::new();
@@ -506,21 +516,23 @@ fn rewrite_function_with_counts(
                 continue;
             }
             let mut instruction = original_inst.clone();
-            let (before, after) = materialize(
+            materialize(
                 &mut instruction,
                 regs,
                 &occurrences,
                 prepared,
                 copy_rows,
                 &mut copies,
+                rewrite_scratch.before_buf,
+                rewrite_scratch.after_buf,
             )?;
-            if !before.is_empty()
-                || !after.is_empty()
+            if !rewrite_scratch.before_buf.is_empty()
+                || !rewrite_scratch.after_buf.is_empty()
                 || instruction.operands != original_inst.operands
             {
                 block_changed = true;
             }
-            new_instructions.extend(before);
+            new_instructions.append(rewrite_scratch.before_buf);
             super::settlement_gaps::push_position(
                 &mut positions,
                 carries_settlements,
@@ -528,7 +540,7 @@ fn rewrite_function_with_counts(
             )
             .ok_or(FixedOccurrencesError::IdentityOverflow)?;
             new_instructions.push(instruction);
-            new_instructions.extend(after);
+            new_instructions.append(rewrite_scratch.after_buf);
         }
         super::settlement_gaps::push_position(
             &mut boundaries,
@@ -537,7 +549,7 @@ fn rewrite_function_with_counts(
         )
         .ok_or(FixedOccurrencesError::IdentityOverflow)?;
         let mut new_terminator = block.terminator.clone();
-        let (before, after) = materialize(
+        materialize(
             control_mut(&mut new_terminator),
             regs,
             &occurrences,
@@ -546,17 +558,19 @@ fn rewrite_function_with_counts(
                 .ok_or(FixedOccurrencesError::SourceMismatch)?,
             copy_rows,
             &mut copies,
+            rewrite_scratch.before_buf,
+            rewrite_scratch.after_buf,
         )?;
-        if !after.is_empty() {
+        if !rewrite_scratch.after_buf.is_empty() {
             return Err(FixedOccurrencesError::ConstraintMismatch);
         }
-        if !before.is_empty()
+        if !rewrite_scratch.before_buf.is_empty()
             || control_mut(&mut new_terminator).operands
                 != selected_instructions::terminator_instruction(&block.terminator).operands
         {
             block_changed = true;
         }
-        new_instructions.extend(before);
+        new_instructions.append(rewrite_scratch.before_buf);
         super::settlement_gaps::push_position(
             &mut positions,
             carries_settlements,
@@ -628,13 +642,15 @@ fn materialize(
     prepared: &PreparedInstruction,
     copy_rows: CopyRows<'_>,
     copies: &mut FixedCopies,
-) -> Result<(Vec<SelectedInstruction>, Vec<SelectedInstruction>), FixedOccurrencesError> {
+    before: &mut Vec<SelectedInstruction>,
+    after: &mut Vec<SelectedInstruction>,
+) -> Result<(), FixedOccurrencesError> {
     let prepared_operands = occurrences.instruction_operands(prepared);
     if instruction.id != prepared.id || instruction.operands.len() != prepared_operands.len() {
         return Err(FixedOccurrencesError::SourceMismatch);
     }
-    let mut before = Vec::new();
-    let mut after = Vec::new();
+    before.clear();
+    after.clear();
     let instruction_id = instruction.id;
     let operations = &instruction.provenance.operations;
     for (operand, &roster_index) in instruction.operands.iter_mut().zip(prepared_operands) {
@@ -745,7 +761,7 @@ fn materialize(
         registers.push(temporary);
         operand.virtual_register = fresh;
     }
-    Ok((before, after))
+    Ok(())
 }
 
 // Resolves non-identity `tied_to` operand slot IDs: uses a dense flat table
@@ -962,6 +978,12 @@ struct FixedOccurrenceScratch {
     registers: Vec<PreparedOccurrenceRegister>,
     instructions: Vec<PreparedInstruction>,
     prepared_operands: Vec<u32>,
+    roster: Vec<(VirtualRegisterId, bool, OccurrenceReferences, Option<usize>)>,
+    settlement_offsets: Vec<u32>,
+    settlement_indices: Vec<u32>,
+    settlement_block_indices: Vec<usize>,
+    before_buf: Vec<SelectedInstruction>,
+    after_buf: Vec<SelectedInstruction>,
 }
 
 struct OccurrencePlan<'a> {
@@ -989,24 +1011,27 @@ struct PreparedOccurrenceRegister {
     instruction_local: bool,
 }
 
-type OccurrenceReference<'a> = (
-    usize,
-    usize,
-    &'a SelectedInstruction,
-    &'a selected_instructions::SelectedOperand,
-    bool,
-    usize,
-);
+#[derive(Clone, Copy)]
+struct OccurrenceReference {
+    block_index: usize,
+    position: usize,
+    is_transport: bool,
+    access: RegisterOperandAccess,
+    is_def_unconstrained: bool,
+    constrained: bool,
+    destructive_prefix: usize,
+}
 
 // Fixed-capacity buffer of at most 4 references: we only consider a register
 // `instruction_local` when it has <= 3 references, so recording a 4th entry is
 // enough to disqualify it without heap allocation.
-struct OccurrenceReferences<'a> {
+#[derive(Clone, Copy)]
+struct OccurrenceReferences {
     len: u8,
-    entries: [Option<OccurrenceReference<'a>>; 4],
+    entries: [Option<OccurrenceReference>; 4],
 }
 
-impl<'a> OccurrenceReferences<'a> {
+impl OccurrenceReferences {
     fn new() -> Self {
         Self {
             len: 0,
@@ -1022,24 +1047,24 @@ impl<'a> OccurrenceReferences<'a> {
         self.len == 0
     }
 
-    fn push(&mut self, entry: OccurrenceReference<'a>) {
+    fn push(&mut self, entry: OccurrenceReference) {
         if (self.len as usize) < self.entries.len() {
             self.entries[self.len as usize] = Some(entry);
             self.len += 1;
         }
     }
 
-    fn iter(&self) -> impl Iterator<Item = &OccurrenceReference<'a>> {
+    fn iter(&self) -> impl Iterator<Item = &OccurrenceReference> {
         self.entries[..self.len as usize]
             .iter()
             .filter_map(Option::as_ref)
     }
 
-    fn first(&self) -> Option<&OccurrenceReference<'a>> {
+    fn first(&self) -> Option<&OccurrenceReference> {
         self.entries[0].as_ref()
     }
 
-    fn last(&self) -> Option<&OccurrenceReference<'a>> {
+    fn last(&self) -> Option<&OccurrenceReference> {
         let count = self.len as usize;
         if count == 0 {
             None
@@ -1050,12 +1075,7 @@ impl<'a> OccurrenceReferences<'a> {
 }
 
 fn lookup_roster(
-    roster: &[(
-        VirtualRegisterId,
-        bool,
-        OccurrenceReferences<'_>,
-        Option<usize>,
-    )],
+    roster: &[(VirtualRegisterId, bool, OccurrenceReferences, Option<usize>)],
     dense_roster: Option<&[u32]>,
     register: VirtualRegisterId,
 ) -> Option<usize> {
@@ -1070,12 +1090,20 @@ fn lookup_roster(
     }
 }
 
+struct RewriteScratch<'a> {
+    settlement_offsets: &'a mut Vec<u32>,
+    settlement_indices: &'a mut Vec<u32>,
+    settlement_block_indices: &'a mut Vec<usize>,
+    before_buf: &'a mut Vec<SelectedInstruction>,
+    after_buf: &'a mut Vec<SelectedInstruction>,
+}
+
 fn local_occurrence_registers<'a>(
     function: &SelectedFunction,
     total_instructions: usize,
     total_operands: usize,
     scratch: &'a mut FixedOccurrenceScratch,
-) -> Result<OccurrencePlan<'a>, FixedOccurrencesError> {
+) -> Result<(OccurrencePlan<'a>, RewriteScratch<'a>), FixedOccurrencesError> {
     scratch.selected_registers.clear();
     scratch.operand_selected.clear();
     scratch.operand_selected.reserve(total_operands);
@@ -1103,22 +1131,34 @@ fn local_occurrence_registers<'a>(
             .push((instruction.id, start, instruction.operands.len()));
     }
     if scratch.selected_registers.is_empty() {
-        return Ok(OccurrencePlan {
-            registers: &scratch.registers,
-            instructions: &scratch.instructions,
-            prepared_operands: &scratch.prepared_operands,
-        });
+        return Ok((
+            OccurrencePlan {
+                registers: &scratch.registers,
+                instructions: &scratch.instructions,
+                prepared_operands: &scratch.prepared_operands,
+            },
+            RewriteScratch {
+                settlement_offsets: &mut scratch.settlement_offsets,
+                settlement_indices: &mut scratch.settlement_indices,
+                settlement_block_indices: &mut scratch.settlement_block_indices,
+                before_buf: &mut scratch.before_buf,
+                after_buf: &mut scratch.after_buf,
+            },
+        ));
     }
     if scratch.selected_registers.len() > 1 {
         scratch.selected_registers.sort_unstable();
         scratch.selected_registers.dedup();
     }
-    let mut roster: Vec<_> = scratch
-        .selected_registers
-        .iter()
-        .copied()
-        .map(|identity| (identity, false, OccurrenceReferences::new(), None))
-        .collect();
+    scratch.roster.clear();
+    scratch.roster.extend(
+        scratch
+            .selected_registers
+            .iter()
+            .copied()
+            .map(|identity| (identity, false, OccurrenceReferences::new(), None)),
+    );
+    let roster = &mut scratch.roster;
     let dense_limit = function
         .virtual_registers
         .len()
@@ -1139,7 +1179,7 @@ fn local_occurrence_registers<'a>(
         None
     };
     for (source_index, register) in function.virtual_registers.iter().enumerate() {
-        if let Some(position) = lookup_roster(&roster, dense_roster, register.id) {
+        if let Some(position) = lookup_roster(roster, dense_roster, register.id) {
             if roster[position].3.replace(source_index).is_some() {
                 return Err(FixedOccurrencesError::SourceMismatch);
             }
@@ -1152,7 +1192,7 @@ fn local_occurrence_registers<'a>(
     for (block_index, block) in function.blocks.iter().enumerate() {
         for successor in selected_instructions::terminator_successors(&block.terminator) {
             let mut escape = |register| {
-                if let Some(index) = lookup_roster(&roster, dense_roster, register) {
+                if let Some(index) = lookup_roster(roster, dense_roster, register) {
                     roster[index].1 = true;
                 }
             };
@@ -1191,8 +1231,9 @@ fn local_occurrence_registers<'a>(
                 .map_err(|_| FixedOccurrencesError::IdentityOverflow)?;
             let operand_len =
                 u32::try_from(comp_len).map_err(|_| FixedOccurrencesError::IdentityOverflow)?;
+            let is_transport = transport_kind(instruction.kind);
             for (operand_index, operand) in instruction.operands.iter().enumerate() {
-                let Some(index) = lookup_roster(&roster, dense_roster, operand.virtual_register)
+                let Some(index) = lookup_roster(roster, dense_roster, operand.virtual_register)
                 else {
                     scratch.prepared_operands.push(NO_ROSTER_INDEX);
                     continue;
@@ -1206,28 +1247,32 @@ fn local_occurrence_registers<'a>(
                     NO_ROSTER_INDEX
                 };
                 scratch.prepared_operands.push(encoded);
-                roster[index].2.push((
+                roster[index].2.push(OccurrenceReference {
                     block_index,
                     position,
-                    instruction,
-                    operand,
-                    components[operand_index],
+                    is_transport,
+                    access: operand.access,
+                    is_def_unconstrained: operand.access == RegisterOperandAccess::Def
+                        && operand.fixed_view.is_none()
+                        && operand.tied_to.is_none()
+                        && !operand.early_clobber,
+                    constrained: components[operand_index],
                     destructive_prefix,
-                ));
+                });
             }
             scratch.instructions.push(PreparedInstruction {
                 id: instruction.id,
                 operand_start,
                 operand_len,
             });
-            destructive_prefix += usize::from(!transport_kind(instruction.kind));
+            destructive_prefix += usize::from(!is_transport);
         }
     }
     if instruction_spans.next().is_some() {
         return Err(FixedOccurrencesError::SourceMismatch);
     }
     scratch.registers.reserve(roster.len());
-    for (register, escapes, references, index) in roster {
+    for &(register, escapes, ref references, index) in roster.iter() {
         scratch.registers.push(PreparedOccurrenceRegister {
             id: register,
             source_index: index.ok_or(FixedOccurrencesError::SourceMismatch)?,
@@ -1236,14 +1281,14 @@ fn local_occurrence_registers<'a>(
         if escapes || references.is_empty() || references.len() > 3 {
             continue;
         }
-        let mut constrained = references.iter().filter(|reference| reference.4);
+        let mut constrained = references.iter().filter(|reference| reference.constrained);
         let Some(occurrence) = constrained.next() else {
             continue;
         };
         if constrained.next().is_some()
             || references
                 .iter()
-                .any(|reference| reference.0 != occurrence.0)
+                .any(|reference| reference.block_index != occurrence.block_index)
         {
             continue;
         }
@@ -1253,29 +1298,27 @@ fn local_occurrence_registers<'a>(
         let Some(last) = references.last() else {
             continue;
         };
-        if first.1 < last.1 {
-            let between = last.5 - first.5 - usize::from(!transport_kind(first.2.kind));
+        if first.position < last.position {
+            let between = last.destructive_prefix
+                - first.destructive_prefix
+                - usize::from(!first.is_transport);
             let occurrence_inside = usize::from(
-                occurrence.1 > first.1
-                    && occurrence.1 < last.1
-                    && !transport_kind(occurrence.2.kind),
+                occurrence.position > first.position
+                    && occurrence.position < last.position
+                    && !occurrence.is_transport,
             );
             if between != occurrence_inside {
                 continue;
             }
         }
         let compatible = references.iter().all(|reference| {
-            reference.4
-                || transport_kind(reference.2.kind)
-                || (occurrence.3.access == RegisterOperandAccess::Use
-                    && reference.3.access == RegisterOperandAccess::Def
-                    && reference.1 < occurrence.1
-                    && reference.3.fixed_view.is_none()
-                    && reference.3.tied_to.is_none()
-                    && !reference.3.early_clobber)
+            reference.constrained
+                || reference.is_transport
+                || (occurrence.access == RegisterOperandAccess::Use
+                    && reference.position < occurrence.position
+                    && reference.is_def_unconstrained)
         });
-        if compatible && (references.len() > 1 || occurrence.3.access == RegisterOperandAccess::Def)
-        {
+        if compatible && (references.len() > 1 || occurrence.access == RegisterOperandAccess::Def) {
             scratch
                 .registers
                 .last_mut()
@@ -1283,11 +1326,20 @@ fn local_occurrence_registers<'a>(
                 .instruction_local = true;
         }
     }
-    Ok(OccurrencePlan {
-        registers: &scratch.registers,
-        instructions: &scratch.instructions,
-        prepared_operands: &scratch.prepared_operands,
-    })
+    Ok((
+        OccurrencePlan {
+            registers: &scratch.registers,
+            instructions: &scratch.instructions,
+            prepared_operands: &scratch.prepared_operands,
+        },
+        RewriteScratch {
+            settlement_offsets: &mut scratch.settlement_offsets,
+            settlement_indices: &mut scratch.settlement_indices,
+            settlement_block_indices: &mut scratch.settlement_block_indices,
+            before_buf: &mut scratch.before_buf,
+            after_buf: &mut scratch.after_buf,
+        },
+    ))
 }
 
 fn transport_kind(kind: SelectedInstructionKind) -> bool {
