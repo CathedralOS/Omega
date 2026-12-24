@@ -757,21 +757,21 @@ fn append_body(
         function.text_offset = bridge_offset;
         function.byte_count = bridge.bytes().len();
     }
-    linked
-        .private_functions
-        .push(ObjectCompilerPrivateFunction {
-            identity: private.identity,
-            source_psi: body.psi,
-            function,
-            body: Arc::clone(body),
-            entry_bridge: private.entry_bridge.clone(),
-            entry_effects: private.entry_effects.clone(),
-            inbound: private.inbound.clone(),
-            inbound_ordinals: private.inbound_ordinals.clone(),
-            text_offset,
-            data_offset,
-            symbol_bindings: bindings,
-        });
+    let mut updated_private_functions = linked.private_functions.to_vec();
+    updated_private_functions.push(ObjectCompilerPrivateFunction {
+        identity: private.identity,
+        source_psi: body.psi,
+        function,
+        body: Arc::clone(body),
+        entry_bridge: private.entry_bridge.clone(),
+        entry_effects: private.entry_effects.clone(),
+        inbound: private.inbound.clone(),
+        inbound_ordinals: private.inbound_ordinals.clone(),
+        text_offset,
+        data_offset,
+        symbol_bindings: bindings,
+    });
+    linked.private_functions = updated_private_functions.into();
     Ok(())
 }
 
@@ -988,7 +988,7 @@ pub(crate) fn validate_composition(artifact: &ObjectArtifact) -> Result<(), Erro
     crate::function_fragments::validate_available_object(source)?;
     let origins = crate::entries::private_entry_origin::EntryOrigins::new(artifact)?;
     let mut inputs = Vec::with_capacity(artifact.private_functions.len());
-    for private in &artifact.private_functions {
+    for private in artifact.private_functions.iter() {
         crate::function_fragments::validate_available_object(&private.body)?;
         origins.verify(private)?;
         crate::entries::callable_entry_transport::validate_entry_transport(private)?;

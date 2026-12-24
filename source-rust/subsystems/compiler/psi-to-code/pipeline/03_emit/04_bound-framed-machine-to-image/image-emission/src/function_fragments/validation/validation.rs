@@ -159,7 +159,7 @@ fn validate(
         || artifact.relocations != sections.relocations
         || artifact.text_bytes != sections.text_bytes
         || artifact.data_bytes != sections.data_bytes
-        || artifact.foreign_calls != sections.foreign_calls
+        || &*artifact.foreign_calls != sections.foreign_calls.as_slice()
         || artifact.retained_entry_storage != sections.retained_entry_storage
         || artifact.byte_literal_pool != sections.byte_literal_pool
         || artifact.code_descriptor_pool != sections.code_descriptor_pool
@@ -185,7 +185,7 @@ fn validate(
         || artifact.compiled_root_entry() != text.semantic_entry
         || artifact.object.target != text.target
         || artifact.relocations.target != text.target
-        || artifact.port_effects != super::port_effects::produce(source, &rosters)?
+        || &*artifact.port_effects != super::port_effects::produce(source, &rosters)?.as_slice()
         || artifact.functions.len() != text.functions.len()
         || artifact.functions.len() != sections.functions.len()
     {
@@ -211,7 +211,7 @@ fn validate(
     for ((placed, function), expected_location) in text
         .functions
         .iter()
-        .zip(&artifact.functions)
+        .zip(artifact.functions.iter())
         .zip(&sections.functions)
     {
         let original_machine = source

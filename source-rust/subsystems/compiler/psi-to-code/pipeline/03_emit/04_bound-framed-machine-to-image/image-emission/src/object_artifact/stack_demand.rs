@@ -243,7 +243,7 @@ fn boundary_settlement_machine(row: &crate::ObjectBoundarySettlement) -> Machine
 fn physical_stack_facts(artifact: &ObjectArtifact) -> PhysicalStackProgram {
     let function_count = artifact.functions.len();
     let foreign_lookup = MachineGroupLookup::new(
-        artifact.foreign_calls.as_slice(),
+        &artifact.foreign_calls,
         function_count,
         foreign_call_machine,
     );
@@ -298,7 +298,7 @@ fn physical_stack_facts(artifact: &ObjectArtifact) -> PhysicalStackProgram {
                         } else {
                             let lookup = settlement_lookup.get_or_insert_with(|| {
                                 MachineGroupLookup::new(
-                                    artifact.boundary_settlements.as_slice(),
+                                    &artifact.boundary_settlements,
                                     function_count,
                                     boundary_settlement_machine,
                                 )
