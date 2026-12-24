@@ -350,8 +350,6 @@ machine compile_batches(
                         @mutable workspace.emit_workspace.stack[..],
                         @mutable workspace.emit_workspace.path[..],
                         @mutable workspace.emit_workspace.contributors[..],
-                        @mutable workspace.emit_workspace.alpha_symbols[..],
-                        @mutable workspace.emit_workspace.alpha_patches[..],
                         image_output,
                         first,
                         input.function_count
