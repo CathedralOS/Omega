@@ -1580,7 +1580,56 @@ public machine evaluate_build(
     terminates?
     crashes? Trap
     crashes? Abort {
+    blocks? evaluate_build_with_grants(
+        plan,
+        logical_path,
+        inventory,
+        inputs,
+        root_slabs,
+        frontend_workspace,
+        publication,
+        artifact,
+        runtime,
+        command,
+        display,
+        root,
+        library,
+        child,
+        child_slabs,
+        query_slabs,
+        false,
+        false
+    )
+}
+
+public machine evaluate_build_with_grants(
+    plan: @|planner|::SelectedStage,
+    logical_path: @[u8],
+    inventory: @|capture|::Inventory,
+    inputs: @mutable |build_sources|::Workspace,
+    root_slabs: @mutable |slab_views|::PageSlabs,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    runtime: @mutable |activation|::InterpreterWorkspace,
+    command: SourceCommand,
+    display: @[u8],
+    root: @[u8],
+    library: @mutable |bundled|::Workspace,
+    child: @mutable ChildWorkspace,
+    child_slabs: @mutable |slab_views|::PageSlabs,
+    query_slabs: @mutable |slab_views|::PageSlabs,
+    allow_network: bool8,
+    allow_program_launch: bool8
+) -> |plan_core|::BuildInputResult
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
     |installed|::clear(@mutable runtime.dependencies);
+    runtime.dependencies.host.allow_network = allow_network;
+    runtime.dependencies.host.allow_program_launch = allow_program_launch;
     child.library_count = 0;
     child.issuer = 0;
     |children|::reset(@mutable child.candidates);
@@ -5657,7 +5706,7 @@ public machine plan_target(
         },
         plan.selected_target_profile != directory.target -> failure("omega: target entry mismatch"),
         plan.stage_selection.has_build_root -> {
-            let started: |plan_core|::BuildInputResult = blocks? evaluate_build(
+            let started: |plan_core|::BuildInputResult = blocks? evaluate_build_with_grants(
                 @plan,
                 logical_path,
                 inventory,
@@ -5673,7 +5722,9 @@ public machine plan_target(
                 @mutable project.children,
                 @mutable project.child,
                 @mutable slabs.child,
-                @mutable slabs.query
+                @mutable slabs.query,
+                request.grants.allow_network,
+                request.grants.allow_program_launch
             );
             let outcome: |plan_core|::BuildInputResult = match started {
                 |plan_core|::BuildInputResult::Activation { result, machine_id, written } -> {

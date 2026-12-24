@@ -435,3 +435,107 @@ public machine test_bundled_acquisition_rejects_stale_markers_and_other_sources(
     host.registrations.owner.activation_id = 42;
     check(acquire(@host, issued, 3, @mutable output[..]) in |bundled|::Acquisition::InvalidRequest);
 }
+
+public machine test_aud5_delegated_network_programs_and_remaps_require_parent_grants(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies DependencyRequestTests::run
+    terminates?
+    crashes? Trap {
+    mutable host: |adapter|::Host;
+    stage(@mutable host, @mutable buffers.vm);
+    host.roots.active = true;
+    host.roots.owner.invocation = 41;
+    host.roots.original = |tickets|::Receiver { root: 7, record_type: 7 };
+    buffers.vm.waiting.summary.identity.program_fingerprint = host.roots.owner.fingerprint;
+    buffers.vm.frame_depth = 1;
+    buffers.vm.frames[0].place_base = 0;
+    buffers.vm.frames[0].place_count = 0;
+    buffers.vm.cell_count = 0;
+
+    let net_opt: |sets|::OptionIssueResult = |sets|::inherit_network_option(@mutable host.roots.options[..], @mutable host.roots.option_count, 8);
+    check(net_opt.status == |sets|::OPT_OK);
+    check(|storage|::bind_opaque_result(@mutable buffers.vm, 11, 8, net_opt.opaque_identity));
+    buffers.vm.tmp_places[3] = |storage|::frame_get_place(@buffers.vm, 11).binding;
+
+    // Negative twin: inherit_network refused when parent lacks --allow Network.
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(host.registrations.count == 0);
+
+    // Positive twin: inherit_network accepted when parent grants --allow Network.
+    host.allow_network = true;
+    next_request(@mutable buffers.vm);
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(host.registrations.count == 1 && host.dependencies[0].inherit_network);
+
+    // Delegated program + directory remap path pool.
+    let p_write: |codec|::WriteResult = |codec|::write_bytes(@mutable host.roots.service_paths[..], 0, "/host/bin/tool");
+    check(p_write.ok);
+    let from_write: |codec|::WriteResult = |codec|::write_bytes(@mutable host.roots.service_paths[..], p_write.next_pos, "/host/bin");
+    check(from_write.ok);
+    let to_write: |codec|::WriteResult = |codec|::write_bytes(@mutable host.roots.service_paths[..], from_write.next_pos, "/guest/bin");
+    check(to_write.ok);
+    host.roots.service_bytes = to_write.next_pos;
+    check(from_write.next_pos >= p_write.next_pos && to_write.next_pos >= from_write.next_pos);
+    let prog_span: |paths|::PathSpan = |paths|::PathSpan { offset: 0, len: p_write.next_pos };
+    let from_span: |paths|::PathSpan = |paths|::PathSpan {
+        offset: p_write.next_pos,
+        len: from_write.next_pos -| p_write.next_pos
+    };
+    let to_span: |paths|::PathSpan = |paths|::PathSpan {
+        offset: from_write.next_pos,
+        len: to_write.next_pos -| from_write.next_pos
+    };
+
+    let prog_opt: |sets|::OptionIssueResult = |sets|::delegate_program_option(
+        @mutable host.roots.options[..],
+        @mutable host.roots.option_count,
+        net_opt.opaque_identity,
+        8,
+        prog_span,
+        8
+    );
+    check(prog_opt.status == |sets|::OPT_OK);
+    let remap_opt: |sets|::OptionIssueResult = |sets|::remap_directory_option(
+        @mutable host.roots.options[..],
+        @mutable host.roots.option_count,
+        prog_opt.opaque_identity,
+        8,
+        from_span,
+        to_span,
+        8
+    );
+    check(remap_opt.status == |sets|::OPT_OK);
+    check(|storage|::bind_opaque_result(@mutable buffers.vm, 12, 8, remap_opt.opaque_identity));
+    buffers.vm.tmp_places[3] = |storage|::frame_get_place(@buffers.vm, 12).binding;
+
+    // Negative twin: delegated program refused without --allow ProgramLaunch.
+    next_request(@mutable buffers.vm);
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(host.registrations.count == 1);
+
+    // Negative twin: delegated program refused when missing from parent_grants.
+    host.allow_program_launch = true;
+    next_request(@mutable buffers.vm);
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+
+    // Negative twin: delegated program refused when parent grant is read-only.
+    host.parent_grant_count = 1;
+    host.parent_grants[0] = |sets|::DelegatedProgramGrant {
+        logical_path: prog_span,
+        executable_digest_lo: 11u64,
+        executable_digest_hi: 22u64,
+        max_timeout_ms: 5000u64,
+        read_only_mapping: true
+    };
+    next_request(@mutable buffers.vm);
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+
+    // Positive twin: delegated program + directory remap accepted with executable parent grant.
+    host.parent_grants[0].read_only_mapping = false;
+    next_request(@mutable buffers.vm);
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(host.registrations.count == 2);
+    check(host.dependencies[1].program_count == 1 && host.dependencies[1].remap_count == 1);
+    check(host.remapped_count == 1 && host.remapped_grants[0].executable_digest_lo == 11u64 && host.remapped_grants[0].remap_to.offset == to_span.offset);
+}

@@ -31,6 +31,10 @@ public data Site [copy] {
     source: Source;
 }
 
+public const MAX_DELEGATED_PROGRAMS: u64 = 128u64;
+public const MAX_DELEGATED_REMAPS: u64 = 128u64;
+public const MAX_PARENT_PROGRAM_GRANTS: u64 = 128u64;
+
 public data Dependency [copy] {
     source: Source;
     alias: |views|::FieldSpan;
@@ -43,6 +47,12 @@ public data Dependency [copy] {
     // Product service paths remain relative to roots.service_paths.
     deferred_start: u64;
     deferred_count: u64;
+    // Delegated network, program-launch, and directory-remap grants.
+    inherit_network: bool8;
+    program_start: u64;
+    program_count: u64;
+    remap_start: u64;
+    remap_count: u64;
 }
 
 // Requests and their bytes outlive the VM argument scratch. Only rows below
@@ -58,6 +68,8 @@ public data Host {
     native_bindings: |native|::Bindings;
     receiver_type: u64;
     last_serial: u64;
+    allow_network: bool8;
+    allow_program_launch: bool8;
     artifact_only_requests: u64;
     validation_count: u64;
     validations: [Validation; |publish|::CANONICAL_MAX_STRUCT_OPS];
@@ -68,6 +80,12 @@ public data Host {
     dependencies: [Dependency; |publish|::CANONICAL_MAX_STRUCT_OPS];
     service_ids: [u32; |publish|::CANONICAL_MAX_STRUCT_ARGS];
     deferred: [|paths|::PathSpan; |publish|::CANONICAL_MAX_STRUCT_ARGS];
+    programs: [|paths|::PathSpan; MAX_DELEGATED_PROGRAMS];
+    remaps: [|sets|::DirectoryRemapSpan; MAX_DELEGATED_REMAPS];
+    parent_grant_count: u64;
+    parent_grants: [|sets|::DelegatedProgramGrant; MAX_PARENT_PROGRAM_GRANTS];
+    remapped_count: u64;
+    remapped_grants: [|sets|::RemappedProgramGrant; MAX_DELEGATED_PROGRAMS];
     used: u64;
     text: [u8; |storage|::MAX_BYTE_ARENA];
 }
@@ -154,11 +172,17 @@ machine retain_reach(
             };
             let start: u64 = previous.service_start +| previous.service_count;
             let deferred: u64 = previous.deferred_start +| previous.deferred_count;
+            let prog_start: u64 = previous.program_start +| previous.program_count;
+            let remap_start: u64 = previous.remap_start +| previous.remap_count;
             let used: u64 = host.roots.service_bytes;
             row.service_start = start;
             row.deferred_start = deferred;
+            row.program_start = prog_start;
+            row.remap_start = remap_start;
             transition {
                 start > host.service_ids.length || deferred > host.deferred.length -> false,
+                prog_start > host.programs.length || remap_start > host.remaps.length || prog_start > host.remapped_grants.length -> false,
+                host.parent_grant_count > host.parent_grants.length -> false,
                 marker == 0 -> empty_record(vm, value, |tags|::ACCESS_OWNED),
                 !host.roots.active || host.roots.owner.invocation != host.registrations.owner.activation_id -> false,
                 host.roots.original.root != vm.waiting.call.receiver_root || host.roots.original.record_type != host.receiver_type -> false,
@@ -168,10 +192,6 @@ machine retain_reach(
                 _ -> {
                     mutable visited: [u8; 128];
                     mutable work: [u64; 128];
-                    // Product paths stay in the activation until resolution.
-                    // Program, directory and network grants need separate custody.
-                    mutable programs: [|paths|::PathSpan; 0];
-                    mutable remaps: [|sets|::DirectoryRemapSpan; 0];
                     let resolved: |sets|::ResolvedOptionsSummary = |sets|::resolve_registration_options(
                         @host.roots.service_paths[..used],
                         @host.roots.catalog.services[..],
@@ -185,13 +205,63 @@ machine retain_reach(
                         @mutable work[..],
                         @mutable host.service_ids[start..],
                         @mutable host.deferred[deferred..],
-                        @mutable programs[..],
-                        @mutable remaps[..]
+                        @mutable host.programs[prog_start..],
+                        @mutable host.remaps[remap_start..]
                     );
                     row.service_count = resolved.service_count;
                     row.deferred_count = resolved.deferred_count;
-                    resolved.status == |sets|::OPT_OK && !resolved.inherit_network && resolved.program_count == 0 && resolved.remap_count == 0
-                        && (resolved.service_count != 0 || resolved.deferred_count != 0)
+                    row.inherit_network = resolved.inherit_network;
+                    row.program_count = resolved.program_count;
+                    row.remap_count = resolved.remap_count;
+                    let has_any: bool8 = resolved.service_count != 0 || resolved.deferred_count != 0 || resolved.inherit_network || resolved.program_count != 0
+                        || resolved.remap_count != 0;
+                    let network_ok: bool8 = !resolved.inherit_network || host.allow_network;
+                    let programs_ok: bool8 = match resolved.program_count == 0 {
+                        true -> true,
+                        false -> {
+                            mutable timeouts: [u64; MAX_DELEGATED_PROGRAMS];
+                            let prog_count: u64 = resolved.program_count;
+                            let remap_count: u64 = resolved.remap_count;
+                            match host.allow_program_launch && prog_start <= host.programs.length && remap_start <= host.remaps.length && prog_start <= host.remapped_grants.length
+                                    && used <= host.roots.service_paths.length && host.parent_grant_count <= host.parent_grants.length {
+                                false -> false,
+                                true -> {
+                                    let prog_tail: @[|paths|::PathSpan] = @host.programs[prog_start..];
+                                    let remap_tail: @[|sets|::DirectoryRemapSpan] = @host.remaps[remap_start..];
+                                    transition prog_count <= prog_tail.length && remap_count <= remap_tail.length && prog_count <= timeouts.length {
+                                        false -> false,
+                                        true -> {
+                                            let delegated_slice: @[|paths|::PathSpan] = @prog_tail[..prog_count];
+                                            let timeout_slice: @[u64] = @timeouts[..prog_count];
+                                            let remap_slice: @[|sets|::DirectoryRemapSpan] = @remap_tail[..remap_count];
+                                            transition delegated_slice.length == timeout_slice.length {
+                                                false -> false,
+                                                true -> {
+                                                    let checked: |sets|::DelegatedProgramValidationResult = |sets|::validate_and_remap_delegated_programs(
+                                                        @host.roots.service_paths[..used],
+                                                        delegated_slice,
+                                                        timeout_slice,
+                                                        @host.parent_grants[..host.parent_grant_count],
+                                                        remap_slice,
+                                                        @mutable host.remapped_grants[prog_start..]
+                                                    );
+                                                    match checked.status == |sets|::DELEG_OK {
+                                                        true -> {
+                                                            host.remapped_count = prog_start +| checked.count;
+                                                            true
+                                                        },
+                                                        false -> false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    let remaps_ok: bool8 = resolved.remap_count == 0 || (host.allow_program_launch && resolved.program_count > 0);
+                    resolved.status == |sets|::OPT_OK && has_any && network_ok && programs_ok && remaps_ok
                 }
             }
         }
@@ -464,6 +534,10 @@ machine complete(
         false -> {
             host.registrations.count = 0;
             host.registrations.product_count = 0;
+            host.allow_network = false;
+            host.allow_program_launch = false;
+            host.parent_grant_count = 0;
+            host.remapped_count = 0;
             host.artifact_only_requests = 0;
             host.validation_count = 0;
             host.used = 0;
