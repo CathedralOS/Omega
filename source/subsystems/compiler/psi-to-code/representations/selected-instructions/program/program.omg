@@ -40,12 +40,6 @@ public machine prog_contracts_find_function_abi_csr(
     |sp_pc|::contracts_find_function_abi_csr(function_abis, machine_id)
 }
 
-public machine prog_provenance_is_empty(
-    p: @|sp_prov|::SelectedInstructionProvenance
-) -> bool8 {
-    |sp_prov|::prov_is_empty(p)
-}
-
 public machine prog_provenance_work_settles_slices(
     operations: @[u32],
     op_count: u64,
@@ -56,12 +50,6 @@ public machine prog_provenance_work_settles_slices(
 ) -> bool8
     requires op_count <= operations.length && edge_count <= edges.length && work_count <= work.length {
     |sp_prov|::prov_work_settles_only_claimed_sites_slices(operations, op_count, edges, edge_count, work, work_count)
-}
-
-public machine prog_fn_ids_are_positions(
-    f: @|sp_sf|::SelectedFunctionSummary
-) -> bool8 {
-    |sp_sf|::fn_ids_are_positions(f)
 }
 
 public machine prog_fn_block_index_slice(
@@ -286,24 +274,6 @@ public machine prog_value_ranges_range_at_block_slices(
         register,
         block_id
     )
-}
-
-public machine prog_contracts_seal_slice(
-    header: @|sp_pc|::ProgramContractHeader,
-    function_abis: @[|sp_pc|::FunctionAbiContractRow],
-    publication_machines: @[u64],
-    out_header: @mutable |sp_pc|::SealedProgramContractsHeader,
-    out_function_abis: @mutable [|sp_pc|::FunctionAbiContractRow]
-) -> u8 {
-    |sp_pc|::contracts_seal_slice(header, function_abis, publication_machines, out_header, out_function_abis)
-}
-
-public machine prog_contracts_find_function_abi_slice(
-    function_abis: @[|sp_pc|::FunctionAbiContractRow],
-    machine_id: u64
-) -> u64
-    ensures result <= function_abis.length {
-    |sp_pc|::contracts_find_function_abi_slice(function_abis, machine_id)
 }
 
 public machine prog_contracts_record_inlined_callee_slice(

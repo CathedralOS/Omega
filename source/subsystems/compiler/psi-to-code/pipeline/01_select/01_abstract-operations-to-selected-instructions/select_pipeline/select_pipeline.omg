@@ -71,7 +71,9 @@ public data BlockFusionScratch {
 // zeroed workspace: function setup resets only the registers the previous
 // function reached, and the fusion scratch is rewritten before each read.
 public data SelectionWorkspace {
-    functions: |sel_funcs|::SelectedFunctionsTable;
+    functions_header: |sel_funcs|::SelectedFunctionsHeader;
+    function_pages: [|sel_funcs|::FunctionPageMeta; (|selected_ir|::MAX_SELECTED_FUNCTIONS + |sel_funcs|::SF_PAGE_SIZE - 1u64) / |sel_funcs|::SF_PAGE_SIZE];
+    function_entries: [|sel_funcs|::FunctionSlotRef; |selected_ir|::MAX_SELECTED_FUNCTIONS];
     state: BlockSelectionState;
     scratch: BlockFusionScratch;
 }
@@ -2504,7 +2506,9 @@ machine select_functions_loop(
     function_cursor: u64,
     function_limit: u64,
     block_limit: u64,
-    fn_table: @mutable |sel_funcs|::SelectedFunctionsTable,
+    fn_header: @mutable |sel_funcs|::SelectedFunctionsHeader,
+    fn_pages: @mutable [|sel_funcs|::FunctionPageMeta],
+    fn_entries: @mutable [|sel_funcs|::FunctionSlotRef],
     state: @mutable BlockSelectionState,
     scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
@@ -2523,7 +2527,7 @@ machine select_functions_loop(
                     && blocks_start <= block_limit && blocks_len <= block_limit - blocks_start {
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
                 true -> {
-                    match |sel_funcs|::functions_table_push(fn_table, fn_entry.row.machine_id) {
+                    match |sel_funcs|::functions_table_push_slice(fn_header, fn_pages, fn_entries, fn_entry.row.machine_id) {
                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_FUNCTION_TABLE, function_cursor),
                         true -> {
                             init_block_state(state, count);
@@ -2566,7 +2570,7 @@ machine select_functions_loop(
                                         parameter_count: count,
                                         blocks_start: start,
                                         blocks_len: out_selected.block_count - start,
-                                        storage_id: fn_table.next_storage_id,
+                                        storage_id: fn_header.next_storage_id,
                                         ..
                                     };
                                     transition select_parameter_carriers(
@@ -2581,7 +2585,9 @@ machine select_functions_loop(
                                                 function_cursor + 1u64,
                                                 function_limit,
                                                 block_limit,
-                                                fn_table,
+                                                fn_header,
+                                                fn_pages,
+                                                fn_entries,
                                                 state,
                                                 scratch,
                                                 out_selected
@@ -2639,14 +2645,16 @@ public machine select_range_with_workspace(
                             out_selected.refusal_site = 0;
                             out_selected.target_arch = target_arch;
                             out_selected.entry_machine_id = abstract_program.entry_machine_id;
-                            |sel_funcs|::functions_table_init(@mutable workspace.functions);
+                            |sel_funcs|::functions_table_init_header(@mutable workspace.functions_header);
                             workspace.state.selections = selections;
                             let status: u32 = select_functions_loop(
                                 abstract_program,
                                 first,
                                 limit,
                                 block_limit,
-                                @mutable workspace.functions,
+                                @mutable workspace.functions_header,
+                                @mutable workspace.function_pages[..],
+                                @mutable workspace.function_entries[..],
                                 @mutable workspace.state,
                                 @mutable workspace.scratch,
                                 out_selected

@@ -8,9 +8,15 @@ use ranges_and_sets/value_ranges.omg as vr;
 use program.omg as prog_ep;
 
 public data ProgramContractsTestBufs {
-    input: |pc|::ProgramContractInput;
-    contracts: |pc|::SelectedProgramContracts;
-    other: |pc|::SelectedProgramContracts;
+    header: |pc|::ProgramContractHeader;
+    abis: [|pc|::FunctionAbiContractRowCsr; 4];
+    params: [|pc|::EntryParamContract; 8];
+    pubs: [u64; 4];
+    out_header: |pc|::SealedProgramContractsHeader;
+    out_abis: [|pc|::FunctionAbiContractRowCsr; 4];
+    other_header: |pc|::SealedProgramContractsHeader;
+    other_abis: [|pc|::FunctionAbiContractRowCsr; 4];
+    callees: [|pc|::InlinedCalleeRecord; 8];
 }
 
 public trait ProgramContractsTests {
@@ -46,47 +52,49 @@ machine require_true(
     }
 }
 
-machine make_valid_row(
+machine make_valid_csr_row(
     machine_id: u64,
+    param_start: u64,
     row_digest: u64
-) -> |pc|::FunctionAbiContractRow {
-    mutable row: |pc|::FunctionAbiContractRow;
-    row.machine_id = machine_id;
-    row.param_count = 2u64;
-    row.codec_count = 2u64;
-    row.params[0u64] = |pc|::EntryParamContract {
+) -> |pc|::FunctionAbiContractRowCsr {
+    |pc|::FunctionAbiContractRowCsr {
+        machine_id: machine_id,
+        param_start: param_start,
+        param_count: 2u64,
+        codec_count: 2u64,
+        has_unclosed_scalar: false,
+        row_digest: row_digest
+    }
+}
+
+machine fill_two_function_input(
+    bufs: @mutable ProgramContractsTestBufs
+) {
+    bufs.header = |pc|::ProgramContractHeader {
+        borrowed_storage_layouts_digest: 0x1111u64,
+        has_profile: true,
+        profile_id: 1u64,
+        publication_digest: 0x2222u64,
+        has_execution: true,
+        execution_entry: 25u64,
+        execution_digest: 0x3333u64
+    };
+    bufs.params[0u64] = |pc|::EntryParamContract {
         value_class: |pc|::VALUE_CLASS_ORDINARY,
         has_codec: true,
         codec_word: 0u64
     };
-    row.params[1u64] = |pc|::EntryParamContract {
+    bufs.params[1u64] = |pc|::EntryParamContract {
         value_class: |pc|::VALUE_CLASS_BORROWED_SCALAR_REF,
         has_codec: true,
         codec_word: 8u64
     };
-    row.has_unclosed_scalar = false;
-    row.row_digest = row_digest;
-    row
-}
-
-machine fill_two_function_input(
-    input: @mutable |pc|::ProgramContractInput
-)
-    ensures input.function_count == 2u64
-    ensures input.publication_count == 2u64 {
-    input.borrowed_storage_layouts_digest = 0x1111u64;
-    input.has_profile = true;
-    input.profile_id = 1u64;
-    input.function_count = 2u64;
-    input.function_abis[0u64] = make_valid_row(10u64, 0xAAAAu64);
-    input.function_abis[1u64] = make_valid_row(25u64, 0xBBBBu64);
-    input.publication_count = 2u64;
-    input.publication_machines[0u64] = 10u64;
-    input.publication_machines[1u64] = 25u64;
-    input.publication_digest = 0x2222u64;
-    input.has_execution = true;
-    input.execution_entry = 25u64;
-    input.execution_digest = 0x3333u64;
+    bufs.params[2u64] = bufs.params[0u64];
+    bufs.params[3u64] = bufs.params[1u64];
+    bufs.abis[0u64] = make_valid_csr_row(10u64, 0u64, 0xAAAAu64);
+    bufs.abis[1u64] = make_valid_csr_row(25u64, 2u64, 0xBBBBu64);
+    bufs.pubs[0u64] = 10u64;
+    bufs.pubs[1u64] = 25u64;
 }
 
 public machine test_scalar_storage_codec_word_validation(
@@ -94,7 +102,7 @@ public machine test_scalar_storage_codec_word_validation(
 )
     satisfies ProgramContractsTests::run
     crashes? Trap {
-    bufs.input.profile_id = 0u64;
+    bufs.header.profile_id = 0u64;
     // Valid unsigned/signed integers, bool, addresses, floats, and callables
     require_true(|pc|::is_valid_scalar_storage_codec_word(1u64));
     require_true(|pc|::is_valid_scalar_storage_codec_word(8u64));
@@ -122,61 +130,104 @@ public machine test_seal_lookup_and_identity_sensitivity(
     satisfies ProgramContractsTests::run
     crashes? Trap {
     // Empty contracts seal cleanly and lookup misses
-    |pc|::contracts_init_empty(@mutable bufs.contracts);
-    require_true(bufs.contracts.function_count == 0u64);
-    require_true(bufs.contracts.allow_opportunistic_vector_registers);
-    require_true(|pc|::contracts_find_function_abi(@bufs.contracts, 10u64) == |pc|::MAX_CONTRACT_FUNCTIONS);
-    let empty_id: u64 = |pc|::contracts_identity(@bufs.contracts);
+    let empty_hdr: |pc|::ProgramContractHeader = |pc|::ProgramContractHeader { .. };
+    require_true(|pc|::contracts_seal_csr(
+        @empty_hdr,
+        @bufs.abis[0u64..0u64],
+        @bufs.params[0u64..0u64],
+        @bufs.pubs[0u64..0u64],
+        @mutable bufs.out_header,
+        @mutable bufs.out_abis[..]
+    ) == |pc|::CONTRACT_OK);
+    require_true(bufs.out_header.function_count == 0u64);
+    require_true(bufs.out_header.allow_opportunistic_vector_registers);
+    require_true(|pc|::contracts_find_function_abi_csr(@bufs.out_abis[0u64..0u64], 10u64) == 0u64);
+    let empty_id: u64 = |pc|::contracts_identity_header(@bufs.out_header);
 
     // Valid two-function contract seals cleanly and supports O(log n) lookup
-    fill_two_function_input(@mutable bufs.input);
-    let status: u8 = |pc|::contracts_seal(@bufs.input, @mutable bufs.contracts);
+    fill_two_function_input(bufs);
+    let status: u8 = |pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.out_header,
+        @mutable bufs.out_abis[..]
+    );
     require_true(status == |pc|::CONTRACT_OK);
-    require_true(|pc|::contracts_find_function_abi(@bufs.contracts, 10u64) == 0u64);
-    require_true(|pc|::contracts_find_function_abi(@bufs.contracts, 25u64) == 1u64);
-    require_true(|pc|::contracts_find_function_abi(@bufs.contracts, 1u64) == |pc|::MAX_CONTRACT_FUNCTIONS);
-    require_true(|pc|::contracts_find_function_abi(@bufs.contracts, 15u64) == |pc|::MAX_CONTRACT_FUNCTIONS);
-    require_true(|pc|::contracts_find_function_abi(@bufs.contracts, 99u64) == |pc|::MAX_CONTRACT_FUNCTIONS);
+    require_true(|pc|::contracts_find_function_abi_csr(@bufs.out_abis[0u64..2u64], 10u64) == 0u64);
+    require_true(|pc|::contracts_find_function_abi_csr(@bufs.out_abis[0u64..2u64], 25u64) == 1u64);
+    require_true(|pc|::contracts_find_function_abi_csr(@bufs.out_abis[0u64..2u64], 1u64) == 2u64);
+    require_true(|pc|::contracts_find_function_abi_csr(@bufs.out_abis[0u64..2u64], 15u64) == 2u64);
+    require_true(|pc|::contracts_find_function_abi_csr(@bufs.out_abis[0u64..2u64], 99u64) == 2u64);
 
-    let base_id: u64 = |pc|::contracts_identity(@bufs.contracts);
+    let base_id: u64 = |pc|::contracts_identity_header(@bufs.out_header);
     require_true(base_id != empty_id);
 
     // Profile change alters metadata commitment and identity
-    bufs.input.profile_id = 2u64;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.other) == |pc|::CONTRACT_OK);
-    require_true(|pc|::contracts_identity(@bufs.other) != base_id);
+    bufs.header.profile_id = 2u64;
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.other_header,
+        @mutable bufs.other_abis[..]
+    ) == |pc|::CONTRACT_OK);
+    require_true(|pc|::contracts_identity_header(@bufs.other_header) != base_id);
 
     // Layout digest change alters identity
-    fill_two_function_input(@mutable bufs.input);
-    bufs.input.borrowed_storage_layouts_digest = 0x9999u64;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.other) == |pc|::CONTRACT_OK);
-    require_true(|pc|::contracts_identity(@bufs.other) != base_id);
+    fill_two_function_input(bufs);
+    bufs.header.borrowed_storage_layouts_digest = 0x9999u64;
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.other_header,
+        @mutable bufs.other_abis[..]
+    ) == |pc|::CONTRACT_OK);
+    require_true(|pc|::contracts_identity_header(@bufs.other_header) != base_id);
 
     // Publication digest change alters identity
-    fill_two_function_input(@mutable bufs.input);
-    bufs.input.publication_digest = 0x8888u64;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.other) == |pc|::CONTRACT_OK);
-    require_true(|pc|::contracts_identity(@bufs.other) != base_id);
+    fill_two_function_input(bufs);
+    bufs.header.publication_digest = 0x8888u64;
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.other_header,
+        @mutable bufs.other_abis[..]
+    ) == |pc|::CONTRACT_OK);
+    require_true(|pc|::contracts_identity_header(@bufs.other_header) != base_id);
 
     // Execution digest change alters identity
-    fill_two_function_input(@mutable bufs.input);
-    bufs.input.execution_digest = 0x7777u64;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.other) == |pc|::CONTRACT_OK);
-    require_true(|pc|::contracts_identity(@bufs.other) != base_id);
+    fill_two_function_input(bufs);
+    bufs.header.execution_digest = 0x7777u64;
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.other_header,
+        @mutable bufs.other_abis[..]
+    ) == |pc|::CONTRACT_OK);
+    require_true(|pc|::contracts_identity_header(@bufs.other_header) != base_id);
 
     // Opportunistic vector flag toggles identity without touching metadata_digest
-    let meta_before: u64 = bufs.contracts.metadata_digest;
-    |pc|::contracts_set_opportunistic_vectors(@mutable bufs.contracts, false);
-    require_true(bufs.contracts.metadata_digest == meta_before);
-    require_true(|pc|::contracts_identity(@bufs.contracts) != base_id);
+    let meta_before: u64 = bufs.out_header.metadata_digest;
+    bufs.out_header.allow_opportunistic_vector_registers = false;
+    require_true(bufs.out_header.metadata_digest == meta_before);
+    require_true(|pc|::contracts_identity_header(@bufs.out_header) != base_id);
 
     // Unsorted or duplicate ABI rosters on caller-constructed contracts fail closed on lookup
-    bufs.contracts.function_abis[0u64].machine_id = 30u64;
-    bufs.contracts.function_abis[1u64].machine_id = 25u64;
-    require_true(|pc|::contracts_find_function_abi(@bufs.contracts, 25u64) == |pc|::MAX_CONTRACT_FUNCTIONS);
-    require_true(|pc|::contracts_find_function_abi(@bufs.contracts, 30u64) == |pc|::MAX_CONTRACT_FUNCTIONS);
-    bufs.contracts.function_abis[0u64].machine_id = 25u64;
-    require_true(|pc|::contracts_find_function_abi(@bufs.contracts, 25u64) == |pc|::MAX_CONTRACT_FUNCTIONS);
+    bufs.out_abis[0u64].machine_id = 30u64;
+    bufs.out_abis[1u64].machine_id = 25u64;
+    require_true(|pc|::contracts_find_function_abi_csr(@bufs.out_abis[0u64..2u64], 25u64) == 2u64);
+    require_true(|pc|::contracts_find_function_abi_csr(@bufs.out_abis[0u64..2u64], 30u64) == 2u64);
+    bufs.out_abis[0u64].machine_id = 25u64;
+    require_true(|pc|::contracts_find_function_abi_csr(@bufs.out_abis[0u64..2u64], 25u64) == 2u64);
 }
 
 public machine test_all_seven_rejection_invariants(
@@ -185,61 +236,144 @@ public machine test_all_seven_rejection_invariants(
     satisfies ProgramContractsTests::run
     crashes? Trap {
     // 1. Duplicate / unordered ABI machines
-    fill_two_function_input(@mutable bufs.input);
-    bufs.input.function_abis[1u64].machine_id = 10u64;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_UNORDERED_OR_REPEATED_ABI);
+    fill_two_function_input(bufs);
+    bufs.abis[1u64].machine_id = 10u64;
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.out_header,
+        @mutable bufs.out_abis[..]
+    ) == |pc|::CONTRACT_ERR_UNORDERED_OR_REPEATED_ABI);
 
-    fill_two_function_input(@mutable bufs.input);
-    bufs.input.function_abis[0u64].machine_id = 30u64;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_UNORDERED_OR_REPEATED_ABI);
+    fill_two_function_input(bufs);
+    bufs.abis[0u64].machine_id = 30u64;
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.out_header,
+        @mutable bufs.out_abis[..]
+    ) == |pc|::CONTRACT_ERR_UNORDERED_OR_REPEATED_ABI);
 
     // 2. Publication roster mismatch (count and machine id)
-    fill_two_function_input(@mutable bufs.input);
-    bufs.input.publication_count = 1u64;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_PUBLICATION_ROSTER_MISMATCH);
+    fill_two_function_input(bufs);
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..1u64],
+        @mutable bufs.out_header,
+        @mutable bufs.out_abis[..]
+    ) == |pc|::CONTRACT_ERR_PUBLICATION_ROSTER_MISMATCH);
 
-    fill_two_function_input(@mutable bufs.input);
-    bufs.input.publication_machines[1u64] = 26u64;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_PUBLICATION_ROSTER_MISMATCH);
+    fill_two_function_input(bufs);
+    bufs.pubs[1u64] = 26u64;
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.out_header,
+        @mutable bufs.out_abis[..]
+    ) == |pc|::CONTRACT_ERR_PUBLICATION_ROSTER_MISMATCH);
 
     // 3. Entry conversion count mismatch
-    fill_two_function_input(@mutable bufs.input);
-    bufs.input.function_abis[0u64].codec_count = 1u64;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_ENTRY_CODEC_COUNT_MISMATCH);
+    fill_two_function_input(bufs);
+    bufs.abis[0u64].codec_count = 1u64;
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.out_header,
+        @mutable bufs.out_abis[..]
+    ) == |pc|::CONTRACT_ERR_ENTRY_CODEC_COUNT_MISMATCH);
 
     // 4. Incompatible entry conversion (ordinary non-zero, borrowed invalid word, unknown value class)
-    fill_two_function_input(@mutable bufs.input);
-    bufs.input.function_abis[0u64].params[0u64].codec_word = 8u64;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_INCOMPATIBLE_ENTRY_CODEC);
+    fill_two_function_input(bufs);
+    bufs.params[0u64].codec_word = 8u64;
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.out_header,
+        @mutable bufs.out_abis[..]
+    ) == |pc|::CONTRACT_ERR_INCOMPATIBLE_ENTRY_CODEC);
 
-    fill_two_function_input(@mutable bufs.input);
-    bufs.input.function_abis[0u64].params[1u64].codec_word = 999u64;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_INCOMPATIBLE_ENTRY_CODEC);
+    fill_two_function_input(bufs);
+    bufs.params[1u64].codec_word = 999u64;
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.out_header,
+        @mutable bufs.out_abis[..]
+    ) == |pc|::CONTRACT_ERR_INCOMPATIBLE_ENTRY_CODEC);
 
-    fill_two_function_input(@mutable bufs.input);
-    bufs.input.function_abis[0u64].params[0u64].value_class = 2u8;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_INCOMPATIBLE_ENTRY_CODEC);
+    fill_two_function_input(bufs);
+    bufs.params[0u64].value_class = 2u8;
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.out_header,
+        @mutable bufs.out_abis[..]
+    ) == |pc|::CONTRACT_ERR_INCOMPATIBLE_ENTRY_CODEC);
 
     // Borrowed scalar ref with None codec is allowed
-    fill_two_function_input(@mutable bufs.input);
-    bufs.input.function_abis[0u64].params[1u64].has_codec = false;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_OK);
+    fill_two_function_input(bufs);
+    bufs.params[1u64].has_codec = false;
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.out_header,
+        @mutable bufs.out_abis[..]
+    ) == |pc|::CONTRACT_OK);
 
     // 5. Unclosed scalar type (takes precedence over missing execution context)
-    fill_two_function_input(@mutable bufs.input);
-    bufs.input.function_abis[0u64].has_unclosed_scalar = true;
-    bufs.input.has_execution = false;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_UNCLOSED_SCALAR_TYPE);
+    fill_two_function_input(bufs);
+    bufs.abis[0u64].has_unclosed_scalar = true;
+    bufs.header.has_execution = false;
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.out_header,
+        @mutable bufs.out_abis[..]
+    ) == |pc|::CONTRACT_ERR_UNCLOSED_SCALAR_TYPE);
 
     // 6. Non-empty ABI roster without execution context
-    fill_two_function_input(@mutable bufs.input);
-    bufs.input.has_execution = false;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_EXECUTION_ROSTER_MISMATCH);
+    fill_two_function_input(bufs);
+    bufs.header.has_execution = false;
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.out_header,
+        @mutable bufs.out_abis[..]
+    ) == |pc|::CONTRACT_ERR_EXECUTION_ROSTER_MISMATCH);
 
     // 7. Execution entry absent from ABI roster
-    fill_two_function_input(@mutable bufs.input);
-    bufs.input.execution_entry = 42u64;
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_EXECUTION_ENTRY_MISSING);
+    fill_two_function_input(bufs);
+    bufs.header.execution_entry = 42u64;
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.out_header,
+        @mutable bufs.out_abis[..]
+    ) == |pc|::CONTRACT_ERR_EXECUTION_ENTRY_MISSING);
 }
 
 public machine test_contracts_record_inlined_callees_sorted_and_deduped(
@@ -247,10 +381,17 @@ public machine test_contracts_record_inlined_callees_sorted_and_deduped(
 )
     satisfies ProgramContractsTests::run
     crashes? Trap {
-    fill_two_function_input(@mutable bufs.input);
-    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_OK);
-    let baseline_identity: u64 = |pc|::contracts_identity(@bufs.contracts);
-    require_true(bufs.contracts.inlined_callee_count == 0u64);
+    fill_two_function_input(bufs);
+    require_true(|pc|::contracts_seal_csr(
+        @bufs.header,
+        @bufs.abis[0u64..2u64],
+        @bufs.params[0u64..4u64],
+        @bufs.pubs[0u64..2u64],
+        @mutable bufs.out_header,
+        @mutable bufs.out_abis[..]
+    ) == |pc|::CONTRACT_OK);
+    let baseline_identity: u64 = |pc|::contracts_identity_header(@bufs.out_header);
+    mutable callee_count: u64 = 0u64;
 
     let leaf_rec: |pc|::InlinedCalleeRecord = |pc|::InlinedCalleeRecord {
         callee_machine_id: 20u64,
@@ -263,16 +404,17 @@ public machine test_contracts_record_inlined_callees_sorted_and_deduped(
         call_operation_id: 3u64
     };
     // Insert out of order and verify canonical sorted order + dedup.
-    require_true(|pc|::contracts_record_inlined_callee(@mutable bufs.contracts, leaf_rec));
-    require_true(|pc|::contracts_record_inlined_callee(@mutable bufs.contracts, earlier_rec));
-    require_true(|pc|::contracts_record_inlined_callee(@mutable bufs.contracts, leaf_rec));
-    require_true(bufs.contracts.inlined_callee_count == 2u64);
-    require_true(bufs.contracts.inlined_callees[0u64].callee_machine_id == 15u64);
-    require_true(bufs.contracts.inlined_callees[1u64].callee_machine_id == 20u64);
-    require_true(|pc|::contracts_contains_inlined_callee(@bufs.contracts, earlier_rec));
-    require_true(|pc|::contracts_contains_inlined_callee(@bufs.contracts, leaf_rec));
-    require_true(!|pc|::contracts_contains_inlined_callee(
-        @bufs.contracts,
+    require_true(|pc|::contracts_record_inlined_callee_slice(@mutable bufs.callees[..], @mutable callee_count, leaf_rec));
+    require_true(|pc|::contracts_record_inlined_callee_slice(@mutable bufs.callees[..], @mutable callee_count, earlier_rec));
+    require_true(|pc|::contracts_record_inlined_callee_slice(@mutable bufs.callees[..], @mutable callee_count, leaf_rec));
+    require_true(callee_count == 2u64);
+    require_true(bufs.callees[0u64].callee_machine_id == 15u64);
+    require_true(bufs.callees[1u64].callee_machine_id == 20u64);
+    require_true(|pc|::contracts_contains_inlined_callee_slice(@bufs.callees[..], callee_count, earlier_rec));
+    require_true(|pc|::contracts_contains_inlined_callee_slice(@bufs.callees[..], callee_count, leaf_rec));
+    require_true(!|pc|::contracts_contains_inlined_callee_slice(
+        @bufs.callees[..],
+        callee_count,
         |pc|::InlinedCalleeRecord {
             callee_machine_id: 20u64,
             caller_machine_id: 10u64,
@@ -280,7 +422,8 @@ public machine test_contracts_record_inlined_callees_sorted_and_deduped(
         }
     ));
     // Publication metadata identity remains fixed across post-selection inlining records.
-    require_true(|pc|::contracts_identity(@bufs.contracts) == baseline_identity);
+    bufs.out_header.inlined_callee_count = callee_count;
+    require_true(|pc|::contracts_identity_header(@bufs.out_header) == baseline_identity);
 }
 
 public machine test_wired_all_selected_program_entrypoints(
@@ -288,22 +431,21 @@ public machine test_wired_all_selected_program_entrypoints(
 )
     satisfies ProgramContractsTests::run
     crashes? Trap {
-    let _touch: u64 = bufs.contracts.inlined_callee_count;
+    let _touch: u64 = bufs.out_header.inlined_callee_count;
     require_true(_touch == _touch);
 
     // 1. program_contracts
     require_true(!|prog_ep|::prog_is_valid_scalar_storage_codec_word(0u64));
 
     // 2. provenance
-    mutable p: |prov|::SelectedInstructionProvenance;
-    |prov|::prov_init(@mutable p);
-    require_true(|prog_ep|::prog_provenance_is_empty(@p));
+    let empty_u32: [u32; 0] = [];
+    let empty_work: [|prov|::WorkSettlement; 0] = [];
+    require_true(|prog_ep|::prog_provenance_work_settles_slices(@empty_u32[..], 0u64, @empty_u32[..], 0u64, @empty_work[..], 0u64));
 
     // 3. selected_functions
-    mutable fn_sum: |sf|::SelectedFunctionSummary;
-    fn_sum.block_len = 0u64;
-    fn_sum.vreg_len = 0u64;
-    require_true(|prog_ep|::prog_fn_ids_are_positions(@fn_sum));
+    let empty_vregs: [|sf|::VRegDescriptor; 0] = [];
+    let empty_pblks: [|sf|::StructuralBlockParamEntry; 0] = [];
+    require_true(|prog_ep|::prog_fn_ids_are_positions_slice(@empty_u32[..], 0u64, @empty_vregs[..], 0u64, @empty_pblks[..], 0u64));
 
     // 4. sparse_bitset
     require_true(|prog_ep|::prog_popcount_u64(0u64) == 0u64);
@@ -322,7 +464,7 @@ public machine test_wired_all_selected_program_entrypoints(
 }
 
 machine init_unbounded_abi_roster(
-    abis: @mutable [|pc|::FunctionAbiContractRow],
+    abis: @mutable [|pc|::FunctionAbiContractRowCsr],
     pubs: @mutable [u64],
     i: u64
 )
@@ -331,7 +473,7 @@ machine init_unbounded_abi_roster(
     transition i < 24u64 {
         true -> {
             let mid: u64 = 100u64 + i * 10u64;
-            abis[i] = make_valid_row(mid, 0x1000u64 + i);
+            abis[i] = make_valid_csr_row(mid, 0u64, 0x1000u64 + i);
             pubs[i] = mid;
             init_unbounded_abi_roster(abis, pubs, i + 1u64)
         },
@@ -368,11 +510,23 @@ public machine test_contracts_unbounded_slices(
 )
     satisfies ProgramContractsTests::run
     crashes? Trap {
-    let _touch: u64 = bufs.contracts.inlined_callee_count;
+    let _touch: u64 = bufs.out_header.inlined_callee_count;
     require_true(_touch == _touch);
 
-    // Part 1: 24 function ABIs (> MAX_CONTRACT_FUNCTIONS=16).
-    mutable abis: [|pc|::FunctionAbiContractRow; 24];
+    // Part 1: 24 function ABIs (> 16).
+    let shared_params: [|pc|::EntryParamContract; 2] = [
+        |pc|::EntryParamContract {
+            value_class: |pc|::VALUE_CLASS_ORDINARY,
+            has_codec: true,
+            codec_word: 0u64
+        },
+        |pc|::EntryParamContract {
+            value_class: |pc|::VALUE_CLASS_BORROWED_SCALAR_REF,
+            has_codec: true,
+            codec_word: 8u64
+        }
+    ];
+    mutable abis: [|pc|::FunctionAbiContractRowCsr; 24];
     mutable pubs: [u64; 24];
     init_unbounded_abi_roster(@mutable abis[..], @mutable pubs[..], 0u64);
 
@@ -386,28 +540,28 @@ public machine test_contracts_unbounded_slices(
         execution_digest: 0x3333u64
     };
     mutable out_header: |pc|::SealedProgramContractsHeader;
-    mutable out_abis: [|pc|::FunctionAbiContractRow; 24];
-    require_true(|prog_ep|::prog_contracts_seal_slice(@header, @abis[..], @pubs[..], @mutable out_header, @mutable out_abis[..]) == |pc|::CONTRACT_OK);
+    mutable out_abis: [|pc|::FunctionAbiContractRowCsr; 24];
+    require_true(|prog_ep|::prog_contracts_seal_csr(@header, @abis[..], @shared_params[..], @pubs[..], @mutable out_header, @mutable out_abis[..]) == |pc|::CONTRACT_OK);
     require_true(out_header.function_count == 24u64 && out_header.allow_opportunistic_vector_registers);
-    require_true(|prog_ep|::prog_contracts_find_function_abi_slice(@out_abis[..], 330u64) == 23u64);
-    require_true(|prog_ep|::prog_contracts_find_function_abi_slice(@out_abis[..], 999u64) == 24u64);
+    require_true(|prog_ep|::prog_contracts_find_function_abi_csr(@out_abis[..], 330u64) == 23u64);
+    require_true(|prog_ep|::prog_contracts_find_function_abi_csr(@out_abis[..], 999u64) == 24u64);
     let id1: u64 = |pc|::contracts_identity_header(@out_header);
     require_true(id1 != 0u64);
 
     // Negative twin 1: undersized output ABI slice fails closed with CONTRACT_ERR_CAPACITY.
-    require_true(|prog_ep|::prog_contracts_seal_slice(@header, @abis[..], @pubs[..], @mutable out_header, @mutable out_abis[0u64..23u64]) == |pc|::CONTRACT_ERR_CAPACITY);
+    require_true(|prog_ep|::prog_contracts_seal_csr(@header, @abis[..], @shared_params[..], @pubs[..], @mutable out_header, @mutable out_abis[0u64..23u64]) == |pc|::CONTRACT_ERR_CAPACITY);
 
     // Negative twin 2: absent execution entry fails closed.
     header.execution_entry = 999u64;
-    require_true(|prog_ep|::prog_contracts_seal_slice(@header, @abis[..], @pubs[..], @mutable out_header, @mutable out_abis[..]) == |pc|::CONTRACT_ERR_EXECUTION_ENTRY_MISSING);
+    require_true(|prog_ep|::prog_contracts_seal_csr(@header, @abis[..], @shared_params[..], @pubs[..], @mutable out_header, @mutable out_abis[..]) == |pc|::CONTRACT_ERR_EXECUTION_ENTRY_MISSING);
     header.execution_entry = 330u64;
 
     // Negative twin 3: unsorted ABI at index 23 (> 16) fails both seal and binary search closed.
     abis[23u64].machine_id = 320u64;
-    require_true(|prog_ep|::prog_contracts_seal_slice(@header, @abis[..], @pubs[..], @mutable out_header, @mutable out_abis[..]) == |pc|::CONTRACT_ERR_UNORDERED_OR_REPEATED_ABI);
-    require_true(|prog_ep|::prog_contracts_find_function_abi_slice(@abis[..], 100u64) == 24u64);
+    require_true(|prog_ep|::prog_contracts_seal_csr(@header, @abis[..], @shared_params[..], @pubs[..], @mutable out_header, @mutable out_abis[..]) == |pc|::CONTRACT_ERR_UNORDERED_OR_REPEATED_ABI);
+    require_true(|prog_ep|::prog_contracts_find_function_abi_csr(@abis[..], 100u64) == 24u64);
 
-    // Part 2: 40 inlined callee records (> MAX_CONTRACT_INLINED_CALLEES=32) inserted in reverse order + dedup.
+    // Part 2: 40 inlined callee records (> 32) inserted in reverse order + dedup.
     mutable callees: [|pc|::InlinedCalleeRecord; 40];
     mutable callee_count: u64 = 0u64;
     require_true(insert_reverse_inlined_callees(@mutable callees[..], @mutable callee_count, 40u64));
@@ -513,7 +667,7 @@ public machine test_contracts_csr_unbounded_params(
 )
     satisfies ProgramContractsTests::run
     crashes? Trap {
-    let _touch: u64 = bufs.contracts.inlined_callee_count;
+    let _touch: u64 = bufs.out_header.inlined_callee_count;
     require_true(_touch == _touch);
 
     // 20 functions (> MAX_CONTRACT_FUNCTIONS=16) where function 0 has 16 parameters (> MAX_CONTRACT_PARAMS=8).

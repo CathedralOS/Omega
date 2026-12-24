@@ -4,9 +4,11 @@ use program.omg as prog_ep;
 use contracts/provenance.omg as prov;
 
 public data ProvenanceTestBufs {
-    p: |prov|::SelectedInstructionProvenance;
-    middle: |prov|::SelectedInstructionProvenance;
-    leaf: |prov|::SelectedInstructionProvenance;
+    ops: [u32; 32];
+    edges: [u32; 32];
+    work: [|prov|::WorkSettlement; 32];
+    inlined: [|prov|::InlinedObligation; 16];
+    middle_inlined: [|prov|::InlinedObligation; 16];
 }
 
 public trait ProvenanceTests {
@@ -42,25 +44,23 @@ machine require_true(
     }
 }
 
-machine push_many_ops_and_work(
-    p: @mutable |prov|::SelectedInstructionProvenance,
+machine fill_many_ops_and_work(
+    ops: @mutable [u32],
+    work: @mutable [|prov|::WorkSettlement],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 32u64
+    requires i <= n && n <= 32u64 && n <= ops.length && n <= work.length
     terminates by n - i {
     transition i < n {
         true -> {
             let id: u32 = (i + 1u64) as u32;
-            _ = |prov|::prov_push_operation(p, id);
-            _ = |prov|::prov_push_work(
-                p,
-                |prov|::WorkSettlement {
-                    site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: id },
-                    units: i + 1u64
-                }
-            );
-            push_many_ops_and_work(p, i + 1u64, n)
+            ops[i] = id;
+            work[i] = |prov|::WorkSettlement {
+                site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: id },
+                units: i + 1u64
+            };
+            fill_many_ops_and_work(ops, work, i + 1u64, n)
         },
         _ -> {}
     }
@@ -72,105 +72,70 @@ public machine test_work_custody_binds_sites_uniqueness_and_units(
     satisfies ProvenanceTests::run
     crashes? Trap {
     // Empty provenance is valid
-    |prov|::prov_init(@mutable bufs.p);
-    require_true(|prov|::prov_is_empty(@bufs.p));
-    require_true(|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+    require_true(|prov|::prov_work_settles_only_claimed_sites_slices(@bufs.ops[..], 0u64, @bufs.edges[..], 0u64, @bufs.work[..], 0u64));
 
     // Claimed operation + edge with distinct nonzero work settlements
-    require_true(|prov|::prov_push_operation(@mutable bufs.p, 2u32));
-    require_true(|prov|::prov_push_edge(@mutable bufs.p, 3u32));
-    require_true(!|prov|::prov_is_empty(@bufs.p));
-    require_true(|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
-    require_true(|prov|::prov_push_work(
-        @mutable bufs.p,
-        |prov|::WorkSettlement {
-            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 2u32 },
-            units: 7u64
-        }
-    ));
-    require_true(|prov|::prov_push_work(
-        @mutable bufs.p,
-        |prov|::WorkSettlement {
-            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_EDGE, id: 3u32 },
-            units: 11u64
-        }
-    ));
-    require_true(|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+    bufs.ops[0u64] = 2u32;
+    bufs.edges[0u64] = 3u32;
+    require_true(|prov|::prov_work_settles_only_claimed_sites_slices(@bufs.ops[..], 1u64, @bufs.edges[..], 1u64, @bufs.work[..], 0u64));
+    bufs.work[0u64] = |prov|::WorkSettlement {
+        site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 2u32 },
+        units: 7u64
+    };
+    bufs.work[1u64] = |prov|::WorkSettlement {
+        site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_EDGE, id: 3u32 },
+        units: 11u64
+    };
+    require_true(|prov|::prov_work_settles_only_claimed_sites_slices(@bufs.ops[..], 1u64, @bufs.edges[..], 1u64, @bufs.work[..], 2u64));
 
     // Forged unclaimed operation
-    require_true(|prov|::prov_push_work(
-        @mutable bufs.p,
-        |prov|::WorkSettlement {
-            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 41u32 },
-            units: 1u64
-        }
-    ));
-    require_true(!|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+    bufs.work[2u64] = |prov|::WorkSettlement {
+        site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 41u32 },
+        units: 1u64
+    };
+    require_true(!|prov|::prov_work_settles_only_claimed_sites_slices(@bufs.ops[..], 1u64, @bufs.edges[..], 1u64, @bufs.work[..], 3u64));
 
     // Clear work restores validity; forged unclaimed edge rejected
-    |prov|::prov_clear_work(@mutable bufs.p);
-    require_true(|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
-    require_true(|prov|::prov_push_work(
-        @mutable bufs.p,
-        |prov|::WorkSettlement {
-            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_EDGE, id: 43u32 },
-            units: 1u64
-        }
-    ));
-    require_true(!|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+    require_true(|prov|::prov_work_settles_only_claimed_sites_slices(@bufs.ops[..], 1u64, @bufs.edges[..], 1u64, @bufs.work[..], 0u64));
+    bufs.work[0u64] = |prov|::WorkSettlement {
+        site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_EDGE, id: 43u32 },
+        units: 1u64
+    };
+    require_true(!|prov|::prov_work_settles_only_claimed_sites_slices(@bufs.ops[..], 1u64, @bufs.edges[..], 1u64, @bufs.work[..], 1u64));
 
     // Duplicate settlement of same operation rejected
-    |prov|::prov_clear_work(@mutable bufs.p);
-    require_true(|prov|::prov_push_work(
-        @mutable bufs.p,
-        |prov|::WorkSettlement {
-            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 2u32 },
-            units: 7u64
-        }
-    ));
-    require_true(|prov|::prov_push_work(
-        @mutable bufs.p,
-        |prov|::WorkSettlement {
-            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 2u32 },
-            units: 1u64
-        }
-    ));
-    require_true(!|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+    bufs.work[0u64] = |prov|::WorkSettlement {
+        site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 2u32 },
+        units: 7u64
+    };
+    bufs.work[1u64] = |prov|::WorkSettlement {
+        site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 2u32 },
+        units: 1u64
+    };
+    require_true(!|prov|::prov_work_settles_only_claimed_sites_slices(@bufs.ops[..], 1u64, @bufs.edges[..], 1u64, @bufs.work[..], 2u64));
 
     // Zero units rejected
-    |prov|::prov_clear_work(@mutable bufs.p);
-    require_true(|prov|::prov_push_work(
-        @mutable bufs.p,
-        |prov|::WorkSettlement {
-            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_EDGE, id: 3u32 },
-            units: 0u64
-        }
-    ));
-    require_true(!|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+    bufs.work[0u64] = |prov|::WorkSettlement {
+        site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_EDGE, id: 3u32 },
+        units: 0u64
+    };
+    require_true(!|prov|::prov_work_settles_only_claimed_sites_slices(@bufs.ops[..], 1u64, @bufs.edges[..], 1u64, @bufs.work[..], 1u64));
 
     // Edge site with same numeric id as claimed operation (2) rejected
-    |prov|::prov_clear_work(@mutable bufs.p);
-    require_true(|prov|::prov_push_work(
-        @mutable bufs.p,
-        |prov|::WorkSettlement {
-            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_EDGE, id: 2u32 },
-            units: 1u64
-        }
-    ));
-    require_true(!|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+    bufs.work[0u64] = |prov|::WorkSettlement {
+        site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_EDGE, id: 2u32 },
+        units: 1u64
+    };
+    require_true(!|prov|::prov_work_settles_only_claimed_sites_slices(@bufs.ops[..], 1u64, @bufs.edges[..], 1u64, @bufs.work[..], 1u64));
 
     // Large (20-entry) batch parity: valid when distinct, rejected on duplicate
-    |prov|::prov_init(@mutable bufs.p);
-    push_many_ops_and_work(@mutable bufs.p, 0u64, 20u64);
-    require_true(|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
-    require_true(|prov|::prov_push_work(
-        @mutable bufs.p,
-        |prov|::WorkSettlement {
-            site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 10u32 },
-            units: 1u64
-        }
-    ));
-    require_true(!|prov|::prov_work_settles_only_claimed_sites(@bufs.p));
+    fill_many_ops_and_work(@mutable bufs.ops[..], @mutable bufs.work[..], 0u64, 20u64);
+    require_true(|prov|::prov_work_settles_only_claimed_sites_slices(@bufs.ops[..], 20u64, @bufs.edges[..], 0u64, @bufs.work[..], 20u64));
+    bufs.work[20u64] = |prov|::WorkSettlement {
+        site: |prov|::PsiProvenanceSite { kind: |prov|::SITE_KIND_OPERATION, id: 10u32 },
+        units: 1u64
+    };
+    require_true(!|prov|::prov_work_settles_only_claimed_sites_slices(@bufs.ops[..], 20u64, @bufs.edges[..], 0u64, @bufs.work[..], 21u64));
 }
 
 public machine test_inlined_provenance_tracks_origin_and_transitive_obligations(
@@ -178,43 +143,36 @@ public machine test_inlined_provenance_tracks_origin_and_transitive_obligations(
 )
     satisfies ProvenanceTests::run
     crashes? Trap {
-    // Leaf instruction in machine 3 carries obligation 41.
-    |prov|::prov_init(@mutable bufs.leaf);
-    require_true(!|prov|::prov_has_any_obligations(@bufs.leaf));
-    require_true(|prov|::prov_push_obligation(@mutable bufs.leaf, 41u32));
-    require_true(|prov|::prov_has_any_obligations(@bufs.leaf));
+    // Leaf instruction in machine 3 carries obligation 41; middle carries obligation 22.
+    let leaf_obs: [u32; 1] = [41u32];
+    let empty_nested: [|prov|::InlinedObligation; 0] = [];
+    let mid_res: |prov|::AttachInlinedResult = |prov|::prov_attach_inlined_slices(
+        @mutable bufs.middle_inlined[..],
+        0u64,
+        @leaf_obs[..],
+        @empty_nested[..],
+        3u64
+    );
+    require_true(mid_res.ok && mid_res.count == 1u64);
+    require_true(bufs.middle_inlined[0u64].machine_id == 3u64 && bufs.middle_inlined[0u64].obligation_id == 41u32);
 
-    // Inline leaf (machine 3) into middle (machine 2) which also carries obligation 22.
-    |prov|::prov_init(@mutable bufs.middle);
-    require_true(|prov|::prov_push_operation(@mutable bufs.middle, 20u32));
-    require_true(|prov|::prov_push_obligation(@mutable bufs.middle, 22u32));
-    require_true(|prov|::prov_attach_inlined(@mutable bufs.middle, @bufs.leaf, 3u64));
-    require_true(bufs.middle.has_inlined_machine && bufs.middle.inlined_machine_id == 3u64);
-    require_true(bufs.middle.inlined_obligation_count == 1u64);
-    require_true(|prov|::prov_contains_inlined_obligation(@bufs.middle, 3u64, 41u32));
-
-    // Inline middle (machine 2) into root (machine 1): originating machine stays 3,
-    // and both (2, 22) and (3, 41) survive without polluting root's own obligations.
-    |prov|::prov_init(@mutable bufs.p);
-    require_true(|prov|::prov_push_operation(@mutable bufs.p, 10u32));
-    require_true(|prov|::prov_attach_inlined(@mutable bufs.p, @bufs.middle, 2u64));
-    require_true(!|prov|::prov_is_empty(@bufs.p));
-    require_true(bufs.p.has_inlined_machine && bufs.p.inlined_machine_id == 3u64);
-    require_true(bufs.p.obligation_count == 0u64);
-    require_true(|prov|::prov_has_any_obligations(@bufs.p));
-    require_true(bufs.p.inlined_obligation_count == 2u64);
-    require_true(|prov|::prov_contains_inlined_obligation(@bufs.p, 2u64, 22u32));
-    require_true(|prov|::prov_contains_inlined_obligation(@bufs.p, 3u64, 41u32));
+    // Inline middle (machine 2, own obligation 22 + nested (3, 41)) into root:
+    // both (2, 22) and (3, 41) survive.
+    let mid_obs: [u32; 1] = [22u32];
+    let root_res: |prov|::AttachInlinedResult = |prov|::prov_attach_inlined_slices(
+        @mutable bufs.inlined[..],
+        0u64,
+        @mid_obs[..],
+        @bufs.middle_inlined[0u64..1u64],
+        2u64
+    );
+    require_true(root_res.ok && root_res.count == 2u64);
+    require_true(bufs.inlined[0u64].machine_id == 2u64 && bufs.inlined[0u64].obligation_id == 22u32);
+    require_true(bufs.inlined[1u64].machine_id == 3u64 && bufs.inlined[1u64].obligation_id == 41u32);
 
     // Deduplication: pushing an already-recorded inlined obligation is a no-op.
-    require_true(|prov|::prov_push_inlined_obligation(@mutable bufs.p, 3u64, 41u32));
-    require_true(bufs.p.inlined_obligation_count == 2u64);
-
-    // Clearing work never clears inlined machine or inlined obligations.
-    |prov|::prov_clear_work(@mutable bufs.p);
-    require_true(!|prov|::prov_is_empty(@bufs.p));
-    require_true(bufs.p.has_inlined_machine && bufs.p.inlined_machine_id == 3u64);
-    require_true(bufs.p.inlined_obligation_count == 2u64);
+    let dup_res: |prov|::AttachInlinedResult = |prov|::prov_push_inlined_obligation_slice(@mutable bufs.inlined[..], 2u64, 3u64, 41u32);
+    require_true(dup_res.ok && dup_res.count == 2u64);
 }
 
 public machine test_provenance_slices_beyond_64_entries_and_fail_closed(
@@ -222,7 +180,7 @@ public machine test_provenance_slices_beyond_64_entries_and_fail_closed(
 )
     satisfies ProvenanceTests::run
     crashes? Trap {
-    |prov|::prov_init(@mutable bufs.p);
+    bufs.ops[0u64] = 0u32;
     // 72 claimed ops (100..172), 72 claimed edges (200..272), 72 work settlements (> 64-entry fixed cap).
     mutable ops: [u32; 72];
     mutable edges: [u32; 72];
