@@ -1668,9 +1668,23 @@ pub(crate) fn emit(
             return Err(invalid());
         }
         let root = reference_input::root_type(source, argument.place).ok_or_else(invalid)?;
-        let (_, selected) =
-            terminal_semantics::canonical_static_projection(geometry.iter(), root, &argument.path)
-                .ok_or_else(invalid)?;
+        let selected_id = (!argument.path.iter().any(|segment| {
+            matches!(
+                segment,
+                terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
+            )
+        }))
+        .then(|| {
+            terminal_semantics::runtime_structural_copy_type(
+                geometry.iter(),
+                root,
+                &argument.path,
+                None,
+            )
+        })
+        .flatten()
+        .ok_or_else(invalid)?;
+        let selected = geometry.declaration(selected_id).map_err(|_| invalid())?;
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"

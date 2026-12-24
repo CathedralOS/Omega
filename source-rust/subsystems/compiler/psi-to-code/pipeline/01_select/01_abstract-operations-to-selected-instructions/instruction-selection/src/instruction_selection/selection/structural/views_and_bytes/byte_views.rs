@@ -211,6 +211,20 @@ pub(crate) fn byte_observation(
                 return Err(invalid());
             }
             if source.path.is_empty()
+                && expected == 8
+                && let Some(const_len) = builder.transport.vector_ssa.view_length(source.place)
+            {
+                let result = row.result.ok_or(invalid())?;
+                let output =
+                    builder.register(result.value, result.definition_site, result.scalar_type)?;
+                builder.emit_materialize_i64(
+                    semantic_vocabulary::IntegerValue::Unsigned(u128::from(const_len)),
+                    output,
+                    provenance(row),
+                )?;
+                return Ok(output);
+            }
+            if source.path.is_empty()
                 && let Some(view) = builder.transport.view(source.place).copied()
             {
                 byte_sequence_length_from_view(builder, row, view, *length_byte_offset)

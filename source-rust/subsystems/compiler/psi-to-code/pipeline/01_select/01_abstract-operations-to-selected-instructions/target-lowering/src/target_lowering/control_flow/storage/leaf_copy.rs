@@ -167,18 +167,46 @@ pub(crate) fn copy_extent<'a>(
     site: &mut RowSite<'_, 'a>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
+    let occurrence_access = match path {
+        abstract_operations::StructuralCopyPath::Ordinary(path) if path.is_empty() => function
+            .arrival_parameter(source)
+            .map(|parameter| parameter.access)
+            .or_else(|| {
+                function.operations().find_map(|operation| {
+                    let declaration = operation.structural_storage()?;
+                    (declaration.place == source).then(|| {
+                        terminal_semantics::descriptor_results::descriptor_value_access_in(
+                            types.declarations(),
+                            declaration.structural_type,
+                            declaration.multiplicity,
+                        )
+                        .unwrap_or(declaration.access)
+                    })
+                })
+            }),
+        abstract_operations::StructuralCopyPath::Ordinary(_)
+        | abstract_operations::StructuralCopyPath::Case(_) => None,
+    };
     let (endpoint, shape, byte_offset, indices) = match path {
         abstract_operations::StructuralCopyPath::Case(path) => {
             let (endpoint, shape, offset) =
                 crate::target_lowering::structural_layout::case_projection(root_type, path, types)?;
             (endpoint, shape, offset, Vec::new())
         }
-        abstract_operations::StructuralCopyPath::Ordinary(path) if path.is_empty() => (
-            root_type,
-            structural_shape(root_type, types)?,
-            0,
-            Vec::new(),
-        ),
+        abstract_operations::StructuralCopyPath::Ordinary(path) if path.is_empty() => {
+            let root_shape = if let Some(access) = occurrence_access
+                && types
+                    .get(root_type)
+                    .is_some_and(|decl| decl.shape.is_view_descriptor())
+            {
+                types
+                    .formal_storage_shape(root_type, access)
+                    .map_err(LoweringError::NativeStructuralLayout)?
+            } else {
+                structural_shape(root_type, types)?
+            };
+            (root_type, root_shape, 0, Vec::new())
+        }
         abstract_operations::StructuralCopyPath::Ordinary(path) => {
             crate::target_lowering::structural_layout::runtime_leaf_copy_projection_at(
                 root_type,
@@ -210,38 +238,16 @@ pub(crate) fn copy_extent<'a>(
                 result,
                 function.operations(),
             );
-        if !quotient {
-            let occurrence_access = match path {
-                abstract_operations::StructuralCopyPath::Ordinary(path) if path.is_empty() => {
-                    function
-                        .arrival_parameter(source)
-                        .map(|parameter| parameter.access)
-                        .or_else(|| {
-                            function.operations().find_map(|operation| {
-                                let declaration = operation.structural_storage()?;
-                                (declaration.place == source).then(|| {
-                                    terminal_semantics::descriptor_results::descriptor_value_access_in(
-                                        types.declarations(),
-                                        declaration.structural_type,
-                                        declaration.multiplicity,
-                                    )
-                                    .unwrap_or(declaration.access)
-                                })
-                            })
-                        })
-                }
-                abstract_operations::StructuralCopyPath::Ordinary(_)
-                | abstract_operations::StructuralCopyPath::Case(_) => None,
-            };
-            if !terminal_semantics::shared_descriptor_copy_matches(
+        if !quotient
+            && !terminal_semantics::descriptor_copy_matches(
                 types.declarations(),
                 endpoint,
                 occurrence_access,
                 result.structural_type,
                 result.multiplicity,
-            ) {
-                return Err(LoweringError::unsupported_control_flow(function.machine));
-            }
+            )
+        {
+            return Err(LoweringError::unsupported_control_flow(function.machine));
         }
     }
     let indices = super::scalar_sources::runtime_indices(

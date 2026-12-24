@@ -44,6 +44,8 @@ pub const AARCH64_FLOAT_RESULT_SATURATING: RegisterConstraintKey =
     RegisterConstraintKey::instruction(789);
 
 pub const AARCH64_STREAMING_COPY: RegisterConstraintKey = RegisterConstraintKey::instruction(1904);
+pub const AARCH64_VECTOR_COPY_BYTES: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1905);
 pub const AARCH64_COPY_BYTES: RegisterConstraintKey = RegisterConstraintKey::instruction(752);
 
 pub const AARCH64_LOAD_ENCODED_SCALAR: RegisterConstraintKey =
@@ -769,7 +771,7 @@ pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
 
 // Static base roster of required AArch64 constraints; `constraint_catalog`
 // appends dynamic call-family and Linux syscall keys to `catalog.required`.
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 395] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 396] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_RETURN,
@@ -1162,6 +1164,7 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 395] = 
     AARCH64_CPU_PAUSE,
     AARCH64_PREFETCH_READ,
     AARCH64_STREAMING_COPY,
+    AARCH64_VECTOR_COPY_BYTES,
     AARCH64_ATOMIC_COMPARE_EXCHANGE_WIDE,
     AARCH64_COUNT_ONES_U64,
     AARCH64_COUNT_ONES_U32,

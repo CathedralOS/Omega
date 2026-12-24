@@ -149,6 +149,26 @@ pub(crate) fn create(
     } else {
         None
     };
+    if indices.is_empty()
+        && source.path.is_empty()
+        && source.access == terminal_psi::StructuralAccess::SharedBorrow
+        && builder.transport.vector_ssa.spec(result.place).is_some()
+        && builder
+            .transport
+            .forward_packed_vectors(source.place, result.place)
+    {
+        builder.pending_provenance.operations.push(row.operation);
+        builder.pending_provenance.obligations.push(*obligation);
+        builder
+            .pending_provenance
+            .values
+            .extend([*start, *end, *length]);
+        builder
+            .pending_provenance
+            .work
+            .extend(row.work.iter().cloned());
+        return Ok(());
+    }
     // A subslice of an established view of the same kind offsets into
     // that view's backing instead of re-deriving it from the source.
     let parent = if !source.path.is_empty() {

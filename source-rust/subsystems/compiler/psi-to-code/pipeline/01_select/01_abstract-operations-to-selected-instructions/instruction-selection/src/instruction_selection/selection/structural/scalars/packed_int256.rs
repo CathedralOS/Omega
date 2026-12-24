@@ -397,9 +397,23 @@ pub(super) fn emit_int256(
             return Err(invalid());
         }
         let root = reference_input::root_type(source, argument.place).ok_or_else(invalid)?;
-        let (_, selected) =
-            terminal_semantics::canonical_static_projection(geometry.iter(), root, &argument.path)
-                .ok_or_else(invalid)?;
+        let selected_id = (!argument.path.iter().any(|segment| {
+            matches!(
+                segment,
+                terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
+            )
+        }))
+        .then(|| {
+            terminal_semantics::runtime_structural_copy_type(
+                geometry.iter(),
+                root,
+                &argument.path,
+                None,
+            )
+        })
+        .flatten()
+        .ok_or_else(invalid)?;
+        let selected = geometry.declaration(selected_id).map_err(|_| invalid())?;
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
@@ -1775,9 +1789,9 @@ fn emit_integer_chunks_128(
                 };
                 let key = builder.constraints.for_semantic(sem).ok_or_else(invalid)?;
                 for half in [0u32, 1] {
-                    let (ptr_opt, place, off, _) = input_ptrs[0];
-                    let ptr = ptr_opt.ok_or_else(invalid)?;
                     let input = if widen {
+                        let (ptr_opt, place, off, _) = input_ptrs[0];
+                        let ptr = ptr_opt.ok_or_else(invalid)?;
                         let load64 = builder
                             .constraints
                             .packed_load_64_zero_extend
@@ -2555,87 +2569,127 @@ fn emit_integer_chunks_128(
                 }
             }
             Un::WidenU8x16ToI16x16 => {
-                let load64 = builder
-                    .constraints
-                    .packed_load_64_zero_extend
-                    .ok_or_else(invalid)?;
                 let reg_key = builder
                     .constraints
                     .for_semantic(MachineSemanticKind::PackedWidenU8x8ToI16x8Reg)
                     .ok_or_else(invalid)?;
-                let (ptr_opt, place, base_off, _) = input_ptrs[0];
-                let ptr = ptr_opt.ok_or_else(invalid)?;
-                for (src_off, dst_off) in [(0u32, 0u32), (8u32, 16u32)] {
-                    let vsrc = push_typed_scratch(builder, load64, 1, vec_ty)?;
-                    memory(
-                        builder,
-                        row,
-                        place,
-                        base_off + src_off,
-                        8,
-                        SelectedMemoryAccessRole::ReadPlace,
-                    )?;
-                    builder.emit(
-                        SelectedInstructionKind::PackedLoad64ZeroExtend {
-                            byte_offset: src_off,
-                        },
-                        load64,
-                        &[ptr, vsrc],
-                        provenance(row),
-                    )?;
-                    let vout = push_typed_scratch(builder, reg_key, 1, vec_ty)?;
+                if let Some(high_key) = builder
+                    .constraints
+                    .for_semantic(MachineSemanticKind::PackedWidenHighU8x16ToI16x8Reg)
+                {
+                    let vsrc = emit_load128(builder, input_ptrs[0], 0)?;
+                    let vlo = push_typed_scratch(builder, reg_key, 1, vec_ty)?;
                     builder.emit(
                         SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg,
                         reg_key,
-                        &[vsrc, vout],
+                        &[vsrc, vlo],
                         provenance(row),
                     )?;
-                    emit_store128(builder, vout, dst_off)?;
+                    emit_store128(builder, vlo, 0)?;
+                    let vhi = push_typed_scratch(builder, high_key, 1, vec_ty)?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedWidenHighU8x16ToI16x8Reg,
+                        high_key,
+                        &[vsrc, vhi],
+                        provenance(row),
+                    )?;
+                    emit_store128(builder, vhi, 16)?;
+                } else {
+                    let load64 = builder
+                        .constraints
+                        .packed_load_64_zero_extend
+                        .ok_or_else(invalid)?;
+                    let (ptr_opt, place, base_off, _) = input_ptrs[0];
+                    let ptr = ptr_opt.ok_or_else(invalid)?;
+                    for (src_off, dst_off) in [(0u32, 0u32), (8u32, 16u32)] {
+                        let vsrc = push_typed_scratch(builder, load64, 1, vec_ty)?;
+                        memory(
+                            builder,
+                            row,
+                            place,
+                            base_off + src_off,
+                            8,
+                            SelectedMemoryAccessRole::ReadPlace,
+                        )?;
+                        builder.emit(
+                            SelectedInstructionKind::PackedLoad64ZeroExtend {
+                                byte_offset: src_off,
+                            },
+                            load64,
+                            &[ptr, vsrc],
+                            provenance(row),
+                        )?;
+                        let vout = push_typed_scratch(builder, reg_key, 1, vec_ty)?;
+                        builder.emit(
+                            SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg,
+                            reg_key,
+                            &[vsrc, vout],
+                            provenance(row),
+                        )?;
+                        emit_store128(builder, vout, dst_off)?;
+                    }
                 }
             }
             Un::WidenLowInLanesU8x32ToI16x16 | Un::WidenHighInLanesU8x32ToI16x16 => {
-                let load64 = builder
-                    .constraints
-                    .packed_load_64_zero_extend
-                    .ok_or_else(invalid)?;
                 let reg_key = builder
                     .constraints
                     .for_semantic(MachineSemanticKind::PackedWidenU8x8ToI16x8Reg)
                     .ok_or_else(invalid)?;
-                let (ptr_opt, place, base_off, _) = input_ptrs[0];
-                let ptr = ptr_opt.ok_or_else(invalid)?;
-                let start = if matches!(operation, Un::WidenLowInLanesU8x32ToI16x16) {
-                    0u32
+                let is_low = matches!(operation, Un::WidenLowInLanesU8x32ToI16x16);
+                if let Some(high_key) = builder
+                    .constraints
+                    .for_semantic(MachineSemanticKind::PackedWidenHighU8x16ToI16x8Reg)
+                {
+                    let (widen_kind, widen_key) = if is_low {
+                        (SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg, reg_key)
+                    } else {
+                        (
+                            SelectedInstructionKind::PackedWidenHighU8x16ToI16x8Reg,
+                            high_key,
+                        )
+                    };
+                    for half in [0u32, 16u32] {
+                        let vsrc = emit_load128(builder, input_ptrs[0], half)?;
+                        let vout = push_typed_scratch(builder, widen_key, 1, vec_ty)?;
+                        builder.emit(widen_kind, widen_key, &[vsrc, vout], provenance(row))?;
+                        emit_store128(builder, vout, half)?;
+                    }
                 } else {
-                    8u32
-                };
-                for half in [0u32, 16u32] {
-                    let src_off = half + start;
-                    let vsrc = push_typed_scratch(builder, load64, 1, vec_ty)?;
-                    memory(
-                        builder,
-                        row,
-                        place,
-                        base_off + src_off,
-                        8,
-                        SelectedMemoryAccessRole::ReadPlace,
-                    )?;
-                    builder.emit(
-                        SelectedInstructionKind::PackedLoad64ZeroExtend {
-                            byte_offset: src_off,
-                        },
-                        load64,
-                        &[ptr, vsrc],
-                        provenance(row),
-                    )?;
-                    let vout = push_typed_scratch(builder, reg_key, 1, vec_ty)?;
-                    builder.emit(
-                        SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg,
-                        reg_key,
-                        &[vsrc, vout],
-                        provenance(row),
-                    )?;
-                    emit_store128(builder, vout, half)?;
+                    let load64 = builder
+                        .constraints
+                        .packed_load_64_zero_extend
+                        .ok_or_else(invalid)?;
+                    let (ptr_opt, place, base_off, _) = input_ptrs[0];
+                    let ptr = ptr_opt.ok_or_else(invalid)?;
+                    let start = if is_low { 0u32 } else { 8u32 };
+                    for half in [0u32, 16u32] {
+                        let src_off = half + start;
+                        let vsrc = push_typed_scratch(builder, load64, 1, vec_ty)?;
+                        memory(
+                            builder,
+                            row,
+                            place,
+                            base_off + src_off,
+                            8,
+                            SelectedMemoryAccessRole::ReadPlace,
+                        )?;
+                        builder.emit(
+                            SelectedInstructionKind::PackedLoad64ZeroExtend {
+                                byte_offset: src_off,
+                            },
+                            load64,
+                            &[ptr, vsrc],
+                            provenance(row),
+                        )?;
+                        let vout = push_typed_scratch(builder, reg_key, 1, vec_ty)?;
+                        builder.emit(
+                            SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg,
+                            reg_key,
+                            &[vsrc, vout],
+                            provenance(row),
+                        )?;
+                        emit_store128(builder, vout, half)?;
+                    }
                 }
             }
             Un::LowHalfU8x32

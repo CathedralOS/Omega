@@ -3391,7 +3391,13 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                                 RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                             )
                         })
-                        && is_pure_provenance(&inst.provenance)
+                        && (is_pure_provenance(&inst.provenance)
+                            || (plain_reads.get(inst.id.0) == Some(&true)
+                                && !inst.provenance.has_any_obligations()
+                                && inst.provenance.edges.is_empty()
+                                && inst.implicit_uses.is_empty()
+                                && inst.implicit_defs.is_empty()
+                                && inst.clobbers.is_empty()))
                         && !obligation_read_insts.contains(inst.id.0)
                         && !has_protected_foreign_op(inst, protected_foreign_ops)
                     {
@@ -3438,8 +3444,6 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                                 && inst.implicit_uses.is_empty()
                                 && inst.implicit_defs.is_empty()
                                 && inst.clobbers.is_empty()
-                                && !frame_slot_ptr
-                                    .contains_key(inst.operands[0].virtual_register.0)
                                 && view_desc_load_key(inst).is_none()))
                         && !obligation_read_insts.contains(inst.id.0)
                         && !has_protected_foreign_op(inst, protected_foreign_ops)

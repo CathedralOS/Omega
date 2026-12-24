@@ -32,6 +32,36 @@ pub fn shared_descriptor_copy_matches<'types>(
             == Some(StructuralAccess::SharedBorrow)
 }
 
+pub fn descriptor_copy_matches<'types>(
+    types: impl crate::StructuralDeclarations<'types>,
+    source: StructuralTypeId,
+    occurrence_access: Option<StructuralAccess>,
+    destination: StructuralTypeId,
+    destination_multiplicity: terminal_psi::StructuralMultiplicity,
+) -> bool {
+    let Some(source) = crate::structural_declaration(types.clone(), source) else {
+        return false;
+    };
+    let Some(destination) = crate::structural_declaration(types.clone(), destination) else {
+        return false;
+    };
+    let Some(source_access) = descriptor_declared_access(&source.shape)
+        .flatten()
+        .or(occurrence_access)
+    else {
+        return false;
+    };
+    let Some(destination_access) =
+        descriptor_value_access_in(types, destination.id, destination_multiplicity)
+    else {
+        return false;
+    };
+    descriptor_geometry_matches(&source.shape, &destination.shape)
+        && (source_access == destination_access
+            || (source_access == StructuralAccess::MutableBorrow
+                && destination_access == StructuralAccess::SharedBorrow))
+}
+
 pub fn descriptor_value_transfer_matches<'types>(
     types: impl crate::StructuralDeclarations<'types>,
     source: StructuralTypeId,

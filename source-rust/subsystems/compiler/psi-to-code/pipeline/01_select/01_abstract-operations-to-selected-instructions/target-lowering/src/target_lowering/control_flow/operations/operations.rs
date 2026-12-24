@@ -482,14 +482,25 @@ pub(crate) fn lower_operation<'a>(
                 terminal_semantics::PackedArrayRole::Result,
             ).ok_or_else(invalid)?;
             let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
-            let (_, selected) = terminal_semantics::canonical_static_projection(
-                types.declarations(), root, &source.path,
-            ).ok_or_else(invalid)?;
+            let selected_id = (!source
+                .path
+                .iter()
+                .any(|segment| matches!(segment, terminal_psi::StructuralPathSegment::RuntimeIndex { .. })))
+                .then(|| {
+                    terminal_semantics::runtime_structural_copy_type(
+                        types.declarations(),
+                        root,
+                        &source.path,
+                        None,
+                    )
+                })
+                .flatten()
+                .ok_or_else(invalid)?;
             if source.access != terminal_psi::StructuralAccess::SharedBorrow
                 || source.place == result.place
                 || terminal_semantics::packed_integer_unary_array_type(
                     types.declarations(),
-                    selected.id,
+                    selected_id,
                     *operation,
                     terminal_semantics::PackedArrayRole::Input,
                 ).is_none()
@@ -515,9 +526,20 @@ pub(crate) fn lower_operation<'a>(
             ).ok_or_else(invalid)?;
             for (index, source) in [left, right].into_iter().enumerate() {
                 let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
-                let (_, selected) = terminal_semantics::canonical_static_projection(
-                    types.declarations(), root, &source.path,
-                ).ok_or_else(invalid)?;
+                let selected_id = (!source
+                    .path
+                    .iter()
+                    .any(|segment| matches!(segment, terminal_psi::StructuralPathSegment::RuntimeIndex { .. })))
+                    .then(|| {
+                        terminal_semantics::runtime_structural_copy_type(
+                            types.declarations(),
+                            root,
+                            &source.path,
+                            None,
+                        )
+                    })
+                    .flatten()
+                    .ok_or_else(invalid)?;
                 let role = if index == 1 {
                     terminal_semantics::PackedArrayRole::RightInput
                 } else {
@@ -527,7 +549,7 @@ pub(crate) fn lower_operation<'a>(
                     || source.place == result.place
                     || terminal_semantics::packed_integer_array_type(
                         types.declarations(),
-                        selected.id,
+                        selected_id,
                         *operation,
                         role,
                     )
@@ -555,14 +577,25 @@ pub(crate) fn lower_operation<'a>(
                 PackedFloatRole::Result,
             ).ok_or_else(invalid)?;
             let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
-            let (_, selected) = terminal_semantics::canonical_static_projection(
-                types.declarations(), root, &source.path,
-            ).ok_or_else(invalid)?;
+            let selected_id = (!source
+                .path
+                .iter()
+                .any(|segment| matches!(segment, terminal_psi::StructuralPathSegment::RuntimeIndex { .. })))
+                .then(|| {
+                    terminal_semantics::runtime_structural_copy_type(
+                        types.declarations(),
+                        root,
+                        &source.path,
+                        None,
+                    )
+                })
+                .flatten()
+                .ok_or_else(invalid)?;
             if source.access != terminal_psi::StructuralAccess::SharedBorrow
                 || source.place == result.place
                 || terminal_semantics::packed_float_unary_operand_type(
                     types.declarations(),
-                    selected.id,
+                    selected_id,
                     *operation,
                     PackedFloatRole::FirstInput,
                 )
@@ -593,14 +626,25 @@ pub(crate) fn lower_operation<'a>(
                 (right, PackedFloatRole::SecondInput),
             ] {
                 let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
-                let (_, selected) = terminal_semantics::canonical_static_projection(
-                    types.declarations(), root, &source.path,
-                ).ok_or_else(invalid)?;
+                let selected_id = (!source
+                    .path
+                    .iter()
+                    .any(|segment| matches!(segment, terminal_psi::StructuralPathSegment::RuntimeIndex { .. })))
+                    .then(|| {
+                        terminal_semantics::runtime_structural_copy_type(
+                            types.declarations(),
+                            root,
+                            &source.path,
+                            None,
+                        )
+                    })
+                    .flatten()
+                    .ok_or_else(invalid)?;
                 if source.access != terminal_psi::StructuralAccess::SharedBorrow
                     || source.place == result.place
                     || terminal_semantics::packed_float_binary_operand_type(
                         types.declarations(),
-                        selected.id,
+                        selected_id,
                         *operation,
                         role,
                     )
@@ -633,14 +677,25 @@ pub(crate) fn lower_operation<'a>(
                 (c, PackedArrayRole::ThirdInput),
             ] {
                 let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
-                let (_, selected) = terminal_semantics::canonical_static_projection(
-                    types.declarations(), root, &source.path,
-                ).ok_or_else(invalid)?;
+                let selected_id = (!source
+                    .path
+                    .iter()
+                    .any(|segment| matches!(segment, terminal_psi::StructuralPathSegment::RuntimeIndex { .. })))
+                    .then(|| {
+                        terminal_semantics::runtime_structural_copy_type(
+                            types.declarations(),
+                            root,
+                            &source.path,
+                            None,
+                        )
+                    })
+                    .flatten()
+                    .ok_or_else(invalid)?;
                 if source.access != terminal_psi::StructuralAccess::SharedBorrow
                     || source.place == result.place
                     || terminal_semantics::packed_integer_ternary_array_type(
                         types.declarations(),
-                        selected.id,
+                        selected_id,
                         *operation,
                         role,
                     )
@@ -673,14 +728,25 @@ pub(crate) fn lower_operation<'a>(
                 (c, PackedFloatRole::ThirdInput),
             ] {
                 let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
-                let (_, selected) = terminal_semantics::canonical_static_projection(
-                    types.declarations(), root, &source.path,
-                ).ok_or_else(invalid)?;
+                let selected_id = (!source
+                    .path
+                    .iter()
+                    .any(|segment| matches!(segment, terminal_psi::StructuralPathSegment::RuntimeIndex { .. })))
+                    .then(|| {
+                        terminal_semantics::runtime_structural_copy_type(
+                            types.declarations(),
+                            root,
+                            &source.path,
+                            None,
+                        )
+                    })
+                    .flatten()
+                    .ok_or_else(invalid)?;
                 if source.access != terminal_psi::StructuralAccess::SharedBorrow
                     || source.place == result.place
                     || terminal_semantics::packed_float_ternary_operand_type(
                         types.declarations(),
-                        selected.id,
+                        selected_id,
                         *operation,
                         role,
                     )

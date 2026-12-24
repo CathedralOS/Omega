@@ -58,32 +58,44 @@ pub(crate) fn retained_fact<'a>(
 ) -> Result<optimization_core::AcceptedObligationFactIdentity, LegalizationError> {
     let lookup = facts.into();
     let owner = owner.into();
-    let (resolved_machine, resolved_owner) = match lookup.origins {
+    let (resolved_machine, resolved_owner, resolved_obligation) = match lookup.origins {
         Some(origins) if !origins.is_empty() => match owner {
             AcceptedObligationOwner::Operation(op) => {
-                let (origin_machine, origin_op) = origins.resolve_operation(machine, op);
+                let (origin_machine, origin_op, origin_obligation) =
+                    origins.resolve_obligation(machine, op, obligation);
                 (
                     origin_machine,
                     AcceptedObligationOwner::Operation(origin_op),
+                    origin_obligation,
                 )
             }
             AcceptedObligationOwner::Edge(edge) => {
                 let (origin_machine, origin_edge) = origins.resolve_edge(machine, edge);
-                (origin_machine, AcceptedObligationOwner::Edge(origin_edge))
+                (
+                    origin_machine,
+                    AcceptedObligationOwner::Edge(origin_edge),
+                    obligation,
+                )
             }
             AcceptedObligationOwner::Terminator(block) => {
                 let (origin_machine, origin_block) = origins.resolve_block(machine, block);
                 (
                     origin_machine,
                     AcceptedObligationOwner::Terminator(origin_block),
+                    obligation,
                 )
             }
         },
-        _ => (machine, owner),
+        _ => (machine, owner, obligation),
     };
-    matching_fact(lookup.facts, resolved_machine, resolved_owner, obligation)
-        .map(|fact| fact.identity)
-        .ok_or_else(LegalizationError::custody)
+    matching_fact(
+        lookup.facts,
+        resolved_machine,
+        resolved_owner,
+        resolved_obligation,
+    )
+    .map(|fact| fact.identity)
+    .ok_or_else(LegalizationError::custody)
 }
 
 fn matching_fact(

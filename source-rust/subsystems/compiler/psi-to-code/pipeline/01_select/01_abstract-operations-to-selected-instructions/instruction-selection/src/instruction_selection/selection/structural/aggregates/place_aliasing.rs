@@ -1500,6 +1500,9 @@ impl PlaceAliasingFacts {
                         )
                         || is_view_descriptor(source, result.structural_type)
                         || mutated.binary_search(&result.place).is_ok()
+                        || deferred_locals
+                            .iter()
+                            .any(|entry| entry.source == result.place)
                         || opaque_escapes_block
                     {
                         continue;
@@ -1696,6 +1699,13 @@ impl PlaceAliasingFacts {
     }
 
     pub(crate) fn is_immutable_source(&self, place: PlaceId) -> bool {
+        if self
+            .same_block_unmutated_leaf_copies
+            .iter()
+            .any(|&(_, copy_place)| copy_place == place)
+        {
+            return false;
+        }
         self.mutated.binary_search(&place).is_err()
             || self
                 .deferred_locals

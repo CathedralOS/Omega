@@ -2368,6 +2368,14 @@ pub fn aarch64_register_constraint_catalog(
         AARCH64_COPY_BYTES,
         use_then_early_clobber(5, 3),
     ));
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::AARCH64_VECTOR_COPY_BYTES,
+        operands: use_then_early_clobber(5, 3),
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: units(&["nzcv", "q0", "q1", "q2", "q3"]),
+    });
     constraints.push(nzcv_clobbering_row(
         RegisterConstraintId(0),
         AARCH64_ZERO_BYTES,

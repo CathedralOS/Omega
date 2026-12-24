@@ -280,6 +280,29 @@ pub(crate) fn promote_and_simplify_tracking_changes_with_policy(
             })?;
             facts.may_have_mutated = true;
         }
+        // On AArch64, NEON is architecturally baseline; upgrade surviving scalar
+        // `CopyBytes` loops to 64-byte NEON `VectorCopyBytes` in functions admitted
+        // for opportunistic vector registers (interrupt handlers and no-vector
+        // functions returned early above).
+        if environment.target().architecture == target::Architecture::Aarch64
+            && let Some(vector_copy_key) = keys.vector_copy_bytes
+            && let Some(vector_copy_row) = environment.constraint(vector_copy_key)
+        {
+            let mut promoted_copy = false;
+            for block in &mut function.blocks {
+                for inst in &mut block.instructions {
+                    if inst.kind == SelectedInstructionKind::CopyBytes {
+                        inst.kind = SelectedInstructionKind::VectorCopyBytes;
+                        inst.constraint = vector_copy_key;
+                        inst.implicit_uses = (vector_copy_row.implicit_uses.as_slice()).into();
+                        inst.implicit_defs = (vector_copy_row.implicit_defs.as_slice()).into();
+                        inst.clobbers = (vector_copy_row.clobbers.as_slice()).into();
+                        promoted_copy = true;
+                    }
+                }
+            }
+            facts.may_have_mutated |= promoted_copy;
+        }
         // A probe can establish caller or local facts even in a function
         // that contains no candidate instruction of its own.
         facts.late_x86_rewrites |= contracts.is_some() && has_feature_probe(function);
@@ -1600,6 +1623,44 @@ fn promote_function(
         renumber_function(function);
     }
 
+    // Re-run LICM after CFG contraction, loop unrolling, and diamond if-conversion
+    // expose unique `Jump` preheaders and lower in-loop register pressure.
+    if cfg_mutated || if_converted_any {
+        let post_cfg_multi_def = post_contract_multi_def_opt
+            .take()
+            .unwrap_or_else(|| collect_multi_def_vregs(function));
+        machine.refresh(function);
+        machine_fresh = true;
+        if licm::hoist_with_machine(
+            machine,
+            function,
+            environment,
+            vec128_class,
+            |slot| slot_sizes.get(&slot).copied().unwrap_or(0),
+            |vreg| post_cfg_multi_def.contains(&vreg),
+        ) {
+            machine_fresh = false;
+            let post_licm_multi_def = collect_multi_def_vregs(function);
+            let post_licm_slots =
+                analyze_non_escaping_slots(function, &slot_sizes, &post_licm_multi_def);
+            cleanup::dce_and_copy_prop_with_scratch(
+                function,
+                &slot_sizes,
+                &post_licm_slots.non_escaping_slots,
+                &post_licm_slots.structural_edge_read_slots,
+                |v| post_licm_multi_def.contains(&v),
+                |id| folded_ext_load_ids.contains(&id),
+                true,
+                dce_scratch,
+            );
+            reconcile_memory_accesses_with(function, |_| None, |_| false);
+            prune_dead_metadata(function);
+            renumber_function(function);
+        } else {
+            post_contract_multi_def_opt = Some(post_cfg_multi_def);
+        }
+    }
+
     // Fold FrameAddress, AddressOffset, and scaled-index address arithmetic
     // directly into target Load/Store addressing modes, then fuse single-use
     // x86-64 Load64/Load8 into memory-operand compare/add forms, then DCE the
@@ -1728,8 +1789,8 @@ fn promote_function(
             |_| false,
         );
         prune_dead_metadata(function);
+        let mut post_addr_if_converted = false;
         if folded_addr {
-            let mut post_addr_if_converted = false;
             for _ in 0..6 {
                 if !if_convert::if_convert_diamonds_with_publication(
                     function,
@@ -1768,6 +1829,26 @@ fn promote_function(
                 prune_dead_metadata(function);
             }
         }
+        if !post_addr_if_converted
+            && (aeg_changed || strength_reduced)
+            && if_convert::fold_select_flag_reuse(function, environment, keys)
+        {
+            let post_flag_multi_def = collect_multi_def_vregs(function);
+            let empty_non_escaping = FlatSet::new();
+            let empty_edge_reads = FlatMap::new();
+            cleanup::dce_and_copy_prop_with_scratch(
+                function,
+                &slot_sizes,
+                &empty_non_escaping,
+                &empty_edge_reads,
+                |v| post_flag_multi_def.contains(&v),
+                |id| folded_ext_load_ids.contains(&id),
+                true,
+                dce_scratch,
+            );
+            reconcile_memory_accesses_with(function, |_| None, |_| false);
+            prune_dead_metadata(function);
+        }
         renumber_function(function);
     }
 
@@ -1783,6 +1864,7 @@ fn promote_function(
     // pairs exposed by inlining, immediate folding, and boolean branch folding
     // into single-instruction AArch64 `cbz`/`cbnz`.
     if cleanup::fuse_compare_zero_branches(function, environment, keys) {
+        prune_dead_metadata(function);
         renumber_function(function);
     }
     Ok(true)

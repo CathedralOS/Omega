@@ -15,8 +15,8 @@ use crate::{
 };
 
 pub use operation_operands::place_facts::{
-    InlinedBlockOrigin, InlinedEdgeOrigin, InlinedOperationOrigin, InlinedProvenanceOrigins,
-    PlaceFact, PlaceRegisterClass,
+    InlinedBlockOrigin, InlinedEdgeOrigin, InlinedObligationOrigin, InlinedOperationOrigin,
+    InlinedProvenanceOrigins, PlaceFact, PlaceRegisterClass,
 };
 
 fn scalar_layout(scalar: ScalarType) -> (u32, u16) {
@@ -268,9 +268,6 @@ pub fn compute_function_place_facts(
                 | AbstractOperation::StructuralLeafCopy { result, .. }
                 | AbstractOperation::MoveStructuralField { result, .. }
                 | AbstractOperation::MoveStructuralValue { result, .. }
-                | AbstractOperation::ByteSequenceSubslice { result, .. }
-                | AbstractOperation::ElementViewSubslice { result, .. }
-                | AbstractOperation::ElementViewFixedArray { result, .. }
                 | AbstractOperation::EstablishByteSequenceConcatenation { result, .. }
                 | AbstractOperation::EstablishNativeCodeLayout { result, .. }
                 | AbstractOperation::EstablishActivationClaim { result, .. }
@@ -279,9 +276,67 @@ pub fn compute_function_place_facts(
                 | AbstractOperation::TransformContent { result, .. } => {
                     register(result.place, result.structural_type, false);
                 }
-                AbstractOperation::EstablishElementView { result, source, .. } => {
+                AbstractOperation::EstablishElementView {
+                    result,
+                    source,
+                    region,
+                    ..
+                } => {
                     register(result.place, result.structural_type, false);
+                    let is_plain_shared = source.access == StructuralAccess::SharedBorrow
+                        && *region == terminal_psi::ElementViewRegion::WholeCollection
+                        && source.path.iter().all(|seg| {
+                            matches!(seg, terminal_psi::StructuralPathSegment::Field(_))
+                        });
+                    if is_plain_shared {
+                        shared_ref_sources.push((result.place, source.place));
+                    } else {
+                        escaped_places.push(source.place);
+                    }
+                }
+                AbstractOperation::ByteSequenceSubslice { result, source, .. }
+                | AbstractOperation::ElementViewSubslice { result, source, .. }
+                | AbstractOperation::ElementViewFixedArray { result, source, .. } => {
+                    register(result.place, result.structural_type, false);
+                    if source.access == StructuralAccess::SharedBorrow && source.path.is_empty() {
+                        shared_ref_sources.push((result.place, source.place));
+                    } else {
+                        escaped_places.push(source.place);
+                    }
+                }
+                AbstractOperation::ByteSequenceRead { source, .. }
+                | AbstractOperation::ElementViewRead { source, .. } => {
                     escaped_places.push(source.place);
+                }
+                AbstractOperation::ByteSequencePredicate { operand, .. } => {
+                    let source = match operand {
+                        terminal_psi::control_flow::ByteSequenceOperand::Whole {
+                            source, ..
+                        }
+                        | terminal_psi::control_flow::ByteSequenceOperand::Field {
+                            source, ..
+                        } => source,
+                    };
+                    escaped_places.push(source.place);
+                }
+                AbstractOperation::ByteSequenceEqual { left, right, .. } => {
+                    for operand in [left, right] {
+                        let source = match operand {
+                            terminal_psi::control_flow::ByteSequenceOperand::Whole {
+                                source,
+                                ..
+                            }
+                            | terminal_psi::control_flow::ByteSequenceOperand::Field {
+                                source,
+                                ..
+                            } => source,
+                        };
+                        escaped_places.push(source.place);
+                    }
+                }
+                AbstractOperation::ByteSequenceWrite { destination, .. }
+                | AbstractOperation::ElementViewWrite { destination, .. } => {
+                    escaped_places.push(destination.place);
                 }
                 AbstractOperation::EstablishReference {
                     result,
@@ -422,10 +477,6 @@ pub fn compute_function_place_facts(
                 | AbstractOperation::PrimitiveLocalStore { .. }
                 | AbstractOperation::PrimitiveScalarRead { .. }
                 | AbstractOperation::StructuralCaseMembership { .. }
-                | AbstractOperation::ByteSequenceRead { .. }
-                | AbstractOperation::ByteSequencePredicate { .. }
-                | AbstractOperation::ByteSequenceEqual { .. }
-                | AbstractOperation::ByteSequenceWrite { .. }
                 | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
                 | AbstractOperation::ByteSequenceStore { .. }
                 | AbstractOperation::StructuralByteSequenceFieldStore { .. }
@@ -434,8 +485,6 @@ pub fn compute_function_place_facts(
                 | AbstractOperation::StructuralByteSequenceFieldLength { .. }
                 | AbstractOperation::ByteSequenceLength { .. }
                 | AbstractOperation::ElementViewLength { .. }
-                | AbstractOperation::ElementViewRead { .. }
-                | AbstractOperation::ElementViewWrite { .. }
                 | AbstractOperation::WriteOnlyPrimitiveStore { .. }
                 | AbstractOperation::StructuralScalarFieldStore { .. }
                 | AbstractOperation::DecomposeStructuralValue { .. }

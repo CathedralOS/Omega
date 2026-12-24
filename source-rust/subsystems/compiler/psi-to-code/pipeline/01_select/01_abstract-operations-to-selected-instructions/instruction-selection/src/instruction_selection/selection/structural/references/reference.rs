@@ -239,6 +239,8 @@ pub(crate) fn establish_view_window(
         result,
         source: view,
         indices,
+        length,
+        obligation,
         ..
     } = &row.kind
     else {
@@ -257,6 +259,23 @@ pub(crate) fn establish_view_window(
             .any(|slot| slot.id.structural_place() == Some(result.place))
     {
         return Err(invalid());
+    }
+    if view.path.is_empty()
+        && indices.is_empty()
+        && view.access == terminal_psi::StructuralAccess::SharedBorrow
+        && builder.transport.vector_ssa.spec(result.place).is_some()
+        && builder
+            .transport
+            .forward_packed_vectors(view.place, result.place)
+    {
+        builder.pending_provenance.operations.push(row.operation);
+        builder.pending_provenance.obligations.push(*obligation);
+        builder.pending_provenance.values.push(*length);
+        builder
+            .pending_provenance
+            .work
+            .extend(row.work.iter().cloned());
+        return Ok(());
     }
     let parent = if !view.path.is_empty() {
         None

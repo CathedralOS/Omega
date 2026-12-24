@@ -773,6 +773,11 @@ fn collect_calls(
                     source: parent,
                     indices,
                     ..
+                }
+                | I::ElementViewFixedArray {
+                    source: parent,
+                    indices,
+                    ..
                 } => {
                     let root = root_type(function, parent.place)
                         .ok_or(SelectedInstructionError::custody())?;

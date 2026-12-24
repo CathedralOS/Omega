@@ -213,6 +213,7 @@ pub(crate) fn admit_abstract_body(
         &mut plan,
         &mut unit,
         &lowering_facts,
+        target,
         selections,
         take_blocks,
     )?;
