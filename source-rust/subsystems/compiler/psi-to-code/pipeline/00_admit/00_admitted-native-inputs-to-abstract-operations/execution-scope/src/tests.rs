@@ -128,7 +128,7 @@ fn scope_with_roots(
             reloaded.semantic_module(),
             reloaded.semantic_module().entry.unwrap(),
         )
-        .map_err(|reason| NativeExecutionScopeError::TargetContext(reason.to_string()))?;
+        .map_err(|reason| NativeExecutionScopeError::TargetContext(reason.to_string().into()))?;
     TargetReach::derive(ScopeInputs {
         profile: target::TargetProfile::from_canonical_target_name(target).unwrap(),
         artifact: reloaded.view(),

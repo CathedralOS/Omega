@@ -65,7 +65,7 @@ fn lower_move(
         machine: machine.id,
         operation: operation.id,
         place: source,
-        reason: reason.to_owned(),
+        reason: std::sync::Arc::from(reason),
     };
     let result = operation
         .result
@@ -158,7 +158,7 @@ fn lower_store(
         machine: machine.id,
         operation: operation.id,
         place: destination,
-        reason: reason.to_owned(),
+        reason: std::sync::Arc::from(reason),
     };
     if operation.result != OperationResult::Unit {
         return Err(invalid("window store must produce Unit"));

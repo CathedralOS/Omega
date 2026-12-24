@@ -76,7 +76,7 @@ impl<'request> NativeScopePreparation<'request> {
         );
         let entry = selections
             .entry(artifact.view().identity(), module, root)
-            .map_err(|error| ArtifactLoweringError::TargetContext(error.to_string()))?;
+            .map_err(|error| ArtifactLoweringError::TargetContext(error.to_string().into()))?;
         let (layouts, scalar_demand) = if let Some(scope) = selection.scope {
             scope
                 .require_source_input(
@@ -99,7 +99,7 @@ impl<'request> NativeScopePreparation<'request> {
         } else {
             profile
                 .admit_address_representation()
-                .map_err(ArtifactLoweringError::TargetContext)?;
+                .map_err(|reason| ArtifactLoweringError::TargetContext(reason.into()))?;
             let facts = profile.layout_target_facts().ok_or_else(|| {
                 ArtifactLoweringError::TargetContext(
                     "selected native target has no representation facts".into(),
@@ -107,10 +107,12 @@ impl<'request> NativeScopePreparation<'request> {
             })?;
             let layouts =
                 psi_target_layouts::admit_target_layouts(artifact.view(), &selections, &facts)
-                    .map_err(|error| ArtifactLoweringError::TargetContext(error.to_string()))?;
+                    .map_err(|error| {
+                        ArtifactLoweringError::TargetContext(error.to_string().into())
+                    })?;
             let demand =
                 target_bound_program::TargetBoundReach::full_module_scalar_demand(module, &layouts)
-                    .map_err(ArtifactLoweringError::TargetContext)?;
+                    .map_err(|reason| ArtifactLoweringError::TargetContext(reason.into()))?;
             (Cow::Owned(layouts), Cow::Owned(demand))
         };
         Ok(Self {
@@ -159,22 +161,30 @@ impl<'request> NativeScopePreparation<'request> {
         // deep-cloning retained seals here and re-hashing them in Stage 04.
         let scoped_evidence = if let Some(encoded) = evidence {
             if encoded.evidence().module != artifact.view().identity() {
-                return Err(ArtifactLoweringError::TargetContext(format!(
-                    "native operation evidence: {}",
-                    terminal_codec::EvidenceSealValidationError::ModuleIdentityMismatch
-                )));
+                return Err(ArtifactLoweringError::TargetContext(
+                    format!(
+                        "native operation evidence: {}",
+                        terminal_codec::EvidenceSealValidationError::ModuleIdentityMismatch
+                    )
+                    .into(),
+                ));
             }
             encoded.validator(module).validate_all().map_err(|error| {
-                ArtifactLoweringError::TargetContext(format!("native operation evidence: {error}"))
+                ArtifactLoweringError::TargetContext(
+                    format!("native operation evidence: {error}").into(),
+                )
             })?;
             for &machine in machines {
                 if module.machine(machine).is_none() {
-                    return Err(ArtifactLoweringError::TargetContext(format!(
-                        "native operation evidence: {}",
-                        terminal_codec::EvidenceSealValidationError::UnknownSelectedMachine(
-                            machine
+                    return Err(ArtifactLoweringError::TargetContext(
+                        format!(
+                            "native operation evidence: {}",
+                            terminal_codec::EvidenceSealValidationError::UnknownSelectedMachine(
+                                machine
+                            )
                         )
-                    )));
+                        .into(),
+                    ));
                 }
             }
             Some((
@@ -200,7 +210,7 @@ impl<'request> NativeScopePreparation<'request> {
                 )
             })
             .transpose()
-            .map_err(ArtifactLoweringError::TargetContext)?;
+            .map_err(|reason| ArtifactLoweringError::TargetContext(reason.into()))?;
         let mut structural_types = module.types.structural_types.clone();
         let geometry = scalar_applications.map_or_else(
             || layouts.resolved_records(),
@@ -254,7 +264,7 @@ impl<'request> NativeScopePreparation<'request> {
                 ),
             }),
         )
-        .map_err(|reason| ArtifactLoweringError::TargetContext(reason.to_owned()))?;
+        .map_err(|reason| ArtifactLoweringError::TargetContext(reason.into()))?;
         let access_view_establishments = super::establishment::establish_native_access_view_inputs(
             optimization_input.context().module(),
             optimization_input.plan().entry,
@@ -273,7 +283,9 @@ impl<'request> NativeScopePreparation<'request> {
                 None => input.attach_shared_evidence(evidence),
             };
             attach_result.map_err(|error| {
-                ArtifactLoweringError::TargetContext(format!("native operation evidence: {error}"))
+                ArtifactLoweringError::TargetContext(
+                    format!("native operation evidence: {error}").into(),
+                )
             })?;
         }
         Ok(input)

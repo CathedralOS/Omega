@@ -44,7 +44,7 @@ struct ClosedRecord {
 struct InlineChild {
     field: StructuralFieldId,
     record: StructuralTypeId,
-    identity: String,
+    identity: std::sync::Arc<str>,
     offset: u64,
     size: u64,
     alignment: u64,
@@ -212,7 +212,7 @@ where
                 children.push(InlineChild {
                     field: field.declaration.id,
                     record: child,
-                    identity: identity.to_owned(),
+                    identity: std::sync::Arc::from(identity),
                     offset: field
                         .byte_offset
                         .ok_or("callback inline field has no direct byte offset")?,
@@ -411,7 +411,7 @@ where
                 return Err("callback inline field differs from its exact child storage".into());
             }
             path.push(CallbackInlineFieldGeometry {
-                identity: field.identity,
+                identity: field.identity.to_string(),
                 offset: field.offset,
                 child: geometry,
             });

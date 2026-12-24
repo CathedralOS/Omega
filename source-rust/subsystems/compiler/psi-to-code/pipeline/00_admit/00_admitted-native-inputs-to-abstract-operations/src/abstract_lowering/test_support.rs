@@ -37,7 +37,7 @@ pub(crate) fn lower_default_entry(
         authorization.clone(),
         None,
     )
-    .map_err(|reason| ArtifactLoweringError::TargetContext(reason.to_owned()))
+    .map_err(|reason| ArtifactLoweringError::TargetContext(reason.into()))
 }
 
 pub fn admit_native_realization<'execution>(

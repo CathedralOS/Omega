@@ -77,7 +77,7 @@ pub enum LoweringError {
         machine: MachineId,
         operation: semantic_vocabulary::OperationId,
         place: semantic_vocabulary::PlaceId,
-        reason: String,
+        reason: std::sync::Arc<str>,
     },
     ScalarReturnFromUnitMachine(MachineId),
     UnitReturnFromScalarMachine(MachineId),

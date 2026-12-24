@@ -91,7 +91,7 @@ impl FoldedTargetProgram {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FoldedEntryReach {
     program: terminal_psi::TerminalPsiIdentity, // Portable artifact identity this reach was captured against.
-    target: String, // Canonical deployment target name; must match at bind time.
+    target: Arc<str>, // Canonical deployment target name; must match at bind time.
     has_applications: bool, // True when the caller already has bound scalar applications.
     selected: Vec<(
         semantic_vocabulary::BoundaryMachineId,
@@ -154,7 +154,7 @@ impl FoldedEntryReach {
                 selected.dedup();
             }
             reached = scalar_boundaries(
-                analyses.get().map_err(Clone::clone)?,
+                analyses.get().map_err(str::to_owned)?,
                 target,
                 &roots,
                 &selected,
@@ -162,7 +162,7 @@ impl FoldedEntryReach {
         }
         Ok(Self {
             program: artifact.identity(),
-            target: target.to_owned(),
+            target: Arc::from(target),
             selected,
             reached,
             has_applications,
@@ -175,7 +175,7 @@ impl FoldedEntryReach {
         target: &str,
         realization: &crate::SelectedProviderRealization,
     ) -> Result<terminal_psi::FoldedConstantClosure, String> {
-        if self.program != artifact.identity() || self.target != target {
+        if self.program != artifact.identity() || self.target.as_ref() != target {
             return Err("folded scalar entry belongs to another program or deployment".into());
         }
         let module = artifact.module();
@@ -335,7 +335,8 @@ mod tests {
         let target = "linux_x86_64";
         let analyses =
             terminal_semantics::synchronous_calls::call_analyses(program.view().module());
-        let access = crate::execution::CallAnalysesAccess::from(analyses.as_ref());
+        let access =
+            crate::execution::CallAnalysesAccess::from(analyses.as_ref().map_err(String::as_str));
         assert!(FoldedEntryReach::capture(program.view(), &access, target, &[], false).is_err());
     }
 
@@ -403,7 +404,8 @@ mod tests {
         let program = CanonicalTerminalArtifact::from_parts(executable, record, None).unwrap();
         let analyses =
             terminal_semantics::synchronous_calls::call_analyses(program.view().module());
-        let access = crate::execution::CallAnalysesAccess::from(analyses.as_ref());
+        let access =
+            crate::execution::CallAnalysesAccess::from(analyses.as_ref().map_err(String::as_str));
         assert!(FoldedEntryReach::capture(program.view(), &access, target, &[], false).is_ok());
 
         // Negative twin: a module with only a bodyless declaration machine and
@@ -414,7 +416,8 @@ mod tests {
         let program = CanonicalTerminalArtifact::from_parts(bodyless, record, None).unwrap();
         let analyses =
             terminal_semantics::synchronous_calls::call_analyses(program.view().module());
-        let access = crate::execution::CallAnalysesAccess::from(analyses.as_ref());
+        let access =
+            crate::execution::CallAnalysesAccess::from(analyses.as_ref().map_err(String::as_str));
         assert!(FoldedEntryReach::capture(program.view(), &access, target, &[], false).is_err());
     }
 }

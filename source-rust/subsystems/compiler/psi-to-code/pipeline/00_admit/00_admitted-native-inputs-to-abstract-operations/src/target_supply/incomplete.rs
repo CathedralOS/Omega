@@ -10,7 +10,10 @@ pub struct MissingTargetSupplies {
     pub(crate) target: target::TargetProfile, // Deployment target lacking one or more providers.
     pub(crate) artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>, // Published artifact whose requirements went unsatisfied.
     pub(crate) rows: Box<crate::SelectedProviderRealization>, // Partial provider realization that was supplied for `target`.
-    pub(crate) requirements: Vec<(semantic_vocabulary::BoundaryMachineId, Option<String>)>, // Unsatisfied boundaries paired with optional source labels.
+    pub(crate) requirements: Vec<(
+        semantic_vocabulary::BoundaryMachineId,
+        Option<std::sync::Arc<str>>,
+    )>, // Unsatisfied boundaries paired with optional source labels.
 }
 
 impl MissingTargetSupplies {

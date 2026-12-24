@@ -99,8 +99,8 @@ struct TargetReach {
 
 #[derive(Debug)]
 pub enum NativeExecutionScopeError {
-    TargetContext(String),
-    InstalledInterrupt(String),
+    TargetContext(std::sync::Arc<str>),
+    InstalledInterrupt(std::sync::Arc<str>),
     MissingMachine(MachineId),
     InvalidMachineDescriptor {
         descriptor: semantic_vocabulary::MachineDescriptorId,
@@ -300,7 +300,7 @@ impl TargetReach {
                 let architecture = requirement.architecture_name();
                 return Err(NativeExecutionScopeError::TargetContext(format!(
                     "reachable machine {declared} contains checked assembly that requires {architecture}; the selected target is `{target}`"
-                )));
+                ).into()));
             }
             if body
                 .blocks
@@ -309,18 +309,19 @@ impl TargetReach {
             {
                 if let Some(plan) =
                     assembly_returns::bind(profile, module, body).map_err(|reason| {
-                        NativeExecutionScopeError::TargetContext(format!(
-                            "assembly return in machine {machine:?}: {reason}"
-                        ))
+                        NativeExecutionScopeError::TargetContext(
+                            format!("assembly return in machine {machine:?}: {reason}").into(),
+                        )
                     })?
                 {
                     assembly_returns.push(plan);
                 }
                 if let Some(plan) = assembly_returns::bind_hardware_entry(profile, module, body)
                     .map_err(|reason| {
-                        NativeExecutionScopeError::TargetContext(format!(
-                            "hardware-entry assembly in machine {machine:?}: {reason}"
-                        ))
+                        NativeExecutionScopeError::TargetContext(
+                            format!("hardware-entry assembly in machine {machine:?}: {reason}")
+                                .into(),
+                        )
                     })?
                 {
                     assembly_hardware_entries.push(plan);
@@ -330,7 +331,7 @@ impl TargetReach {
                 if profile.is_wasm() && block.assembly_exit.is_some() {
                     return Err(NativeExecutionScopeError::TargetContext(format!(
                         "checked inline assembly exits are not supported on WebAssembly target `{target}`"
-                    )));
+                    ).into()));
                 }
                 for operation in &block.operations {
                     if profile.is_wasm() {
@@ -341,7 +342,7 @@ impl TargetReach {
                         {
                             return Err(NativeExecutionScopeError::InstalledInterrupt(format!(
                                 "static interrupt handlers are not supported on WebAssembly target `{target}`"
-                            )));
+                            ).into()));
                         }
                         if matches!(
                             &operation.kind,
@@ -356,7 +357,7 @@ impl TargetReach {
                         ) {
                             return Err(NativeExecutionScopeError::TargetContext(format!(
                                 "raw inline assembly and hardware privilege operations are not supported on WebAssembly target `{target}`"
-                            )));
+                            ).into()));
                         }
                     }
                     if let OperationKind::BoundaryCall { .. } = operation.kind {
@@ -372,7 +373,7 @@ impl TargetReach {
                                     .as_ref()
                                     .map_err(|reason| {
                                         NativeExecutionScopeError::InstalledInterrupt(
-                                            reason.clone(),
+                                            std::sync::Arc::from(reason.as_str()),
                                         )
                                     })?
                                     .iter()

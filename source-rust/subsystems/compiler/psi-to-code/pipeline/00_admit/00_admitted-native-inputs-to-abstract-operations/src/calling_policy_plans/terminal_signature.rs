@@ -16,7 +16,7 @@ use terminal_semantics::inhabitation::{Inhabitation, Status, TerminalContracts};
 pub struct CanonicalCallingSignature {
     pub abi: semantic_vocabulary::CallingAbiIdentity,
     pub declaration: semantic_vocabulary::CallingSignatureId,
-    pub requirement_identity: String,
+    pub requirement_identity: std::sync::Arc<str>,
     pub policy: CallingPolicySignature,
     pub opaque_uses: Vec<CanonicalOpaqueUse>,
     pub callback_paths: Vec<native_binding_admission::layout::CallbackLayoutCoordinates>,
@@ -88,7 +88,7 @@ impl CanonicalCallingSignature {
         let mut application = BoundaryCallingApplication {
             abi: self.abi,
             calling_owner_application: owner,
-            requirement_identity: self.requirement_identity,
+            requirement_identity: self.requirement_identity.to_string(),
             target,
             report_fingerprint: 0,
             commitment: [0; 32],
@@ -348,7 +348,7 @@ impl CanonicalCallingSignature {
                 .identities
                 .text(signature.requirement_identity)
                 .ok_or("canonical signature lost its exact requirement identity")?
-                .to_owned(),
+                .into(),
             opaque_uses,
             callback_paths,
             policy: CallingPolicySignature {

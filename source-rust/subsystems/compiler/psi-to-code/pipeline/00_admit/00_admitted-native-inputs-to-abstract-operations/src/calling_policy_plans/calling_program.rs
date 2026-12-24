@@ -24,8 +24,9 @@ enum CallingStorageScope<'account> {
 pub struct CallingProgram {
     pub artifact: std::sync::Arc<CanonicalTerminalArtifact>,
     // Lazily computed once per `CallingProgram` and shared across every `materialize_storage` call.
-    inhabitation:
-        std::sync::OnceLock<Result<terminal_semantics::inhabitation::Inhabitation, String>>,
+    inhabitation: std::sync::OnceLock<
+        Result<terminal_semantics::inhabitation::Inhabitation, std::sync::Arc<str>>,
+    >,
 }
 
 // Identity is pointer equality on the shared artifact `Arc`, not deep structural comparison.
@@ -51,11 +52,16 @@ impl CallingProgram {
                 let contracts = terminal_semantics::inhabitation::TerminalContracts::new(
                     &self.artifact.semantic_module().types.structural_types,
                 );
-                terminal_semantics::inhabitation::Inhabitation::prepare(&contracts)
-                    .map_err(|error| format!("calling result domain is malformed: {error:?}"))
+                terminal_semantics::inhabitation::Inhabitation::prepare(&contracts).map_err(
+                    |error| {
+                        std::sync::Arc::from(format!(
+                            "calling result domain is malformed: {error:?}"
+                        ))
+                    },
+                )
             })
             .as_ref()
-            .map_err(Clone::clone)
+            .map_err(|error| error.to_string())
     }
     /// The interpreter's view of this artifact. Build one view and one
     /// [`terminal_interpreter::TerminalCallableAnalysis`] per provider

@@ -64,7 +64,10 @@ pub(super) fn resolve_installation_reach(
             .map(str::to_owned)
             .ok_or_else(|| fail(format!("installation reach lost exact service {id:?}")))
     };
-    let graph = analyses.get().map_err(|error| fail(error.clone()))?.calls();
+    let graph = analyses
+        .get()
+        .map_err(|error| fail(error.to_string()))?
+        .calls();
     let mut rows = Vec::new();
     for row in target_provider_admission::selected_checked_invocation_rows(selected.plans(), module)
         .map_err(fail)?
