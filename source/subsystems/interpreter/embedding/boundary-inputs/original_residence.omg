@@ -676,11 +676,17 @@ public machine validate_capture_graph_node(
     has_opaque_leaf: bool8,
     projection_type_matches_backing: bool8
 ) -> u32 {
-    transition {
-        access > RESIDENCE_ACCESS_WRITE_ONLY_BORROW -> RESIDENCE_ERR_MALFORMED,
-        access == RESIDENCE_ACCESS_MUTABLE_BORROW && !owner_qualifications_covered -> RESIDENCE_ERR_QUALIFICATION_UNPRESERVED,
-        has_opaque_leaf && !projection_type_matches_backing -> RESIDENCE_ERR_MALFORMED,
-        _ -> RESIDENCE_OK
+    match access > RESIDENCE_ACCESS_WRITE_ONLY_BORROW {
+        true -> RESIDENCE_ERR_MALFORMED,
+        false ->
+            match access == RESIDENCE_ACCESS_MUTABLE_BORROW && !owner_qualifications_covered {
+                true -> RESIDENCE_ERR_QUALIFICATION_UNPRESERVED,
+                false ->
+                    match has_opaque_leaf && !projection_type_matches_backing {
+                        true -> RESIDENCE_ERR_MALFORMED,
+                        false -> RESIDENCE_OK
+                    }
+            }
     }
 }
 
