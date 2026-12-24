@@ -826,11 +826,12 @@ machine compute_block_dominators(
     requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
     let begin: u64 = workspace.pred_offsets[block_local_slot];
     let end: u64 = workspace.pred_offsets[block_local_slot + 1u64];
-    let base: |check_workspace|::Dominators = match block_local_slot != entry_local_slot && begin <= end && end <= |check_workspace|::MAX_MACHINE_EDGES {
-        true -> intersect_predecessors(begin, end, block_local_slot + 1u64, false, |check_workspace|::Dominators { .. }, workspace),
-        false -> |check_workspace|::Dominators { .. }
+    mutable base: |check_workspace|::Dominators = |check_workspace|::Dominators { .. };
+    match block_local_slot != entry_local_slot && begin <= end && end <= |check_workspace|::MAX_MACHINE_EDGES {
+        true -> intersect_predecessors_into(begin, end, block_local_slot + 1u64, false, @mutable base, workspace),
+        false -> {}
     };
-    let common: |check_workspace|::Dominators = refine_correlated_dominators(
+    mutable common: |check_workspace|::Dominators = refine_correlated_dominators(
         program,
         verdict,
         block_start,
@@ -841,62 +842,64 @@ machine compute_block_dominators(
         base,
         workspace
     );
-    |check_workspace|::Dominators {
-        blocks: |branch_bounds|::include(common.blocks, block_local_slot),
-        positive: common.positive,
-        negative: common.negative,
-        effect: common.effect,
-        correlated: common.correlated
-    }
+    |branch_bounds|::include_in_place(@mutable common.blocks, block_local_slot);
+    common
 
-    machine intersect_predecessors(
+    machine intersect_predecessors_into(
         edge_index: u64,
         pred_end: u64,
         destination: u64,
         has_seed: bool8,
-        intersection: |check_workspace|::Dominators,
+        intersection: @mutable |check_workspace|::Dominators,
         workspace: @|check_workspace|::MachineCheckWorkspace
-    ) -> |check_workspace|::Dominators
+    )
         requires edge_index <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
         requires destination > 0 && destination <= |check_workspace|::MAX_MACHINE_BLOCKS
         terminates by pred_end - edge_index {
         transition edge_index < pred_end {
-            false -> intersection,
+            false -> {},
             true -> {
                 let predecessor: u64 = workspace.pred_sources[edge_index];
                 match predecessor < |check_workspace|::MAX_MACHINE_BLOCKS && workspace.block_checked[predecessor] {
                     true -> {
-                        let parent: |check_workspace|::Dominators = workspace.dominators[predecessor];
                         let branch: |branch_bounds|::Branch = workspace.branches[predecessor];
-                        let positive: |branch_bounds|::BlockSet = match branch.positive == destination {
-                            true -> |branch_bounds|::include(parent.positive, predecessor),
-                            false -> parent.positive
+                        match has_seed {
+                            false -> {
+                                |branch_bounds|::copy_block_set_into(@mutable intersection.blocks, @workspace.dominators[predecessor].blocks);
+                                |branch_bounds|::copy_block_set_into(@mutable intersection.positive, @workspace.dominators[predecessor].positive);
+                                |branch_bounds|::copy_block_set_into(@mutable intersection.negative, @workspace.dominators[predecessor].negative);
+                                match branch.positive == destination {
+                                    true -> |branch_bounds|::include_in_place(@mutable intersection.positive, predecessor),
+                                    false -> {}
+                                };
+                                match branch.negative == destination {
+                                    true -> |branch_bounds|::include_in_place(@mutable intersection.negative, predecessor),
+                                    false -> {}
+                                };
+                                intersection.effect = workspace.dominators[predecessor].effect;
+                                intersection.correlated = false;
+                            },
+                            true -> {
+                                let keep_pos: bool8 = branch.positive == destination && |branch_bounds|::has_block(@intersection.positive, predecessor);
+                                let keep_neg: bool8 = branch.negative == destination && |branch_bounds|::has_block(@intersection.negative, predecessor);
+                                |branch_bounds|::intersect_in_place(@mutable intersection.blocks, @workspace.dominators[predecessor].blocks);
+                                |branch_bounds|::intersect_in_place(@mutable intersection.positive, @workspace.dominators[predecessor].positive);
+                                |branch_bounds|::intersect_in_place(@mutable intersection.negative, @workspace.dominators[predecessor].negative);
+                                match keep_pos {
+                                    true -> |branch_bounds|::include_in_place(@mutable intersection.positive, predecessor),
+                                    false -> {}
+                                };
+                                match keep_neg {
+                                    true -> |branch_bounds|::include_in_place(@mutable intersection.negative, predecessor),
+                                    false -> {}
+                                };
+                                intersection.effect = |projection_bounds|::join(intersection.effect, workspace.dominators[predecessor].effect, destination);
+                                intersection.correlated = false;
+                            }
                         };
-                        let negative: |branch_bounds|::BlockSet = match branch.negative == destination {
-                            true -> |branch_bounds|::include(parent.negative, predecessor),
-                            false -> parent.negative
-                        };
-                        let common: |check_workspace|::Dominators = match has_seed {
-                            true ->
-                                |check_workspace|::Dominators {
-                                    blocks: |branch_bounds|::intersect(intersection.blocks, parent.blocks),
-                                    positive: |branch_bounds|::intersect(intersection.positive, positive),
-                                    negative: |branch_bounds|::intersect(intersection.negative, negative),
-                                    effect: |projection_bounds|::join(intersection.effect, parent.effect, destination),
-                                    correlated: false
-                                },
-                            false ->
-                                |check_workspace|::Dominators {
-                                    blocks: parent.blocks,
-                                    positive: positive,
-                                    negative: negative,
-                                    effect: parent.effect,
-                                    correlated: false
-                                }
-                        };
-                        intersect_predecessors(edge_index + 1u64, pred_end, destination, true, common, workspace)
+                        intersect_predecessors_into(edge_index + 1u64, pred_end, destination, true, intersection, workspace)
                     },
-                    false -> intersect_predecessors(edge_index + 1u64, pred_end, destination, has_seed, intersection, workspace)
+                    false -> intersect_predecessors_into(edge_index + 1u64, pred_end, destination, has_seed, intersection, workspace)
                 }
             }
         }

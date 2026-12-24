@@ -832,6 +832,77 @@ public machine include(
     set
 }
 
+public machine include_in_place(
+    set: @mutable BlockSet,
+    slot: u64
+)
+    requires slot < MAX_BLOCK_SET_SLOTS {
+    let word: u64 = slot >> 6u64;
+    match slot >= set.limit {
+        true -> {
+            set.limit = slot + 1;
+        },
+        false -> {}
+    };
+    set.words[word] = set.words[word] | (1u64 << (slot & 63u64));
+}
+
+public machine copy_block_set_into(
+    output: @mutable BlockSet,
+    source: @BlockSet
+) {
+    let lim: u64 = match source.limit <= MAX_BLOCK_SET_SLOTS {
+        true -> source.limit,
+        false -> MAX_BLOCK_SET_SLOTS
+    };
+    output.limit = lim;
+    copy_words(output, source, 0u64);
+
+    machine copy_words(
+        output: @mutable BlockSet,
+        source: @BlockSet,
+        i: u64
+    )
+        requires i <= WORDS
+        terminates by WORDS - i {
+        transition i < WORDS && (i << 6u64) < output.limit {
+            true -> {
+                output.words[i] = source.words[i];
+                copy_words(output, source, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine intersect_in_place(
+    output: @mutable BlockSet,
+    other: @BlockSet
+) {
+    let lim: u64 = match output.limit < other.limit {
+        true -> output.limit,
+        false -> other.limit
+    };
+    output.limit = lim;
+    and_words(output, other, 0u64);
+
+    machine and_words(
+        output: @mutable BlockSet,
+        other: @BlockSet,
+        i: u64
+    )
+        requires i <= WORDS
+        terminates by WORDS - i {
+        transition i < WORDS && (i << 6u64) < output.limit {
+            true -> {
+                output.words[i] = output.words[i] & other.words[i];
+                and_words(output, other, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine has_block(
     set: @BlockSet,
     slot: u64
