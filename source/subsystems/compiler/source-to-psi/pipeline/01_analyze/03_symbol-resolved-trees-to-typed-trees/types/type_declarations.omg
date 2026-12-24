@@ -764,6 +764,7 @@ machine lower_named_type(
         },
         kind == |rside|::KIND_DATA && elided_lifetime_application(resolved, resolved_sym) ->
             instance_type(tables, resolved, resolved_sym, |rel|::PageHandleSpan { .. }, TYPE_PHASE_FINISH, stack, typed),
+        kind == |rside|::KIND_CONSTANT -> static_argument_type(resolved, resolved_sym, typed),
         _ -> named_argument(typed, kind, resolved_sym, carrier)
     }
 }
@@ -797,6 +798,7 @@ public machine named_argument(
 // declaration retain distinct widths. Keep forwarded binders symbolic.
 machine value_argument(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     expression: |rel|::PageHandle,
     generation: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -813,6 +815,13 @@ machine value_argument(
                     let entry: @|exprs|::TableIntegerExpression = @tables.expressions.integer_expressions[int_slot as u64];
                     match |closed_extents|::unsigned_extent(entry.value) {
                         true -> |tside|::intern_u64_argument(@mutable typed.pool, entry.value.magnitude),
+                        false -> |tside|::TYPE_UNIT
+                    }
+                },
+                |exprs|::ExpressionNode::Name { .. } if id <= resolved.expr_syms.length -> {
+                    let sym: u32 = resolved.expr_syms[id - 1];
+                    match sym != |rside|::SYMBOL_NONE {
+                        true -> static_argument_type(resolved, sym, typed),
                         false -> |tside|::TYPE_UNIT
                     }
                 },
@@ -1482,7 +1491,10 @@ machine try_lower_leaf_type_ref(
                 false -> {
                     let kind: u8 = lookup_symbol_kind(resolved, sym);
                     let carrier: u32 = get_sym_type(typed, sym);
-                    transition carrier == |tside|::TYPE_NONE || (kind == |rside|::KIND_DATA && elided_lifetime_application(resolved, sym)) {
+                    transition carrier == |tside|::TYPE_NONE || kind == |rside|::KIND_CONSTANT || (kind == |rside|::KIND_DATA && elided_lifetime_application(
+                            resolved,
+                            sym
+                        )) {
                         true -> |tside|::TYPE_NONE,
                         false -> named_argument(typed, kind, sym, carrier)
                     }
@@ -1641,7 +1653,7 @@ machine lower_type_or_application_with_siblings(
                                             _ -> {
                                                 let lowered: u32 = match tables.type_references.nodes[slot] {
                                                     |types|::TypeReferenceNode::ConstExpression { expression } ->
-                                                        value_argument(tables, expression, work.handle.generation, typed),
+                                                        value_argument(tables, resolved, expression, work.handle.generation, typed),
                                                     |types|::TypeReferenceNode::Unit -> |tside|::TYPE_UNIT,
                                                     |types|::TypeReferenceNode::SomeOpening { name } -> {
                                                         let witness: u32 = get_sym_type(typed, resolved.type_syms[slot]);

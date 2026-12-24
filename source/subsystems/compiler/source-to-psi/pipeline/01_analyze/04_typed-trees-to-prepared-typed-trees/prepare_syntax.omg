@@ -4606,8 +4606,26 @@ machine eval_integer128_const(
     match require_const {
         false -> |pside|::const_none(),
         true -> {
+            let landed_value: |numbers|::IntegerLiteral = match !value.has_landing && !value.negative {
+                true ->
+                    |numbers|::IntegerLiteral {
+                        magnitude: value.magnitude,
+                        is_large: value.is_large,
+                        radix: value.radix,
+                        negative: value.negative,
+                        has_landing: true,
+                        landing: |numbers|::IntegerLanding {
+                            landed_type: |numbers|::LandedIntegerType {
+                                kind: |numbers|::LANDED_FIXED,
+                                carrier: |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 128u64 }
+                            },
+                            domain: |numeric|::ARITH_EXACT
+                        }
+                    },
+                false -> value
+            };
             let decoded128: |numbers|::Integer128 = match digits.start < digits.end && digits.end <= tables.spellings.length {
-                true -> |numbers|::integer128(value, |spelling_pool|::spelling(@tables.spellings, digits.start as u64, digits.end as u64)),
+                true -> |numbers|::integer128(landed_value, |spelling_pool|::spelling(@tables.spellings, digits.start as u64, digits.end as u64)),
                 false -> |numbers|::Integer128::Invalid
             };
             match decoded128 {

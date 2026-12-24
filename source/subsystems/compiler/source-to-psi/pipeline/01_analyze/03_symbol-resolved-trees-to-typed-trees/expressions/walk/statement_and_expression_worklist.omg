@@ -673,8 +673,13 @@ machine drain_expr_worklist(
                                                             let rhs_ty: u32 = |destinations|::destination_type(tables, resolved, value.value, target_ty, typed);
                                                             let layout_carrier: u32 = |members|::layout_storage_carrier_type(resolved, @typed.pool, target_ty);
                                                             match |tside|::is_never_type(typed, rhs_ty) || |tside|::is_never_type(typed, target_ty)
-                                                                    || |tside|::types_compatible(@typed.pool, target_ty, rhs_ty) || (layout_carrier != |tside|::TYPE_NONE
-                                                                    && |tside|::types_compatible(@typed.pool, layout_carrier, rhs_ty)) {
+                                                                    || |compatibility|::types_compatible_with_generic(resolved, @typed.pool, target_ty, rhs_ty)
+                                                                    || (layout_carrier != |tside|::TYPE_NONE && |compatibility|::types_compatible_with_generic(
+                                                                    resolved,
+                                                                    @typed.pool,
+                                                                    layout_carrier,
+                                                                    rhs_ty
+                                                                )) {
                                                                 true -> {
                                                                     let at: u64 = value.target.arena_index as u64;
                                                                     match at > 0 && at <= resolved.expr_syms.length && at <= tables.expressions.nodes.length

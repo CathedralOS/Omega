@@ -31,6 +31,10 @@ machine case_destination_type(
             typed.expr_types[index - 1] = expected;
             expected
         },
+        actual == |tside|::TYPE_UNTYPED_INT && |type_declarations|::unsigned_128(@typed.pool, expected) && match tables.expressions.nodes[index - 1] { |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < tables.expressions.integer_expressions.length -> { let lit: |numbers|::IntegerLiteral = tables.expressions.integer_expressions[int_slot as u64].value; !lit.has_landing && !lit.negative && |numbers|::needs_integer128(lit) }, _ -> false } -> {
+            typed.expr_types[index - 1] = expected;
+            expected
+        },
         // Stored values and selected operator calls keep their declared carrier.
         // Only built-in truth results can take a destination width.
         actual == |tside|::TYPE_BOOL && expected != actual && |queries|::boolean_carrier(resolved, @typed.pool, expected) -> {
