@@ -276,10 +276,7 @@ machine retain_machine_length_field(
                 },
                 |exprs|::ExpressionNode::Member { slot as outer_slot } -> {
                     let outer_idx: u64 = outer_slot as u64;
-                    let outer_field: u32 = match input_receiver - 1u64 < typed.member_fields.length {
-                        true -> typed.member_fields[input_receiver - 1u64],
-                        false -> 0u32
-                    };
+                    let outer_field: u32 = typed.member_fields[input_receiver - 1u64];
                     let outer_recv_h: |rel|::PageHandle = match outer_idx < tables.expressions.member_expressions.length {
                         true -> tables.expressions.member_expressions[outer_idx].receiver,
                         false -> |rel|::PageHandle { .. }

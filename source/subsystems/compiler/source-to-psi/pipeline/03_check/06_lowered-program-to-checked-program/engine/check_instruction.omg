@@ -752,13 +752,26 @@ machine check_instruction(
                     let dividend: |cverdict|::Interval = |scalar_facts|::interval(verdict, (inst.arg_a - 1u32) as u64, left.range);
                     let divisor: |cverdict|::Interval = |scalar_facts|::interval(verdict, (inst.arg_b - 1u32) as u64, right.range);
                     let nonzero: bool8 = divisor.known && divisor.minimum <= divisor.maximum && (is_signed || divisor.minimum >= 0) && (divisor.minimum > 0
-                        || (is_signed && divisor.maximum < 0) || (divisor.minimum != divisor.maximum && (!|branch_bounds|::relative(
+                        || (is_signed && divisor.maximum < 0) || (divisor.minimum != divisor.maximum && (!|branch_bounds|::relative_in_program(
+                        program,
+                        facts,
+                        verdict,
                         @workspace.branches[..],
                         @workspace.dominators[block_local_slot].positive,
                         @workspace.dominators[block_local_slot].negative,
                         right,
                         |branch_bounds|::zero()
-                    ).equal || |guards|::proves_arithmetic_relation(block_idx, program, @workspace.history, machine_idx, inst, program.guard_count))));
+                    ).equal || |guards|::proves_arithmetic_relation(block_idx, program, @workspace.history, machine_idx, inst, program.guard_count))))
+                        || |guards|::fixed_field_branch_nonzero(
+                        program,
+                        facts,
+                        verdict,
+                        @workspace.branches[..],
+                        @workspace.dominators[block_local_slot].positive,
+                        @workspace.dominators[block_local_slot].negative,
+                        inst.arg_b,
+                        is_signed
+                    );
                     let exact: bool8 = inst.imm_u64 == 0;
                     let trapping: bool8 = inst.imm_u64 == 3;
                     // Signed remainder has the same quotient precondition as division.
@@ -1094,7 +1107,10 @@ machine check_instruction(
                                         op != |lpir|::OP_SUB -> |branch_bounds|::Order { less: true, equal: true, greater: true },
                                         inst.arg_a == inst.arg_b -> |branch_bounds|::Order { equal: true, .. },
                                         _ ->
-                                            |branch_bounds|::relative(
+                                            |branch_bounds|::relative_in_program(
+                                                program,
+                                                facts,
+                                                verdict,
                                                 @workspace.branches[..],
                                                 @workspace.dominators[block_local_slot].positive,
                                                 @workspace.dominators[block_local_slot].negative,
@@ -1206,9 +1222,32 @@ machine check_instruction(
                                         inst.arg_b
                                     ),
                                 false -> {
-                                    let count: |cverdict|::Interval = match inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
+                                    let raw_count: |cverdict|::Interval = match inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
                                         true -> |cverdict|::value_range_at(verdict, (inst.arg_b - 1u32) as u64),
                                         false -> |cverdict|::Interval { .. }
+                                    };
+                                    let shl_min: i128 = match raw_count.known && raw_count.minimum >= 0i128 {
+                                        true -> raw_count.minimum,
+                                        false -> 0i128
+                                    };
+                                    let count: |cverdict|::Interval = match !|integer_bounds|::within_extent(raw_count, bit_width as u64) && (!is_signed
+                                            || (raw_count.known && raw_count.minimum >= 0i128)) && |guards|::ordered_strict_below_const(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            machine_idx,
+                                            @workspace.branches[..],
+                                            @workspace.dominators[block_local_slot].positive,
+                                            @workspace.dominators[block_local_slot].negative,
+                                            inst.arg_b,
+                                            bit_width as u64
+                                        ) {
+                                        true -> |cverdict|::Interval {
+                                                known: true,
+                                                minimum: shl_min,
+                                                maximum: (bit_width as i128) - 1i128
+                                            },
+                                        false -> raw_count
                                     };
                                     let rhs_ok: bool8 = |integer_bounds|::within_extent(count, bit_width as u64);
                                     let left_range: |cverdict|::Interval = match inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
