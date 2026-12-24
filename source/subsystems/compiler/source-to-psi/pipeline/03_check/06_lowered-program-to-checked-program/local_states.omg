@@ -147,7 +147,8 @@ machine tighten_param_ranges_from_comparisons(
     states: @mutable |check_workspace|::LocalStateTable
 ) {
     tighten_immutable_param_comparisons(program, facts, machine_idx, states);
-    tighten_from_linear_guards(program, machine_idx, states, 0u64)
+    tighten_from_linear_guards(program, machine_idx, states, 0u64);
+    tighten_immutable_param_comparisons(program, facts, machine_idx, states)
 }
 
 machine tighten_immutable_param_comparisons(
@@ -825,9 +826,9 @@ machine tighten_from_linear_guards(
                 true ->
                     match guard.predicate {
                         |lpir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } ->
-                            match equal && left_a.local != 0 && left_b.local != 0 && left_a.field == 0 && left_b.field == 0 && right.field == 0
-                                    && !left_a.is_length && !left_b.is_length && !right.is_length {
-                                true -> apply_linear_balance(states, left_a.local, left_b.local, right.local, right_const),
+                            match left_a.local != 0 && left_b.local != 0 && left_a.field == 0 && left_b.field == 0 && right.field == 0 && !left_a.is_length
+                                    && !left_b.is_length && !right.is_length {
+                                true -> apply_linear_balance(states, left_a.local, left_b.local, right.local, right_const, equal),
                                 false -> {}
                             },
                         |lpir|::ScalarGuard::Ordered { .. } -> {},
@@ -880,7 +881,8 @@ machine tighten_from_linear_guards(
         a_loc: u32,
         b_loc: u32,
         r_loc: u32,
-        r_const: u64
+        r_const: u64,
+        equal: bool8
     ) {
         let a_idx: u64 = a_loc as u64;
         let b_idx: u64 = b_loc as u64;
@@ -895,17 +897,37 @@ machine tighten_from_linear_guards(
                 },
             _ -> |cverdict|::Interval { .. }
         };
-        match rhs.known && a_idx > 0u64 && a_idx <= states.ranges.length && b_idx > 0u64 && b_idx <= states.ranges.length {
+        match rhs.known && rhs.minimum >= 0i128 && rhs.maximum >= 0i128 && a_idx > 0u64 && a_idx <= states.ranges.length && b_idx > 0u64 && b_idx <= states.ranges.length {
             false -> {},
             true -> {
                 let b_iv: |cverdict|::Interval = states.ranges[b_idx - 1u64];
-                match b_iv.known && b_iv.minimum >= 0i128 && b_iv.maximum <= rhs.minimum {
-                    true -> intersect_local(states, a_loc, rhs.minimum -% b_iv.maximum, rhs.maximum -% b_iv.minimum),
+                let b_lo: i128 = match b_iv.known && b_iv.minimum >= 0i128 {
+                    true -> b_iv.minimum,
+                    false -> 0i128
+                };
+                match b_lo <= rhs.maximum {
+                    true -> {
+                        let a_lo: i128 = match equal && b_iv.known && b_iv.minimum >= 0i128 && b_iv.maximum <= rhs.minimum {
+                            true -> rhs.minimum -% b_iv.maximum,
+                            false -> 0i128
+                        };
+                        intersect_local(states, a_loc, a_lo, rhs.maximum -% b_lo)
+                    },
                     false -> {}
                 };
                 let a_iv: |cverdict|::Interval = states.ranges[a_idx - 1u64];
-                match a_iv.known && a_iv.minimum >= 0i128 && a_iv.maximum <= rhs.minimum {
-                    true -> intersect_local(states, b_loc, rhs.minimum -% a_iv.maximum, rhs.maximum -% a_iv.minimum),
+                let a_lo: i128 = match a_iv.known && a_iv.minimum >= 0i128 {
+                    true -> a_iv.minimum,
+                    false -> 0i128
+                };
+                match a_lo <= rhs.maximum {
+                    true -> {
+                        let b_min: i128 = match equal && a_iv.known && a_iv.minimum >= 0i128 && a_iv.maximum <= rhs.minimum {
+                            true -> rhs.minimum -% a_iv.maximum,
+                            false -> 0i128
+                        };
+                        intersect_local(states, b_loc, b_min, rhs.maximum -% a_lo)
+                    },
                     false -> {}
                 };
             }
