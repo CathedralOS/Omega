@@ -200,8 +200,8 @@
 2 source-rust/subsystems/interpreter/host/src/linux_arguments.rs
 3 source-rust/subsystems/interpreter/instructions/activation/activation.rs
 3 source-rust/subsystems/interpreter/instructions/calls/component_scalar_arguments.rs
-1 source-rust/subsystems/interpreter/instructions/execution/capabilities.rs
-6 source-rust/subsystems/interpreter/instructions/execution/state.rs
+1 source-rust/subsystems/interpreter/instructions/execution/capabilities/capabilities.rs
+6 source-rust/subsystems/interpreter/instructions/execution/runtime/state.rs
 23 source-rust/subsystems/interpreter/instructions/vm.rs
 1 source-rust/subsystems/interpreter/memory/mem_arena.rs
 3 source-rust/subsystems/interpreter/memory/records_and_arrays/structural_storage/retirement.rs
