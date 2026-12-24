@@ -584,7 +584,7 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
     let end: u64 = repeat_clause(@mutable header[..], @mutable workspace.parsed.roots.clauses, start, count);
     let length: u64 = |text|::append_bytes(@mutable header[..], end, "{ }");
     mutable helper: |machines|::Machine;
-    helper.span.span.end = length;
+    helper.span.span.end = length as u32;
     helper.clauses = |spans|::page_handle_span(first, workspace.parsed.roots.clauses.used, 1);
     require_true((helper.clauses.count as u64) == count);
     helper.block_modality = |semantics|::MODALITY_MAY;
@@ -612,7 +612,7 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
         offset: u64,
         remaining: u64
     ) -> u64
-        requires offset <= header.length
+        requires offset <= header.length && header.length <= 4294967289u64
         ensures result <= header.length
         terminates by remaining {
         transition remaining == 0 || (page.used as u64) >= page.items.length {
@@ -622,7 +622,7 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
                 page.items[page.used as u64] = |machines|::OperationalClause {
                     kind: |machines|::ClauseKind::Blocks,
                     keyword: |spans|::SyntaxSourceSpan {
-                        span: |spans|::SyntaxSpan { start: offset, end: offset +| 6 },
+                        span: |spans|::SyntaxSpan { start: offset as u32, end: (offset +| 6) as u32 },
                         ..
                     },
                     ..

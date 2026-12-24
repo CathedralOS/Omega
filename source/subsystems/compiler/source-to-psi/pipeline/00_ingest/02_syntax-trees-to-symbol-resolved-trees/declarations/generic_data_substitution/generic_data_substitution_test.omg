@@ -950,17 +950,19 @@ public machine test_constructor_names_retain_exact_paths_and_normalize_spaced_pa
     machine location(
         start: u64,
         end: u64
-    ) -> |relocation|::SyntaxSourceSpan {
+    ) -> |relocation|::SyntaxSourceSpan
+        requires start <= 4294967295u64 && end <= 4294967295u64 {
         |relocation|::SyntaxSourceSpan {
-            source_id: 17,
-            span: |relocation|::SyntaxSpan { start: start, end: end }
+            source_id: 17u32,
+            span: |relocation|::SyntaxSpan { start: start as u32, end: end as u32 }
         }
     }
 
     machine member(
         start: u64,
         end: u64
-    ) -> |identifiers|::Identifier {
+    ) -> |identifiers|::Identifier
+        requires start <= 4294967295u64 && end <= 4294967295u64 {
         |identifiers|::ident_source_backed(3u32, location(start, end))
     }
 
