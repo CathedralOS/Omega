@@ -181,8 +181,7 @@ struct ParameterExtentClassifier<'a> {
     module: &'a terminal_psi::TerminalModule,
     /// `0` = unchecked, `1` = no parameter extent, `2` = parameter extent or unknown non-opaque referent.
     outcomes: Vec<u8>,
-    visited_stamp: Vec<u32>, // Generation stamp per dense type slot; matches `stamp` when visited in the active query.
-    stamp: u32, // Monotonic query counter; wraps only at `u32::MAX`, avoiding O(types) zeroing per call.
+    visited: arena::EpochMarks, // Dense type slots visited by the active query.
     pending: Vec<StructuralTypeId>,
     overflow_visited: OverflowVisitedIds,
 }
@@ -206,8 +205,7 @@ impl<'a> ParameterExtentClassifier<'a> {
         Self {
             module,
             outcomes: vec![0; dense_len],
-            visited_stamp: vec![0; dense_len],
-            stamp: 0,
+            visited: arena::EpochMarks::new(dense_len),
             pending: Vec::new(),
             overflow_visited: OverflowVisitedIds::default(),
         }
@@ -223,12 +221,7 @@ impl<'a> ParameterExtentClassifier<'a> {
         {
             return outcome == 2;
         }
-        if self.stamp == u32::MAX {
-            self.visited_stamp.fill(0);
-            self.stamp = 0;
-        }
-        self.stamp += 1;
-        let stamp = self.stamp;
+        self.visited.clear();
         self.pending.clear();
         self.overflow_visited.clear();
         self.pending.push(root);
@@ -244,12 +237,12 @@ impl<'a> ParameterExtentClassifier<'a> {
                 }
                 continue;
             }
-            if let Some(cell) = self.visited_stamp.get_mut(slot) {
-                if *cell == stamp {
-                    continue;
-                }
-                *cell = stamp;
-            } else if !self.overflow_visited.insert(id) {
+            let newly_visited = if slot < self.visited.len() {
+                self.visited.mark(slot as u32)
+            } else {
+                self.overflow_visited.insert(id)
+            };
+            if !newly_visited {
                 continue;
             }
             let Some(declaration) = self.module.structural_type(id) else {

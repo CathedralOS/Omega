@@ -2133,20 +2133,54 @@ impl<'a> Prover<'a> {
         else {
             return None;
         };
-        let (lower, upper) = self.literal_bounds(value);
+        let narrower = |literal: Option<IntegerValue>, carrier: IntegerValue| {
+            literal.filter(|literal| integer.compare(*literal, carrier) != Some(Ordering::Equal))
+        };
+        let lower = narrower(self.bound_literal(value, Direction::Lower), minimum);
+        let upper = narrower(self.bound_literal(value, Direction::Upper), maximum);
         let lo = lower.unwrap_or(minimum);
         let hi = upper.unwrap_or(maximum);
-        if integer.compare(lo, hi) == Some(Ordering::Equal) {
-            let as_u64 = match lo {
+        let to_bounded_u64 = |literal: IntegerValue| -> Option<u64> {
+            let as_u64 = match literal {
                 IntegerValue::Unsigned(n) => u64::try_from(n).ok(),
                 IntegerValue::Signed(n) => u64::try_from(n).ok(),
             };
-            if let Some(k) = as_u64.filter(|&k| k < extent) {
-                return Some(k);
-            }
+            as_u64.filter(|&k| k < extent)
+        };
+        if integer.compare(lo, hi) == Some(Ordering::Equal)
+            && let Some(k) = to_bounded_u64(lo)
+        {
+            return Some(k);
         }
         let subject = ScalarTerm::value(value, ScalarType::Integer(integer));
-        self.linear_constant_u64(&subject, extent)
+        if let Some(k) = self.linear_constant_u64(&subject, extent) {
+            return Some(k);
+        }
+        if self.bound_facts().all_disjunctions().is_empty() {
+            return None;
+        }
+        let has_disjunction_bounds = !self.bound_facts().disjunctions(value).is_empty();
+        if !has_disjunction_bounds && lower.is_some() && upper.is_some() {
+            return None;
+        }
+        let mut compared = Vec::new();
+        for &fact_index in self.bound_facts().all_disjunctions() {
+            compared_literals(
+                self.facts[fact_index].proposition(),
+                &subject,
+                &mut compared,
+            );
+        }
+        if compared.is_empty() {
+            return None;
+        }
+        let (case_lower, case_upper) = self.literal_bounds(value);
+        let case_lo = case_lower.unwrap_or(minimum);
+        let case_hi = case_upper.unwrap_or(maximum);
+        if integer.compare(case_lo, case_hi) == Some(Ordering::Equal) {
+            return to_bounded_u64(case_lo);
+        }
+        None
     }
 
     /// Whether the last goal's search ran out of its step budget, so its
