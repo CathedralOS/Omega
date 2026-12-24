@@ -9,7 +9,7 @@
 // ISA offset admission, frame slot bounds, AArch64 pair-mate detection,
 // scaled indexed shift admission, x86-64 displacement accumulation, CopyI64
 // alias propagation, and RFLAGS liveness checks for CompareMem/AddMem fusion.
-// Mirrors `selected_rewrites/vector_promotion/address_mode_fold.rs`.
+// Mirrors `selected_rewrites/vector_promotion/addressing/address_mode_fold.rs` and `address_mode_fold/`.
 
 public const ARCH_AARCH64: u8 = 0u8;
 public const ARCH_X86_64: u8 = 1u8;

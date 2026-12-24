@@ -1,5 +1,5 @@
 // Self-host Omega port of `fold_x86_scalar_memory_alu_operands` in
-// `selected_rewrites/vector_promotion/address_mode_fold.rs`:
+// `selected_rewrites/vector_promotion/addressing/address_mode_fold/x86_memory_alu_fold.rs`:
 // folds single-use `Load64` / `Load8` into x86-64 memory-operand
 // `CompareMemI64`, `CompareMemI64Immediate`, and `AddMemI64` while
 // preserving foreign-call provenance, trap/memory ordering, and RFLAGS liveness.
