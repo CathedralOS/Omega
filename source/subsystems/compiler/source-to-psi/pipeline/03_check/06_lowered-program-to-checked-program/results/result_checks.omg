@@ -1893,7 +1893,7 @@ machine proves_all_result_bool_guards(
     transition {
         machine_id == 0u32 || limit == 0u64 || is_false -> true,
         block_local_slot >= workspace.dominators.length -> false,
-        _ -> check_rows(program, facts, workspace, machine_id, owner, block_id, block_local_slot, verdict, 0u64, limit)
+        _ -> check_rows(program, facts, workspace, machine_id, owner, block_id, block_local_slot, value_id, verdict, 0u64, limit)
     }
 
     machine matches_subject(
@@ -2057,6 +2057,128 @@ machine proves_all_result_bool_guards(
         )
     }
 
+    machine arg_matches_subject(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        call_inst: |lpir|::LoweredInst,
+        callee: |lpir|::LoweredMachine,
+        callee_subj: |lpir|::GuardSubject,
+        caller_subj: |lpir|::GuardSubject
+    ) -> bool8 {
+        transition callee_subj.local == 0u32 || callee_subj.local <= callee.param_start || callee_subj.field != caller_subj.field || callee_subj.is_length != caller_subj.is_length {
+            true -> false,
+            false -> {
+                let poff: u64 = ((callee_subj.local as u64) -| (callee.param_start as u64)) -| 1u64;
+                let apos: u64 = (call_inst.arg_b as u64) +| poff;
+                transition poff >= (callee.param_count as u64) || apos >= (program.arg_count as u64) || apos >= program.args.length {
+                    true -> false,
+                    false -> {
+                        let arg_val: u32 = program.args[apos];
+                        match callee_subj.is_length {
+                            false -> stable_or_param_local(program, arg_val) == caller_subj.local,
+                            true -> {
+                                let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, arg_val);
+                                let eff: u32 = match unwrapped != 0u32 {
+                                    true -> unwrapped,
+                                    false -> arg_val
+                                };
+                                let aid: u64 = eff as u64;
+                                |branch_bounds|::stable_collection_local(program, facts, arg_val) == caller_subj.local || (aid > 0u64 && aid <= program.insts.length
+                                    && program.insts[aid - 1u64].op == |lpir|::OP_COLLECTION_WINDOW && program.insts[aid - 1u64].arg_b == 0u32
+                                    && program.insts[aid - 1u64].imm_u64 == 0u64 && |branch_bounds|::stable_collection_local(
+                                    program,
+                                    facts,
+                                    program.insts[aid - 1u64].arg_a
+                                ) == caller_subj.local)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine call_proves_bool_guard(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        value_id: u32,
+        goal: |lpir|::ResultBoolGuard,
+        limit: u64
+    ) -> bool8
+        requires limit <= |lpir|::MAX_RESULT_BOOL_GUARDS {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+        let eff: u32 = match unwrapped != 0u32 {
+            true -> unwrapped,
+            false -> value_id
+        };
+        let vid: u64 = eff as u64;
+        transition vid == 0u64 || vid > program.insts.length || program.insts[vid - 1u64].op != |lpir|::OP_CALL {
+            true -> false,
+            false -> {
+                let call_inst: |lpir|::LoweredInst = program.insts[vid - 1u64];
+                let resolved: u32 = |lpir|::find_machine_by_spec(program, call_inst.arg_a);
+                transition resolved == |lpir|::MACHINE_NONE || (resolved as u64) > program.machines.length {
+                    true -> false,
+                    false ->
+                        scan_callee_guards(program, facts, call_inst, (resolved as u64) - 1u64, program.machines[(resolved as u64) - 1u64], goal, 0u64, limit)
+                }
+            }
+        }
+
+        machine scan_callee_guards(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            call_inst: |lpir|::LoweredInst,
+            callee_slot: u64,
+            callee: |lpir|::LoweredMachine,
+            goal: |lpir|::ResultBoolGuard,
+            slot: u64,
+            limit: u64
+        ) -> bool8
+            requires slot <= limit && limit <= |lpir|::MAX_RESULT_BOOL_GUARDS
+            terminates by limit - slot {
+            transition slot == limit {
+                true -> false,
+                false -> {
+                    let crow: |lpir|::ResultBoolGuard = program.result_bool_guards[slot];
+                    let ok: bool8 = crow.owner == callee_slot && match goal.predicate {
+                        |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                            upper_prefix == 0u32 && match crow.predicate {
+                                |lpir|::ScalarGuard::Ordered { lower as c_lo, upper as c_hi, upper_prefix as c_pre } ->
+                                    c_pre == 0u32 && arg_matches_subject(program, facts, call_inst, callee, c_lo, lower) && arg_matches_subject(
+                                        program,
+                                        facts,
+                                        call_inst,
+                                        callee,
+                                        c_hi,
+                                        upper
+                                    ),
+                                _ -> false
+                            },
+                        |lpir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
+                            match crow.predicate {
+                                |lpir|::ScalarGuard::DifferenceBound { value as c_val, lower as c_lo, upper as c_hi } ->
+                                    arg_matches_subject(program, facts, call_inst, callee, c_val, value) && arg_matches_subject(
+                                        program,
+                                        facts,
+                                        call_inst,
+                                        callee,
+                                        c_lo,
+                                        lower
+                                    ) && arg_matches_subject(program, facts, call_inst, callee, c_hi, upper),
+                                _ -> false
+                            },
+                        _ -> false
+                    };
+                    transition ok {
+                        true -> true,
+                        false -> scan_callee_guards(program, facts, call_inst, callee_slot, callee, goal, slot + 1u64, limit)
+                    }
+                }
+            }
+        }
+    }
+
     machine check_rows(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -2065,6 +2187,7 @@ machine proves_all_result_bool_guards(
         owner: u64,
         block_id: u32,
         block_local_slot: u64,
+        value_id: u32,
         verdict: @|cverdict|::CheckedProgramVerdict,
         index: u64,
         limit: u64
@@ -2088,7 +2211,7 @@ machine proves_all_result_bool_guards(
                 let ok: bool8 = match row.owner == owner {
                     false -> true,
                     true ->
-                        match row.predicate {
+                        call_proves_bool_guard(program, facts, value_id, row, limit) || match row.predicate {
                             |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
                                 upper_prefix == 0u32 && (branch_proves_ordered(program, facts, workspace, block_local_slot, lower, upper, 0u64, br_limit)
                                     || (lower.field == 0u32 && upper.field == 0u32 && proves_plain_ordered(
@@ -2118,7 +2241,7 @@ machine proves_all_result_bool_guards(
                 };
                 transition ok {
                     false -> false,
-                    true -> check_rows(program, facts, workspace, machine_id, owner, block_id, block_local_slot, verdict, index + 1u64, limit)
+                    true -> check_rows(program, facts, workspace, machine_id, owner, block_id, block_local_slot, value_id, verdict, index + 1u64, limit)
                 }
             }
         }
