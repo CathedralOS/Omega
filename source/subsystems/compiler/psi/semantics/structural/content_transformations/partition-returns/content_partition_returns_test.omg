@@ -228,9 +228,10 @@ public machine test_opens_parameter_and_return_custody()
         cleanup_subject_place: 30u64,
         cleanup_target_machine: 3u64
     };
-    let op_ok: |ret|::OpensResult = |ret|::opens_parameter(@machines[..], 1u64, 10u64);
+    mutable visited_buf: [bool8; 3];
+    let op_ok: |ret|::OpensResult = |ret|::opens_parameter_with_scratch(@machines[..], 1u64, 10u64, @mutable visited_buf[..]);
     assert_true(op_ok.ok && op_ok.opens);
-    let op_cyc: |ret|::OpensResult = |ret|::opens_parameter(@machines[..], 3u64, 30u64);
+    let op_cyc: |ret|::OpensResult = |ret|::opens_parameter_with_scratch(@machines[..], 3u64, 30u64, @mutable visited_buf[..]);
     assert_true(!op_cyc.ok);
 
     // Return custody: forwarding both held pieces restates a conserving call cleanly.
@@ -457,19 +458,18 @@ public machine test_flat_separated_key_groups_match()
 public machine test_partition_visited_block_bitset_cycle_detection()
     satisfies ContentPartitionReturnsTests::run
     crashes? Trap {
-    mutable visited: |ret|::PartitionVisitedBlocks;
-    |ret|::partition_visited_reset(@mutable visited);
+    mutable words: [u64; 4];
+    |ret|::partition_visited_words_reset(@mutable words[..]);
 
     // Out-of-order block IDs across multiple 64-bit words succeed in O(1).
-    assert_true(|ret|::partition_visited_insert(@mutable visited, 195u64));
-    assert_true(|ret|::partition_visited_insert(@mutable visited, 1u64));
-    assert_true(|ret|::partition_visited_insert(@mutable visited, 64u64));
-    assert_true(visited.visited_count == 3u64);
+    assert_true(|ret|::partition_visited_words_insert(@mutable words[..], 195u64));
+    assert_true(|ret|::partition_visited_words_insert(@mutable words[..], 1u64));
+    assert_true(|ret|::partition_visited_words_insert(@mutable words[..], 64u64));
 
-    // Revisiting any block on the path reports a cycle (false) without changing count.
-    assert_true(!|ret|::partition_visited_insert(@mutable visited, 64u64));
-    assert_true(!|ret|::partition_visited_insert(@mutable visited, 195u64));
-    assert_true(visited.visited_count == 3u64);
+    // Revisiting any block on the path reports a cycle (false).
+    assert_true(!|ret|::partition_visited_words_insert(@mutable words[..], 64u64));
+    assert_true(!|ret|::partition_visited_words_insert(@mutable words[..], 195u64));
+    assert_true(!|ret|::partition_visited_words_insert(@mutable words[..], 256u64));
 }
 
 public machine test_wired_partition_returns_entrypoints()

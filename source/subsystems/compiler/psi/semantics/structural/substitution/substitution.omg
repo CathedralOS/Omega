@@ -249,17 +249,6 @@ public machine check_bound_scalar_limits_with_scratch(
     }
 }
 
-public machine check_bound_scalar_limits(
-    nodes: @[TermNode],
-    root_idx: u64,
-    args: @[SortedArgBinding],
-    max_depth: u64,
-    max_nodes: u64
-) -> bool8 {
-    mutable stack: [BoundFrame; 65];
-    check_bound_scalar_limits_with_scratch(nodes, root_idx, args, max_depth, max_nodes, @mutable stack[..])
-}
-
 machine copy_u32_step(
     src: @[u32],
     src_idx: u64,

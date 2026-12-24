@@ -12,11 +12,6 @@ public machine content_ancestry_normal_return_retires_frontier(
     |arrivals|::normal_return_retires_frontier(frontier_mask, returned_claims_mask, disposed_mask)
 }
 
-public machine content_ancestry_traversal_table_empty(
-) -> |arrivals|::TraversalTable {
-    |arrivals|::traversal_table_empty()
-}
-
 public machine content_ancestry_traversal_slice_header_empty(
 ) -> |arrivals|::TraversalSliceHeader {
     |arrivals|::traversal_slice_header_empty()
