@@ -33,6 +33,7 @@ use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/types/float_spelling.omg as fspell;
 use {syntax_trees_text}/types/types.omg as references;
+use {omega_arena}/direct_probe.omg as dp;
 use {omega_source_text}/float_literal.omg as source_lexer;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
@@ -55,7 +56,6 @@ use {stage05_lower_conditions_content_joins}/conditions.omg as s5_cond;
 
 public const WORKLIST_CAP: u64 = 512u64;
 const OPERAND_PROBE_CAP: u64 = 128u64;
-const OPERAND_PROBE_MASK: u64 = 127u64;
 const OPERAND_PROBE_MAX_LOAD: u64 = 64u64;
 // Pending depth and total work are independent. A flat body can visit
 // the whole page with a shallow stack. Budget expansion and completion
@@ -179,8 +179,8 @@ public data ExprValueMap {
     binding_count: u64;
     bindings: [PredicateBinding; WORKLIST_CAP];
     operands: [FieldOperand; |exprs|::STRUCT_FIELD_CAPACITY];
-    operand_epoch: u32;
-    operand_probe: [ExpressionValue; OPERAND_PROBE_CAP];
+    operand_probe_header: |dp|::DirectProbeHeader;
+    operand_probe: [|dp|::DirectProbeSlotU64U32; OPERAND_PROBE_CAP];
     // This belongs to the root machine and outlives its instances.
     nested: MachineLowerStack;
 }
@@ -191,7 +191,22 @@ public data ExprValueMap {
 machine clear_expression_values(
     values: @mutable ExprValueMap
 ) {
-    values.values = zero_value::<[ExpressionValue; |pside|::MAX_PREPARED_EXPRS]>();
+    clear_loop(@mutable values.values[..], 0u64)
+
+    machine clear_loop(
+        entries: @mutable [ExpressionValue],
+        index: u64
+    )
+        requires index <= |pside|::MAX_PREPARED_EXPRS && entries.length >= |pside|::MAX_PREPARED_EXPRS
+        terminates by |pside|::MAX_PREPARED_EXPRS - index {
+        transition index < |pside|::MAX_PREPARED_EXPRS {
+            false -> {},
+            true -> {
+                entries[index] = ExpressionValue { epoch: 0u32, value: 0u32 };
+                clear_loop(entries, index + 1u64)
+            }
+        }
+    }
 }
 
 public machine begin_instance(
@@ -486,114 +501,24 @@ machine operand_value(
     }
 }
 
-machine clear_operand_probe(
-    probe: @mutable [ExpressionValue; OPERAND_PROBE_CAP]
-) {
-    clear_loop(probe, 0u64)
-
-    machine clear_loop(
-        probe: @mutable [ExpressionValue; OPERAND_PROBE_CAP],
-        index: u64
-    )
-        requires index <= OPERAND_PROBE_CAP
-        terminates by OPERAND_PROBE_CAP - index {
-        transition index < OPERAND_PROBE_CAP {
-            false -> {},
-            true -> {
-                probe[index] = ExpressionValue { epoch: 0u32, value: 0u32 };
-                clear_loop(probe, index + 1u64)
-            }
-        }
-    }
-}
-
 machine begin_operand_probe(
     values: @mutable ExprValueMap
 ) {
-    match values.operand_epoch < 4294967295u32 {
-        true -> {
-            values.operand_epoch = values.operand_epoch + 1u32;
-        },
-        false -> {
-            clear_operand_probe(@mutable values.operand_probe);
-            values.operand_epoch = 1u32;
-        }
-    };
-}
-
-machine operand_bucket(
-    symbol: u32
-) -> u64
-    ensures result < OPERAND_PROBE_CAP {
-    let mixed: u64 = (symbol as u64) *% 2654435761u64;
-    (mixed >> 16u64) & OPERAND_PROBE_MASK
+    values.operand_probe_header.slot_count = OPERAND_PROBE_CAP;
+    |dp|::direct_probe_u64_u32_clear(@mutable values.operand_probe_header, @mutable values.operand_probe[..]);
 }
 
 machine operand_probe_lookup(
-    probe: @[ExpressionValue; OPERAND_PROBE_CAP],
-    epoch: u32,
+    header: @|dp|::DirectProbeHeader,
+    probe: @[|dp|::DirectProbeSlotU64U32],
     operands: @[FieldOperand],
     symbol: u32
 ) -> u32 {
-    scan(probe, epoch, operands, symbol, operand_bucket(symbol), 0u64)
-
-    machine scan(
-        probe: @[ExpressionValue; OPERAND_PROBE_CAP],
-        epoch: u32,
-        operands: @[FieldOperand],
-        symbol: u32,
-        bucket: u64,
-        steps: u64
-    ) -> u32
-        requires bucket < OPERAND_PROBE_CAP && steps <= OPERAND_PROBE_CAP
-        terminates by OPERAND_PROBE_CAP - steps {
-        transition steps == OPERAND_PROBE_CAP {
-            true -> |lpir|::VALUE_NONE,
-            false -> {
-                let entry: ExpressionValue = probe[bucket];
-                transition entry.epoch != epoch {
-                    true -> |lpir|::VALUE_NONE,
-                    false -> {
-                        let slot: u64 = entry.value as u64;
-                        transition slot < operands.length && operands[slot].symbol == symbol {
-                            true -> operands[slot].value,
-                            false -> scan(probe, epoch, operands, symbol, (bucket + 1u64) & OPERAND_PROBE_MASK, steps + 1u64)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine operand_probe_insert(
-    probe: @mutable [ExpressionValue; OPERAND_PROBE_CAP],
-    epoch: u32,
-    symbol: u32,
-    slot: u32
-) {
-    put(probe, epoch, slot, operand_bucket(symbol), 0u64)
-
-    machine put(
-        probe: @mutable [ExpressionValue; OPERAND_PROBE_CAP],
-        epoch: u32,
-        slot: u32,
-        bucket: u64,
-        steps: u64
-    )
-        requires bucket < OPERAND_PROBE_CAP && steps <= OPERAND_PROBE_CAP
-        terminates by OPERAND_PROBE_CAP - steps {
-        transition steps == OPERAND_PROBE_CAP {
-            true -> {},
-            false -> {
-                transition probe[bucket].epoch != epoch {
-                    true -> {
-                        probe[bucket] = ExpressionValue { epoch: epoch, value: slot };
-                    },
-                    false -> put(probe, epoch, slot, (bucket + 1u64) & OPERAND_PROBE_MASK, steps + 1u64)
-                }
-            }
-        }
+    let hit: |dp|::DirectProbeLookupU32 = |dp|::direct_probe_u64_u32_get(header, probe, symbol as u64);
+    let slot: u64 = hit.value as u64;
+    match hit.found && slot < operands.length && operands[slot].symbol == symbol {
+        true -> operands[slot].value,
+        false -> |lpir|::VALUE_NONE
     }
 }
 
@@ -1542,8 +1467,8 @@ machine emit_literal(
                 zero_omitted,
                 @values.operands[..count],
                 count <= OPERAND_PROBE_MAX_LOAD,
-                values.operand_epoch,
-                @values.operand_probe,
+                @values.operand_probe_header,
+                @values.operand_probe[..],
                 0,
                 limit,
                 program
@@ -1614,12 +1539,17 @@ machine emit_literal(
                 let value: u32 = get_expr_val(values, init.value);
                 transition {
                     child == 0 || (child as u64) > |rside|::MAX_SYMBOLS || value == |lpir|::VALUE_NONE || offset >= |exprs|::STRUCT_FIELD_CAPACITY -> false,
-                    operand_probe_lookup(@values.operand_probe, values.operand_epoch, @values.operands[..offset], child) != |lpir|::VALUE_NONE || !valid_binding(resolved, typed, child, init.value) ->
+                    operand_probe_lookup(@values.operand_probe_header, @values.operand_probe[..], @values.operands[..offset], child) != |lpir|::VALUE_NONE || !valid_binding(resolved, typed, child, init.value) ->
                         false,
                     _ -> {
                         _ = land_integer_destination(tables, typed, prepared, init.value, value, get_sym_type(typed, child), program);
                         values.operands[offset] = FieldOperand { symbol: child, value: value };
-                        operand_probe_insert(@mutable values.operand_probe, values.operand_epoch, child, offset as u32);
+                        _ = |dp|::direct_probe_u64_u32_insert(
+                            @mutable values.operand_probe_header,
+                            @mutable values.operand_probe[..],
+                            child as u64,
+                            offset as u32
+                        );
                         collect_indexed_loop(source, tables, resolved, typed, prepared, program, owner, values, base, offset + 1, count)
                     }
                 }
@@ -1698,8 +1628,8 @@ machine emit_literal(
         zero_omitted: bool8,
         operands: @[FieldOperand],
         use_probe: bool8,
-        probe_epoch: u32,
-        probe: @[ExpressionValue; OPERAND_PROBE_CAP],
+        probe_header: @|dp|::DirectProbeHeader,
+        probe: @[|dp|::DirectProbeSlotU64U32],
         slot: u64,
         limit: u64,
         program: @mutable |lpir|::LoweredProgram
@@ -1717,14 +1647,14 @@ machine emit_literal(
                     zero_omitted,
                     operands,
                     use_probe,
-                    probe_epoch,
+                    probe_header,
                     probe,
                     |rside|::first_child_symbol(resolved, owner),
                     limit,
                     limit,
                     program
                 ),
-            false -> emit_scan(tables, resolved, typed, block, owner, variant, zero_omitted, operands, use_probe, probe_epoch, probe, slot, limit, program)
+            false -> emit_scan(tables, resolved, typed, block, owner, variant, zero_omitted, operands, use_probe, probe_header, probe, slot, limit, program)
         }
     }
 
@@ -1738,14 +1668,14 @@ machine emit_literal(
         zero_omitted: bool8,
         operands: @[FieldOperand],
         use_probe: bool8,
-        probe_epoch: u32,
-        probe: @[ExpressionValue; OPERAND_PROBE_CAP],
+        probe_header: @|dp|::DirectProbeHeader,
+        probe: @[|dp|::DirectProbeSlotU64U32],
         slot: u64,
         program: @mutable |lpir|::LoweredProgram
     )
         requires slot < |rside|::MAX_SYMBOLS {
         let supplied: u32 = match use_probe {
-            true -> operand_probe_lookup(probe, probe_epoch, operands, (slot + 1) as u32),
+            true -> operand_probe_lookup(probe_header, probe, operands, (slot + 1) as u32),
             false -> operand_value(operands, (slot + 1) as u32, 0)
         };
         let operand: u32 = match {
@@ -1771,8 +1701,8 @@ machine emit_literal(
         zero_omitted: bool8,
         operands: @[FieldOperand],
         use_probe: bool8,
-        probe_epoch: u32,
-        probe: @[ExpressionValue; OPERAND_PROBE_CAP],
+        probe_header: @|dp|::DirectProbeHeader,
+        probe: @[|dp|::DirectProbeSlotU64U32],
         symbol: u32,
         remaining: u64,
         limit: u64,
@@ -1785,7 +1715,7 @@ machine emit_literal(
             true -> {
                 let slot: u64 = (symbol - 1) as u64;
                 match slot < limit && record_member(resolved, owner, slot) {
-                    true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, use_probe, probe_epoch, probe, slot, program),
+                    true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, use_probe, probe_header, probe, slot, program),
                     false -> {}
                 };
                 walk_children(
@@ -1798,7 +1728,7 @@ machine emit_literal(
                     zero_omitted,
                     operands,
                     use_probe,
-                    probe_epoch,
+                    probe_header,
                     probe,
                     |rside|::next_sibling_symbol(resolved, symbol),
                     remaining - 1,
@@ -1819,8 +1749,8 @@ machine emit_literal(
         zero_omitted: bool8,
         operands: @[FieldOperand],
         use_probe: bool8,
-        probe_epoch: u32,
-        probe: @[ExpressionValue; OPERAND_PROBE_CAP],
+        probe_header: @|dp|::DirectProbeHeader,
+        probe: @[|dp|::DirectProbeSlotU64U32],
         slot: u64,
         limit: u64,
         program: @mutable |lpir|::LoweredProgram
@@ -1831,10 +1761,10 @@ machine emit_literal(
             false -> {},
             true -> {
                 match record_member(resolved, owner, slot) {
-                    true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, use_probe, probe_epoch, probe, slot, program),
+                    true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, use_probe, probe_header, probe, slot, program),
                     false -> {}
                 };
-                emit_scan(tables, resolved, typed, block, owner, variant, zero_omitted, operands, use_probe, probe_epoch, probe, slot + 1, limit, program)
+                emit_scan(tables, resolved, typed, block, owner, variant, zero_omitted, operands, use_probe, probe_header, probe, slot + 1, limit, program)
             }
         }
     }
