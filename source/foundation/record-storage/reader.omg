@@ -7,10 +7,6 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 use {wire}/codec_bytes.omg as cb;
 use limits.omg as lim;
 
-public const RR_MAX_SHARED: u64 = 64u64;
-public const RR_MAX_GENS: u64 = 64u64;
-public const RR_MAX_DOMAINS: u64 = 16u64;
-
 const SLOT_RESERVED: u8 = 1;
 const SLOT_FILLED: u8 = 2;
 
@@ -91,11 +87,8 @@ public data RecordReader {
     shared_count: u64;
     has_external: bool8;
     external_type_tag: u64;
-    shared_slots: [SharedSlot; 64];
     gen_domain_count: u64;
-    gen_domains: [u64; 16];
     gen_count: u64;
-    gen_entries: [GenRemapEntry; 64];
 }
 
 public machine rr_header_of(
@@ -208,26 +201,6 @@ public machine rr_init_beside_slice(
                 }
             }
     }
-}
-
-// Initialize a reader with externally supplied shared object 1 (`decode_beside`).
-public machine rr_init_beside(
-    r: @mutable RecordReader,
-    bytes_len: u64,
-    limits: |lim|::RecordLimits,
-    external_type_tag: u64,
-    external_value_id: u64
-) -> |lim|::RecordStatus
-    reaches none {
-    mutable h: RecordReaderHeader = rr_header_of(r);
-    let st: |lim|::RecordStatus = rr_init_beside_slice(@mutable h, @mutable r.shared_slots[..], bytes_len, limits, external_type_tag, external_value_id);
-    match st.code == |lim|::REC_OK {
-        true -> {
-            rr_header_write(r, h);
-        },
-        _ -> {}
-    };
-    st
 }
 
 public machine rr_take(
@@ -794,18 +767,6 @@ public machine rr_begin_shared_slice(
     }
 }
 
-// Reserve the next 1-based shared-object slot in publication order.
-public machine rr_begin_shared(
-    r: @mutable RecordReader,
-    identity: u64
-) -> |lim|::RecordStatus
-    reaches none {
-    mutable h: RecordReaderHeader = rr_header_of(r);
-    let st: |lim|::RecordStatus = rr_begin_shared_slice(@mutable h, @mutable r.shared_slots[..], identity);
-    rr_header_write(r, h);
-    st
-}
-
 public machine rr_finish_shared_slice(
     h: @mutable RecordReaderHeader,
     shared_slots: @mutable [SharedSlot],
@@ -840,20 +801,6 @@ public machine rr_finish_shared_slice(
     }
 }
 
-public machine rr_finish_shared(
-    r: @mutable RecordReader,
-    identity: u64,
-    type_tag: u64,
-    value_id: u64,
-    value_bytes: u64
-) -> |lim|::RecordStatus
-    reaches none {
-    mutable h: RecordReaderHeader = rr_header_of(r);
-    let st: |lim|::RecordStatus = rr_finish_shared_slice(@mutable h, @mutable r.shared_slots[..], identity, type_tag, value_id, value_bytes);
-    rr_header_write(r, h);
-    st
-}
-
 // Look up a previously completed shared object over a caller-owned slice (rejects forward, cyclic, or wrong-type refs).
 public machine rr_shared_slice(
     h: @RecordReaderHeader,
@@ -878,17 +825,6 @@ public machine rr_shared_slice(
                 value: 0u64
             }
     }
-}
-
-// Look up a previously completed shared object (rejects forward, cyclic, or wrong-type refs).
-public machine rr_shared(
-    r: @RecordReader,
-    identity: u64,
-    expected_type_tag: u64
-) -> ReadU64Res
-    reaches none {
-    let h: RecordReaderHeader = rr_header_of(r);
-    rr_shared_slice(@h, @r.shared_slots[..], identity, expected_type_tag)
 }
 
 machine rr_has_domain_slice_loop(
@@ -935,19 +871,6 @@ public machine rr_remap_generations_slice(
                     }
             }
     }
-}
-
-// Register `domain_tag` for generation remapping so missing generations in
-// this domain fail closed even before any entry is published (`remap_generations`).
-public machine rr_remap_generations(
-    r: @mutable RecordReader,
-    domain_tag: u64
-) -> |lim|::RecordStatus
-    reaches none {
-    mutable h: RecordReaderHeader = rr_header_of(r);
-    let st: |lim|::RecordStatus = rr_remap_generations_slice(@mutable h, @mutable r.gen_domains[..], domain_tag);
-    rr_header_write(r, h);
-    st
 }
 
 machine rr_gen_less(
@@ -1124,30 +1047,6 @@ public machine rr_define_generation_slice(
     }
 }
 
-// Define a remapped generation in `domain_tag`; conflicting payloads fail closed.
-// Stored sorted by `(domain_tag, original)` for O(log N) lookup.
-public machine rr_define_generation(
-    r: @mutable RecordReader,
-    domain_tag: u64,
-    original: u32,
-    restored: u32,
-    payload_hash: u64
-) -> ReadU32Res
-    reaches none {
-    mutable h: RecordReaderHeader = rr_header_of(r);
-    let res: ReadU32Res = rr_define_generation_slice(
-        @mutable h,
-        @mutable r.gen_domains[..],
-        @mutable r.gen_entries[..],
-        domain_tag,
-        original,
-        restored,
-        payload_hash
-    );
-    rr_header_write(r, h);
-    res
-}
-
 // Look up a remapped generation over caller-owned domain and entry slices.
 public machine rr_generation_slice(
     h: @RecordReaderHeader,
@@ -1193,14 +1092,4 @@ public machine rr_generation_slice(
             }
         }
     }
-}
-
-public machine rr_generation(
-    r: @RecordReader,
-    domain_tag: u64,
-    original: u32
-) -> ReadU32Res
-    reaches none {
-    let h: RecordReaderHeader = rr_header_of(r);
-    rr_generation_slice(@h, @r.gen_domains[..], @r.gen_entries[..], domain_tag, original)
 }
