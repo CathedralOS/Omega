@@ -514,6 +514,25 @@ public machine format_native_failure(
     |text|::append_bytes(message, site_end, ")")
 }
 
+public machine format_publication_failure(
+    message: @mutable [u8],
+    workspace: @Workspace
+) -> u64
+    ensures result <= message.length {
+    let diagnostic: |frontend|::PublicationDiagnostic = |frontend|::publication_diagnostic(@workspace.publication);
+    let prefix: u64 = |text|::append_bytes(message, 0, "omega: could not publish the selected program entry to checked Psi (step=");
+    let step_end: u64 = |text|::append_u64_decimal(message, prefix, diagnostic.step as u64);
+    let code_label: u64 = |text|::append_bytes(message, step_end, ", code=");
+    let code_end: u64 = |text|::append_u64_decimal(message, code_label, diagnostic.code as u64);
+    let machine_label: u64 = |text|::append_bytes(message, code_end, ", machine=");
+    let machine_end: u64 = |text|::append_u64_decimal(message, machine_label, diagnostic.machine_slot);
+    let inst_label: u64 = |text|::append_bytes(message, machine_end, ", inst=");
+    let inst_end: u64 = |text|::append_u64_decimal(message, inst_label, diagnostic.inst);
+    let op_label: u64 = |text|::append_bytes(message, inst_end, ", op=");
+    let op_end: u64 = |text|::append_u64_decimal(message, op_label, diagnostic.op as u64);
+    |text|::append_bytes(message, op_end, ")")
+}
+
 public machine retain_portable(
     retained: @mutable SharedPsi,
     workspace: @Workspace,
