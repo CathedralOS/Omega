@@ -5,8 +5,6 @@
 
 use value_identity.omg as vi;
 
-public const CSR_MAX_OFFSETS: u64 = 17u64;
-
 /// Unbounded O(V + E) Kahn topological acyclicity check over a CSR adjacency
 /// table (`edge_offsets[u]..edge_offsets[u + 1]` indexes outgoing targets in
 /// `edge_targets`) using a caller-owned `worklist` buffer.
@@ -171,24 +169,6 @@ public machine check_csr_acyclic_into(
             }
         }
     }
-}
-
-/// O(V + E) Kahn topological acyclicity check over a CSR adjacency table
-/// (convenience wrapper capped at `MAX_POSITIONS = 16`, `MAX_EDGES = 32`).
-public machine check_csr_acyclic(
-    node_count: u64,
-    expected_visited: u64,
-    entry: u64,
-    indegree: @mutable [u64],
-    edge_offsets: @[u64],
-    edge_targets: @[u64]
-) -> u8
-    requires node_count <= |vi|::MAX_POSITIONS
-    requires indegree.length == |vi|::MAX_POSITIONS
-    requires edge_offsets.length == CSR_MAX_OFFSETS
-    requires edge_targets.length <= |vi|::MAX_EDGES {
-    mutable worklist: [u64; 16];
-    check_csr_acyclic_into(node_count, expected_visited, entry, indegree, edge_offsets, edge_targets, @mutable worklist[..])
 }
 
 /// Builds a flat CSR adjacency list over a filtered relevant cut in two linear
@@ -395,62 +375,6 @@ public machine require_acyclic_relevant_csr_into(
                 };
                 scatter_targets(node_count, relevant_nodes, edges, relevant_edges, cursors, edge_targets, ei + 1u64)
             }
-        }
-    }
-}
-
-machine expand_csr_mask(
-    mask: u64,
-    out: @mutable [bool8],
-    len: u64,
-    idx: u64
-)
-    requires len <= out.length && idx <= len
-    terminates by len - idx {
-    match idx < len {
-        false -> {},
-        true -> {
-            out[idx] = (mask & |vi|::bit_u64(idx)) != 0u64;
-            expand_csr_mask(mask, out, len, idx + 1u64)
-        }
-    }
-}
-
-/// Builds a flat CSR adjacency list over a filtered relevant cut in two linear passes
-/// and validates acyclicity in O(V + E) (convenience wrapper capped at 16 nodes / 32 edges).
-public machine require_acyclic_relevant_csr(
-    node_count: u64,
-    entry: u64,
-    relevant_node_mask: u64,
-    edges: @[|vi|::CutEdge],
-    relevant_edge_mask: u64
-) -> u8 {
-    match node_count == 0u64 || node_count > |vi|::MAX_POSITIONS || edges.length > |vi|::MAX_EDGES {
-        true -> |vi|::ACYCLIC_CROSSES_CYCLE,
-        false -> {
-            mutable rel_nodes: [bool8; 16];
-            mutable rel_edges: [bool8; 32];
-            mutable indegree: [u64; 16];
-            mutable outdegree: [u64; 16];
-            mutable edge_offsets: [u64; 17];
-            mutable cursors: [u64; 16];
-            mutable edge_targets: [u64; 32];
-            mutable worklist: [u64; 16];
-            expand_csr_mask(relevant_node_mask, @mutable rel_nodes[..], node_count, 0u64);
-            expand_csr_mask(relevant_edge_mask, @mutable rel_edges[..], edges.length, 0u64);
-            require_acyclic_relevant_csr_into(
-                node_count,
-                entry,
-                @rel_nodes[0u64..node_count],
-                edges,
-                @rel_edges[0u64..edges.length],
-                @mutable indegree[..],
-                @mutable outdegree[..],
-                @mutable edge_offsets[..],
-                @mutable cursors[..],
-                @mutable edge_targets[..],
-                @mutable worklist[..]
-            )
         }
     }
 }

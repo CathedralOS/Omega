@@ -74,15 +74,18 @@ public machine test_acyclic_cut_and_identity_operations()
             bind_dst_loc: 0u64
         }
     ];
-    let all_nodes: u64 = 0x0Fu64;
-    let diamond_edges: u64 = 0x0Fu64;
-    let cyclic_edges: u64 = 0x1Fu64;
+    let all_nodes: [bool8; 4] = [true, true, true, true];
+    let first_three_nodes: [bool8; 4] = [true, true, true, false];
+    let diamond_edges: [bool8; 5] = [true, true, true, true, false];
+    let cyclic_edges: [bool8; 5] = [true, true, true, true, true];
+    mutable indeg4: [u64; 4];
+    mutable wl4: [u64; 4];
 
     // Without backedge -> ACYCLIC_OK.
-    require_true(|vi|::require_acyclic_relevant(4u64, 0u64, all_nodes, @edges[..], diamond_edges) == |vi|::ACYCLIC_OK);
+    require_true(|vi|::require_acyclic_relevant_into(4u64, 0u64, @all_nodes[..], @edges[..], @diamond_edges[..], @mutable indeg4[..], @mutable wl4[..]) == |vi|::ACYCLIC_OK);
 
     // With backedge 3 -> 1 enabled -> ACYCLIC_CROSSES_CYCLE.
-    require_true(|vi|::require_acyclic_relevant(4u64, 0u64, all_nodes, @edges[..], cyclic_edges) == |vi|::ACYCLIC_CROSSES_CYCLE);
+    require_true(|vi|::require_acyclic_relevant_into(4u64, 0u64, @all_nodes[..], @edges[..], @cyclic_edges[..], @mutable indeg4[..], @mutable wl4[..]) == |vi|::ACYCLIC_CROSSES_CYCLE);
 
     // Entry with incoming edge -> ACYCLIC_ENTRY_CYCLIC_OR_ABSENT.
     let entry_loop: [|vi|::CutEdge; 2] = [
@@ -101,10 +104,49 @@ public machine test_acyclic_cut_and_identity_operations()
             bind_dst_loc: 0u64
         }
     ];
-    require_true(|vi|::require_acyclic_relevant(2u64, 0u64, 0x03u64, @entry_loop[..], 0x03u64) == |vi|::ACYCLIC_ENTRY_CYCLIC_OR_ABSENT);
+    let two_true: [bool8; 2] = [true, true];
+    require_true(|vi|::require_acyclic_relevant_into(2u64, 0u64, @two_true[..], @entry_loop[..], @two_true[..], @mutable indeg4[..], @mutable wl4[..]) == |vi|::ACYCLIC_ENTRY_CYCLIC_OR_ABSENT);
 
-    // Relevant edge pointing outside relevant_node_mask -> ACYCLIC_EDGE_NO_TARGET.
-    require_true(|vi|::require_acyclic_relevant(4u64, 0u64, 0x07u64, @edges[..], diamond_edges) == |vi|::ACYCLIC_EDGE_NO_TARGET);
+    // Relevant edge pointing outside relevant_nodes -> ACYCLIC_EDGE_NO_TARGET.
+    require_true(|vi|::require_acyclic_relevant_into(4u64, 0u64, @first_three_nodes[..], @edges[..], @diamond_edges[..], @mutable indeg4[..], @mutable wl4[..]) == |vi|::ACYCLIC_EDGE_NO_TARGET);
+}
+
+machine check_identity_small(
+    site_kind: u8,
+    seed_kind: u8,
+    entry: u64,
+    establishment: u64,
+    observation: u64,
+    seed_loc: u64,
+    observed_loc: u64,
+    loc_types: @[u32],
+    steps: @[|vi|::PositionStep],
+    relevant_nodes: @[bool8],
+    edges: @[|vi|::CutEdge],
+    relevant_edges: @[bool8]
+) -> u8 {
+    mutable indegree: [u64; 4];
+    mutable worklist: [u64; 4];
+    mutable before_masks: [u64; 4];
+    mutable initialized: [bool8; 4];
+    |vi|::check_value_identity_into(
+        site_kind,
+        seed_kind,
+        entry,
+        establishment,
+        observation,
+        seed_loc,
+        observed_loc,
+        loc_types,
+        steps,
+        relevant_nodes,
+        edges,
+        relevant_edges,
+        @mutable indegree[..],
+        @mutable worklist[..],
+        @mutable before_masks[..],
+        @mutable initialized[..]
+    )
 }
 
 public machine test_value_identity_propagation_and_rejections()
@@ -162,8 +204,13 @@ public machine test_value_identity_propagation_and_rejections()
         }
     ];
 
+    let three_nodes: [bool8; 3] = [true, true, true];
+    let two_edges: [bool8; 2] = [true, true];
+    let bypass_off: [bool8; 3] = [true, true, false];
+    let bypass_on: [bool8; 3] = [true, true, true];
+
     // Parameter seed at pos 0 (loc 0) observed at pos 2 (loc 2) -> ID_OK.
-    require_true(|vi|::check_value_identity(
+    require_true(check_identity_small(
         |vi|::SITE_OPERATION,
         |vi|::SEED_PARAMETER,
         0u64,
@@ -173,13 +220,13 @@ public machine test_value_identity_propagation_and_rejections()
         2u64,
         @loc_types[..],
         @steps[..],
-        0x07u64,
+        @three_nodes[..],
         @edges[..],
-        0x03u64
+        @two_edges[..]
     ) == |vi|::ID_OK);
 
     // Cleanup invocation site -> ID_CLEANUP_UNSERVED.
-    require_true(|vi|::check_value_identity(
+    require_true(check_identity_small(
         |vi|::SITE_CLEANUP,
         |vi|::SEED_PARAMETER,
         0u64,
@@ -189,13 +236,13 @@ public machine test_value_identity_propagation_and_rejections()
         2u64,
         @loc_types[..],
         @steps[..],
-        0x07u64,
+        @three_nodes[..],
         @edges[..],
-        0x03u64
+        @two_edges[..]
     ) == |vi|::ID_CLEANUP_UNSERVED);
 
     // Result seed observed at its own position -> ID_RESULT_NOT_COMPLETED.
-    require_true(|vi|::check_value_identity(
+    require_true(check_identity_small(
         |vi|::SITE_OPERATION,
         |vi|::SEED_RESULT,
         0u64,
@@ -205,13 +252,13 @@ public machine test_value_identity_propagation_and_rejections()
         1u64,
         @loc_types[..],
         @steps[..],
-        0x07u64,
+        @three_nodes[..],
         @edges[..],
-        0x03u64
+        @two_edges[..]
     ) == |vi|::ID_RESULT_NOT_COMPLETED);
 
     // Retained type mismatch between seed (loc 0, type 10) and observed (loc 3, type 20) -> ID_TYPE_MISMATCH.
-    require_true(|vi|::check_value_identity(
+    require_true(check_identity_small(
         |vi|::SITE_OPERATION,
         |vi|::SEED_PARAMETER,
         0u64,
@@ -221,9 +268,9 @@ public machine test_value_identity_propagation_and_rejections()
         3u64,
         @loc_types[..],
         @steps[..],
-        0x07u64,
+        @three_nodes[..],
         @edges[..],
-        0x03u64
+        @two_edges[..]
     ) == |vi|::ID_TYPE_MISMATCH);
 
     // Non-identity operation at pos 0 blocks transfer from loc 0 -> loc 1, so loc 2 is not unchanged!
@@ -239,7 +286,7 @@ public machine test_value_identity_propagation_and_rejections()
         steps[1u64],
         steps[2u64]
     ];
-    require_true(|vi|::check_value_identity(
+    require_true(check_identity_small(
         |vi|::SITE_OPERATION,
         |vi|::SEED_PARAMETER,
         0u64,
@@ -249,9 +296,9 @@ public machine test_value_identity_propagation_and_rejections()
         2u64,
         @loc_types[..],
         @non_id_steps[..],
-        0x07u64,
+        @three_nodes[..],
         @edges[..],
-        0x03u64
+        @two_edges[..]
     ) == |vi|::ID_NOT_UNCHANGED);
 
     // Overwriting loc 2 at pos 1 kills identity -> ID_NOT_UNCHANGED.
@@ -267,7 +314,7 @@ public machine test_value_identity_propagation_and_rejections()
         },
         steps[2u64]
     ];
-    require_true(|vi|::check_value_identity(
+    require_true(check_identity_small(
         |vi|::SITE_OPERATION,
         |vi|::SEED_PARAMETER,
         0u64,
@@ -277,9 +324,9 @@ public machine test_value_identity_propagation_and_rejections()
         2u64,
         @loc_types[..],
         @clobber_steps[..],
-        0x07u64,
+        @three_nodes[..],
         @edges[..],
-        0x03u64
+        @two_edges[..]
     ) == |vi|::ID_NOT_UNCHANGED);
 
     // Positive/negative twin: SEED_RESULT at pos 1 (loc 1) observed at pos 2 (loc 1).
@@ -334,7 +381,7 @@ public machine test_value_identity_propagation_and_rejections()
             bind_dst_loc: 0u64
         }
     ];
-    require_true(|vi|::check_value_identity(
+    require_true(check_identity_small(
         |vi|::SITE_OPERATION,
         |vi|::SEED_RESULT,
         0u64,
@@ -344,11 +391,11 @@ public machine test_value_identity_propagation_and_rejections()
         1u64,
         @loc_types[..],
         @plain_steps[..],
-        0x07u64,
+        @three_nodes[..],
         @bypass_edges[..],
-        0x03u64
+        @bypass_off[..]
     ) == |vi|::ID_OK);
-    require_true(|vi|::check_value_identity(
+    require_true(check_identity_small(
         |vi|::SITE_OPERATION,
         |vi|::SEED_RESULT,
         0u64,
@@ -358,14 +405,40 @@ public machine test_value_identity_propagation_and_rejections()
         1u64,
         @loc_types[..],
         @plain_steps[..],
-        0x07u64,
+        @three_nodes[..],
         @bypass_edges[..],
-        0x07u64
+        @bypass_on[..]
     ) == |vi|::ID_NOT_UNCHANGED);
 
     // Negative: unknown site_kind, seed_kind, and op_kind must fail closed.
-    require_true(|vi|::check_value_identity(99u8, |vi|::SEED_PARAMETER, 0u64, 0u64, 2u64, 0u64, 2u64, @loc_types[..], @steps[..], 0x07u64, @edges[..], 0x03u64) != |vi|::ID_OK);
-    require_true(|vi|::check_value_identity(|vi|::SITE_OPERATION, 99u8, 0u64, 0u64, 2u64, 0u64, 2u64, @loc_types[..], @steps[..], 0x07u64, @edges[..], 0x03u64) != |vi|::ID_OK);
+    require_true(check_identity_small(
+        99u8,
+        |vi|::SEED_PARAMETER,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        2u64,
+        @loc_types[..],
+        @steps[..],
+        @three_nodes[..],
+        @edges[..],
+        @two_edges[..]
+    ) != |vi|::ID_OK);
+    require_true(check_identity_small(
+        |vi|::SITE_OPERATION,
+        99u8,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        2u64,
+        @loc_types[..],
+        @steps[..],
+        @three_nodes[..],
+        @edges[..],
+        @two_edges[..]
+    ) != |vi|::ID_OK);
     let bad_op_steps: [|vi|::PositionStep; 3] = [
         |vi|::PositionStep {
             op_kind: 99u8,
@@ -378,7 +451,7 @@ public machine test_value_identity_propagation_and_rejections()
         steps[1u64],
         steps[2u64]
     ];
-    require_true(|vi|::check_value_identity(
+    require_true(check_identity_small(
         |vi|::SITE_OPERATION,
         |vi|::SEED_PARAMETER,
         0u64,
@@ -388,10 +461,38 @@ public machine test_value_identity_propagation_and_rejections()
         2u64,
         @loc_types[..],
         @bad_op_steps[..],
-        0x07u64,
+        @three_nodes[..],
         @edges[..],
-        0x03u64
+        @two_edges[..]
     ) != |vi|::ID_OK);
+}
+
+machine check_csr_small(
+    node_count: u64,
+    entry: u64,
+    relevant_nodes: @[bool8],
+    edges: @[|vi|::CutEdge],
+    relevant_edges: @[bool8]
+) -> u8 {
+    mutable indegree: [u64; 4];
+    mutable outdegree: [u64; 4];
+    mutable edge_offsets: [u64; 5];
+    mutable cursors: [u64; 4];
+    mutable edge_targets: [u64; 5];
+    mutable worklist: [u64; 4];
+    |csr|::require_acyclic_relevant_csr_into(
+        node_count,
+        entry,
+        relevant_nodes,
+        edges,
+        relevant_edges,
+        @mutable indegree[..],
+        @mutable outdegree[..],
+        @mutable edge_offsets[..],
+        @mutable cursors[..],
+        @mutable edge_targets[..],
+        @mutable worklist[..]
+    )
 }
 
 public machine test_csr_acyclic_parity_and_rejections()
@@ -434,22 +535,42 @@ public machine test_csr_acyclic_parity_and_rejections()
             bind_dst_loc: 0u64
         }
     ];
-    let all_nodes: u64 = 0x0Fu64;
-    let diamond_edges: u64 = 0x0Fu64;
-    let cyclic_edges: u64 = 0x1Fu64;
+    let all_nodes: [bool8; 4] = [true, true, true, true];
+    let first_three_nodes: [bool8; 4] = [true, true, true, false];
+    let diamond_edges: [bool8; 5] = [true, true, true, true, false];
+    let cyclic_edges: [bool8; 5] = [true, true, true, true, true];
+    let first_two_edges: [bool8; 5] = [true, true, false, false, false];
+    mutable indeg4: [u64; 4];
+    mutable wl4: [u64; 4];
 
     // Positive: acyclic diamond accepted identically by CSR and direct cut check.
-    let csr_ok: u8 = |csr|::require_acyclic_relevant_csr(4u64, 0u64, all_nodes, @edges[..], diamond_edges);
+    let csr_ok: u8 = check_csr_small(4u64, 0u64, @all_nodes[..], @edges[..], @diamond_edges[..]);
     require_true(csr_ok == |vi|::ACYCLIC_OK);
-    require_true(csr_ok == |vi|::require_acyclic_relevant(4u64, 0u64, all_nodes, @edges[..], diamond_edges));
+    require_true(csr_ok == |vi|::require_acyclic_relevant_into(
+        4u64,
+        0u64,
+        @all_nodes[..],
+        @edges[..],
+        @diamond_edges[..],
+        @mutable indeg4[..],
+        @mutable wl4[..]
+    ));
 
     // Negative: backedge 3 -> 1 rejected as ACYCLIC_CROSSES_CYCLE.
-    let csr_cyc: u8 = |csr|::require_acyclic_relevant_csr(4u64, 0u64, all_nodes, @edges[..], cyclic_edges);
+    let csr_cyc: u8 = check_csr_small(4u64, 0u64, @all_nodes[..], @edges[..], @cyclic_edges[..]);
     require_true(csr_cyc == |vi|::ACYCLIC_CROSSES_CYCLE);
-    require_true(csr_cyc == |vi|::require_acyclic_relevant(4u64, 0u64, all_nodes, @edges[..], cyclic_edges));
+    require_true(csr_cyc == |vi|::require_acyclic_relevant_into(
+        4u64,
+        0u64,
+        @all_nodes[..],
+        @edges[..],
+        @cyclic_edges[..],
+        @mutable indeg4[..],
+        @mutable wl4[..]
+    ));
 
-    // Negative: edge pointing outside relevant_node_mask rejected as ACYCLIC_EDGE_NO_TARGET.
-    require_true(|csr|::require_acyclic_relevant_csr(4u64, 0u64, 0x07u64, @edges[..], diamond_edges) == |vi|::ACYCLIC_EDGE_NO_TARGET);
+    // Negative: edge pointing outside relevant_nodes rejected as ACYCLIC_EDGE_NO_TARGET.
+    require_true(check_csr_small(4u64, 0u64, @first_three_nodes[..], @edges[..], @diamond_edges[..]) == |vi|::ACYCLIC_EDGE_NO_TARGET);
 
     // Negative: entry with incoming edge rejected as ACYCLIC_ENTRY_CYCLIC_OR_ABSENT.
     let entry_loop: [|vi|::CutEdge; 2] = [
@@ -468,73 +589,22 @@ public machine test_csr_acyclic_parity_and_rejections()
             bind_dst_loc: 0u64
         }
     ];
-    require_true(|csr|::require_acyclic_relevant_csr(2u64, 0u64, 0x03u64, @entry_loop[..], 0x03u64) == |vi|::ACYCLIC_ENTRY_CYCLIC_OR_ABSENT);
+    let two_true: [bool8; 2] = [true, true];
+    require_true(check_csr_small(2u64, 0u64, @two_true[..], @entry_loop[..], @two_true[..]) == |vi|::ACYCLIC_ENTRY_CYCLIC_OR_ABSENT);
 
     // Negative: unreachable relevant node (node 3 with no incoming edges from entry) rejected as ACYCLIC_CROSSES_CYCLE.
-    require_true(|csr|::require_acyclic_relevant_csr(4u64, 0u64, all_nodes, @edges[..], 0x03u64) == |vi|::ACYCLIC_CROSSES_CYCLE);
+    require_true(check_csr_small(4u64, 0u64, @all_nodes[..], @edges[..], @first_two_edges[..]) == |vi|::ACYCLIC_CROSSES_CYCLE);
 
     // Negative: malformed CSR offsets (end > edge_targets.length) and OOB target fail closed with ACYCLIC_EDGE_NO_TARGET.
-    mutable indeg: [u64; 16] = [
-        0u64,
-        1u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let bad_offsets: [u64; 17] = [
-        0u64,
-        5u64,
-        5u64,
-        5u64,
-        5u64,
-        5u64,
-        5u64,
-        5u64,
-        5u64,
-        5u64,
-        5u64,
-        5u64,
-        5u64,
-        5u64,
-        5u64,
-        5u64,
-        5u64
-    ];
+    mutable indeg: [u64; 2] = [0u64, 1u64];
+    mutable wl2: [u64; 2];
+    let bad_offsets: [u64; 3] = [0u64, 5u64, 5u64];
     let targets_ok: [u64; 1] = [1u64];
-    require_true(|csr|::check_csr_acyclic(2u64, 2u64, 0u64, @mutable indeg[..], @bad_offsets[..], @targets_ok[..]) == |vi|::ACYCLIC_EDGE_NO_TARGET);
+    require_true(|csr|::check_csr_acyclic_into(2u64, 2u64, 0u64, @mutable indeg[..], @bad_offsets[..], @targets_ok[..], @mutable wl2[..]) == |vi|::ACYCLIC_EDGE_NO_TARGET);
 
-    let ok_offsets: [u64; 17] = [
-        0u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64,
-        1u64
-    ];
+    let ok_offsets: [u64; 3] = [0u64, 1u64, 1u64];
     let targets_oob: [u64; 1] = [2u64];
-    require_true(|csr|::check_csr_acyclic(2u64, 2u64, 0u64, @mutable indeg[..], @ok_offsets[..], @targets_oob[..]) == |vi|::ACYCLIC_EDGE_NO_TARGET);
+    require_true(|csr|::check_csr_acyclic_into(2u64, 2u64, 0u64, @mutable indeg[..], @ok_offsets[..], @targets_oob[..], @mutable wl2[..]) == |vi|::ACYCLIC_EDGE_NO_TARGET);
 }
 
 public machine test_value_identity_entrypoints_wiring()
@@ -545,7 +615,27 @@ public machine test_value_identity_entrypoints_wiring()
     require_true(|entry|::bit_u64(3u64) == 8u64);
 
     let edges: [|vi|::CutEdge; 1] = [|vi|::CutEdge { src: 0u64, dst: 1u64, has_binding: false, bind_src_loc: 0u64, bind_dst_loc: 0u64 }];
-    require_true(|entry|::require_acyclic_relevant_csr(2u64, 0u64, 3u64, @edges[..], 1u64) == |vi|::ACYCLIC_OK);
+    let rel_nodes: [bool8; 2] = [true, true];
+    let rel_edges: [bool8; 1] = [true];
+    mutable indegree: [u64; 2];
+    mutable outdegree: [u64; 2];
+    mutable edge_offsets: [u64; 3];
+    mutable cursors: [u64; 2];
+    mutable edge_targets: [u64; 1];
+    mutable worklist: [u64; 2];
+    require_true(|entry|::require_acyclic_relevant_csr_into(
+        2u64,
+        0u64,
+        @rel_nodes[..],
+        @edges[..],
+        @rel_edges[..],
+        @mutable indegree[..],
+        @mutable outdegree[..],
+        @mutable edge_offsets[..],
+        @mutable cursors[..],
+        @mutable edge_targets[..],
+        @mutable worklist[..]
+    ) == |vi|::ACYCLIC_OK);
 }
 
 public machine test_unbounded_value_identity_and_csr_beyond_64_nodes()
@@ -598,11 +688,7 @@ public machine test_unbounded_value_identity_and_csr_beyond_64_nodes()
     mutable before_masks: [u64; 72];
     mutable initialized: [bool8; 72];
 
-    // 1. Legacy 16-node / 32-edge wrappers fail closed on 72 nodes.
-    require_true(|vi|::require_acyclic_relevant(72u64, 0u64, 1u64, @edges[..], 1u64) == |vi|::ACYCLIC_CROSSES_CYCLE);
-    require_true(|csr|::require_acyclic_relevant_csr(72u64, 0u64, 1u64, @edges[..], 1u64) == |vi|::ACYCLIC_CROSSES_CYCLE);
-
-    // 2. Undersized scratch slices fail closed for all unbounded CSR/Kahn entrypoints.
+    // 1. Undersized scratch slices fail closed for all unbounded CSR/Kahn entrypoints.
     require_true(|entry|::require_acyclic_relevant_into(
         72u64,
         0u64,
