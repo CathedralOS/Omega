@@ -187,57 +187,29 @@ public machine test_producer_index_and_sorted_frontier_retention()
     assert_true(o_unsorted.status == |fp|::RETAIN_STATUS_AMBIGUOUS_STORAGE && o_unsorted.frontier_count == 2u64 && unsorted_frontier[2u64].claim_id == 0u64);
 }
 
-machine fill_traversal_tables_loop(
-    completed: @mutable |ar|::TraversalTable,
-    entered: @mutable |ar|::TraversalTable,
-    step: u64,
-    limit: u64
-)
-    requires step <= limit && limit <= 48u64
-    crashes? Trap
-    terminates by limit - step {
-    transition step == limit {
-        true -> {},
-        false -> {
-            let block_id: u64 = 48u64 - step;
-            assert_true(|ar|::traversal_table_insert_if_absent(completed, step + 1u64, (step + 1u64) * 2u64, (step + 1u64) * 10u64));
-            assert_true(!|ar|::traversal_table_insert_if_absent(completed, step + 1u64, (step + 1u64) * 2u64, (step + 1u64) * 100u64));
-            assert_true(|ar|::entered_frontier_record(entered, block_id, block_id * 7u64) == |ar|::ENTERED_NEW);
-            assert_true(|ar|::entered_frontier_record(entered, block_id, block_id * 7u64) == |ar|::ENTERED_MATCHING);
-            assert_true(|ar|::entered_frontier_record(entered, block_id, block_id * 7u64 + 1u64) == |ar|::ENTERED_AMBIGUOUS);
-            fill_traversal_tables_loop(completed, entered, step + 1u64, limit)
-        }
-    }
-}
-
-machine verify_traversal_tables_loop(
-    completed: @|ar|::TraversalTable,
-    step: u64,
-    limit: u64
-)
-    requires step <= limit && limit <= 48u64
-    crashes? Trap
-    terminates by limit - step {
-    transition step == limit {
-        true -> {},
-        false -> {
-            let hit: |ar|::TraversalLookup = |ar|::traversal_table_get(completed, step + 1u64, (step + 1u64) * 2u64);
-            assert_true(hit.found && hit.value == (step + 1u64) * 10u64);
-            verify_traversal_tables_loop(completed, step + 1u64, limit)
-        }
-    }
-}
-
 public machine test_traversal_and_entered_frontier_tables_rehash()
     satisfies ContentAncestryTests::run
     crashes? Trap {
-    mutable completed: |ar|::TraversalTable = |ar|::traversal_table_empty();
-    mutable entered: |ar|::TraversalTable = |ar|::traversal_table_empty();
-    fill_traversal_tables_loop(@mutable completed, @mutable entered, 0u64, 30u64);
-    assert_true(completed.use_slots && completed.entry_count == 30u64);
-    assert_true(entered.use_slots && entered.entry_count == 30u64);
-    verify_traversal_tables_loop(@completed, 0u64, 30u64);
-    assert_true(!|ar|::traversal_table_get(@completed, 999u64, 999u64).found);
+    mutable completed_header: |ar|::TraversalSliceHeader = |ar|::traversal_slice_header_empty();
+    mutable completed_entries: [|ar|::TraversalTableEntry; 48];
+    mutable completed_slots: [u32; 96];
+    mutable entered_header: |ar|::TraversalSliceHeader = |ar|::traversal_slice_header_empty();
+    mutable entered_entries: [|ar|::TraversalTableEntry; 48];
+    mutable entered_slots: [u32; 96];
+    fill_traversal_slices_loop(
+        @mutable completed_header,
+        @mutable completed_entries[..],
+        @mutable completed_slots[..],
+        @mutable entered_header,
+        @mutable entered_entries[..],
+        @mutable entered_slots[..],
+        0u64,
+        30u64
+    );
+    assert_true(completed_header.use_slots && completed_header.entry_count == 30u64);
+    assert_true(entered_header.use_slots && entered_header.entry_count == 30u64);
+    verify_traversal_slices_loop(@completed_header, @completed_entries[..], @completed_slots[..], 0u64, 30u64);
+    assert_true(!|ar|::traversal_slice_get(@completed_header, @completed_entries[..], @completed_slots[..], 999u64, 999u64).found);
 }
 
 public machine test_wired_all_content_ancestry_entrypoints()
@@ -246,8 +218,8 @@ public machine test_wired_all_content_ancestry_entrypoints()
     assert_true(|entrypoints|::content_ancestry_normal_return_retires_frontier(3u64, 4u64, 3u64));
     assert_true(!|entrypoints|::content_ancestry_normal_return_retires_frontier(3u64, 1u64, 3u64));
 
-    let tbl: |ar|::TraversalTable = |entrypoints|::content_ancestry_traversal_table_empty();
-    assert_true(tbl.entry_count == 0u64);
+    let hdr: |ar|::TraversalSliceHeader = |entrypoints|::content_ancestry_traversal_slice_header_empty();
+    assert_true(hdr.entry_count == 0u64 && !hdr.use_slots);
 
     let pair: |fp|::TwoClaimPair = |entrypoints|::content_ancestry_canonicalize_two_claims(9u64, 4u64);
     assert_true(pair.len == 2u64 && pair.c0 == 4u64 && pair.c1 == 9u64);

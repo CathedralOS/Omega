@@ -391,13 +391,3 @@ public machine matches_claim_paths_with_scratch(
         }
     }
 }
-
-public machine matches_claim_paths(
-    catalogue: @[PathSlice],
-    segments: @[ClaimPathSeg],
-    returns: @[ReturnSlice],
-    bindings: @[ReturnClaimBinding]
-) -> bool8 {
-    mutable claim_marks: [u8; 64];
-    matches_claim_paths_with_scratch(catalogue, segments, returns, bindings, @mutable claim_marks[..])
-}
