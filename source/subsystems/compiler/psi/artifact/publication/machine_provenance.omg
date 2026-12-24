@@ -2,6 +2,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi/artifact/publication/machine_provenance.rs`
 // in the self-host Omega subset with zero heap allocations.
 
+use {omega_arena}/direct_probe.omg as dp;
+use {omega_arena}/epoch_marks.omg as em;
 use {omega_record_storage}/limits.omg as rlim;
 use {omega_record_storage}/reader.omg as rr;
 use {omega_record_storage}/writer.omg as rw;
@@ -80,9 +82,14 @@ public data SourceSpanLookup [copy] {
     span: |st|::SourceSpan;
 }
 
+const PROV_EXT_VISITED_SLOTS: u64 = 1024u64;
+
 public data ProvBfsScratch {
     queue: [u64; PROV_MAX_MACHINES];
-    queue_slot: [u64; PROV_MAX_MACHINES];
+    visited_hdr: |em|::EpochMarksHeader;
+    visited_marks: [u32; PROV_MAX_MACHINES];
+    ext_visited_hdr: |dp|::DirectProbeHeader;
+    ext_visited_slots: [|dp|::DirectProbeSlotU64U32; 1024];
     first_edge: [u64; PROV_MAX_MACHINES];
     edge_end: [u64; PROV_MAX_MACHINES];
 }
@@ -759,8 +766,17 @@ public machine prov_for_root_in_place(
             };
             match name_ok {
                 true -> {
+                    _ = |em|::epoch_marks_clear_and_resize(@mutable scratch.visited_hdr, @mutable scratch.visited_marks[..], PROV_MAX_MACHINES);
+                    match scratch.ext_visited_hdr.slot_count != PROV_EXT_VISITED_SLOTS {
+                        true -> {
+                            scratch.ext_visited_hdr = |dp|::direct_probe_u64_u32_init(@mutable scratch.ext_visited_slots[..], PROV_EXT_VISITED_SLOTS);
+                        },
+                        false -> {
+                            |dp|::direct_probe_u64_u32_clear(@mutable scratch.ext_visited_hdr, @mutable scratch.ext_visited_slots[..]);
+                        }
+                    };
                     scratch.queue[0] = entry;
-                    remember(scratch, entry, 0);
+                    remember(scratch, entry);
                     index_edges(scratch, edges, edges.length);
                     let providers_sorted: bool8 = providers_are_sorted(providers);
                     let ok: bool8 = bfs(edges, providers, providers_sorted, scratch, out, 0u64, 1u64, 1u64);
@@ -882,15 +898,16 @@ public machine prov_for_root_in_place(
 
     machine remember(
         scratch: @mutable ProvBfsScratch,
-        machine_id: u64,
-        position: u64
+        machine_id: u64
     ) {
         let slot: u64 = machine_id -% 1;
-        match slot < scratch.queue_slot.length {
+        match slot < PROV_MAX_MACHINES {
             true -> {
-                scratch.queue_slot[slot] = position;
+                _ = |em|::epoch_marks_mark(@mutable scratch.visited_hdr, @mutable scratch.visited_marks[..], slot as u32);
             },
-            false -> {}
+            false -> {
+                _ = |dp|::direct_probe_u64_u32_insert(@mutable scratch.ext_visited_hdr, @mutable scratch.ext_visited_slots[..], machine_id, 1u32);
+            }
         }
     }
 
@@ -902,17 +919,11 @@ public machine prov_for_root_in_place(
     ) -> bool8
         requires visited_index <= visited_length && visited_length <= PROV_MAX_MACHINES
         terminates by visited_length - visited_index {
-        // The live queue validates the reverse index across scratch reuse.
-        // External IDs outside the dense directory can still use the queue.
         let slot: u64 = target -% 1;
         transition {
-            slot < scratch.queue_slot.length -> {
-                let position: u64 = scratch.queue_slot[slot];
-                match position < visited_length && position < scratch.queue.length {
-                    true -> scratch.queue[position] == target,
-                    false -> false
-                }
-            },
+            slot < PROV_MAX_MACHINES -> |em|::epoch_marks_is_marked(@scratch.visited_hdr, @scratch.visited_marks[..], slot as u32),
+            |dp|::direct_probe_u64_u32_get(@scratch.ext_visited_hdr, @scratch.ext_visited_slots[..], target).found -> true,
+            scratch.ext_visited_hdr.len < (PROV_EXT_VISITED_SLOTS >> 1u64) -> false,
             visited_index >= visited_length -> false,
             scratch.queue[visited_index] == target -> true,
             _ -> visited_contains(scratch, visited_length, target, visited_index + 1u64)
@@ -933,7 +944,7 @@ public machine prov_for_root_in_place(
             true ->
                 match queue_tail < PROV_MAX_MACHINES && visited_length < PROV_MAX_MACHINES {
                     true -> {
-                        remember(scratch, callee, queue_tail);
+                        remember(scratch, callee);
                         scratch.queue[queue_tail] = callee;
                         _ = prov_record_caller(out, callee, current);
                         BfsState {
