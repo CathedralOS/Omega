@@ -312,7 +312,7 @@ impl TerminalEffectHandler for VirtualMemoryImport {
                         value: IntegerValue::Signed(-22),
                     }));
                 }
-                let base = values.allocate(len, 1, call.boundary.get())?;
+                let base = values.allocate_aligned(len, 1, 4096, call.boundary.get())?;
                 // Return `-ENOMEM` (-12) when the allocation ledger refuses the request.
                 let val = if base == 0 {
                     -12
@@ -343,7 +343,7 @@ impl TerminalEffectHandler for VirtualMemoryImport {
                         value: IntegerValue::Unsigned(u128::from(u64::MAX)),
                     }));
                 }
-                let base = values.allocate(len, 1, call.boundary.get())?;
+                let base = values.allocate_aligned(len, 1, 4096, call.boundary.get())?;
                 let val = if base == 0 { u64::MAX } else { base };
                 Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
                     scalar_type: result_type,
@@ -362,7 +362,7 @@ impl TerminalEffectHandler for VirtualMemoryImport {
                         value: IntegerValue::Unsigned(0),
                     }));
                 }
-                let base = values.allocate(size, 1, call.boundary.get())?;
+                let base = values.allocate_aligned(size, 1, 4096, call.boundary.get())?;
                 Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
                     scalar_type: result_type,
                     value: IntegerValue::Unsigned(u128::from(base)),

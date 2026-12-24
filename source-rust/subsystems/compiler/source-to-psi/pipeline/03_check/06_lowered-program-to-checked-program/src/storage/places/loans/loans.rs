@@ -409,6 +409,7 @@ pub(super) struct LoanRegion {
     storage: Option<Backing>,
     immutable_images: Box<[(MachineId, PlaceId)]>, // Sorted and deduplicated for binary search in `covered_by`.
     provider: Option<StructuralAccess>,
+    provider_backing: Option<Backing>, // Lifetime-bound storage owner for provider views; None fails closed on overlap.
 }
 
 struct PayloadCapture {
@@ -424,6 +425,7 @@ impl LoanRegion {
             storage: Some(backing),
             immutable_images: Box::default(),
             provider: None,
+            provider_backing: None,
         }
     }
 
@@ -438,6 +440,7 @@ impl LoanRegion {
             storage: None,
             immutable_images: literals.into_boxed_slice(),
             provider: None,
+            provider_backing: None,
         }
     }
 
@@ -446,6 +449,19 @@ impl LoanRegion {
             storage: None,
             immutable_images: Box::default(),
             provider: Some(access),
+            provider_backing: None,
+        }
+    }
+
+    pub(super) fn provider_with_backing(
+        access: StructuralAccess,
+        provider_backing: Option<Backing>,
+    ) -> Self {
+        Self {
+            storage: None,
+            immutable_images: Box::default(),
+            provider: Some(access),
+            provider_backing,
         }
     }
 
@@ -464,6 +480,7 @@ impl LoanRegion {
             storage,
             immutable_images: literals.into_boxed_slice(),
             provider,
+            provider_backing: None,
         }
     }
 
@@ -477,6 +494,10 @@ impl LoanRegion {
 
     pub(super) fn provider(&self) -> Option<StructuralAccess> {
         self.provider
+    }
+
+    pub(super) fn provider_backing(&self) -> Option<&Backing> {
+        self.provider_backing.as_ref()
     }
 
     pub(super) fn is_pure_storage(&self) -> bool {
@@ -683,17 +704,26 @@ fn competing_borrows(
     {
         return Some(LoanConflict::AccessExceedsParent);
     }
-    // Two provider permissions without captured addresses cannot establish
-    // disjointness.
-    if left_place.has_provider()
-        && right_place.has_provider()
-        && let Some(conflict) = match (left.is_exclusive(), right.is_exclusive()) {
+    // Two provider permissions with lifetime-bound linear storage owners
+    // (such as `DynamicBuffer<T>::as_slice` / `as_mut_slice` over disjoint
+    // `PageBuffer<T>` locals or fields) are disjoint whenever their owner
+    // backings are disjoint. Unanchored provider permissions fail closed.
+    if left_place.has_provider() && right_place.has_provider() {
+        if let (Some(left_owner), Some(right_owner)) = (
+            left_place.provider_backing(),
+            right_place.provider_backing(),
+        ) {
+            if let Some(conflict) = competing_backing(storage, left, left_owner, right, right_owner)
+            {
+                return Some(conflict);
+            }
+        } else if let Some(conflict) = match (left.is_exclusive(), right.is_exclusive()) {
             (true, true) => Some(LoanConflict::TwiceExclusive),
             (true, false) | (false, true) => Some(LoanConflict::ExclusiveAndShared),
             _ => None,
+        } {
+            return Some(conflict);
         }
-    {
-        return Some(conflict);
     }
     if let (Some(left_backing), Some(right_backing)) = (left_place.storage(), right_place.storage())
     {

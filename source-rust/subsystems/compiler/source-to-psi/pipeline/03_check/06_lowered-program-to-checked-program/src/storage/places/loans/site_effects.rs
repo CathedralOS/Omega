@@ -621,10 +621,13 @@ pub(super) fn resolve_effect<'a>(
             backing,
             access,
         } => {
-            let region = match storage.provider_referent(references, &place, at, concerns)? {
-                Some((_, access)) => LoanRegion::provider_only(access),
-                None => LoanRegion::storage_only(backing),
-            };
+            let region =
+                match storage.provider_referent_with_backing(references, &place, at, concerns)? {
+                    Some((_, access, owner_backing)) => {
+                        LoanRegion::provider_with_backing(access, owner_backing)
+                    }
+                    None => LoanRegion::storage_only(backing),
+                };
             let touch = match access {
                 super::super::CallWriteAccess::Ordinary => touch,
                 super::super::CallWriteAccess::BorrowUpgrade => Touch::CallUpgrade,

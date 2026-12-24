@@ -420,12 +420,12 @@ impl<'a> super::super::Storage<'a> {
             .all(|source| matches!(source, DescriptorSourceOrigin::Provider(_)))
         {
             let access = provider_access();
-            return self
-                .provider_permission(references, at, query, access, concerns)
-                .map(|region| PayloadCapture {
-                    region,
-                    exact: false,
-                });
+            let _ = self.provider_permission(references, at, query, access, concerns)?;
+            let owner_backing = self.provider_lifetime_backing(&origins, raw, concerns);
+            return Ok(PayloadCapture {
+                region: LoanRegion::provider_with_backing(access, owner_backing),
+                exact: false,
+            });
         }
         let mut parts = Vec::with_capacity(origins.len());
         let mut remaining = Vec::new();
@@ -616,8 +616,10 @@ impl<'a> super::super::Storage<'a> {
         concerns: Construct,
     ) -> Checked<LoanRegion> {
         // Keep the access the provider granted when judging conflicts.
-        if let Some((_, access)) = self.provider_referent(references, raw, at, concerns)? {
-            return Ok(LoanRegion::provider_only(access));
+        if let Some((_, access, owner_backing)) =
+            self.provider_referent_with_backing(references, raw, at, concerns)?
+        {
+            return Ok(LoanRegion::provider_with_backing(access, owner_backing));
         }
         let backing = self.backing(references, raw, at.0, at.1 as usize, concerns)?;
         if let Some(resolved) = backing.single_place() {
@@ -673,6 +675,118 @@ impl<'a> super::super::Storage<'a> {
             .and_then(|(referent, access, source)| {
                 matches!(source, ExternalReferent::Provider).then_some((referent, access))
             }))
+    }
+
+    pub(in crate::storage::places) fn provider_referent_with_backing(
+        &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        raw: &super::super::Lineage,
+        at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        concerns: Construct,
+    ) -> Checked<
+        Option<(
+            semantic_vocabulary::StructuralTypeId,
+            StructuralAccess,
+            Option<Backing>,
+        )>,
+    > {
+        let Some((referent, access)) = self.provider_referent(references, raw, at, concerns)?
+        else {
+            return Ok(None);
+        };
+        let descriptor = match self.reference_parent(raw, concerns) {
+            Ok(Some((_, _, descriptor))) => Some(descriptor),
+            _ if !raw
+                .segments
+                .contains(&terminal_check_tables::bindings::Segment::Referent)
+                && self
+                    .is_borrowed_arrival(raw.root, concerns)
+                    .unwrap_or(false) =>
+            {
+                Some(terminal_semantics::descriptor_lifetimes::DescriptorLocation::whole(raw.root))
+            }
+            _ => None,
+        };
+        let owner_backing = descriptor
+            .and_then(|descriptor| {
+                references.symbolic_source_origins(self.machine, at, &descriptor)
+            })
+            .and_then(|origins| self.provider_lifetime_backing(&origins, raw, concerns));
+        Ok(Some((referent, access, owner_backing)))
+    }
+
+    fn provider_lifetime_backing(
+        &self,
+        origins: &[terminal_semantics::descriptor_results::DescriptorSourceOrigin],
+        raw: &super::super::Lineage,
+        concerns: Construct,
+    ) -> Option<Backing> {
+        use terminal_semantics::descriptor_lifetimes::DescriptorPathSegment;
+        use terminal_semantics::descriptor_results::{
+            DescriptorCallOrigin, DescriptorSourceOrigin,
+        };
+        let mut parts: Vec<Backing> = Vec::new();
+        let mut stack: Vec<&DescriptorSourceOrigin> = origins.iter().collect();
+        while let Some(origin) = stack.pop() {
+            match origin {
+                DescriptorSourceOrigin::Provider(provider) => {
+                    if provider.lifetime_dependencies.is_empty() {
+                        return None;
+                    }
+                    for debt in &provider.lifetime_dependencies {
+                        stack.push(&debt.origin);
+                    }
+                }
+                DescriptorSourceOrigin::Backing(
+                    call_origin @ DescriptorCallOrigin::Argument { .. },
+                ) => {
+                    let backing = self
+                        .captured_backing(raw, &[], vec![call_origin.clone()], None, concerns)
+                        .ok()?;
+                    parts.push(backing);
+                }
+                DescriptorSourceOrigin::IncomingSlot(slot) => {
+                    let segments: Option<Vec<_>> = slot
+                        .path
+                        .iter()
+                        .map(|step| match step {
+                            DescriptorPathSegment::Field(id) => {
+                                Some(terminal_check_tables::bindings::Segment::Field(*id))
+                            }
+                            DescriptorPathSegment::FixedIndex(idx) => {
+                                Some(terminal_check_tables::bindings::Segment::FixedIndex(*idx))
+                            }
+                            DescriptorPathSegment::Case(id) => {
+                                Some(terminal_check_tables::bindings::Segment::Case(*id))
+                            }
+                            DescriptorPathSegment::Referent => {
+                                Some(terminal_check_tables::bindings::Segment::Referent)
+                            }
+                            DescriptorPathSegment::UnknownContents
+                            | DescriptorPathSegment::FixedRange { .. }
+                            | DescriptorPathSegment::RuntimeIndex { .. }
+                            | DescriptorPathSegment::Extent
+                            | DescriptorPathSegment::RepresentationView { .. }
+                            | DescriptorPathSegment::AnyElement => None,
+                        })
+                        .collect();
+                    let lineage = super::super::Lineage {
+                        root: slot.root,
+                        segments: segments?,
+                    };
+                    parts.push(Backing::direct(lineage));
+                }
+                DescriptorSourceOrigin::OwnerBacking(_)
+                | DescriptorSourceOrigin::Backing(_)
+                | DescriptorSourceOrigin::IncomingContents { .. } => {
+                    return None;
+                }
+            }
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        Backing::union(raw, parts).ok()
     }
 
     /// Identify the external permission at this use. Its access determines whether

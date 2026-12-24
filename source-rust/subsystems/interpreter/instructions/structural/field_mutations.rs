@@ -954,6 +954,57 @@ impl TerminalExecution<'_> {
             }
             return Ok(OperationFlow::Advance);
         }
+        if (!path.is_empty() || field.is_some())
+            && let Some(view) = self.element_view_values.get(&destination)
+            && view.is_representation()
+        {
+            if !copies_storage
+                || disposition != terminal_psi::StructuralStoreDisposition::ReplaceDiscardable
+                || view.access() != StructuralAccess::MutableBorrow
+            {
+                return Err(malformed());
+            }
+            let view = view.clone();
+            let target = self.structural_value(destination)?;
+            if !view.matches_descriptor_home(target) {
+                return Err(malformed());
+            }
+            let Some((StructuralPathSegment::FixedIndex(raw_index), tail)) = path.split_first()
+            else {
+                return Err(malformed());
+            };
+            let index = usize::try_from(*raw_index).map_err(|_| malformed())?;
+            if index >= view.len() {
+                return Err(malformed());
+            }
+            let resolved_prefix;
+            let prefix: &[StructuralPathSegment] = if let Some(field) = field {
+                let element_type = match self
+                    .structural_types()
+                    .get(&target.structural_type)
+                    .map(|row| &row.shape)
+                {
+                    Some(
+                        StructuralTypeShape::ElementView { element, .. }
+                        | StructuralTypeShape::FixedArray { element, .. },
+                    ) => *element,
+                    _ => return Err(malformed()),
+                };
+                resolved_prefix = terminal_semantics::structural_window_projection(
+                    self.structural_types(),
+                    element_type,
+                    tail,
+                    Some(field),
+                )
+                .ok_or(malformed())?
+                .path;
+                &resolved_prefix
+            } else {
+                tail
+            };
+            self.write_representation_structural_value(&view, index, prefix, value.place)?;
+            return Ok(OperationFlow::Advance);
+        }
         let failure = |phase, cause| TerminalInterpretError::StructuralReplacement {
             operation: operation.id,
             phase,

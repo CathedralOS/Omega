@@ -636,6 +636,43 @@ impl TerminalExecution<'_> {
         }
     }
 
+    pub(crate) fn write_representation_structural_value(
+        &mut self,
+        view: &ElementView,
+        index: usize,
+        prefix: &[StructuralPathSegment],
+        source_place: semantic_vocabulary::PlaceId,
+    ) -> Result<(), TerminalInterpretError> {
+        if view.access != StructuralAccess::MutableBorrow || index >= view.len() {
+            return Err(malformed());
+        }
+        let ElementViewBacking::Representation(representation) = &view.backing else {
+            return Err(malformed());
+        };
+        let leaves: Vec<(
+            Vec<StructuralPathSegment>,
+            Vec<StructuralPathSegment>,
+            ScalarType,
+        )> = representation
+            .layout
+            .leaves
+            .iter()
+            .filter_map(|leaf| {
+                leaf.path
+                    .strip_prefix(prefix)
+                    .map(|relative| (leaf.path.clone(), relative.to_vec(), leaf.scalar_type))
+            })
+            .collect();
+        if leaves.is_empty() {
+            return Err(malformed());
+        }
+        for (leaf_path, relative_path, scalar_type) in leaves {
+            let scalar = self.read_primitive_place(source_place, &relative_path, scalar_type)?;
+            self.write_representation_element(view, index, &leaf_path, scalar)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn write_representation_byte(
         &mut self,
         view: &ElementView,
