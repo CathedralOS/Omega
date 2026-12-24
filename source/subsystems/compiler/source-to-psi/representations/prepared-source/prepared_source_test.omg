@@ -1000,8 +1000,10 @@ public machine test_prepared_side_table_prefix_reset(
 )
     satisfies PreparedResetTests::run
     crashes? Trap {
-    // 1. Bounded prefix reuse: expose 6 symbols, populate all 12 symbol columns at
+    // 1. Bounded prefix reuse: expose 6 symbols, populate all 13 symbol columns at
     // slot 5 and spec_hashes[0], plus untouched sentinels at symbol slot 6 and spec slot 1.
+    // Leave `runtime_value_binder` unmarked in `sym_dirty` on this first reset to verify
+    // dirty-tracked skipping, and mark the other 12 columns dirty.
     |pst|::init_prepared_side_table_for_symbols(@mutable bufs.side_table, 6u64);
     bufs.side_table.bodies[5u64] = |pst|::BodyDemand::Prepared;
     bufs.side_table.sym_const[5u64] = |pst|::ConstValue { kind: |pst|::CONST_UINT, u64_val: 77u64, .. };
@@ -1010,12 +1012,14 @@ public machine test_prepared_side_table_prefix_reset(
     bufs.side_table.const_eval_state[5u64] = |pst|::CONST_STATE_EVALUATED;
     bufs.side_table.sym_param_count[5u64] = 3u32;
     bufs.side_table.runtime_formals[5u64] = 4u32;
+    bufs.side_table.runtime_value_binder[5u64] = 1u8;
     bufs.side_table.sym_generic_param_count[5u64] = 5u32;
     bufs.side_table.forwarded_callback[5u64] = 6u32;
     bufs.side_table.sym_enclosing_generic_param_count[5u64] = 7u32;
     bufs.side_table.sym_lifetime_param_count[5u64] = 8u32;
     bufs.side_table.sym_flags[5u64] = |pst|::SYM_FLAG_COPYABLE;
     bufs.side_table.sym_param_count[6u64] = 99u32;
+    bufs.side_table.sym_dirty = |pst|::SYM_DIRTY_BODIES | |pst|::SYM_DIRTY_CONST | |pst|::SYM_DIRTY_FIELD_OFFSET | |pst|::SYM_DIRTY_FIELD_COUNT | |pst|::SYM_DIRTY_CONST_EVAL_STATE | |pst|::SYM_DIRTY_PARAM_COUNT | |pst|::SYM_DIRTY_RUNTIME_FORMALS | |pst|::SYM_DIRTY_GENERIC_PARAM_COUNT | |pst|::SYM_DIRTY_FORWARDED_CALLBACK | |pst|::SYM_DIRTY_ENCLOSING_GENERIC_PARAM_COUNT | |pst|::SYM_DIRTY_LIFETIME_PARAM_COUNT | |pst|::SYM_DIRTY_FLAGS;
 
     bufs.side_table.specs.count = 1u32;
     bufs.side_table.spec_hashes[0u64] = 12345u64;
@@ -1027,11 +1031,13 @@ public machine test_prepared_side_table_prefix_reset(
     bufs.side_table.expressions_empty = true;
 
     |pst|::init_prepared_side_table_for_symbols(@mutable bufs.side_table, 2u64);
+    require_ok(bufs.side_table.sym_dirty == 0u32);
     require_ok(bufs.side_table.bodies[5u64] in |pst|::BodyDemand::Unselected);
     require_ok(bufs.side_table.sym_const[5u64].kind == |pst|::CONST_NONE && bufs.side_table.sym_const[5u64].u64_val == 0u64);
     require_ok(bufs.side_table.sym_field_offset[5u64] == 0u32 && bufs.side_table.sym_field_count[5u64] == 0u32);
     require_ok(bufs.side_table.const_eval_state[5u64] == |pst|::CONST_STATE_UNVISITED);
     require_ok(bufs.side_table.sym_param_count[5u64] == 0u32 && bufs.side_table.runtime_formals[5u64] == 0u32);
+    require_ok(bufs.side_table.runtime_value_binder[5u64] == 1u8);
     require_ok(bufs.side_table.sym_generic_param_count[5u64] == 0u32 && bufs.side_table.forwarded_callback[5u64] == 0u32);
     require_ok(bufs.side_table.sym_enclosing_generic_param_count[5u64] == 0u32 && bufs.side_table.sym_lifetime_param_count[5u64] == 0u32);
     require_ok(bufs.side_table.sym_flags[5u64] == |pst|::SYM_FLAG_NONE);
@@ -1039,11 +1045,14 @@ public machine test_prepared_side_table_prefix_reset(
     require_ok(bufs.side_table.spec_hashes[0u64] == 0u64 && bufs.side_table.spec_hashes[1u64] == 67890u64);
     require_ok(bufs.side_table.expr_const[0u64].u64_val == 55u64);
 
-    // 2. When expressions_empty is false (normal post-init state) and symbol extent widens,
-    // the next init clears expr_const[0] and the widened symbol slot 6.
+    // 2. When expressions_empty is false (normal post-init state) and symbol extent widens
+    // with dirty columns marked, the next init clears expr_const[0], slot 5's runtime_value_binder,
+    // and the widened symbol slot 6.
     |pst|::expose_prepared_symbol_count(@mutable bufs.side_table, 7u64);
+    bufs.side_table.sym_dirty = |pst|::SYM_DIRTY_PARAM_COUNT | |pst|::SYM_DIRTY_RUNTIME_VALUE_BINDER;
     |pst|::init_prepared_side_table_for_symbols(@mutable bufs.side_table, 0u64);
-    require_ok(bufs.side_table.sym_param_count[6u64] == 0u32 && bufs.side_table.expr_const[0u64].kind == |pst|::CONST_NONE);
+    require_ok(bufs.side_table.sym_param_count[6u64] == 0u32 && bufs.side_table.runtime_value_binder[5u64] == 0u8);
+    require_ok(bufs.side_table.expr_const[0u64].kind == |pst|::CONST_NONE);
     require_ok(bufs.side_table.exposed_symbols in |pst|::PreparedExtent::Rows);
 
     // 3. Legacy init_prepared_side_table switches exposed_symbols to Unknown so any
