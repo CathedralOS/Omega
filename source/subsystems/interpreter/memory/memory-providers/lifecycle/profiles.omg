@@ -27,8 +27,6 @@ public const LIFECYCLE_OP_MOVE_OUT: u8 = 1u8;
 public const LIFECYCLE_OP_VIEW: u8 = 2u8;
 public const LIFECYCLE_OP_RELOCATE: u8 = 3u8;
 
-public const MAX_PROFILE_TRANSFERS: u64 = 16u64;
-public const MAX_REACH_SERVICES: u64 = 32u64;
 public const U16_MAX_PROF: u64 = 65535u64;
 public const U64_MAX_PROF: u64 = 18446744073709551615u64;
 
@@ -57,115 +55,6 @@ public data AtomicTransferRule [copy] {
     operations: AtomicPermissions;
 }
 
-public data ExternalCapability [copy] {
-    enabled: bool8;
-    read_behavior: u8;
-    write: bool8;
-    transfer_count: u64;
-    transfers: [TransferRule; 16];
-}
-
-public data AtomicCapability [copy] {
-    enabled: bool8;
-    transfer_count: u64;
-    transfers: [AtomicTransferRule; 16];
-}
-
-public data BoundaryReach [copy] {
-    service_count: u64;
-    services: [u64; 32];
-}
-
-public data ResourceRegion [copy] {
-    offset: u64;
-    length: u64;
-    peer: u8;
-    stable: u8;
-    external: ExternalCapability;
-    atomic: AtomicCapability;
-    reach: BoundaryReach;
-}
-
-public data RawTransferInput [copy] {
-    field_count: u64;
-    has_erased_field: bool8;
-    width_bits: u64;
-    alignment_bytes: u64;
-}
-
-public data RawAtomicEntryInput [copy] {
-    entry_field_count: u64;
-    ops_field_count: u64;
-    has_erased_field: bool8;
-    transfer: RawTransferInput;
-    operations: AtomicPermissions;
-}
-
-public data RawExternalInput [copy] {
-    case_count: u64;
-    selected_case: u64;
-    payload_field_count: u64;
-    has_erased_field: bool8;
-    read_tag_count: u64;
-    read_tag: u64;
-    write: bool8;
-    array_capacity: u64;
-    transfer_count: u64;
-    transfers: [RawTransferInput; 16];
-}
-
-public data RawAtomicInput [copy] {
-    case_count: u64;
-    selected_case: u64;
-    payload_field_count: u64;
-    has_erased_field: bool8;
-    array_capacity: u64;
-    transfer_count: u64;
-    entries: [RawAtomicEntryInput; 16];
-}
-
-public data RawRegionInput [copy] {
-    region_field_count: u64;
-    range_field_count: u64;
-    has_erased_field: bool8;
-    offset: u64;
-    length: u64;
-    peer_tag_count: u64;
-    peer_tag: u64;
-    stable_tag_count: u64;
-    stable_tag: u64;
-    external: RawExternalInput;
-    atomic: RawAtomicInput;
-    reach_capacity: u64;
-    reach_count: u64;
-    reach_services: [u64; 32];
-}
-
-public data DecodeTransferOutcome [copy] {
-    status: u8;
-    rule: TransferRule;
-}
-
-public data DecodeExternalOutcome [copy] {
-    status: u8;
-    capability: ExternalCapability;
-}
-
-public data DecodeAtomicOutcome [copy] {
-    status: u8;
-    capability: AtomicCapability;
-}
-
-public data DecodeReachOutcome [copy] {
-    status: u8;
-    reach: BoundaryReach;
-}
-
-public data DecodeRegionOutcome [copy] {
-    status: u8;
-    region: ResourceRegion;
-}
-
 public data ExternalCapabilityHeader [copy] {
     enabled: bool8;
     read_behavior: u8;
@@ -191,6 +80,36 @@ public data DecodeAtomicHeaderOutcome [copy] {
 public data DecodeReachHeaderOutcome [copy] {
     status: u8;
     service_count: u64;
+}
+
+public data ResourceRegion [copy] {
+    offset: u64;
+    length: u64;
+    peer: u8;
+    stable: u8;
+    external: ExternalCapabilityHeader;
+    atomic: AtomicCapabilityHeader;
+    reach_service_count: u64;
+}
+
+public data RawTransferInput [copy] {
+    field_count: u64;
+    has_erased_field: bool8;
+    width_bits: u64;
+    alignment_bytes: u64;
+}
+
+public data RawAtomicEntryInput [copy] {
+    entry_field_count: u64;
+    ops_field_count: u64;
+    has_erased_field: bool8;
+    transfer: RawTransferInput;
+    operations: AtomicPermissions;
+}
+
+public data DecodeTransferOutcome [copy] {
+    status: u8;
+    rule: TransferRule;
 }
 
 public data PendingResourceProfile [copy] {
@@ -279,106 +198,6 @@ public machine empty_atomic_permissions(
     }
 }
 
-public machine empty_external_capability(
-) -> ExternalCapability {
-    let empty_rule: TransferRule = empty_transfer_rule();
-    ExternalCapability {
-        enabled: false,
-        read_behavior: EXTERNAL_READ_NONE,
-        write: false,
-        transfer_count: 0u64,
-        transfers: [
-            empty_rule,
-            empty_rule,
-            empty_rule,
-            empty_rule,
-            empty_rule,
-            empty_rule,
-            empty_rule,
-            empty_rule,
-            empty_rule,
-            empty_rule,
-            empty_rule,
-            empty_rule,
-            empty_rule,
-            empty_rule,
-            empty_rule,
-            empty_rule
-        ]
-    }
-}
-
-public machine empty_atomic_capability(
-) -> AtomicCapability {
-    let empty_entry: AtomicTransferRule = AtomicTransferRule {
-        transfer: empty_transfer_rule(),
-        operations: empty_atomic_permissions()
-    };
-    AtomicCapability {
-        enabled: false,
-        transfer_count: 0u64,
-        transfers: [
-            empty_entry,
-            empty_entry,
-            empty_entry,
-            empty_entry,
-            empty_entry,
-            empty_entry,
-            empty_entry,
-            empty_entry,
-            empty_entry,
-            empty_entry,
-            empty_entry,
-            empty_entry,
-            empty_entry,
-            empty_entry,
-            empty_entry,
-            empty_entry
-        ]
-    }
-}
-
-public machine empty_boundary_reach(
-) -> BoundaryReach {
-    BoundaryReach {
-        service_count: 0u64,
-        services: [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
-        ]
-    }
-}
-
 public machine empty_completed_profile(
 ) -> CompletedResourceProfile {
     zero_value::<CompletedResourceProfile>()
@@ -437,7 +256,7 @@ machine decode_external_transfers_step(
     }
 }
 
-machine empty_external_capability_header(
+public machine empty_external_capability_header(
 ) -> ExternalCapabilityHeader
     ensures result.transfer_count == 0u64 {
     ExternalCapabilityHeader {
@@ -448,7 +267,7 @@ machine empty_external_capability_header(
     }
 }
 
-machine empty_atomic_capability_header(
+public machine empty_atomic_capability_header(
 ) -> AtomicCapabilityHeader
     ensures result.transfer_count == 0u64 {
     AtomicCapabilityHeader { enabled: false, transfer_count: 0u64 }
@@ -554,49 +373,6 @@ public machine decode_external_capability_into(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `profile_values.rs::external` (declared 16-entry transfer layout).
-public machine decode_external_capability(
-    raw: RawExternalInput
-) -> DecodeExternalOutcome {
-    let layout_mismatch: bool8 = raw.case_count == 2u64 && raw.selected_case == 1u64 && raw.payload_field_count == 3u64 && !raw.has_erased_field
-        && raw.read_tag_count == 3u64 && raw.read_tag < 3u64 && (raw.array_capacity != MAX_PROFILE_TRANSFERS || raw.transfer_count > MAX_PROFILE_TRANSFERS);
-    transition layout_mismatch {
-        true -> DecodeExternalOutcome {
-                status: PROFILE_ERR_CONTENT_MISMATCH,
-                capability: empty_external_capability()
-            },
-        false -> {
-            mutable cap: ExternalCapability = empty_external_capability();
-            let decoded: DecodeExternalHeaderOutcome = decode_external_capability_into(
-                raw.case_count,
-                raw.selected_case,
-                raw.payload_field_count,
-                raw.has_erased_field,
-                raw.read_tag_count,
-                raw.read_tag,
-                raw.write,
-                raw.array_capacity,
-                @raw.transfers[..],
-                raw.transfer_count,
-                @mutable cap.transfers[..]
-            );
-            transition decoded.status != PROFILE_OK {
-                true -> DecodeExternalOutcome {
-                        status: decoded.status,
-                        capability: empty_external_capability()
-                    },
-                false -> {
-                    cap.enabled = decoded.header.enabled;
-                    cap.read_behavior = decoded.header.read_behavior;
-                    cap.write = decoded.header.write;
-                    cap.transfer_count = decoded.header.transfer_count;
-                    DecodeExternalOutcome { status: PROFILE_OK, capability: cap }
                 }
             }
         }
@@ -710,44 +486,6 @@ public machine decode_atomic_capability_into(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `profile_values.rs::atomic` (declared 16-entry transfer layout).
-public machine decode_atomic_capability(
-    raw: RawAtomicInput
-) -> DecodeAtomicOutcome {
-    let layout_mismatch: bool8 = raw.case_count == 2u64 && raw.selected_case == 1u64 && raw.payload_field_count == 1u64 && !raw.has_erased_field
-        && (raw.array_capacity != MAX_PROFILE_TRANSFERS || raw.transfer_count > MAX_PROFILE_TRANSFERS);
-    transition layout_mismatch {
-        true -> DecodeAtomicOutcome {
-                status: PROFILE_ERR_CONTENT_MISMATCH,
-                capability: empty_atomic_capability()
-            },
-        false -> {
-            mutable cap: AtomicCapability = empty_atomic_capability();
-            let decoded: DecodeAtomicHeaderOutcome = decode_atomic_capability_into(
-                raw.case_count,
-                raw.selected_case,
-                raw.payload_field_count,
-                raw.has_erased_field,
-                raw.array_capacity,
-                @raw.entries[..],
-                raw.transfer_count,
-                @mutable cap.transfers[..]
-            );
-            transition decoded.status != PROFILE_OK {
-                true -> DecodeAtomicOutcome {
-                        status: decoded.status,
-                        capability: empty_atomic_capability()
-                    },
-                false -> {
-                    cap.enabled = decoded.header.enabled;
-                    cap.transfer_count = decoded.header.transfer_count;
-                    DecodeAtomicOutcome { status: PROFILE_OK, capability: cap }
                 }
             }
         }
@@ -912,85 +650,6 @@ public machine decode_boundary_reach_into(
                                             DecodeReachHeaderOutcome { status: PROFILE_OK, service_count: unique_count }
                                         },
                                         false -> DecodeReachHeaderOutcome { status: PROFILE_OK, service_count: count }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `profile_values.rs::reach` (declared 32-service reach layout).
-public machine decode_boundary_reach(
-    capacity: u64,
-    count: u64,
-    raw_services: @[u64]
-) -> DecodeReachOutcome {
-    transition capacity != MAX_REACH_SERVICES || count > MAX_REACH_SERVICES {
-        true -> DecodeReachOutcome {
-                status: PROFILE_ERR_CONTENT_MISMATCH,
-                reach: empty_boundary_reach()
-            },
-        false -> {
-            mutable out: BoundaryReach = empty_boundary_reach();
-            let decoded: DecodeReachHeaderOutcome = decode_boundary_reach_into(capacity, count, raw_services, @mutable out.services[..]);
-            transition decoded.status != PROFILE_OK {
-                true -> DecodeReachOutcome { status: decoded.status, reach: empty_boundary_reach() },
-                false -> {
-                    out.service_count = decoded.service_count;
-                    DecodeReachOutcome { status: PROFILE_OK, reach: out }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `profile_values.rs::read` for a single `ResourceRegion`.
-public machine decode_profile_region(
-    raw: RawRegionInput
-) -> DecodeRegionOutcome {
-    let empty_reg: ResourceRegion = ResourceRegion {
-        offset: 0u64,
-        length: 0u64,
-        peer: PEER_EXCLUSIVE,
-        stable: STABLE_NONE,
-        external: empty_external_capability(),
-        atomic: empty_atomic_capability(),
-        reach: empty_boundary_reach()
-    };
-    transition raw.region_field_count != 6u64 || raw.range_field_count != 2u64 || raw.has_erased_field {
-        true -> DecodeRegionOutcome { status: PROFILE_ERR_CONTENT_MISMATCH, region: empty_reg },
-        false -> {
-            transition raw.peer_tag_count != 2u64 || raw.peer_tag >= 2u64 || raw.stable_tag_count != 4u64 || raw.stable_tag >= 4u64 {
-                true -> DecodeRegionOutcome { status: PROFILE_ERR_MALFORMED, region: empty_reg },
-                false -> {
-                    let ext: DecodeExternalOutcome = decode_external_capability(raw.external);
-                    transition ext.status != PROFILE_OK {
-                        true -> DecodeRegionOutcome { status: ext.status, region: empty_reg },
-                        false -> {
-                            let atom: DecodeAtomicOutcome = decode_atomic_capability(raw.atomic);
-                            transition atom.status != PROFILE_OK {
-                                true -> DecodeRegionOutcome { status: atom.status, region: empty_reg },
-                                false -> {
-                                    let rch: DecodeReachOutcome = decode_boundary_reach(raw.reach_capacity, raw.reach_count, @raw.reach_services[..]);
-                                    transition rch.status != PROFILE_OK {
-                                        true -> DecodeRegionOutcome { status: rch.status, region: empty_reg },
-                                        false ->
-                                            DecodeRegionOutcome {
-                                                status: PROFILE_OK,
-                                                region: ResourceRegion {
-                                                    offset: raw.offset,
-                                                    length: raw.length,
-                                                    peer: raw.peer_tag as u8,
-                                                    stable: raw.stable_tag as u8,
-                                                    external: ext.capability,
-                                                    atomic: atom.capability,
-                                                    reach: rch.reach
-                                                }
-                                            }
                                     }
                                 }
                             }

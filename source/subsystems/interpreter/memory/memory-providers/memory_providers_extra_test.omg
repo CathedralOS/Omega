@@ -568,45 +568,13 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
     assert_true(bad_rule_out.status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
 
     // BoundaryReach deduplicates and sorts non-zero service IDs, and rejects zero service IDs.
-    let raw_services: [u64; 32] = [
-        30u64,
-        10u64,
-        30u64,
-        20u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let reach_ok: |prof|::DecodeReachOutcome = |prof|::decode_boundary_reach(|prof|::MAX_REACH_SERVICES, 4u64, @raw_services[..]);
-    assert_true(reach_ok.status == |prof|::PROFILE_OK && reach_ok.reach.service_count == 3u64);
-    assert_true(reach_ok.reach.services[0u64] == 10u64 && reach_ok.reach.services[1u64] == 20u64 && reach_ok.reach.services[2u64] == 30u64);
+    let raw_services: [u64; 5] = [30u64, 10u64, 30u64, 20u64, 0u64];
+    mutable decoded_services: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let reach_ok: |prof|::DecodeReachHeaderOutcome = |prof|::decode_boundary_reach_into(5u64, 4u64, @raw_services[..], @mutable decoded_services[..]);
+    assert_true(reach_ok.status == |prof|::PROFILE_OK && reach_ok.service_count == 3u64);
+    assert_true(decoded_services[0u64] == 10u64 && decoded_services[1u64] == 20u64 && decoded_services[2u64] == 30u64);
 
-    let reach_zero: |prof|::DecodeReachOutcome = |prof|::decode_boundary_reach(|prof|::MAX_REACH_SERVICES, 5u64, @raw_services[..]);
+    let reach_zero: |prof|::DecodeReachHeaderOutcome = |prof|::decode_boundary_reach_into(5u64, 5u64, @raw_services[..], @mutable decoded_services[..]);
     assert_true(reach_zero.status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
 
     // Window validation accepts sorted non-overlapping regions within window and rejects overlap.
@@ -615,27 +583,27 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
         length: 8u64,
         peer: |prof|::PEER_EXCLUSIVE,
         stable: |prof|::STABLE_READ_WRITE,
-        external: |prof|::empty_external_capability(),
-        atomic: |prof|::empty_atomic_capability(),
-        reach: reach_ok.reach
+        external: |prof|::empty_external_capability_header(),
+        atomic: |prof|::empty_atomic_capability_header(),
+        reach_service_count: reach_ok.service_count
     };
     let reg_b: |prof|::ResourceRegion = |prof|::ResourceRegion {
         offset: 8u64,
         length: 8u64,
         peer: |prof|::PEER_EXCLUSIVE,
         stable: |prof|::STABLE_READ,
-        external: |prof|::empty_external_capability(),
-        atomic: |prof|::empty_atomic_capability(),
-        reach: reach_ok.reach
+        external: |prof|::empty_external_capability_header(),
+        atomic: |prof|::empty_atomic_capability_header(),
+        reach_service_count: reach_ok.service_count
     };
     let reg_overlap: |prof|::ResourceRegion = |prof|::ResourceRegion {
         offset: 4u64,
         length: 8u64,
         peer: |prof|::PEER_EXCLUSIVE,
         stable: |prof|::STABLE_READ,
-        external: |prof|::empty_external_capability(),
-        atomic: |prof|::empty_atomic_capability(),
-        reach: reach_ok.reach
+        external: |prof|::empty_external_capability_header(),
+        atomic: |prof|::empty_atomic_capability_header(),
+        reach_service_count: reach_ok.service_count
     };
     let valid_regions: [|prof|::ResourceRegion; 2] = [reg_a, reg_b];
     let overlapping_regions: [|prof|::ResourceRegion; 2] = [reg_a, reg_overlap];
@@ -907,22 +875,7 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
 
     let scalar_header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 16u64);
     mutable scalar_bytes: [u8; 16] = [
-        10u8,
-        0u8,
-        0u8,
-        0u8,
-        20u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        10u8, 0u8, 0u8, 0u8, 20u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     mutable window: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     mutable masks: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
@@ -1333,18 +1286,18 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         length: 4u64,
         peer: |prof|::PEER_EXCLUSIVE,
         stable: |prof|::STABLE_READ_WRITE,
-        external: |prof|::empty_external_capability(),
-        atomic: |prof|::empty_atomic_capability(),
-        reach: |prof|::empty_boundary_reach()
+        external: |prof|::empty_external_capability_header(),
+        atomic: |prof|::empty_atomic_capability_header(),
+        reach_service_count: 0u64
     };
     let reg_part2: |prof|::ResourceRegion = |prof|::ResourceRegion {
         offset: 4u64,
         length: 4u64,
         peer: |prof|::PEER_EXCLUSIVE,
         stable: |prof|::STABLE_READ,
-        external: |prof|::empty_external_capability(),
-        atomic: |prof|::empty_atomic_capability(),
-        reach: |prof|::empty_boundary_reach()
+        external: |prof|::empty_external_capability_header(),
+        atomic: |prof|::empty_atomic_capability_header(),
+        reach_service_count: 0u64
     };
     let ext_regions: [|prof|::ResourceRegion; 2] = [reg_part1, reg_part2];
     let extract_req: |resident|::ResidentExtractionRequest = |resident|::ResidentExtractionRequest {
@@ -1565,22 +1518,7 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
 
     // 4. Zeroed run initialization + retire plain run.
     mutable dirty_bytes: [u8; 16] = [
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        9u8, 9u8, 9u8, 9u8, 5u8, 5u8, 5u8, 5u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 16u64);
     mutable plain: [|run_ops|::ResidentRunSlot; 1] = [er];
@@ -1681,22 +1619,7 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
 
     // 5. Relocation: copies bytes, moves resident handle, vacates source; rejects same-allocation overlap.
     let source_bytes: [u8; 16] = [
-        11u8,
-        22u8,
-        33u8,
-        44u8,
-        55u8,
-        66u8,
-        77u8,
-        88u8,
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8
+        11u8, 22u8, 33u8, 44u8, 55u8, 66u8, 77u8, 88u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8
     ];
     mutable destination_bytes: [u8; 16] = source_bytes;
     destination_bytes[0u64] = 0u8;
@@ -1844,9 +1767,9 @@ public machine test_memory_providers_fail_closed_invariants()
         length: 8u64,
         peer: |prof|::PEER_EXCLUSIVE,
         stable: |prof|::STABLE_READ_WRITE,
-        external: |prof|::empty_external_capability(),
-        atomic: |prof|::empty_atomic_capability(),
-        reach: |prof|::empty_boundary_reach()
+        external: |prof|::empty_external_capability_header(),
+        atomic: |prof|::empty_atomic_capability_header(),
+        reach_service_count: 0u64
     };
     let regs: [|prof|::ResourceRegion; 1] = [reg];
     let lc_req: |prof|::LifecycleProfileRequest = |prof|::LifecycleProfileRequest {
@@ -1930,22 +1853,7 @@ public machine test_memory_providers_fail_closed_invariants()
 
     let scalar_header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 16u64);
     mutable scalar_bytes: [u8; 16] = [
-        10u8,
-        0u8,
-        0u8,
-        0u8,
-        20u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        10u8, 0u8, 0u8, 0u8, 20u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     mutable window: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     mutable masks: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
@@ -2057,22 +1965,7 @@ public machine test_memory_providers_fail_closed_invariants()
     mutable vacant: [|run_ops|::ResidentRunSlot; 0] = [];
     let header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 16u64);
     let source_bytes: [u8; 16] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8
     ];
     mutable destination_bytes: [u8; 16] = source_bytes;
     assert_true(|run_ops|::initialize_zeroed_run_plan(
@@ -2516,9 +2409,9 @@ machine fill_contiguous_regions(
                 length: 8u64,
                 peer: |prof|::PEER_EXCLUSIVE,
                 stable: |prof|::STABLE_READ_WRITE,
-                external: |prof|::empty_external_capability(),
-                atomic: |prof|::empty_atomic_capability(),
-                reach: |prof|::empty_boundary_reach()
+                external: |prof|::empty_external_capability_header(),
+                atomic: |prof|::empty_atomic_capability_header(),
+                reach_service_count: 0u64
             };
             fill_contiguous_regions(regions, region_index + 1u64, total_count)
         }
@@ -2783,9 +2676,9 @@ machine fill_unit_readable_regions(
                 length: 1u64,
                 peer: |prof|::PEER_EXCLUSIVE,
                 stable: |prof|::STABLE_READ,
-                external: |prof|::empty_external_capability(),
-                atomic: |prof|::empty_atomic_capability(),
-                reach: |prof|::empty_boundary_reach()
+                external: |prof|::empty_external_capability_header(),
+                atomic: |prof|::empty_atomic_capability_header(),
+                reach_service_count: 0u64
             };
             fill_unit_readable_regions(regions, region_index + 1u64, total_count)
         }
@@ -2934,22 +2827,7 @@ public machine test_resident_fields_across_deep_paths_and_large_tables()
     assert_true(owner_fill.status == |life|::LIFECYCLE_OK && extent_fill.status == |life|::LIFECYCLE_OK);
 
     let back_bytes: [u8; 16] = [
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8,
-        17u8,
-        18u8,
-        19u8,
-        20u8,
-        21u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 0u8, 0u8, 0u8, 0u8
     ];
     let header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 12u64);
     mutable output: [u8; 12];
