@@ -202,11 +202,11 @@ machine builtin_type_id_for_name(
                     let slen: u64 = spelling.length;
                     let first: u8 = spelling[0u64];
                     match {
-                        // Length 1: mathematical integer aliases `i` / `u`.
+                        // Length 1: unbounded computational integers `i` / `u` (distinct from mathematical `Int` / `UInt`).
                         slen == 1u64 && first == 105u8 ->
-                            checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0u32, 0u32, 0u32), typed),
+                            checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 1u32, 0u32, 1u32), typed),
                         slen == 1u64 && first == 117u8 ->
-                            checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1u32, 0u32, 0u32), typed),
+                            checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 0u32, 1u32), typed),
                         // Length 2..3 common fixed-width scalar builtins (`u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `u64`, `i64`, `f32`, `f64`, `str`, `Int`).
                         slen == 2u64 && first == 117u8 && spelling[1u64] == 56u8 -> |tside|::TYPE_U8,
                         slen == 2u64 && first == 105u8 && spelling[1u64] == 56u8 -> |tside|::TYPE_I8,

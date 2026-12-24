@@ -3309,8 +3309,8 @@ public machine test_scalar_domains_and_unbounded_integers_twins()
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     let i_ty: u32 = |type_declarations|::get_sym_type(@typed, i_sym);
     let u_ty: u32 = |type_declarations|::get_sym_type(@typed, u_sym);
-    require_ok(|tside|::type_kind(@typed.pool, i_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER && |tside|::type_data_a(@typed.pool, i_ty) == 0u32);
-    require_ok(|tside|::type_kind(@typed.pool, u_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER && |tside|::type_data_a(@typed.pool, u_ty) == 1u32);
+    require_ok(|tside|::is_unbounded_int_type(@typed.pool, i_ty) && |tside|::type_data_a(@typed.pool, i_ty) == 1u32);
+    require_ok(|tside|::is_unbounded_int_type(@typed.pool, u_ty) && |tside|::type_data_a(@typed.pool, u_ty) == 0u32);
 
     // Register domains and machine signatures (`issue() -> u64 in AtLeast100`, `plain() -> u64`, `main()`).
     |type_declarations|::set_sym_type(@mutable typed, below_sym, |tside|::TYPE_U64);
@@ -7819,4 +7819,211 @@ public machine test_audit_service_selection_twins()
     tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), application: applied_app };
     let app_ty: u32 = |build_sel|::type_build_selection(@source, @tables, @resolved, call_site, 1u64, 0u64, 40u64, @mutable typed);
     require_ok(app_ty == |tside|::TYPE_NONE && typed.refusal.kind == |tside|::TYPE_REFUSAL_NOT_CALLABLE);
+}
+
+public trait UnboundedIntegerDistinctionTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_unbounded_computational_integers_distinct_from_math_twins()
+    satisfies UnboundedIntegerDistinctionTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let n_i: u32 = |rside|::intern_name(@mutable resolved.names, "i");
+    let n_u: u32 = |rside|::intern_name(@mutable resolved.names, "u");
+    let n_int: u32 = |rside|::intern_name(@mutable resolved.names, "Int");
+    let n_uint: u32 = |rside|::intern_name(@mutable resolved.names, "UInt");
+    let n_embed: u32 = |rside|::intern_name(@mutable resolved.names, "embed");
+    let i_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_TYPE,
+        |rside|::ROOT_SYMBOL,
+        n_i,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let u_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_TYPE,
+        |rside|::ROOT_SYMBOL,
+        n_u,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let int_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_TYPE,
+        |rside|::ROOT_SYMBOL,
+        n_int,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let uint_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_TYPE,
+        |rside|::ROOT_SYMBOL,
+        n_uint,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    let embed_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        |rside|::ROOT_SYMBOL,
+        n_embed,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let i_ty: u32 = |type_declarations|::get_sym_type(@typed, i_sym);
+    let u_ty: u32 = |type_declarations|::get_sym_type(@typed, u_sym);
+    let int_ty: u32 = |type_declarations|::get_sym_type(@typed, int_sym);
+    let uint_ty: u32 = |type_declarations|::get_sym_type(@typed, uint_sym);
+
+    // Positive twins: `i`/`u` are unbounded computational `TY_KIND_INT(signed, 0, 1)`; `Int`/`UInt` stay `TY_KIND_MATHEMATICAL_INTEGER`.
+    require_ok(|tside|::is_unbounded_int_type(@typed.pool, i_ty) && |tside|::type_data_a(@typed.pool, i_ty) == 1u32);
+    require_ok(|tside|::is_unbounded_int_type(@typed.pool, u_ty) && |tside|::type_data_a(@typed.pool, u_ty) == 0u32);
+    require_ok(|tside|::type_kind(@typed.pool, int_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER && |tside|::type_data_a(@typed.pool, int_ty) == 0u32);
+    require_ok(|tside|::type_kind(@typed.pool, uint_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER && |tside|::type_data_a(@typed.pool, uint_ty) == 1u32);
+    require_ok(!|tside|::is_unbounded_int_type(@typed.pool, |tside|::TYPE_I32));
+    require_ok(!|tside|::is_unbounded_int_type(@typed.pool, |tside|::TYPE_U64));
+    require_ok(!|tside|::is_unbounded_int_type(@typed.pool, |tside|::TYPE_ADDRESS));
+    require_ok(!|tside|::is_unbounded_int_type(@typed.pool, int_ty));
+    require_ok(!|tside|::is_unbounded_int_type(@typed.pool, uint_ty));
+
+    // Suffixed literals `7i` / `7u` match computational `i` / `u` types.
+    let lit_i: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+        magnitude: 7u64,
+        has_landing: true,
+        landing: |numbers|::IntegerLanding {
+            landed_type: |numbers|::LandedIntegerType { kind: |numbers|::LANDED_UNBOUNDED_SIGNED, .. },
+            ..
+        },
+        ..
+    };
+    let lit_u: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+        magnitude: 7u64,
+        has_landing: true,
+        landing: |numbers|::IntegerLanding {
+            landed_type: |numbers|::LandedIntegerType { kind: |numbers|::LANDED_UNBOUNDED_UNSIGNED, .. },
+            ..
+        },
+        ..
+    };
+    require_ok(|destinations|::integer_literal_type(lit_i, @mutable typed) == i_ty);
+    require_ok(|destinations|::integer_literal_type(lit_u, @mutable typed) == u_ty);
+
+    // Compatibility: anonymous int lands in `i`/`u`, while mixed `i`/`u`/`Int`/`i32`/`u64` refuse.
+    require_ok(|tside|::types_compatible(@typed.pool, i_ty, |tside|::TYPE_UNTYPED_INT));
+    require_ok(|tside|::types_compatible(@typed.pool, u_ty, |tside|::TYPE_UNTYPED_INT));
+    require_ok(!|tside|::types_compatible(@typed.pool, i_ty, u_ty));
+    require_ok(!|tside|::types_compatible(@typed.pool, i_ty, int_ty));
+    require_ok(!|tside|::types_compatible(@typed.pool, u_ty, uint_ty));
+    require_ok(!|tside|::types_compatible(@typed.pool, i_ty, |tside|::TYPE_I32));
+    require_ok(!|tside|::types_compatible(@typed.pool, u_ty, |tside|::TYPE_U64));
+
+    // `embed(7i)` and `embed(7u)` return mathematical `Int` (`TY_KIND_MATHEMATICAL_INTEGER`).
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    tables.expressions.expression_handles[0] = make_handle(0u64);
+    tables.expressions.handle_count = 1u32;
+    tables.expressions.count = 2u64;
+    resolved.expr_syms[1] = embed_sym;
+    let embed_call: |exprs|::TableCallExpression = |exprs|::TableCallExpression { arguments: make_span(0u64, 1u64), .. };
+    typed.expr_types[0] = i_ty;
+    let emb_i: u32 = |embeddings|::embedding(@tables, @resolved, embed_call, 1u64, 0u64, 9u64, embed_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && |tside|::type_kind(@typed.pool, emb_i) == |tside|::TY_KIND_MATHEMATICAL_INTEGER);
+    typed.expr_types[0] = u_ty;
+    let emb_u: u32 = |embeddings|::embedding(@tables, @resolved, embed_call, 1u64, 0u64, 9u64, embed_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && |tside|::type_kind(@typed.pool, emb_u) == |tside|::TY_KIND_MATHEMATICAL_INTEGER);
+
+    // Direct-integer termination ranking rejects unbounded `i` and `u` while accepting `u64`.
+    mutable source: |strings|::StringPool;
+    |strings|::clear(@mutable source);
+    mutable params: [|machines|::StateParameterNode; 0] = [];
+    mutable stack: |work|::ExprWorkStack;
+    mutable local_ctx: |work|::LocalTypeContext;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: make_span(0u64, 1u64),
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            |ids|::ident_missing(),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
+    let val_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_PARAMETER,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "v"),
+        false,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        0u64
+    );
+    resolved.expr_syms[0] = val_sym;
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |type_declarations|::set_sym_type(@mutable typed, val_sym, i_ty);
+    typed.expr_types[0] = i_ty;
+    _ = |typer|::type_ranking_list(
+        @source,
+        @tables,
+        @resolved,
+        @params[..],
+        make_span(0u64, 1u64),
+        0u32,
+        true,
+        @mutable stack,
+        @mutable local_ctx,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |type_declarations|::set_sym_type(@mutable typed, val_sym, u_ty);
+    typed.expr_types[0] = u_ty;
+    _ = |typer|::type_ranking_list(
+        @source,
+        @tables,
+        @resolved,
+        @params[..],
+        make_span(0u64, 1u64),
+        0u32,
+        true,
+        @mutable stack,
+        @mutable local_ctx,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |type_declarations|::set_sym_type(@mutable typed, val_sym, |tside|::TYPE_U64);
+    typed.expr_types[0] = |tside|::TYPE_U64;
+    let rank_ok_ty: u32 = |typer|::type_ranking_list(
+        @source,
+        @tables,
+        @resolved,
+        @params[..],
+        make_span(0u64, 1u64),
+        0u32,
+        true,
+        @mutable stack,
+        @mutable local_ctx,
+        @mutable typed
+    );
+    require_ok(|tside|::is_ok(@typed) && rank_ok_ty == |tside|::TYPE_U64);
 }

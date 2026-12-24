@@ -361,7 +361,10 @@ machine type_ranking_list(
                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                     };
                     let subject: u32 = |queries|::get_expr_type(typed, term);
-                    match direct_integer && |tside|::type_kind(@typed.pool, subject) == |tside|::TY_KIND_MATHEMATICAL_INTEGER {
+                    match direct_integer && (|tside|::type_kind(@typed.pool, subject) == |tside|::TY_KIND_MATHEMATICAL_INTEGER || |tside|::is_unbounded_int_type(
+                            @typed.pool,
+                            subject
+                        )) {
                         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, 0, subject),
                         false -> {}
                     };
