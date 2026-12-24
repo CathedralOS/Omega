@@ -97,15 +97,42 @@ public machine verified_input_exclusions_scope_status(
 public machine solve_optimization_unit_dominance(
     blocks: @[u64],
     entry_block: u64,
-    inc_offsets: @[u64],
-    inc_sources: @[u64],
-    scratch: @mutable |odom|::DomScratch,
-    out: @mutable |odom|::DominatorSets,
+    inc_offsets: @[u32],
+    inc_sources: @[u32],
+    out_offsets: @mutable [u32],
+    out_cursor: @mutable [u32],
+    out_targets: @mutable [u32],
+    order: @mutable [u32],
+    seen: @mutable [bool8],
+    stack_node: @mutable [u32],
+    stack_edge: @mutable [u32],
+    dirty: @mutable [bool8],
+    next_row: @mutable [u64],
+    rows: @mutable [u64],
     target_block: u64,
     candidate_dom: u64
 ) -> bool8 {
-    let solved: bool8 = |odom|::dom_solve(blocks, true, entry_block, inc_offsets, inc_sources, scratch, out);
-    solved && |odom|::dom_contains($out, target_block, candidate_dom)
+    let solved: bool8 = |odom|::dom_solve_slices(
+        blocks,
+        true,
+        entry_block,
+        inc_offsets,
+        inc_sources,
+        out_offsets,
+        out_cursor,
+        out_targets,
+        order,
+        seen,
+        stack_node,
+        stack_edge,
+        dirty,
+        next_row,
+        rows
+    );
+    match solved && blocks.length <= 1000000u64 {
+        true -> |odom|::dom_contains_slices(blocks, (blocks.length + 63u64) / 64u64, @rows[..], target_block, candidate_dom),
+        false -> false
+    }
 }
 
 // Wires `optimization_unit/{graph_queries, seed_construction}`.

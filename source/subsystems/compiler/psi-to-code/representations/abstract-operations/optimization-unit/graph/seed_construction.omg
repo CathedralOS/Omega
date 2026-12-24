@@ -11,7 +11,6 @@ public const SEED_ERR_PARAM_INDEX_OVERFLOW: u8 = 4u8;
 public const SEED_ERR_NODE_INDEX_OVERFLOW: u8 = 5u8;
 public const SEED_ERR_CAPACITY_EXCEEDED: u8 = 6u8;
 
-public const MAX_SEED_ENTRIES: u64 = 64u64;
 const MAX_U32_INDEX: u64 = 4294967295u64;
 
 public data SeedOrderCheck [copy] {
@@ -50,12 +49,6 @@ public data SeedFunctionSummary [copy] {
     entry_claim_count: u64;
     node_count: u64;
     fact_count: u64;
-}
-
-public data SeedOutputBuffers {
-    declared_places: [u64; 64];
-    entry_claims: [u64; 64];
-    effect_links: [SeedNodeEffectLink; 64];
 }
 
 machine check_strictly_ascending_u64(
@@ -643,33 +636,4 @@ public machine reconstruct_function_seed_with_scratch(
             }
         }
     }
-}
-
-// Reconstructs a function optimization seed into the fixed 64-entry output buffer.
-public machine reconstruct_function_seed(
-    machine_id: u64,
-    function_parameter_count: u64,
-    blocks: @[SeedBlockInput],
-    structural_parameter_places: @[u64],
-    block_structural_parameter_places: @[u64],
-    has_structural_result: bool8,
-    structural_result_place: u64,
-    entry_claims: @[SeedEntryClaim],
-    operations: @[SeedOperationPlace],
-    output: @mutable SeedOutputBuffers
-) -> SeedFunctionSummary {
-    reconstruct_function_seed_with_scratch(
-        machine_id,
-        function_parameter_count,
-        blocks,
-        structural_parameter_places,
-        block_structural_parameter_places,
-        has_structural_result,
-        structural_result_place,
-        entry_claims,
-        operations,
-        @mutable output.declared_places[..],
-        @mutable output.entry_claims[..],
-        @mutable output.effect_links[..]
-    )
 }
