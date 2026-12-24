@@ -809,31 +809,50 @@ machine mix_u64(
 machine hash_name_bytes(
     bytes: @[u8]
 ) -> u32 {
-    let seed: u64 = bytes.length *% 5871781006564002453u64;
-    let h: u64 = mix_u64(hash_words(bytes, 0u64, seed));
+    let size: u64 = bytes.length;
+    let seed: u64 = size *% 5871781006564002453u64;
+    let raw: u64 = match {
+        size >= 8u64 -> {
+            let first: u64 = |byte_obs|::load_u64_le(bytes, 0u64);
+            let last: u64 = |byte_obs|::load_u64_le(bytes, size - 8u64);
+            match size <= 16u64 {
+                true -> ((first +% last) ^ seed) *% 11400714819323198487u64,
+                false -> hash_words_pair(bytes, 8u64, first ^ seed, last ^ (size *% 14029467366897019727u64)) +% last
+            }
+        },
+        size >= 4u64 -> {
+            let first: u64 = |byte_obs|::load_u32_le(bytes, 0u64) as u64;
+            let last: u64 = |byte_obs|::load_u32_le(bytes, size - 4u64) as u64;
+            ((first | (last << 32u64)) ^ seed) *% 11400714819323198487u64
+        },
+        size > 0u64 -> {
+            let packed: u64 = (bytes[0u64] as u64) | ((bytes[size / 2u64] as u64) << 8u64) | ((bytes[size - 1u64] as u64) << 16u64);
+            (packed ^ seed) *% 11400714819323198487u64
+        },
+        _ -> 0u64
+    };
+    let h: u64 = mix_u64(raw);
     (h & 4294967295u64) as u32
 
-    machine hash_words(
+    machine hash_words_pair(
         bytes: @[u8],
         offset: u64,
-        acc: u64
+        acc_a: u64,
+        acc_b: u64
     ) -> u64
         requires offset <= bytes.length
         terminates by bytes.length - offset {
-        let mixed: u64 = acc ^ (acc >> 29u64);
         transition {
-            bytes.length - offset >= 8u64 -> {
+            bytes.length - offset >= 16u64 && offset <= 18446744073709551599u64 -> {
+                let word_a: u64 = |byte_obs|::load_u64_le(bytes, offset);
+                let word_b: u64 = |byte_obs|::load_u64_le(bytes, offset + 8u64);
+                hash_words_pair(bytes, offset + 16u64, (acc_a ^ word_a) *% 5871781006564002453u64, (acc_b ^ word_b) *% 11400714819323198487u64)
+            },
+            bytes.length - offset >= 8u64 && offset <= 18446744073709551607u64 -> {
                 let word: u64 = |byte_obs|::load_u64_le(bytes, offset);
-                hash_words(bytes, offset + 8u64, (mixed ^ word) *% 5871781006564002453u64)
+                ((acc_a +% acc_b) ^ word) *% 5871781006564002453u64
             },
-            bytes.length - offset >= 4u64 -> {
-                let word: u64 = |byte_obs|::load_u32_le(bytes, offset) as u64;
-                hash_words(bytes, offset + 4u64, (mixed ^ word) *% 5871781006564002453u64)
-            },
-            offset < bytes.length -> {
-                hash_words(bytes, offset + 1u64, (mixed ^ (bytes[offset] as u64)) *% 5871781006564002453u64)
-            },
-            _ -> acc
+            _ -> acc_a +% acc_b
         }
     }
 }

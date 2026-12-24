@@ -116,16 +116,22 @@ public machine clear(
 machine hash_words_loop(
     text: @[u8],
     index: u64,
-    accumulator: u64
+    acc_a: u64,
+    acc_b: u64
 ) -> u64
     requires index <= text.length && text.length >= 8u64 && text.length <= BYTE_CAPACITY
     terminates by text.length - index {
-    transition index + 8u64 <= text.length {
-        false -> accumulator,
-        true -> {
+    transition {
+        text.length - index >= 16u64 -> {
+            let word_a: u64 = |byte_obs|::load_u64_le(text, index);
+            let word_b: u64 = |byte_obs|::load_u64_le(text, index + 8u64);
+            hash_words_loop(text, index + 16u64, (acc_a ^ word_a) *% HASH_MIX_PRIME, (acc_b ^ word_b) *% FIB_HASH_PRIME)
+        },
+        text.length - index >= 8u64 -> {
             let word: u64 = |byte_obs|::load_u64_le(text, index);
-            hash_words_loop(text, index + 8u64, (accumulator ^ word) *% HASH_MIX_PRIME)
-        }
+            ((acc_a +% acc_b) ^ word) *% HASH_MIX_PRIME
+        },
+        _ -> acc_a +% acc_b
     }
 }
 
@@ -479,7 +485,7 @@ public machine intern_long(
             let last: u64 = |byte_obs|::load_u64_le(text, size - 8u64);
             let full_hash: u64 = match size <= 16u64 {
                 true -> ((first +% last) ^ (size *% HASH_MIX_PRIME)) *% FIB_HASH_PRIME,
-                false -> (hash_words_loop(text, 8u64, first ^ size) +% last) *% FIB_HASH_PRIME
+                false -> (hash_words_loop(text, 8u64, first ^ size, last ^ (size *% HASH_MIX_PRIME)) +% last) *% FIB_HASH_PRIME
             };
             let bucket: u64 = full_hash >> BUCKET_SHIFT;
             let slot_entry: BucketSlot = pool.bucket_slots[bucket];

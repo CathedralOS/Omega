@@ -1099,25 +1099,23 @@ machine fill_tokens_fast_avx2(
 // 8-byte little-endian word. Matches `numbers::scan_number` for plain decimal
 // digits (`0..99999999` not followed by `.`) and `u`/`i`-suffixed decimals
 // (`0u64`, `255u8`, `16u64`, `1i32`, ...). Hex/bin/oct/float/underscore fall back.
+// Perfect-hash 16-slot table (64 B, one 64 B line) mapping unambiguous 2-byte
+// little-endian operator pairs to compact PUNCT_BASE + PUNCT_* codes.
+// Each slot packs `(pair_le << 8) | token_code`; empty slots carry `0x0000ff`.
+const WINDOW_PAIR_TABLE: [u32; 16] = [
+    0x3a3a41u32, 0x3d3c3fu32, 0x252d26u32, 0x3d2b24u32, 0x3d3d46u32, 0x0000ffu32, 0x7c7c51u32, 0x252a2cu32, 0x3d3e4au32, 0x0000ffu32, 0x3d2d2au32, 0x252b21u32,
+    0x26264fu32, 0x3e2d29u32, 0x0000ffu32, 0x3d2148u32
+];
+
 // Unambiguous 2-byte operators (no 3-byte extension) from little-endian 16-bit pair.
 machine window_pair_kind(
     pair_le: u64
 ) -> u8 {
-    match pair_le {
-        0x3a3au64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON,
-        0x3e2du64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_ARROW,
-        0x3d3du64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL_EQUAL,
-        0x3d21u64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_EXCLAMATION_EQUAL,
-        0x3d3cu64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LESS_EQUAL,
-        0x3d3eu64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_GREATER_EQUAL,
-        0x2626u64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_AND_AND,
-        0x7c7cu64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_PIPE_PIPE,
-        0x252bu64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_PLUS_WRAPPING,
-        0x252du64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_MINUS_WRAPPING,
-        0x252au64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_ASTERISK_WRAPPING,
-        0x3d2bu64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_PLUS_EQUAL,
-        0x3d2du64 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_MINUS_EQUAL,
-        _ -> |tokens_ir|::TAG_INVALID
+    let slot: u64 = ((pair_le *% 931u64) >> 8u64) & 15u64;
+    let entry: u32 = WINDOW_PAIR_TABLE[slot];
+    match ((entry >> 8u32) as u64) == pair_le {
+        true -> (entry & 255u32) as u8,
+        false -> |tokens_ir|::TAG_INVALID
     }
 }
 

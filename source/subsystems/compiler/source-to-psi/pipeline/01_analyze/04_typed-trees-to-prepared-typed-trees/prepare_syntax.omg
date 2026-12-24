@@ -28,6 +28,7 @@ use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as c
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {compiler_foundation}/numerics/integer_carrier.omg as ic;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
@@ -1709,12 +1710,31 @@ machine comparison_refusal(
 machine fits_integer_suffix(
     literal: |numbers|::IntegerLiteral
 ) -> bool8 {
-    let magnitude: i128 = literal.magnitude as i128;
-    let value: i128 = match literal.negative {
-        true -> -magnitude,
-        false -> magnitude
-    };
-    !literal.is_large && |numbers|::landed_admits_i128(literal.landing.landed_type, value)
+    let lt: |numbers|::LandedIntegerType = literal.landing.landed_type;
+    let kind: u8 = lt.kind;
+    let width: u64 = lt.carrier.width;
+    transition {
+        literal.is_large -> false,
+        !literal.negative ->
+            match {
+                kind == |numbers|::LANDED_FIXED && width > 0u64 ->
+                    match {
+                        lt.carrier.sign == |ic|::SIGN_UNSIGNED -> width >= 64u64 || (literal.magnitude >> width) == 0u64,
+                        lt.carrier.sign == |ic|::SIGN_SIGNED -> width >= 65u64 || (literal.magnitude >>(width - 1u64)) == 0u64,
+                        _ -> false
+                    },
+                kind == |numbers|::LANDED_ADDR || kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED || kind == |numbers|::LANDED_UNBOUNDED_SIGNED -> true,
+                _ -> false
+            },
+        _ -> fits_integer_suffix_negative(literal)
+    }
+
+    machine fits_integer_suffix_negative(
+        literal: |numbers|::IntegerLiteral
+    ) -> bool8 {
+        let magnitude: i128 = literal.magnitude as i128;
+        |numbers|::landed_admits_i128(literal.landing.landed_type, -magnitude)
+    }
 }
 
 machine integer_result(
@@ -5168,7 +5188,7 @@ machine push_fast_body_expr(
                             };
                         },
                         |exprs|::ExpressionNode::Integer { value,.. } ->
-                            match !value.is_large && !value.negative && (!value.has_landing || (!|numbers|::needs_integer128(value) && fits_integer_suffix(value))) {
+                            match !value.is_large && !value.negative && (!value.has_landing || fits_integer_suffix(value)) {
                                 true -> {
                                     prepared.expr_const[expr_slot] = |pside|::const_uint(value.magnitude);
                                 },
@@ -5233,7 +5253,7 @@ machine expand_expr_node_work(
     match tables.expressions.nodes[expr_slot] {
         |exprs|::ExpressionNode::Name { .. } -> expand_name_expr(tables, resolved, initializers, work, expr_slot, fast_body, prepared),
         |exprs|::ExpressionNode::Integer { value,.. } ->
-            match fast_body && !value.is_large && !value.negative && (!value.has_landing || (!|numbers|::needs_integer128(value) && fits_integer_suffix(value))) {
+            match fast_body && !value.is_large && !value.negative && (!value.has_landing || fits_integer_suffix(value)) {
                 true -> {
                     prepared.expr_const[expr_slot] = |pside|::const_uint(value.magnitude);
                 },
