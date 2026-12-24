@@ -19,122 +19,69 @@ machine assert_true(
     }
 }
 
-machine gpath(
-    a: u8,
-    b: u8,
-    c: u8,
-    d: u8,
-    e: u8,
-    f: u8,
-    g: u8,
-    h: u8,
-    len: u64
-) -> |gp|::GitPath32 {
-    |gp|::GitPath32 {
-        bytes: [
-            a,
-            b,
-            c,
-            d,
-            e,
-            f,
-            g,
-            h,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
-        ],
-        len: len
-    }
-}
-
-machine empty_row(
-) -> |gp|::GitEntryRow {
-    |gp|::GitEntryRow {
-        path: |gp|::empty_git_path(),
-        kind: 0u64,
-        size: 0u64,
-        oid_tag: 0u64
-    }
-}
-
 public machine test_portable_git_path_and_symlink_containment()
     satisfies GitTreeObjectsTests::run
     crashes? Trap {
     // Valid path "src/a.om" (depth 1)
-    let ok_p: |gp|::GitPath32 = gpath(115u8, 114u8, 99u8, 47u8, 97u8, 46u8, 111u8, 109u8, 8u64);
-    assert_true(|gp|::validate_git_path(ok_p, 4u64) == |gp|::GIT_OK);
-    assert_true(|gp|::validate_git_path(ok_p, 0u64) == |gp|::ERR_TOO_DEEP);
+    assert_true(|gp|::validate_git_path_slice("src/a.om", 4u64) == |gp|::GIT_OK);
+    assert_true(|gp|::validate_git_path_slice("src/a.om", 0u64) == |gp|::ERR_TOO_DEEP);
 
-    // Reserved Windows device name "src/con.txt" and space-padded "con .txt" -> ERR_RESERVED_DEVICE
-    let con_p: |gp|::GitPath32 = gpath(115u8, 47u8, 99u8, 111u8, 110u8, 46u8, 116u8, 0u8, 7u64);
-    assert_true(|gp|::validate_git_path(con_p, 4u64) == |gp|::ERR_RESERVED_DEVICE);
-    let con_sp_p: |gp|::GitPath32 = gpath(99u8, 111u8, 110u8, 32u8, 46u8, 116u8, 120u8, 116u8, 8u64);
-    assert_true(|gp|::validate_git_path(con_sp_p, 4u64) == |gp|::ERR_RESERVED_DEVICE);
-    let com0_sp_p: |gp|::GitPath32 = gpath(99u8, 111u8, 109u8, 48u8, 32u8, 46u8, 111u8, 109u8, 8u64);
-    assert_true(|gp|::validate_git_path(com0_sp_p, 4u64) == |gp|::GIT_OK);
+    // Reserved Windows device name "s/con.t" and space-padded "con .txt" -> ERR_RESERVED_DEVICE
+    assert_true(|gp|::validate_git_path_slice("s/con.t", 4u64) == |gp|::ERR_RESERVED_DEVICE);
+    assert_true(|gp|::validate_git_path_slice("con .txt", 4u64) == |gp|::ERR_RESERVED_DEVICE);
+    assert_true(|gp|::validate_git_path_slice("com0 .om", 4u64) == |gp|::GIT_OK);
 
-    // Excluded ".GIT/cfg" -> ERR_GIT_METADATA
-    let git_p: |gp|::GitPath32 = gpath(46u8, 71u8, 73u8, 84u8, 47u8, 99u8, 0u8, 0u8, 6u64);
-    assert_true(|gp|::validate_git_path(git_p, 4u64) == |gp|::ERR_GIT_METADATA);
+    // Excluded ".GIT/c" -> ERR_GIT_METADATA
+    assert_true(|gp|::validate_git_path_slice(".GIT/c", 4u64) == |gp|::ERR_GIT_METADATA);
 
-    // Trailing dot "src/a." -> ERR_TRAILING_DOT_SPACE
-    let tdot: |gp|::GitPath32 = gpath(115u8, 47u8, 97u8, 46u8, 0u8, 0u8, 0u8, 0u8, 4u64);
-    assert_true(|gp|::validate_git_path(tdot, 4u64) == |gp|::ERR_TRAILING_DOT_SPACE);
+    // Trailing dot "s/a." -> ERR_TRAILING_DOT_SPACE
+    assert_true(|gp|::validate_git_path_slice("s/a.", 4u64) == |gp|::ERR_TRAILING_DOT_SPACE);
 
-    // Symlink containment: link "src/link" (depth 1) -> "../ok" OK, "../../no" escapes!
-    let link_p: |gp|::GitPath32 = gpath(115u8, 47u8, 108u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
-    let ok_tgt: |gp|::GitPath32 = gpath(46u8, 46u8, 47u8, 111u8, 107u8, 0u8, 0u8, 0u8, 5u64);
-    let esc_tgt: |gp|::GitPath32 = gpath(46u8, 46u8, 47u8, 46u8, 46u8, 47u8, 120u8, 0u8, 7u64);
-    assert_true(|gp|::validate_git_symlink_target(link_p, ok_tgt) == |gp|::GIT_OK);
-    assert_true(|gp|::validate_git_symlink_target(link_p, esc_tgt) == |gp|::ERR_SYMLINK_ESCAPE);
+    // Symlink containment: link "s/l" (depth 1) -> "../ok" OK, "../../x" escapes!
+    assert_true(|gp|::validate_git_symlink_target_slice("s/l", "../ok") == |gp|::GIT_OK);
+    assert_true(|gp|::validate_git_symlink_target_slice("s/l", "../../x") == |gp|::ERR_SYMLINK_ESCAPE);
+    assert_true(|gp|::validate_git_symlink_target_slice("", "a") == |gp|::ERR_EMPTY_OR_EDGE_SLASH);
 }
 
 public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
     satisfies GitTreeObjectsTests::run
     crashes? Trap {
-    let r0: |gp|::GitEntryRow = |gp|::GitEntryRow {
-        path: gpath(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64),
+    // Pool: "a" (0..1), "a/m" (1..4), "b/x" (4..7), "sub" (7..10)
+    let pool: [u8; 10] = "aa/mb/xsub";
+    let r0: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
+        path_offset: 0u64,
+        path_len: 1u64,
         kind: |gp|::KIND_TREE,
         size: 0u64,
         oid_tag: 1u64
     };
-    let r1: |gp|::GitEntryRow = |gp|::GitEntryRow {
-        path: gpath(97u8, 47u8, 109u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+    let r1: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
+        path_offset: 1u64,
+        path_len: 3u64,
         kind: |gp|::KIND_FILE,
         size: 120u64,
         oid_tag: 2u64
     };
-    let r2: |gp|::GitEntryRow = |gp|::GitEntryRow {
-        path: gpath(98u8, 47u8, 120u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+    let r2: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
+        path_offset: 4u64,
+        path_len: 3u64,
         kind: |gp|::KIND_EXEC_FILE,
         size: 80u64,
         oid_tag: 3u64
     };
-    let e: |gp|::GitEntryRow = empty_row();
-    let sorted_rows: [|gp|::GitEntryRow; 16] = [r0, r1, r2, e, e, e, e, e, e, e, e, e, e, e, e, e];
-    let res: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries(@sorted_rows, 3u64, 16u64, 1000u64, 4u64, true);
+    let sorted_rows: [|gp|::GitEntrySpanRow; 3] = [r0, r1, r2];
+    mutable uentries: [|gp|::UniquePathSpanEntry; 8];
+    mutable uslots: [u64; 32];
+    let res: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries_slice(
+        @pool[..],
+        @sorted_rows[..],
+        16u64,
+        1000u64,
+        4u64,
+        true,
+        @mutable uentries[..],
+        @mutable uslots[..]
+    );
     assert_true(res.err == |gp|::GIT_OK);
     assert_true(res.already_sorted);
     assert_true(res.sort_calls == 0u64);
@@ -143,16 +90,35 @@ public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
     assert_true(res.total_blob_bytes == 200u64);
 
     // Gitlink rejected in WholeTree mode, allowed in SelectedOnly graph mode!
-    let gl_row: |gp|::GitEntryRow = |gp|::GitEntryRow {
-        path: gpath(115u8, 117u8, 98u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+    let gl_row: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
+        path_offset: 7u64,
+        path_len: 3u64,
         kind: |gp|::KIND_GITLINK,
         size: 0u64,
         oid_tag: 9u64
     };
-    let gl_rows: [|gp|::GitEntryRow; 16] = [r0, gl_row, e, e, e, e, e, e, e, e, e, e, e, e, e, e];
-    let whole_err: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries(@gl_rows, 2u64, 16u64, 1000u64, 4u64, true);
+    let gl_rows: [|gp|::GitEntrySpanRow; 2] = [r0, gl_row];
+    let whole_err: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries_slice(
+        @pool[..],
+        @gl_rows[..],
+        16u64,
+        1000u64,
+        4u64,
+        true,
+        @mutable uentries[..],
+        @mutable uslots[..]
+    );
     assert_true(whole_err.err == |gp|::ERR_SUBMODULE_UNSUPPORTED);
-    let sel_ok: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries(@gl_rows, 2u64, 16u64, 1000u64, 4u64, false);
+    let sel_ok: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries_slice(
+        @pool[..],
+        @gl_rows[..],
+        16u64,
+        1000u64,
+        4u64,
+        false,
+        @mutable uentries[..],
+        @mutable uslots[..]
+    );
     assert_true(sel_ok.err == |gp|::GIT_OK);
 }
 
@@ -160,48 +126,54 @@ public machine test_member_projection_uses_partition_point_and_prefix_break()
     satisfies GitTreeObjectsTests::run
     crashes? Trap {
     // Sorted repository graph with 6 entries across 3 subtrees: a/*, m/*, z/*
-    let e0: |gp|::GitEntryRow = |gp|::GitEntryRow {
-        path: gpath(97u8, 47u8, 49u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+    // Pool: "a/1" (0..3), "a/2" (3..6), "m/a" (6..9), "m/s/b" (9..14), "z/1" (14..17), "z/2" (17..20)
+    let pool: [u8; 20] = "a/1a/2m/am/s/bz/1z/2";
+    let e0: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
+        path_offset: 0u64,
+        path_len: 3u64,
         kind: |gp|::KIND_FILE,
         size: 10u64,
         oid_tag: 1u64
     };
-    let e1: |gp|::GitEntryRow = |gp|::GitEntryRow {
-        path: gpath(97u8, 47u8, 50u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+    let e1: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
+        path_offset: 3u64,
+        path_len: 3u64,
         kind: |gp|::KIND_FILE,
         size: 10u64,
         oid_tag: 2u64
     };
-    let e2: |gp|::GitEntryRow = |gp|::GitEntryRow {
-        path: gpath(109u8, 47u8, 97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+    let e2: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
+        path_offset: 6u64,
+        path_len: 3u64,
         kind: |gp|::KIND_FILE,
         size: 20u64,
         oid_tag: 3u64
     };
-    let e3: |gp|::GitEntryRow = |gp|::GitEntryRow {
-        path: gpath(109u8, 47u8, 115u8, 47u8, 98u8, 0u8, 0u8, 0u8, 5u64),
+    let e3: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
+        path_offset: 9u64,
+        path_len: 5u64,
         kind: |gp|::KIND_FILE,
         size: 30u64,
         oid_tag: 4u64
     };
-    let e4: |gp|::GitEntryRow = |gp|::GitEntryRow {
-        path: gpath(122u8, 47u8, 49u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+    let e4: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
+        path_offset: 14u64,
+        path_len: 3u64,
         kind: |gp|::KIND_FILE,
         size: 10u64,
         oid_tag: 5u64
     };
-    let e5: |gp|::GitEntryRow = |gp|::GitEntryRow {
-        path: gpath(122u8, 47u8, 50u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+    let e5: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
+        path_offset: 17u64,
+        path_len: 3u64,
         kind: |gp|::KIND_FILE,
         size: 10u64,
         oid_tag: 6u64
     };
-    let z: |gp|::GitEntryRow = empty_row();
-    let repo: [|gp|::GitEntryRow; 16] = [e0, e1, e2, e3, e4, e5, z, z, z, z, z, z, z, z, z, z];
+    let repo: [|gp|::GitEntrySpanRow; 6] = [e0, e1, e2, e3, e4, e5];
 
     // Project member prefix "m/" -> jumps directly to index 2, visits e2, e3, breaks on e4!
-    let prefix_m: |gp|::GitPath32 = gpath(109u8, 47u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64);
-    let proj: |pr|::ProjectionResult = |pr|::project_member_subtree(@repo, 6u64, prefix_m, 16u64, 4u64);
+    let proj: |pr|::ProjectionResult = |pr|::project_member_subtree_slice(@pool[..], @repo[..], "m/", 16u64, 4u64);
     assert_true(proj.err == |gp|::GIT_OK);
     assert_true(proj.projected_count == 2u64);
     // Scanned ONLY 3 entries (e2, e3, and break on e4), skipping e0, e1, and e5!
@@ -209,56 +181,51 @@ public machine test_member_projection_uses_partition_point_and_prefix_break()
     assert_true(proj.first_projected_depth == 0u64);
 
     // Edge cases: empty repo, empty prefix, first subtree, last subtree, past-last, and 2-entry repo.
-    let empty_proj: |pr|::ProjectionResult = |pr|::project_member_subtree(@repo, 0u64, prefix_m, 16u64, 4u64);
+    let empty_proj: |pr|::ProjectionResult = |pr|::project_member_subtree_slice(@pool[..], @repo[0u64..0u64], "m/", 16u64, 4u64);
     assert_true(empty_proj.err == |gp|::GIT_OK && empty_proj.projected_count == 0u64 && empty_proj.entries_scanned == 0u64);
 
-    let prefix_empty: |gp|::GitPath32 = gpath(0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u64);
-    let all_proj: |pr|::ProjectionResult = |pr|::project_member_subtree(@repo, 6u64, prefix_empty, 16u64, 4u64);
+    let all_proj: |pr|::ProjectionResult = |pr|::project_member_subtree_slice(@pool[..], @repo[..], "", 16u64, 4u64);
     assert_true(all_proj.err == |gp|::GIT_OK && all_proj.projected_count == 6u64);
 
-    let prefix_a: |gp|::GitPath32 = gpath(97u8, 47u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64);
-    let first_proj: |pr|::ProjectionResult = |pr|::project_member_subtree(@repo, 6u64, prefix_a, 16u64, 4u64);
+    let first_proj: |pr|::ProjectionResult = |pr|::project_member_subtree_slice(@pool[..], @repo[..], "a/", 16u64, 4u64);
     assert_true(first_proj.err == |gp|::GIT_OK && first_proj.projected_count == 2u64 && first_proj.entries_scanned == 3u64);
 
-    let prefix_z: |gp|::GitPath32 = gpath(122u8, 47u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64);
-    let last_proj: |pr|::ProjectionResult = |pr|::project_member_subtree(@repo, 6u64, prefix_z, 16u64, 4u64);
+    let last_proj: |pr|::ProjectionResult = |pr|::project_member_subtree_slice(@pool[..], @repo[..], "z/", 16u64, 4u64);
     assert_true(last_proj.err == |gp|::GIT_OK && last_proj.projected_count == 2u64 && last_proj.entries_scanned == 2u64);
 
-    let prefix_zz: |gp|::GitPath32 = gpath(122u8, 122u8, 47u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
-    let past_proj: |pr|::ProjectionResult = |pr|::project_member_subtree(@repo, 6u64, prefix_zz, 16u64, 4u64);
+    let past_proj: |pr|::ProjectionResult = |pr|::project_member_subtree_slice(@pool[..], @repo[..], "zz/", 16u64, 4u64);
     assert_true(past_proj.err == |gp|::GIT_OK && past_proj.projected_count == 0u64 && past_proj.entries_scanned == 0u64);
 
-    let two_repo: [|gp|::GitEntryRow; 16] = [e0, e4, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
-    let two_z: |pr|::ProjectionResult = |pr|::project_member_subtree(@two_repo, 2u64, prefix_z, 16u64, 4u64);
+    let two_repo: [|gp|::GitEntrySpanRow; 2] = [e0, e4];
+    let two_z: |pr|::ProjectionResult = |pr|::project_member_subtree_slice(@pool[..], @two_repo[..], "z/", 16u64, 4u64);
     assert_true(two_z.err == |gp|::GIT_OK && two_z.projected_count == 1u64 && two_z.entries_scanned == 1u64);
 
-    // Negative twins: count > 16, unsorted/duplicate entries, unknown entry kind, and invalid symlink link length.
-    assert_true(|pr|::project_member_subtree(@repo, 17u64, prefix_m, 16u64, 4u64).err == |gp|::ERR_TOO_MANY_FILES);
-    let unsorted_repo: [|gp|::GitEntryRow; 16] = [e4, e0, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
-    assert_true(|pr|::project_member_subtree(@unsorted_repo, 2u64, prefix_z, 16u64, 4u64).err == |gp|::ERR_DUPLICATE_PATH);
-    mutable bad_kind_row: |gp|::GitEntryRow = e2;
+    // Negative twins: max_entries overflow, unsorted/duplicate entries, unknown entry kind.
+    assert_true(|pr|::project_member_subtree_slice(@pool[..], @repo[..], "m/", 1u64, 4u64).err == |gp|::ERR_TOO_MANY_FILES);
+    let unsorted_repo: [|gp|::GitEntrySpanRow; 2] = [e4, e0];
+    assert_true(|pr|::project_member_subtree_slice(@pool[..], @unsorted_repo[..], "z/", 16u64, 4u64).err == |gp|::ERR_DUPLICATE_PATH);
+    mutable bad_kind_row: |gp|::GitEntrySpanRow = e2;
     bad_kind_row.kind = 99u64;
-    let bad_kind_repo: [|gp|::GitEntryRow; 16] = [bad_kind_row, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
-    assert_true(|pr|::project_member_subtree(@bad_kind_repo, 1u64, prefix_m, 16u64, 4u64).err == |gp|::ERR_UNSUPPORTED_ENTRY);
+    let bad_kind_repo: [|gp|::GitEntrySpanRow; 1] = [bad_kind_row];
+    assert_true(|pr|::project_member_subtree_slice(@pool[..], @bad_kind_repo[..], "m/", 16u64, 4u64).err == |gp|::ERR_UNSUPPORTED_ENTRY);
 
-    assert_true(|gp|::ingest_git_tree_entries(@repo, 17u64, 16u64, 1000u64, 4u64, true).err == |gp|::ERR_TOO_MANY_FILES);
-    assert_true(|gp|::ingest_git_tree_entries(@bad_kind_repo, 1u64, 16u64, 1000u64, 4u64, true).err == |gp|::ERR_UNSUPPORTED_ENTRY);
-    let dup_ingest_rows: [|gp|::GitEntryRow; 16] = [e0, e2, e0, z, z, z, z, z, z, z, z, z, z, z, z, z];
-    assert_true(|gp|::ingest_git_tree_entries(@dup_ingest_rows, 3u64, 16u64, 1000u64, 4u64, true).err == |gp|::ERR_DUPLICATE_PATH);
-
-    let bad_link_empty: |gp|::GitPath32 = gpath(0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u64);
-    let bad_link_over: |gp|::GitPath32 = gpath(97u8, 47u8, 98u8, 0u8, 0u8, 0u8, 0u8, 0u8, 33u64);
-    let ok_target: |gp|::GitPath32 = gpath(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64);
-    assert_true(|gp|::validate_git_symlink_target(bad_link_empty, ok_target) == |gp|::ERR_EMPTY_OR_EDGE_SLASH);
-    assert_true(|gp|::validate_git_symlink_target(bad_link_over, ok_target) == |gp|::ERR_EMPTY_OR_EDGE_SLASH);
+    mutable uentries: [|gp|::UniquePathSpanEntry; 8];
+    mutable uslots: [u64; 32];
+    assert_true(|gp|::ingest_git_tree_entries_slice(@pool[..], @repo[..], 5u64, 1000u64, 4u64, true, @mutable uentries[..], @mutable uslots[..]).err == |gp|::ERR_TOO_MANY_FILES);
+    assert_true(|gp|::ingest_git_tree_entries_slice(@pool[..], @bad_kind_repo[..], 16u64, 1000u64, 4u64, true, @mutable uentries[..], @mutable uslots[..]).err == |gp|::ERR_UNSUPPORTED_ENTRY);
+    let dup_ingest_rows: [|gp|::GitEntrySpanRow; 3] = [e0, e2, e0];
+    assert_true(|gp|::ingest_git_tree_entries_slice(@pool[..], @dup_ingest_rows[..], 16u64, 1000u64, 4u64, true, @mutable uentries[..], @mutable uslots[..]).err == |gp|::ERR_DUPLICATE_PATH);
 }
 
-machine fill_unique_paths_loop(
-    set: @mutable |gp|::UniquePathSet,
+machine fill_unique_paths_slice_loop(
+    header: @mutable |gp|::UniquePathSliceHeader,
+    entries: @mutable [|gp|::UniquePathSpanEntry],
+    slots: @mutable [u64],
+    pool: @mutable [u8],
     step: u64,
     limit: u64
 )
-    requires step <= limit && limit <= 48u64
+    requires step <= limit && limit <= 48u64 && pool.length >= 192u64
     crashes? Trap
     terminates by limit - step {
     transition step == limit {
@@ -267,31 +234,35 @@ machine fill_unique_paths_loop(
             let rev_step: u64 = 48u64 - step;
             let hi: u8 = (65u64 + (rev_step / 10u64)) as u8;
             let lo: u8 = (48u64 + (rev_step % 10u64)) as u8;
-            let path: |gp|::GitPath32 = gpath(100u8, 47u8, hi, lo, 0u8, 0u8, 0u8, 0u8, 4u64);
-            assert_true(|gp|::unique_path_set_insert(set, path));
-            assert_true(!|gp|::unique_path_set_insert(set, path));
-            fill_unique_paths_loop(set, step + 1u64, limit)
+            let base: u64 = step * 4u64;
+            pool[base] = 100u8;
+            pool[base + 1u64] = 47u8;
+            pool[base + 2u64] = hi;
+            pool[base + 3u64] = lo;
+            assert_true(|gp|::unique_path_slice_insert(header, entries, slots, @pool[..], base, 4u64));
+            assert_true(!|gp|::unique_path_slice_insert(header, entries, slots, @pool[..], base, 4u64));
+            fill_unique_paths_slice_loop(header, entries, slots, pool, step + 1u64, limit)
         }
     }
 }
 
-machine verify_unique_paths_dup_loop(
-    set: @mutable |gp|::UniquePathSet,
+machine verify_unique_paths_slice_dup_loop(
+    header: @mutable |gp|::UniquePathSliceHeader,
+    entries: @mutable [|gp|::UniquePathSpanEntry],
+    slots: @mutable [u64],
+    pool: @[u8],
     step: u64,
     limit: u64
 )
-    requires step <= limit && limit <= 48u64
+    requires step <= limit && limit <= 48u64 && pool.length >= 192u64
     crashes? Trap
     terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
-            let rev_step: u64 = 48u64 - step;
-            let hi: u8 = (65u64 + (rev_step / 10u64)) as u8;
-            let lo: u8 = (48u64 + (rev_step % 10u64)) as u8;
-            let path: |gp|::GitPath32 = gpath(100u8, 47u8, hi, lo, 0u8, 0u8, 0u8, 0u8, 4u64);
-            assert_true(!|gp|::unique_path_set_insert(set, path));
-            verify_unique_paths_dup_loop(set, step + 1u64, limit)
+            let base: u64 = step * 4u64;
+            assert_true(!|gp|::unique_path_slice_insert(header, entries, slots, pool, base, 4u64));
+            verify_unique_paths_slice_dup_loop(header, entries, slots, pool, step + 1u64, limit)
         }
     }
 }
@@ -299,34 +270,31 @@ machine verify_unique_paths_dup_loop(
 public machine test_unique_path_set_rehash_and_duplicate_rejection()
     satisfies GitTreeObjectsTests::run
     crashes? Trap {
-    mutable seen: |gp|::UniquePathSet = |gp|::unique_path_set_empty();
-    fill_unique_paths_loop(@mutable seen, 0u64, 30u64);
-    assert_true(seen.use_slots && seen.entry_count == 30u64);
-    verify_unique_paths_dup_loop(@mutable seen, 0u64, 30u64);
-    let fresh: |gp|::GitPath32 = gpath(122u8, 47u8, 99u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
-    assert_true(|gp|::unique_path_set_insert(@mutable seen, fresh));
-    assert_true(seen.entry_count == 31u64);
+    mutable header: |gp|::UniquePathSliceHeader = |gp|::unique_path_slice_header_empty();
+    mutable entries: [|gp|::UniquePathSpanEntry; 48];
+    mutable slots: [u64; 128];
+    mutable pool: [u8; 200];
+    fill_unique_paths_slice_loop(@mutable header, @mutable entries[..], @mutable slots[..], @mutable pool[..], 0u64, 30u64);
+    assert_true(header.use_slots && header.entry_count == 30u64);
+    verify_unique_paths_slice_dup_loop(@mutable header, @mutable entries[..], @mutable slots[..], @pool[..], 0u64, 30u64);
+    pool[192u64] = 122u8;
+    pool[193u64] = 47u8;
+    pool[194u64] = 99u8;
+    assert_true(|gp|::unique_path_slice_insert(@mutable header, @mutable entries[..], @mutable slots[..], @pool[..], 192u64, 3u64));
+    assert_true(header.entry_count == 31u64);
 }
 
 public machine test_wired_tree_objects_entrypoints()
     satisfies GitTreeObjectsTests::run
     crashes? Trap {
-    let good_path: |gp|::GitPath32 = gpath(97u8, 47u8, 98u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
-    let empty_path: |gp|::GitPath32 = |gp|::empty_git_path();
-    assert_true(|ep|::tree_objects_validate_git_path(good_path, 8u64) == |gp|::GIT_OK);
-    assert_true(|ep|::tree_objects_validate_git_path(empty_path, 8u64) != |gp|::GIT_OK);
+    assert_true(|ep|::tree_objects_validate_git_path_slice("a/b", 8u64) == |gp|::GIT_OK);
+    assert_true(|ep|::tree_objects_validate_git_path_slice("", 8u64) != |gp|::GIT_OK);
 
-    mutable entries: [|gp|::GitEntryRow; 16];
-    entries[0u64] = |gp|::GitEntryRow {
-        path: good_path,
-        kind: |gp|::KIND_FILE,
-        size: 16u64,
-        oid_tag: 1u64
-    };
-    let prefix: |gp|::GitPath32 = gpath(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64);
-    let proj: |pr|::ProjectionResult = |ep|::tree_objects_project_member_subtree(@entries, 1u64, prefix, 16u64, 8u64);
+    let pool: [u8; 3] = "a/b";
+    let entries: [|gp|::GitEntrySpanRow; 1] = [|gp|::GitEntrySpanRow { path_offset: 0u64, path_len: 3u64, kind: |gp|::KIND_FILE, size: 16u64, oid_tag: 1u64 }];
+    let proj: |pr|::ProjectionResult = |ep|::tree_objects_project_member_subtree_slice(@pool[..], @entries[..], "a", 16u64, 8u64);
     assert_true(proj.err == |gp|::GIT_OK && proj.projected_count == 1u64);
-    let bad_proj: |pr|::ProjectionResult = |ep|::tree_objects_project_member_subtree(@entries, 17u64, prefix, 16u64, 8u64);
+    let bad_proj: |pr|::ProjectionResult = |ep|::tree_objects_project_member_subtree_slice(@pool[..], @entries[..], "a", 0u64, 8u64);
     assert_true(bad_proj.err == |gp|::ERR_TOO_MANY_FILES);
 }
 
@@ -591,12 +559,6 @@ public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
     dirty_hdr.entry_count = 1u64;
     fill_dirty_u64_loop(@mutable dirty_slots[..], 0u64, 2u64);
     assert_true(!|ep|::tree_objects_unique_path_slice_contains(@dirty_hdr, @uentries[..], @dirty_slots[..], @pool[..], @pool[8u64..15u64]));
-
-    // Fixed UniquePathSet rejects corrupt path.len > 32.
-    mutable fixed_set: |gp|::UniquePathSet = |gp|::unique_path_set_empty();
-    let over_path: |gp|::GitPath32 = gpath(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 33u64);
-    assert_true(!|gp|::unique_path_set_insert(@mutable fixed_set, over_path));
-    assert_true(fixed_set.entry_count == 0u64);
 
     machine fill_dirty_u64_loop(
         buf: @mutable [u64],
