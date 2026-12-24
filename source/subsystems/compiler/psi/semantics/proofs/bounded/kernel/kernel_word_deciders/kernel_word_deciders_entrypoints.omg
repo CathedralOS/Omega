@@ -15,11 +15,11 @@ public machine kernel_word_deciders_decide_additive_implication(
     required: u16,
     goal: u16,
     values: @mutable [bool8],
-    seen: @mutable [u64],
+    marks: @mutable [u32],
     cur_states: @mutable [u16],
     next_states: @mutable [u16]
 ) -> |additive|::AdditiveResult {
-    |additive|::decide_additive_implication(
+    |additive|::decide_additive_implication_with_epoch_marks(
         terms,
         comparisons,
         literals,
@@ -30,7 +30,7 @@ public machine kernel_word_deciders_decide_additive_implication(
         required,
         goal,
         values,
-        seen,
+        marks,
         cur_states,
         next_states
     )

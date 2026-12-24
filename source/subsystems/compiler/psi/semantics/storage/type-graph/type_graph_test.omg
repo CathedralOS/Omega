@@ -23,6 +23,62 @@ machine require_true(
     }
 }
 
+data TestReachResult [copy] {
+    status: u32;
+    offending_id: u64;
+    mask: u64;
+}
+
+machine validate_acyclic_for_test(
+    row_ids: @[u64],
+    num_types: u64,
+    child_offsets: @[u64],
+    child_ids: @[u64]
+) -> |tg|::GraphCheckResult
+    requires num_types <= |tg|::MAX_TYPES
+        && num_types <= row_ids.length
+        && num_types < child_offsets.length
+        && child_ids.length <= 18446744073709551615u64 - num_types {
+    mutable visits: [|tg|::TypeVisit; 64];
+    |tg|::validate_acyclic_with_scratch(row_ids, num_types, child_offsets, child_ids, @mutable visits[..])
+}
+
+machine storage_reachable_from_for_test(
+    row_ids: @[u64],
+    num_types: u64,
+    child_offsets: @[u64],
+    child_ids: @[u64],
+    roots: @[u64]
+) -> TestReachResult
+    requires num_types <= |tg|::MAX_TYPES
+        && num_types <= row_ids.length
+        && num_types < child_offsets.length
+        && child_ids.length <= 18446744073709551615u64 - num_types {
+    mutable visits: [|tg|::TypeVisit; 64];
+    mutable out_bits: [u64; 1];
+    let res: |tg|::GraphCheckResult = |tg|::storage_reachable_from_with_scratch(
+        row_ids,
+        num_types,
+        child_offsets,
+        child_ids,
+        roots,
+        @mutable visits[..],
+        @mutable out_bits[..]
+    );
+    match res.status == |tg|::GRAPH_OK {
+        true -> TestReachResult {
+                status: |tg|::GRAPH_OK,
+                offending_id: 0u64,
+                mask: out_bits[0u64]
+            },
+        false -> TestReachResult {
+                status: res.status,
+                offending_id: res.offending_id,
+                mask: 0u64
+            }
+    }
+}
+
 machine fill_children(
     children: @mutable [u64],
     position: u64
@@ -47,10 +103,10 @@ public machine test_reachability_keeps_the_last_child_with_pending_roots()
     mutable children: [u64; 256] = zero_value::<[u64; 256]>();
     fill_children(@mutable children[..], 0u64);
     children[255u64] = 900u64;
-    let reached: |tg|::ReachResult = |tg|::storage_reachable_from(@identities[..], 3u64, @offsets[..], @children[..], @roots[..]);
+    let reached: TestReachResult = storage_reachable_from_for_test(@identities[..], 3u64, @offsets[..], @children[..], @roots[..]);
     require_true(reached.status == |tg|::GRAPH_OK && reached.mask == 7u64);
     children[255u64] = 999u64;
-    let missing: |tg|::ReachResult = |tg|::storage_reachable_from(@identities[..], 3u64, @offsets[..], @children[..], @roots[..]);
+    let missing: TestReachResult = storage_reachable_from_for_test(@identities[..], 3u64, @offsets[..], @children[..], @roots[..]);
     require_true(missing.status == |tg|::GRAPH_ERR_MISSING && missing.offending_id == 999u64);
 }
 
@@ -64,13 +120,13 @@ public machine test_reachability_handles_cycles_and_rejects_invalid_spans()
     children[257u64] = 10u64;
     mutable roots: [u64; 65] = zero_value::<[u64; 65]>();
     fill_children(@mutable roots[..], 0u64);
-    let cycle: |tg|::ReachResult = |tg|::storage_reachable_from(@identities[..], 2u64, @offsets[..], @children[..], @roots[..]);
+    let cycle: TestReachResult = storage_reachable_from_for_test(@identities[..], 2u64, @offsets[..], @children[..], @roots[..]);
     require_true(cycle.status == |tg|::GRAPH_OK && cycle.mask == 3u64);
 
-    let truncated: |tg|::ReachResult = |tg|::storage_reachable_from(@identities[..], 2u64, @offsets[..], @children[..257u64], @roots[..]);
+    let truncated: TestReachResult = storage_reachable_from_for_test(@identities[..], 2u64, @offsets[..], @children[..257u64], @roots[..]);
     require_true(truncated.status == |tg|::GRAPH_ERR_INVALID_SPAN && truncated.offending_id == 20u64 && truncated.mask == 0u64);
     let reversed: [u64; 3] = [0u64, 2u64, 1u64];
-    let invalid: |tg|::ReachResult = |tg|::storage_reachable_from(@identities[..], 2u64, @reversed[..], @children[..], @roots[..]);
+    let invalid: TestReachResult = storage_reachable_from_for_test(@identities[..], 2u64, @reversed[..], @children[..], @roots[..]);
     require_true(invalid.status == |tg|::GRAPH_ERR_INVALID_SPAN && invalid.offending_id == 20u64 && invalid.mask == 0u64);
 
     // The last child of the last root is checked first.
@@ -78,7 +134,7 @@ public machine test_reachability_handles_cycles_and_rejects_invalid_spans()
     roots[64u64] = 10u64;
     children[0u64] = 888u64;
     children[256u64] = 999u64;
-    let missing: |tg|::ReachResult = |tg|::storage_reachable_from(@identities[..], 2u64, @offsets[..], @children[..], @roots[..]);
+    let missing: TestReachResult = storage_reachable_from_for_test(@identities[..], 2u64, @offsets[..], @children[..], @roots[..]);
     require_true(missing.status == |tg|::GRAPH_ERR_MISSING && missing.offending_id == 999u64 && missing.mask == 0u64);
 }
 
@@ -89,15 +145,15 @@ public machine test_first_child_of_a_wide_record()
     let offsets: [u64; 3] = [0u64, 256u64, 256u64];
     mutable children: [u64; 256] = zero_value::<[u64; 256]>();
     fill_children(@mutable children[..], 0u64);
-    let valid: |tg|::GraphCheckResult = |tg|::validate_acyclic(@identities[..], 2u64, @offsets[..], @children[..]);
+    let valid: |tg|::GraphCheckResult = validate_acyclic_for_test(@identities[..], 2u64, @offsets[..], @children[..]);
     require_true(valid.status == |tg|::GRAPH_OK);
 
     children[0u64] = 10u64;
-    let cycle: |tg|::GraphCheckResult = |tg|::validate_acyclic(@identities[..], 2u64, @offsets[..], @children[..]);
+    let cycle: |tg|::GraphCheckResult = validate_acyclic_for_test(@identities[..], 2u64, @offsets[..], @children[..]);
     require_true(cycle.status == |tg|::GRAPH_ERR_CYCLE && cycle.offending_id == 10u64);
     children[0u64] = 999u64;
     children[1u64] = 10u64;
-    let missing: |tg|::GraphCheckResult = |tg|::validate_acyclic(@identities[..], 2u64, @offsets[..], @children[..]);
+    let missing: |tg|::GraphCheckResult = validate_acyclic_for_test(@identities[..], 2u64, @offsets[..], @children[..]);
     require_true(missing.status == |tg|::GRAPH_ERR_MISSING && missing.offending_id == 999u64);
 }
 
@@ -109,13 +165,13 @@ public machine test_children_beyond_the_old_stack_limit_and_invalid_spans()
     mutable children: [u64; 257] = zero_value::<[u64; 257]>();
     fill_children(@mutable children[..], 0u64);
     children[256u64] = 10u64;
-    let last: |tg|::GraphCheckResult = |tg|::validate_acyclic(@identities[..], 2u64, @offsets[..], @children[..]);
+    let last: |tg|::GraphCheckResult = validate_acyclic_for_test(@identities[..], 2u64, @offsets[..], @children[..]);
     require_true(last.status == |tg|::GRAPH_ERR_CYCLE && last.offending_id == 10u64);
 
-    let truncated: |tg|::GraphCheckResult = |tg|::validate_acyclic(@identities[..], 2u64, @offsets[..], @children[..256u64]);
+    let truncated: |tg|::GraphCheckResult = validate_acyclic_for_test(@identities[..], 2u64, @offsets[..], @children[..256u64]);
     require_true(truncated.status == |tg|::GRAPH_ERR_INVALID_SPAN && truncated.offending_id == 10u64);
     let reversed: [u64; 3] = [0u64, 2u64, 1u64];
-    let invalid: |tg|::GraphCheckResult = |tg|::validate_acyclic(@identities[..], 2u64, @reversed[..], @children[..]);
+    let invalid: |tg|::GraphCheckResult = validate_acyclic_for_test(@identities[..], 2u64, @reversed[..], @children[..]);
     require_true(invalid.status == |tg|::GRAPH_ERR_INVALID_SPAN && invalid.offending_id == 20u64);
 }
 
@@ -134,17 +190,17 @@ public machine test_sparse_catalog_and_reachability()
     let dup_fail: |tg|::GraphCheckResult = |tg|::validate_sorted_unique_ids(@bad_ids[..], 2u64);
     require_true(dup_fail.status == |tg|::GRAPH_ERR_DUPLICATE && dup_fail.offending_id == 1u64);
 
-    let acyc: |tg|::GraphCheckResult = |tg|::validate_acyclic(@ids[..], 3u64, @offsets[..], @children[..]);
+    let acyc: |tg|::GraphCheckResult = validate_acyclic_for_test(@ids[..], 3u64, @offsets[..], @children[..]);
     require_true(acyc.status == |tg|::GRAPH_OK);
 
     let root10: [u64; 1] = [10u64];
-    let reach10: |tg|::ReachResult = |tg|::storage_reachable_from(@ids[..], 3u64, @offsets[..], @children[..], @root10[..]);
+    let reach10: TestReachResult = storage_reachable_from_for_test(@ids[..], 3u64, @offsets[..], @children[..], @root10[..]);
     require_true(reach10.status == |tg|::GRAPH_OK);
     // Rows 0 (id 10) and 1 (id 20) reachable; row 2 (id 900) not reachable.
     require_true(reach10.mask == (|tg|::bit_u64(0u64) | |tg|::bit_u64(1u64)));
 
     let root999: [u64; 1] = [999u64];
-    let reach_miss: |tg|::ReachResult = |tg|::storage_reachable_from(@ids[..], 3u64, @offsets[..], @children[..], @root999[..]);
+    let reach_miss: TestReachResult = storage_reachable_from_for_test(@ids[..], 3u64, @offsets[..], @children[..], @root999[..]);
     require_true(reach_miss.status == |tg|::GRAPH_ERR_MISSING && reach_miss.offending_id == 999u64);
 }
 
@@ -156,20 +212,20 @@ public machine test_cycles_and_missing_children()
     let ids: [u64; 5] = [1u64, 2u64, 3u64, 4u64, 5u64];
     let offsets_ok: [u64; 6] = [0u64, 1u64, 2u64, 4u64, 4u64, 4u64];
     let children_ok: [u64; 4] = [2u64, 3u64, 4u64, 5u64];
-    let ok_res: |tg|::GraphCheckResult = |tg|::validate_acyclic(@ids[..], 5u64, @offsets_ok[..], @children_ok[..]);
+    let ok_res: |tg|::GraphCheckResult = validate_acyclic_for_test(@ids[..], 5u64, @offsets_ok[..], @children_ok[..]);
     require_true(ok_res.status == |tg|::GRAPH_OK);
 
     // Turning 5 into an owned array of 1 creates cycle 1 -> 2 -> 3 -> 5 -> 1!
     let offsets_cyc: [u64; 6] = [0u64, 1u64, 2u64, 4u64, 4u64, 5u64];
     let children_cyc: [u64; 5] = [2u64, 3u64, 4u64, 5u64, 1u64];
-    let cyc_res: |tg|::GraphCheckResult = |tg|::validate_acyclic(@ids[..], 5u64, @offsets_cyc[..], @children_cyc[..]);
+    let cyc_res: |tg|::GraphCheckResult = validate_acyclic_for_test(@ids[..], 5u64, @offsets_cyc[..], @children_cyc[..]);
     require_true(cyc_res.status == |tg|::GRAPH_ERR_CYCLE && cyc_res.offending_id == 1u64);
 
     // Missing child rejects with GRAPH_ERR_MISSING(2).
     let one_id: [u64; 1] = [1u64];
     let one_off: [u64; 2] = [0u64, 1u64];
     let miss_child: [u64; 1] = [2u64];
-    let miss_res: |tg|::GraphCheckResult = |tg|::validate_acyclic(@one_id[..], 1u64, @one_off[..], @miss_child[..]);
+    let miss_res: |tg|::GraphCheckResult = validate_acyclic_for_test(@one_id[..], 1u64, @one_off[..], @miss_child[..]);
     require_true(miss_res.status == |tg|::GRAPH_ERR_MISSING && miss_res.offending_id == 2u64);
 }
 
@@ -182,7 +238,7 @@ public machine test_unsorted_and_zero_ids_fail_closed()
     let empty_children: [u64; 1] = [0u64];
     let z_check: |tg|::GraphCheckResult = |tg|::validate_sorted_unique_ids(@zero_id[..], 1u64);
     require_true(z_check.status == |tg|::GRAPH_ERR_DUPLICATE && z_check.offending_id == 0u64);
-    let z_acyc: |tg|::GraphCheckResult = |tg|::validate_acyclic(@zero_id[..], 1u64, @zero_off[..], @empty_children[..0u64]);
+    let z_acyc: |tg|::GraphCheckResult = validate_acyclic_for_test(@zero_id[..], 1u64, @zero_off[..], @empty_children[..0u64]);
     require_true(z_acyc.status == |tg|::GRAPH_ERR_DUPLICATE && z_acyc.offending_id == 0u64);
 
     // Unsorted row_ids fail closed in find_row, validate_acyclic, and storage_reachable_from.
@@ -191,9 +247,9 @@ public machine test_unsorted_and_zero_ids_fail_closed()
     let root10: [u64; 1] = [10u64];
     require_true(|tg|::find_row(@unsorted_ids[..], 2u64, 10u64) == |tg|::MAX_TYPES);
     require_true(|tg|::find_row(@unsorted_ids[..], 2u64, 20u64) == |tg|::MAX_TYPES);
-    let u_acyc: |tg|::GraphCheckResult = |tg|::validate_acyclic(@unsorted_ids[..], 2u64, @unsorted_off[..], @empty_children[..0u64]);
+    let u_acyc: |tg|::GraphCheckResult = validate_acyclic_for_test(@unsorted_ids[..], 2u64, @unsorted_off[..], @empty_children[..0u64]);
     require_true(u_acyc.status == |tg|::GRAPH_ERR_DUPLICATE && u_acyc.offending_id == 10u64);
-    let u_reach: |tg|::ReachResult = |tg|::storage_reachable_from(@unsorted_ids[..], 2u64, @unsorted_off[..], @empty_children[..0u64], @root10[..]);
+    let u_reach: TestReachResult = storage_reachable_from_for_test(@unsorted_ids[..], 2u64, @unsorted_off[..], @empty_children[..0u64], @root10[..]);
     require_true(u_reach.status == |tg|::GRAPH_ERR_DUPLICATE && u_reach.offending_id == 10u64 && u_reach.mask == 0u64);
 }
 

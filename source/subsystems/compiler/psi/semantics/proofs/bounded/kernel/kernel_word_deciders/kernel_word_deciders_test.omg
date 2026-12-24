@@ -203,12 +203,12 @@ public machine test_additive_automaton_wrapping_implications()
     let literals: [u64; 2] = [1u64, 254u64];
 
     mutable values: [bool8; 8] = zero_value::<[bool8; 8]>();
-    mutable seen: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable marks: [u32; 1024] = zero_value::<[u32; 1024]>();
     mutable cur_states: [u16; 64] = zero_value::<[u16; 64]>();
     mutable next_states: [u16; 64] = zero_value::<[u16; 64]>();
 
     // Guarded: (x <= 254) => (x < x +_wrap 1) HOLDS on u8!
-    let res_ok: |aa|::AdditiveResult = |aa|::decide_additive_implication(
+    let res_ok: |aa|::AdditiveResult = |aa|::decide_additive_implication_with_epoch_marks(
         @terms[..],
         @comparisons[..],
         @literals[..],
@@ -219,7 +219,7 @@ public machine test_additive_automaton_wrapping_implications()
         4u16,
         2u16,
         @mutable values[..],
-        @mutable seen[..],
+        @mutable marks[..],
         @mutable cur_states[..],
         @mutable next_states[..]
     );
@@ -228,9 +228,9 @@ public machine test_additive_automaton_wrapping_implications()
     require_true(res_ok.final_states > 0u64);
 
     // Unguarded (required = 0): x < x +_wrap 1 FAILS on u8 (x = 255 wraps to 0)!
-    // Also pre-populate `seen` with all-ones to verify entry clears stale bits instead of dropping counterexamples!
-    seen[0u64] = 18446744073709551615u64;
-    let res_fail: |aa|::AdditiveResult = |aa|::decide_additive_implication(
+    // Also pre-populate `marks` with stale values to verify entry clears stale marks instead of dropping counterexamples!
+    marks[0u64] = 4294967295u32;
+    let res_fail: |aa|::AdditiveResult = |aa|::decide_additive_implication_with_epoch_marks(
         @terms[..],
         @comparisons[..],
         @literals[..],
@@ -241,7 +241,7 @@ public machine test_additive_automaton_wrapping_implications()
         0u16,
         2u16,
         @mutable values[..],
-        @mutable seen[..],
+        @mutable marks[..],
         @mutable cur_states[..],
         @mutable next_states[..]
     );
@@ -251,7 +251,7 @@ public machine test_additive_automaton_wrapping_implications()
     // Soundness: tiny state buffer (len = 1) overflows and MUST return ok = false, holds = false (never silently drop counterexamples).
     mutable tiny_cur: [u16; 1] = zero_value::<[u16; 1]>();
     mutable tiny_next: [u16; 1] = zero_value::<[u16; 1]>();
-    let res_overflow: |aa|::AdditiveResult = |aa|::decide_additive_implication(
+    let res_overflow: |aa|::AdditiveResult = |aa|::decide_additive_implication_with_epoch_marks(
         @terms[..],
         @comparisons[..],
         @literals[..],
@@ -262,7 +262,7 @@ public machine test_additive_automaton_wrapping_implications()
         0u16,
         2u16,
         @mutable values[..],
-        @mutable seen[..],
+        @mutable marks[..],
         @mutable tiny_cur[..],
         @mutable tiny_next[..]
     );
@@ -270,7 +270,7 @@ public machine test_additive_automaton_wrapping_implications()
 
     // Soundness: state bit >= 1024 (outside 1024-state seen table) MUST fail closed with ok = false.
     let bad_cmp: [|aa|::AddComparison; 1] = [|aa|::AddComparison { left: 0u64, right: 2u64, bit: 1024u16, test: |aa|::OrderTest::Strict }];
-    let res_bad_bit: |aa|::AdditiveResult = |aa|::decide_additive_implication(
+    let res_bad_bit: |aa|::AdditiveResult = |aa|::decide_additive_implication_with_epoch_marks(
         @terms[..],
         @bad_cmp[..],
         @literals[..],
@@ -281,7 +281,7 @@ public machine test_additive_automaton_wrapping_implications()
         0u16,
         2u16,
         @mutable values[..],
-        @mutable seen[..],
+        @mutable marks[..],
         @mutable cur_states[..],
         @mutable next_states[..]
     );
@@ -289,7 +289,7 @@ public machine test_additive_automaton_wrapping_implications()
 
     // Soundness: out-of-range comparison term index MUST fail closed.
     let oob_cmp: [|aa|::AddComparison; 1] = [|aa|::AddComparison { left: 0u64, right: 99u64, bit: 2u16, test: |aa|::OrderTest::Strict }];
-    let res_oob_cmp: |aa|::AdditiveResult = |aa|::decide_additive_implication(
+    let res_oob_cmp: |aa|::AdditiveResult = |aa|::decide_additive_implication_with_epoch_marks(
         @terms[..],
         @oob_cmp[..],
         @literals[..],
@@ -300,7 +300,7 @@ public machine test_additive_automaton_wrapping_implications()
         0u16,
         2u16,
         @mutable values[..],
-        @mutable seen[..],
+        @mutable marks[..],
         @mutable cur_states[..],
         @mutable next_states[..]
     );
@@ -387,10 +387,10 @@ machine decide_increment(
     let terms: [|aa|::AddTerm; 4] = increment_terms();
     let comparisons: [|aa|::AddComparison; 2] = increment_comparisons();
     mutable values: [bool8; 4];
-    mutable seen: [u64; 16];
+    mutable marks: [u32; 1024];
     mutable current: [u16; 8];
     mutable next: [u16; 8];
-    |aa|::decide_additive_implication(
+    |aa|::decide_additive_implication_with_epoch_marks(
         @terms[..],
         @comparisons[..],
         literals,
@@ -401,7 +401,7 @@ machine decide_increment(
         4u16,
         2u16,
         @mutable values[..],
-        @mutable seen[..],
+        @mutable marks[..],
         @mutable current[..],
         @mutable next[..]
     )
@@ -428,7 +428,7 @@ public machine test_wired_all_kernel_word_deciders_entrypoints()
     let comps: [|aa|::AddComparison; 2] = increment_comparisons();
     let lits: [u64; 2] = [1u64, 10u64];
     mutable vals: [bool8; 4];
-    mutable seen: [u64; 16];
+    mutable marks: [u32; 1024];
     mutable cur_s: [u16; 8];
     mutable nxt_s: [u16; 8];
     let add_res: |aa|::AdditiveResult = |entrypoints|::kernel_word_deciders_decide_additive_implication(
@@ -442,7 +442,7 @@ public machine test_wired_all_kernel_word_deciders_entrypoints()
         4u16,
         2u16,
         @mutable vals[..],
-        @mutable seen[..],
+        @mutable marks[..],
         @mutable cur_s[..],
         @mutable nxt_s[..]
     );

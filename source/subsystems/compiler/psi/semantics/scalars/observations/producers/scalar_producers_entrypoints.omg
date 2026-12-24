@@ -18,16 +18,6 @@ public machine scalar_producers_empty_float_source(
     |fms|::empty_float_source()
 }
 
-public machine scalar_producers_unchanged_scalar_identity(
-    root_value_id: u32,
-    rows: @[|us|::ScalarOriginRow],
-    rows_len: u64,
-    incoming_pool: @[u32]
-) -> |us|::UnchangedIdentityResult
-    requires rows_len <= rows.length {
-    |us|::unchanged_scalar_identity(root_value_id, rows, rows_len, incoming_pool)
-}
-
 public machine scalar_producers_unchanged_scalar_identity_with_scratch(
     root_value_id: u32,
     rows: @[|us|::ScalarOriginRow],
