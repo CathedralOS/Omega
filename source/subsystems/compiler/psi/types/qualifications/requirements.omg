@@ -170,6 +170,174 @@ machine push_pending_rev_step(
     }
 }
 
+machine complete_walk_domain(
+    domain: u64,
+    active: @mutable [u64],
+    visited: @mutable [u64],
+    node_cap: u64,
+    counters: @mutable WalkCounters
+) -> bool8
+    requires node_cap <= active.length
+    requires node_cap <= visited.length
+    reaches none {
+    let active_length: u64 = counters.active_len;
+    let visited_length: u64 = counters.visited_len;
+    transition active_length >= 1u64 && active_length <= node_cap && visited_length < node_cap {
+        false -> false,
+        true -> {
+            let active_top: u64 = active_length - 1u64;
+            transition active[active_top] == domain {
+                false -> false,
+                true -> {
+                    counters.active_len = active_top;
+                    visited[visited_length] = domain;
+                    counters.visited_len = visited_length + 1u64;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine enqueue_required_memberships(
+    row: |q|::StructuralDomainDecl,
+    required_pool: @[u64],
+    pending_dom: @mutable [u64],
+    pending_done: @mutable [bool8],
+    pending_cap: u64,
+    counters: @mutable WalkCounters
+) -> bool8
+    requires pending_cap <= pending_dom.length
+    requires pending_cap <= pending_done.length
+    reaches none {
+    transition !row.has_required_memberships {
+        true -> {
+            counters.complete = false;
+            true
+        },
+        false -> {
+            let required_start: u64 = row.required_start;
+            let required_length: u64 = row.required_len;
+            let ascending_ok: bool8 = required_is_strictly_ascending(required_pool, required_start, required_length);
+            let span_ok: bool8 = required_start <= required_pool.length && required_length <= required_pool.length - required_start;
+            transition ascending_ok && span_ok {
+                false -> false,
+                true -> push_pending_rev_step(required_pool, required_start, required_length, pending_dom, pending_done, pending_cap, counters)
+            }
+        }
+    }
+}
+
+machine enter_walk_domain(
+    rows: @[|q|::StructuralDomainDecl],
+    rows_len: u64,
+    required_pool: @[u64],
+    carrier: u64,
+    domain: u64,
+    pending_dom: @mutable [u64],
+    pending_done: @mutable [bool8],
+    pending_cap: u64,
+    active: @mutable [u64],
+    node_domains: @mutable [u64],
+    node_cap: u64,
+    counters: @mutable WalkCounters
+) -> bool8
+    requires rows_len <= rows.length
+    requires pending_cap <= pending_dom.length
+    requires pending_cap <= pending_done.length
+    requires node_cap <= active.length
+    requires node_cap <= node_domains.length
+    reaches none {
+    let found_index: u64 = resolve_domain(rows, rows_len, domain, carrier);
+    transition found_index < rows_len {
+        false -> false,
+        true -> {
+            let row: |q|::StructuralDomainDecl = rows[found_index];
+            let node_length: u64 = counters.nodes_len;
+            let active_length: u64 = counters.active_len;
+            let current_pending: u64 = counters.pending_len;
+            transition node_length < node_cap && active_length < node_cap && current_pending < pending_cap {
+                false -> false,
+                true -> {
+                    node_domains[node_length] = domain;
+                    counters.nodes_len = node_length + 1u64;
+                    active[active_length] = domain;
+                    counters.active_len = active_length + 1u64;
+                    pending_dom[current_pending] = domain;
+                    pending_done[current_pending] = true;
+                    counters.pending_len = current_pending + 1u64;
+                    enqueue_required_memberships(row, required_pool, pending_dom, pending_done, pending_cap, counters)
+                }
+            }
+        }
+    }
+}
+
+const WALK_STEP_FAIL: u8 = 0u8;
+const WALK_STEP_SKIP: u8 = 1u8;
+const WALK_STEP_ENTERED: u8 = 2u8;
+
+machine step_open_walk_domain(
+    rows: @[|q|::StructuralDomainDecl],
+    rows_len: u64,
+    required_pool: @[u64],
+    carrier: u64,
+    pruned: @[u64],
+    pruned_len: u64,
+    domain: u64,
+    pending_dom: @mutable [u64],
+    pending_done: @mutable [bool8],
+    pending_cap: u64,
+    active: @mutable [u64],
+    visited: @[u64],
+    node_domains: @mutable [u64],
+    node_cap: u64,
+    counters: @mutable WalkCounters,
+    rem_nodes: u64
+) -> u8
+    requires rows_len <= rows.length
+    requires pruned_len <= pruned.length
+    requires pending_cap <= pending_dom.length
+    requires pending_cap <= pending_done.length
+    requires node_cap <= active.length
+    requires node_cap <= visited.length
+    requires node_cap <= node_domains.length
+    reaches none {
+    transition contains_u64_step(pruned, 0u64, pruned_len, domain) {
+        true -> WALK_STEP_SKIP,
+        false -> {
+            let active_length: u64 = counters.active_len;
+            let visited_length: u64 = counters.visited_len;
+            let bounds_ok: bool8 = active_length <= node_cap && visited_length <= node_cap;
+            transition bounds_ok && !contains_u64_step(@active[..], 0u64, active_length, domain) {
+                false -> WALK_STEP_FAIL,
+                true ->
+                    match contains_u64_step(visited, 0u64, visited_length, domain) {
+                        true -> WALK_STEP_SKIP,
+                        false ->
+                            match rem_nodes > 0u64 && enter_walk_domain(
+                                    rows,
+                                    rows_len,
+                                    required_pool,
+                                    carrier,
+                                    domain,
+                                    pending_dom,
+                                    pending_done,
+                                    pending_cap,
+                                    active,
+                                    node_domains,
+                                    node_cap,
+                                    counters
+                                ) {
+                                true -> WALK_STEP_ENTERED,
+                                false -> WALK_STEP_FAIL
+                            }
+                    }
+            }
+        }
+    }
+}
+
 machine walk_step(
     rows: @[|q|::StructuralDomainDecl],
     rows_len: u64,
@@ -210,51 +378,58 @@ machine walk_step(
             let domain: u64 = pending_dom[top];
             let completed: bool8 = pending_done[top];
             counters.pending_len = top;
-            transition completed {
-                true -> {
-                    let active_length: u64 = counters.active_len;
-                    transition active_length >= 1u64 && active_length <= node_cap {
-                        false -> false,
-                        true -> {
-                            let active_top: u64 = active_length - 1u64;
-                            transition active[active_top] == domain {
-                                false -> false,
-                                true -> {
-                                    counters.active_len = active_top;
-                                    let visited_length: u64 = counters.visited_len;
-                                    transition visited_length < node_cap {
-                                        false -> false,
-                                        true -> {
-                                            visited[visited_length] = domain;
-                                            counters.visited_len = visited_length + 1u64;
-                                            walk_step(
-                                                rows,
-                                                rows_len,
-                                                required_pool,
-                                                carrier,
-                                                pruned,
-                                                pruned_len,
-                                                pending_dom,
-                                                pending_done,
-                                                pending_cap,
-                                                pending_stride,
-                                                active,
-                                                visited,
-                                                node_domains,
-                                                node_cap,
-                                                counters,
-                                                rem_nodes,
-                                                top
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
+            let outcome: u8 = match completed {
+                true ->
+                    match complete_walk_domain(domain, active, visited, node_cap, counters) {
+                        true -> WALK_STEP_SKIP,
+                        false -> WALK_STEP_FAIL
+                    },
+                false ->
+                    step_open_walk_domain(
+                        rows,
+                        rows_len,
+                        required_pool,
+                        carrier,
+                        pruned,
+                        pruned_len,
+                        domain,
+                        pending_dom,
+                        pending_done,
+                        pending_cap,
+                        active,
+                        @visited[..],
+                        node_domains,
+                        node_cap,
+                        counters,
+                        rem_nodes
+                    )
+            };
+            transition outcome == WALK_STEP_SKIP {
+                true ->
+                    walk_step(
+                        rows,
+                        rows_len,
+                        required_pool,
+                        carrier,
+                        pruned,
+                        pruned_len,
+                        pending_dom,
+                        pending_done,
+                        pending_cap,
+                        pending_stride,
+                        active,
+                        visited,
+                        node_domains,
+                        node_cap,
+                        counters,
+                        rem_nodes,
+                        top
+                    ),
                 false -> {
-                    transition contains_u64_step(pruned, 0u64, pruned_len, domain) {
+                    let next_sp: u64 = counters.pending_len;
+                    let can_continue: bool8 = outcome == WALK_STEP_ENTERED && rem_nodes > 0u64 && next_sp <= pending_cap && pending_stride * (rem_nodes - 1u64) + next_sp < pending_stride * rem_nodes + sp;
+                    match can_continue {
+                        false -> false,
                         true ->
                             walk_step(
                                 rows,
@@ -272,164 +447,9 @@ machine walk_step(
                                 node_domains,
                                 node_cap,
                                 counters,
-                                rem_nodes,
-                                top
-                            ),
-                        false -> {
-                            let active_length: u64 = counters.active_len;
-                            let visited_length: u64 = counters.visited_len;
-                            transition active_length <= node_cap {
-                                false -> false,
-                                true -> {
-                                    transition contains_u64_step(@active[..], 0u64, active_length, domain) {
-                                        true -> false,
-                                        false -> {
-                                            transition visited_length <= node_cap {
-                                                false -> false,
-                                                true -> {
-                                                    transition contains_u64_step(@visited[..], 0u64, visited_length, domain) {
-                                                        true ->
-                                                            walk_step(
-                                                                rows,
-                                                                rows_len,
-                                                                required_pool,
-                                                                carrier,
-                                                                pruned,
-                                                                pruned_len,
-                                                                pending_dom,
-                                                                pending_done,
-                                                                pending_cap,
-                                                                pending_stride,
-                                                                active,
-                                                                visited,
-                                                                node_domains,
-                                                                node_cap,
-                                                                counters,
-                                                                rem_nodes,
-                                                                top
-                                                            ),
-                                                        false -> {
-                                                            let found: u64 = resolve_domain(rows, rows_len, domain, carrier);
-                                                            transition found < rows_len {
-                                                                false -> false,
-                                                                true -> {
-                                                                    let row: |q|::StructuralDomainDecl = rows[found];
-                                                                    let node_length: u64 = counters.nodes_len;
-                                                                    let current_pending: u64 = counters.pending_len;
-                                                                    transition node_length < node_cap && active_length < node_cap && current_pending < pending_cap
-                                                                            && rem_nodes > 0u64 {
-                                                                        false -> false,
-                                                                        true -> {
-                                                                            node_domains[node_length] = domain;
-                                                                            counters.nodes_len = node_length + 1u64;
-                                                                            active[active_length] = domain;
-                                                                            counters.active_len = active_length + 1u64;
-                                                                            pending_dom[current_pending] = domain;
-                                                                            pending_done[current_pending] = true;
-                                                                            counters.pending_len = current_pending + 1u64;
-                                                                            transition !row.has_required_memberships {
-                                                                                true -> {
-                                                                                    counters.complete = false;
-                                                                                    let next_sp: u64 = counters.pending_len;
-                                                                                    transition next_sp <= pending_cap && pending_stride * (rem_nodes - 1u64) + next_sp < pending_stride * rem_nodes + sp {
-                                                                                        true ->
-                                                                                            walk_step(
-                                                                                                rows,
-                                                                                                rows_len,
-                                                                                                required_pool,
-                                                                                                carrier,
-                                                                                                pruned,
-                                                                                                pruned_len,
-                                                                                                pending_dom,
-                                                                                                pending_done,
-                                                                                                pending_cap,
-                                                                                                pending_stride,
-                                                                                                active,
-                                                                                                visited,
-                                                                                                node_domains,
-                                                                                                node_cap,
-                                                                                                counters,
-                                                                                                rem_nodes - 1u64,
-                                                                                                next_sp
-                                                                                            ),
-                                                                                        false -> false
-                                                                                    }
-                                                                                },
-                                                                                false -> {
-                                                                                    let required_start: u64 = row.required_start;
-                                                                                    let required_length: u64 = row.required_len;
-                                                                                    transition required_is_strictly_ascending(
-                                                                                            required_pool,
-                                                                                            required_start,
-                                                                                            required_length
-                                                                                        ) {
-                                                                                        false -> false,
-                                                                                        true -> {
-                                                                                            transition required_start <= required_pool.length {
-                                                                                                false -> false,
-                                                                                                true -> {
-                                                                                                    transition required_length <= required_pool.length - required_start {
-                                                                                                        false -> false,
-                                                                                                        true -> {
-                                                                                                            transition push_pending_rev_step(
-                                                                                                                    required_pool,
-                                                                                                                    required_start,
-                                                                                                                    required_length,
-                                                                                                                    pending_dom,
-                                                                                                                    pending_done,
-                                                                                                                    pending_cap,
-                                                                                                                    counters
-                                                                                                                ) {
-                                                                                                                false -> false,
-                                                                                                                true -> {
-                                                                                                                    let next_sp: u64 = counters.pending_len;
-                                                                                                                    transition next_sp <= pending_cap
-                                                                                                                            && pending_stride * (rem_nodes - 1u64) + next_sp < pending_stride * rem_nodes + sp {
-                                                                                                                        true ->
-                                                                                                                            walk_step(
-                                                                                                                                rows,
-                                                                                                                                rows_len,
-                                                                                                                                required_pool,
-                                                                                                                                carrier,
-                                                                                                                                pruned,
-                                                                                                                                pruned_len,
-                                                                                                                                pending_dom,
-                                                                                                                                pending_done,
-                                                                                                                                pending_cap,
-                                                                                                                                pending_stride,
-                                                                                                                                active,
-                                                                                                                                visited,
-                                                                                                                                node_domains,
-                                                                                                                                node_cap,
-                                                                                                                                counters,
-                                                                                                                                rem_nodes - 1u64,
-                                                                                                                                next_sp
-                                                                                                                            ),
-                                                                                                                        false -> false
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                                rem_nodes - 1u64,
+                                next_sp
+                            )
                     }
                 }
             }
