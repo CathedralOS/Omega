@@ -3700,10 +3700,7 @@ public machine read_projected_scalar(
             bytes.layout.element_bytes = 1u8;
             bytes.layout.tag = |places|::SCALAR_INTEGER;
             bytes.layout.sub_tag = |places|::INT_WIRE_UNSIGNED;
-            transition bytes.len <= 8u64 {
-                true -> read_le_bytes_loop(semantic, vm, bytes, 0u64, expected, bytes.len, 0u64),
-                false -> missing
-            }
+            read_le_bytes_loop(semantic, vm, bytes, 0u64, expected, bytes.len, 0u64)
         }
     }
 }
