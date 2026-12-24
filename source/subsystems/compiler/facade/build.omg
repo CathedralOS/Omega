@@ -1,17 +1,25 @@
 use {omega}/build/dependency.omg;
 use compiler_facade_test.omg as facade_tests;
 use runtime_consent_test.omg as consent_tests;
+use tier6a_modular_proof_pipeline_test.omg as tier6a_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "compiler_facade" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../source-to-psi" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../source-to-psi/pipeline/03_check/07_checked-program-to-psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/rewrite" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../build/manifest-planner" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../build/inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../build/publication" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../build/evaluation/activation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-code/targets/target" }));
@@ -20,4 +28,5 @@ machine build(
     _ = builder.tests.group::<|facade_tests|::CompilerFacadeTests::run>();
     _ = builder.tests.group::<|facade_tests|::CompilerFacadePipelineTests::run, |facade_tests|::with_facade_test_buffers>();
     _ = builder.tests.group::<|consent_tests|::RuntimeConsentTests::run>();
+    _ = builder.tests.group::<|tier6a_tests|::Tier6aPipelineTests::run>();
 }
