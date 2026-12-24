@@ -103,6 +103,9 @@ impl<'a> Prover<'a> {
         goal: &Proposition,
     ) -> Option<ProofNode> {
         let (strict, left, right) = order(goal)?;
+        if !self.can_unfold_exact_operand(left) && !self.can_unfold_exact_operand(right) {
+            return None;
+        }
         let mut truncated = false;
         if let Some(proof) =
             self.exact_arithmetic_order(goal, strict, left, right, 1, &mut truncated)
@@ -113,6 +116,106 @@ impl<'a> Prover<'a> {
             return None;
         }
         self.exact_arithmetic_order(goal, strict, left, right, 2, &mut truncated)
+    }
+
+    fn can_unfold_exact_operand(&self, operand: &ScalarTerm) -> bool {
+        let mut current = operand;
+        for _ in 0..8 {
+            match current {
+                ScalarTerm::ExactIntegerAdd { .. }
+                | ScalarTerm::ExactIntegerSubtract { .. }
+                | ScalarTerm::ExactIntegerMultiply { .. } => return true,
+                ScalarTerm::IntegerExactCast { operand: inner, .. } => {
+                    return matches!(inner.as_ref(), ScalarTerm::Integer { .. });
+                }
+                ScalarTerm::Value { id, .. } => {
+                    let Some(Some(definition)) = self.definitions.get(*id) else {
+                        return false;
+                    };
+                    let fact = &self.facts[self.equations[*definition]];
+                    match fact.proposition() {
+                        Proposition::Equal(value, alias @ ScalarTerm::Value { .. })
+                            if value == current && alias != current =>
+                        {
+                            current = alias;
+                        }
+                        Proposition::Equal(
+                            value,
+                            ScalarTerm::ExactIntegerAdd { .. }
+                            | ScalarTerm::ExactIntegerSubtract { .. }
+                            | ScalarTerm::ExactIntegerMultiply { .. },
+                        ) if value == current => return true,
+                        Proposition::Truth
+                        | Proposition::Falsehood
+                        | Proposition::Atom(_)
+                        | Proposition::CpuSupports(_)
+                        | Proposition::Equal(..)
+                        | Proposition::LessThan(..)
+                        | Proposition::LessOrEqual(..)
+                        | Proposition::IntegerMathEqual(..)
+                        | Proposition::IntegerMathLessThan(..)
+                        | Proposition::IntegerMathLessOrEqual(..)
+                        | Proposition::IeeeFloatComparison { .. }
+                        | Proposition::ScalarIeeeFloatComparison { .. }
+                        | Proposition::StructuralCaseMembership { .. }
+                        | Proposition::Conjunction(_)
+                        | Proposition::Disjunction(_)
+                        | Proposition::Implication { .. }
+                        | Proposition::ContentConservation(_)
+                        | Proposition::FloatIntegerConversion(_)
+                        | Proposition::IeeeFloatIntegerExact { .. }
+                        | Proposition::IntegerIeeeFloatExact { .. }
+                        | Proposition::DeclarationIdentity(_)
+                        | Proposition::IsMere(_)
+                        | Proposition::Squash(_)
+                        | Proposition::Boxed(_)
+                        | Proposition::Universal { .. }
+                        | Proposition::PortWritten { .. }
+                        | Proposition::ModelSpecificWritten { .. } => return false,
+                    }
+                }
+                ScalarTerm::DeclarationApplication { .. }
+                | ScalarTerm::Application { .. }
+                | ScalarTerm::StructuralRead { .. }
+                | ScalarTerm::IeeeFloatLiteral(_)
+                | ScalarTerm::BooleanField { .. }
+                | ScalarTerm::IntegerField { .. }
+                | ScalarTerm::IeeeFloatField { .. }
+                | ScalarTerm::ViewExtent { .. }
+                | ScalarTerm::Boolean(_)
+                | ScalarTerm::BooleanNot { .. }
+                | ScalarTerm::BooleanEqual { .. }
+                | ScalarTerm::IntegerEqual { .. }
+                | ScalarTerm::IntegerLessThan { .. }
+                | ScalarTerm::IntegerLessOrEqual { .. }
+                | ScalarTerm::IntegerBitwiseAnd { .. }
+                | ScalarTerm::IntegerBitwiseNot { .. }
+                | ScalarTerm::IntegerWiden { .. }
+                | ScalarTerm::IntegerBitwiseOr { .. }
+                | ScalarTerm::IntegerBitwiseXor { .. }
+                | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                | ScalarTerm::WrappingIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerShiftLeft { .. }
+                | ScalarTerm::ExactIntegerShiftRight { .. }
+                | ScalarTerm::ExactIntegerDivide { .. }
+                | ScalarTerm::ExactIntegerRemainder { .. }
+                | ScalarTerm::WrappingIntegerDivide { .. }
+                | ScalarTerm::WrappingIntegerRemainder { .. }
+                | ScalarTerm::SaturatingIntegerDivide { .. }
+                | ScalarTerm::SaturatingIntegerRemainder { .. }
+                | ScalarTerm::Integer { .. }
+                | ScalarTerm::WrappingIntegerAdd { .. }
+                | ScalarTerm::SaturatingIntegerAdd { .. }
+                | ScalarTerm::WrappingIntegerSubtract { .. }
+                | ScalarTerm::SaturatingIntegerSubtract { .. }
+                | ScalarTerm::WrappingIntegerMultiply { .. }
+                | ScalarTerm::SaturatingIntegerMultiply { .. }
+                | ScalarTerm::ByteSequencePredicate { .. }
+                | ScalarTerm::WideInteger { .. }
+                | ScalarTerm::IeeeFloatBits { .. } => return false,
+            }
+        }
+        true
     }
 
     pub(in crate::proofs::prove) fn exact_arithmetic_order(

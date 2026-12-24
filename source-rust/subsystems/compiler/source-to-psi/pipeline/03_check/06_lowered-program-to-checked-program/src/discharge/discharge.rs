@@ -610,8 +610,8 @@ pub(crate) fn compute_affected_by_cfg_change(
     if !any_changed {
         return affected;
     }
-    let mut reverse_callers: Vec<Vec<usize>> = vec![Vec::new(); count];
     let mut queue: Vec<usize> = Vec::new();
+    let mut edges: Vec<(u32, u32)> = Vec::new();
     for (slot, flag) in changed_cfg_or_non_scalar.iter().copied().enumerate() {
         if slot < count && flag {
             affected[slot] = true;
@@ -631,7 +631,7 @@ pub(crate) fn compute_affected_by_cfg_change(
                 )) => {
                     let callee_slot = usize::try_from(callee_id.get() - 1).unwrap_or(usize::MAX);
                     if callee_slot < count {
-                        reverse_callers[callee_slot].push(caller_slot);
+                        edges.push((callee_slot as u32, caller_slot as u32));
                     } else {
                         has_dynamic_call = true;
                     }
@@ -647,8 +647,24 @@ pub(crate) fn compute_affected_by_cfg_change(
             queue.push(caller_slot);
         }
     }
+    let mut reverse_builder = arena::CsrBuilder::new(count as u32);
+    for &(callee_slot, _) in &edges {
+        reverse_builder
+            .count(callee_slot)
+            .expect("reverse caller count");
+    }
+    let mut reverse_fill = reverse_builder
+        .start_fill::<u32>()
+        .expect("reverse caller fill");
+    for &(callee_slot, caller_slot) in &edges {
+        reverse_fill
+            .push(callee_slot, caller_slot)
+            .expect("reverse caller push");
+    }
+    let reverse_callers = reverse_fill.finish().expect("reverse caller csr");
     while let Some(callee_slot) = queue.pop() {
-        for &caller_slot in &reverse_callers[callee_slot] {
+        for &caller_slot_u32 in reverse_callers.row(callee_slot as u32) {
+            let caller_slot = caller_slot_u32 as usize;
             if !affected[caller_slot] {
                 affected[caller_slot] = true;
                 queue.push(caller_slot);

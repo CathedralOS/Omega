@@ -14,10 +14,7 @@ use terminal_check_tables::{Construct, KnowledgeId, MachineTables, ProgramPoint}
 use terminal_psi::TerminalMachine;
 
 use crate::graph::Graph;
-use crate::{
-    Hypotheses, ImpossibleArm, KnowledgeIndex, KnowledgeIndexPool, ProofSearchActivity, hypotheses,
-    prove,
-};
+use crate::{Hypotheses, ImpossibleArm, KnowledgeIndex, ProofSearchActivity, hypotheses, prove};
 
 /// Keep this machine's lightweight branch-warning context/graph until accepted
 /// diagnostics need them, without pinning `MachineStructure` (`rankings`,
@@ -240,9 +237,7 @@ impl<'machine> Analysis<'machine> {
             }
             self.points.dedup_by_key(|query| query.point);
         }
-        let pool = KnowledgeIndexPool::new(self.graph, self.tables).ok();
-        let _ = branches;
-        let mut local_index = pool.as_ref().map(KnowledgeIndexPool::checkout);
+        let mut local_index = KnowledgeIndex::checkout_pooled(self.graph, self.tables).ok();
         let mut impossible = Vec::new();
         let tables = self.tables;
         for branch in branches {
@@ -258,7 +253,7 @@ impl<'machine> Analysis<'machine> {
                 continue;
             };
             let Some(rows) =
-                self.refuted_entry(entry, branch.block, local_index.as_deref_mut(), activity)
+                self.refuted_entry(entry, branch.block, local_index.as_mut(), activity)
             else {
                 continue;
             };
@@ -285,7 +280,7 @@ impl<'machine> Analysis<'machine> {
                 })
                 .collect();
             if self
-                .refuted_before(before, local_index.as_deref_mut(), activity)
+                .refuted_before(before, local_index.as_mut(), activity)
                 .is_none()
             {
                 impossible.push(ImpossibleArm {
@@ -293,6 +288,9 @@ impl<'machine> Analysis<'machine> {
                     premises,
                 });
             }
+        }
+        if let Some(index) = local_index {
+            index.return_pooled();
         }
         impossible
     }
@@ -534,7 +532,83 @@ fn is_trivially_satisfiable_branch(
                 .all(|axiom| !axiom.any_value_id(|other| other == value))
     };
     use semantic_vocabulary::ScalarTerm;
+    let mut current_term = defined_term;
+    let mut current_expected = expected_bool;
+    for _ in 0..8 {
+        match current_term {
+            ScalarTerm::BooleanNot { operand } => {
+                current_term = operand.as_ref();
+                current_expected = !current_expected;
+            }
+            ScalarTerm::BooleanEqual { left, right } => {
+                if let (ScalarTerm::Value { .. }, ScalarTerm::Boolean(flag)) =
+                    (left.as_ref(), right.as_ref())
+                {
+                    current_term = left.as_ref();
+                    if !*flag {
+                        current_expected = !current_expected;
+                    }
+                } else if let (ScalarTerm::Boolean(flag), ScalarTerm::Value { .. }) =
+                    (left.as_ref(), right.as_ref())
+                {
+                    current_term = right.as_ref();
+                    if !*flag {
+                        current_expected = !current_expected;
+                    }
+                } else {
+                    break;
+                }
+            }
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => break,
+        }
+    }
+    let defined_term = current_term;
+    let expected_bool = current_expected;
     match defined_term {
+        ScalarTerm::Value { id: inner_id, .. } => {
+            *inner_id != condition_value && is_unconstrained(*inner_id)
+        }
         ScalarTerm::BooleanNot { operand } => {
             matches!(
                 operand.as_ref(),
@@ -635,7 +709,6 @@ fn is_trivially_satisfiable_branch(
         | ScalarTerm::Application { .. }
         | ScalarTerm::StructuralRead { .. }
         | ScalarTerm::IeeeFloatLiteral(_)
-        | ScalarTerm::Value { .. }
         | ScalarTerm::BooleanField { .. }
         | ScalarTerm::IntegerField { .. }
         | ScalarTerm::IeeeFloatField { .. }

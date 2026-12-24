@@ -731,16 +731,8 @@ impl BoundFacts {
         let mut math_equalities: Vec<usize> = Vec::new();
         let mut non_axiom_facts: Vec<usize> = Vec::new();
         let mut fallback = Vec::new();
-        const INLINE_STAMP_CAP: usize = 256;
-        let mut inline_stamp = [0u32; INLINE_STAMP_CAP];
-        let mut overflow_stamp: Vec<u32> = Vec::new();
-        let seen_slot_stamp: &mut [u32] = if member_count <= INLINE_STAMP_CAP {
-            &mut inline_stamp[..member_count]
-        } else {
-            overflow_stamp.resize(member_count, 0);
-            &mut overflow_stamp
-        };
-        let mut fact_stamp: u32 = 0;
+        // Values the current fact has already been filed under.
+        let mut filed_values = arena::EpochMarks::new(member_count);
 
         for (index, fact) in facts.iter().enumerate() {
             if fact.axiom.is_none() {
@@ -817,18 +809,13 @@ impl BoundFacts {
             if let Proposition::Disjunction(arms) = fact.proposition() {
                 all_disjunctions.push(index);
                 if !arms.is_empty() && arms.len() <= 64 {
-                    if fact_stamp == u32::MAX {
-                        seen_slot_stamp.fill(0);
-                        fact_stamp = 0;
-                    }
-                    fact_stamp += 1;
+                    filed_values.clear();
                     for value in unanimous_disjunction_bound_values(arms) {
                         if !family.contains_in_namespace(value) {
                             continue;
                         }
                         if let Some(slot) = family.index(value) {
-                            if seen_slot_stamp[slot] != fact_stamp {
-                                seen_slot_stamp[slot] = fact_stamp;
+                            if filed_values.mark(slot as u32) {
                                 disjunction_pairs.push((slot, index));
                             }
                         } else {
@@ -948,18 +935,13 @@ impl BoundFacts {
                     | Proposition::ModelSpecificWritten { .. } => false,
                 };
             }
-            if fact_stamp == u32::MAX {
-                seen_slot_stamp.fill(0);
-                fact_stamp = 0;
-            }
-            fact_stamp += 1;
+            filed_values.clear();
             let complete = fact.proposition().visit_value_ids(|value| {
                 if !family.contains_in_namespace(value) {
                     return;
                 }
                 if let Some(slot) = family.index(value) {
-                    if seen_slot_stamp[slot] != fact_stamp {
-                        seen_slot_stamp[slot] = fact_stamp;
+                    if filed_values.mark(slot as u32) {
                         by_value_pairs.push((slot, index));
                     }
                 } else {

@@ -1,91 +1,75 @@
 // Flat 1D CSR directed graph and iterative 2-state Tarjan SCC decomposition for call-graph and control-flow cycle analysis.
 
 use crate::storage::places::InlineBitset;
+use arena::{CsrBuilder, CsrTable};
 
-/// Flat 1D Compressed Sparse Row (CSR) directed graph over dense node indices
-/// `0..node_count`. Avoids per-node `Vec` allocations and keeps adjacency lists
-/// contiguous in L1/L2 cache.
-#[derive(Debug, Clone, Default)]
+/// Flat 1D Compressed Sparse Row (CSR) directed graph backed by `arena::CsrTable<u32>`
+/// over dense node indices `0..node_count`. Avoids per-node `Vec` allocations and
+/// keeps adjacency lists contiguous in L1/L2 cache.
+#[derive(Debug, Clone)]
 pub(crate) struct CsrGraph {
-    offsets: Vec<u32>, // Length node_count + 1; row(n) is offsets[n]..offsets[n + 1].
-    targets: Vec<u32>, // Contiguous neighbor indices packed in source-node order; may contain duplicates unless deduplicated.
+    table: CsrTable<u32>,
+}
+
+impl Default for CsrGraph {
+    fn default() -> Self {
+        Self {
+            table: CsrBuilder::new(0)
+                .start_fill::<u32>()
+                .expect("empty csr")
+                .finish()
+                .expect("empty csr"),
+        }
+    }
 }
 
 impl CsrGraph {
     /// Builds a flat CSR graph from `(source, target)` edges in two linear passes
-    /// (degree count -> prefix sum -> scatter). Reject unrepresentable graphs and out-of-range endpoints.
+    /// (`CsrBuilder` count -> prefix sum -> scatter). Reject unrepresentable graphs and out-of-range endpoints.
     pub(crate) fn from_edges(node_count: usize, edges: &[(usize, usize)]) -> Option<Self> {
-        u32::try_from(node_count).ok()?;
+        let rows = u32::try_from(node_count).ok()?;
         u32::try_from(edges.len()).ok()?;
-        let mut offsets = vec![0u32; node_count + 1];
+        let mut builder = CsrBuilder::new(rows);
         for &(source, target) in edges {
             if source >= node_count || target >= node_count {
                 return None;
             }
-            offsets[source + 1] += 1;
+            builder.count(source as u32).ok()?;
         }
-        for node in 0..node_count {
-            offsets[node + 1] += offsets[node];
+        let mut fill = builder.start_fill::<u32>().ok()?;
+        for &(source, target) in edges {
+            fill.push(source as u32, target as u32).ok()?;
         }
-        let mut targets = vec![0u32; edges.len()];
-        // Scatter backwards so the row ends become starts without a second cursor table.
-        for &(source, target) in edges.iter().rev() {
-            offsets[source + 1] -= 1;
-            targets[offsets[source + 1] as usize] = target as u32;
-        }
-        offsets.rotate_left(1);
-        offsets[node_count] = edges.len() as u32;
-        Some(Self { offsets, targets })
+        let table = fill.finish().ok()?;
+        Some(Self { table })
     }
 
     /// Builds a deduplicated flat CSR graph where each node's neighbor slice is
-    /// sorted ascending with duplicates removed in place.
+    /// sorted ascending with duplicates removed.
     #[cfg(test)]
     pub(crate) fn from_edges_dedup(node_count: usize, edges: &[(usize, usize)]) -> Self {
-        let mut graph = Self::from_edges(node_count, edges).unwrap();
-        if graph.targets.len() <= 1 {
-            return graph;
-        }
-        let mut write = 0usize;
-        let mut next_offsets = Vec::with_capacity(node_count + 1);
-        next_offsets.push(0u32);
-        for node in 0..node_count {
-            let start = graph.offsets[node] as usize;
-            let end = graph.offsets[node + 1] as usize;
-            if start < end {
-                let row = &mut graph.targets[start..end];
-                if row.len() > 1 && !row.is_sorted() {
-                    row.sort_unstable();
-                }
-                let mut prev = u32::MAX;
-                for read in start..end {
-                    let target = graph.targets[read];
-                    if target != prev {
-                        graph.targets[write] = target;
-                        write += 1;
-                        prev = target;
-                    }
-                }
-            }
-            next_offsets.push(write as u32);
-        }
-        graph.targets.truncate(write);
-        graph.offsets = next_offsets;
-        graph
+        let mut deduped = edges.to_vec();
+        deduped.sort_unstable();
+        deduped.dedup();
+        Self::from_edges(node_count, &deduped).unwrap()
     }
 
     #[inline]
     pub(crate) fn node_count(&self) -> usize {
-        self.offsets.len().saturating_sub(1)
+        self.table.row_count()
     }
 
     #[inline]
     pub(crate) fn row(&self, node: usize) -> std::ops::Range<usize> {
-        self.offsets[node] as usize..self.offsets[node + 1] as usize
+        let row_slice = self.table.row(node as u32);
+        let base = self.table.items().as_ptr() as usize;
+        let start = (row_slice.as_ptr() as usize - base) / std::mem::size_of::<u32>();
+        start..start + row_slice.len()
     }
 
+    #[inline]
     pub(crate) fn neighbors(&self, node: usize) -> &[u32] {
-        &self.targets[self.row(node)]
+        self.table.row(node as u32)
     }
 
     #[inline]
@@ -102,7 +86,7 @@ impl CsrGraph {
         if count == 0 {
             return TarjanScc::default();
         }
-        if self.targets.is_empty() {
+        if self.table.items().is_empty() {
             // Fast path: edgeless graph has `count` trivial acyclic singleton SCCs.
             return TarjanScc {
                 #[cfg(test)]
@@ -118,12 +102,12 @@ impl CsrGraph {
         const UNVISITED: u32 = u32::MAX;
         let mut disc = vec![UNVISITED; count];
         let mut low = vec![0u32; count];
-        let mut on_stack = InlineBitset::new();
+        let mut on_stack = vec![0u8; count];
         let mut tarjan_stack: Vec<u32> = Vec::with_capacity(count.min(64));
 
         // Explicit 2-state iterative DFS frames: (node, next_edge_offset).
         let mut dfs_node: Vec<u32> = Vec::with_capacity(count.min(64));
-        let mut dfs_edge: Vec<u32> = Vec::with_capacity(count.min(64));
+        let mut dfs_edge: Vec<usize> = Vec::with_capacity(count.min(64));
 
         #[cfg(test)]
         let mut component_of = vec![0u32; count];
@@ -142,28 +126,28 @@ impl CsrGraph {
             disc[root] = next_disc;
             low[root] = next_disc;
             next_disc += 1;
-            on_stack.insert(root);
+            on_stack[root] = 1;
             tarjan_stack.push(root as u32);
             dfs_node.push(root as u32);
-            dfs_edge.push(self.offsets[root]);
+            dfs_edge.push(0);
 
             while let Some(&current_u32) = dfs_node.last() {
                 let current = current_u32 as usize;
                 let edge_cursor = *dfs_edge.last().expect("parallel dfs stack");
-                let edge_end = self.offsets[current + 1];
+                let neighbors = self.neighbors(current);
 
-                if edge_cursor < edge_end {
+                if edge_cursor < neighbors.len() {
                     *dfs_edge.last_mut().expect("parallel dfs stack") = edge_cursor + 1;
-                    let neighbor = self.targets[edge_cursor as usize] as usize;
+                    let neighbor = neighbors[edge_cursor] as usize;
                     if disc[neighbor] == UNVISITED {
                         disc[neighbor] = next_disc;
                         low[neighbor] = next_disc;
                         next_disc += 1;
-                        on_stack.insert(neighbor);
+                        on_stack[neighbor] = 1;
                         tarjan_stack.push(neighbor as u32);
                         dfs_node.push(neighbor as u32);
-                        dfs_edge.push(self.offsets[neighbor]);
-                    } else if on_stack.contains(neighbor) {
+                        dfs_edge.push(0);
+                    } else if on_stack[neighbor] != 0 {
                         let neighbor_disc = disc[neighbor];
                         if neighbor_disc < low[current] {
                             low[current] = neighbor_disc;
@@ -179,7 +163,7 @@ impl CsrGraph {
                         loop {
                             let member_u32 = tarjan_stack.pop().expect("tarjan stack non-empty");
                             let member = member_u32 as usize;
-                            on_stack.remove(member);
+                            on_stack[member] = 0;
                             #[cfg(test)]
                             {
                                 component_of[member] = component_id;
@@ -223,11 +207,11 @@ impl CsrGraph {
     /// Kahn's algorithm on just the retained transfers. Parallel edges
     /// contribute separately to both the initial and the removed indegrees.
     pub(crate) fn is_acyclic(&self) -> bool {
-        if self.targets.is_empty() {
+        if self.table.items().is_empty() {
             return true;
         }
         let mut incoming = vec![0u32; self.node_count()];
-        for &target in &self.targets {
+        for &target in self.table.items() {
             incoming[target as usize] += 1;
         }
         let mut ready = Vec::new();
@@ -330,12 +314,22 @@ pub(crate) fn cyclic_blocks_csr(
     if !has_backedge {
         return InlineBitset::new();
     }
-    let offsets: Vec<u32> = succ_offsets.iter().map(|&offset| offset as u32).collect();
-    let targets: Vec<u32> = succ_targets
-        .iter()
-        .map(|block| (block.get() - 1) as u32)
-        .collect();
-    let csr = CsrGraph { offsets, targets };
+    let mut builder = CsrBuilder::new(count as u32);
+    for slot in 0..count {
+        for &target in &succ_targets[succ_offsets[slot]..succ_offsets[slot + 1]] {
+            builder.count(slot as u32).ok();
+            let _ = target;
+        }
+    }
+    let mut fill = builder.start_fill::<u32>().expect("csr fill");
+    for slot in 0..count {
+        for &target in &succ_targets[succ_offsets[slot]..succ_offsets[slot + 1]] {
+            fill.push(slot as u32, (target.get() - 1) as u32).ok();
+        }
+    }
+    let csr = CsrGraph {
+        table: fill.finish().expect("csr finish"),
+    };
     csr.tarjan_scc(|_| {}).into_cyclic_nodes()
 }
 

@@ -178,6 +178,24 @@ impl<'a> Prover<'a> {
             Fact(usize),
             Landed(ProofNode),
         }
+        if self.equations.is_empty() && !closed_only {
+            return None;
+        }
+        let mut has_candidate = false;
+        let complete = goal.visit_value_ids(|id| {
+            if !has_candidate
+                && (matches!(self.definitions.get(id), Some(Some(_)))
+                    || matches!(self.arrival_definitions.get(id), Some(Some(_)))
+                    || matches!(self.values.scalar_type(id), Some(ScalarType::Integer(_))))
+            {
+                has_candidate = true;
+            }
+        });
+        if !has_candidate && complete {
+            return None;
+        }
+        let mut inputs: Vec<LandedInput> = Vec::new();
+        let mut landed = false;
         let mut pending = Vec::new();
         collect_proposition_values(goal, &mut pending);
         if pending.is_empty() {
@@ -187,8 +205,6 @@ impl<'a> Prover<'a> {
         let mut visited_inline: [Option<ValueId>; INLINE_VISITED] = [None; INLINE_VISITED];
         let mut visited_inline_len = 0usize;
         let mut visited_rows: Option<ValueRows<bool>> = None;
-        let mut inputs: Vec<LandedInput> = Vec::new();
-        let mut landed = false;
         while let Some(value) = pending.pop() {
             if let Some(rows) = &mut visited_rows {
                 let Some(seen) = rows.get_mut(value) else {
@@ -241,6 +257,8 @@ impl<'a> Prover<'a> {
             });
             if !defined_by_literal
                 && let Some(ScalarType::Integer(integer)) = self.values.scalar_type(value)
+                && self.bound_facts().has_integer_relation()
+                && self.bound_facts().has_any_for(value)
                 && let Some(equality) = self.landing_equality(value, integer)
             {
                 inputs.push(LandedInput::Landed(equality));
