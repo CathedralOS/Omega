@@ -20,11 +20,13 @@ use solver/chordal_structure.omg as cs;
 use solver/exact_home_solver.omg as es;
 use solver/recolor.omg as rc;
 
-public machine ha_build_chordal_graph(
-    vertex_ids: @[u64],
-    edges: @[|cs|::GraphEdge]
-) -> |cs|::ChordalGraph {
-    |cs|::build_chordal_graph(vertex_ids, edges)
+public machine ha_build_chordal_bitset_graph(
+    vertex_count: u64,
+    row_words: u64,
+    edges: @[|cs|::GraphEdge],
+    link_words: @mutable [u64]
+) -> |cs|::BitsetGraphBuildResult {
+    |cs|::build_chordal_bitset_graph(vertex_count, row_words, edges, link_words)
 }
 
 public machine ha_prepare_consecutive_tuples_into(
