@@ -701,21 +701,6 @@ public machine policy_depends_on_non_layout_with_scratch(
     }
 }
 
-// 1:1 port of the non-layout holder dependency check in `Layouts::precompile_plans`.
-// Immediately returns `false` when `sorted_holders.length == 0u64` without touching the graph.
-public machine policy_depends_on_non_layout(
-    roots: @[u32],
-    nodes: @[DepNodeEdges],
-    edges: @[u32],
-    sorted_holders: @[u32]
-) -> bool8
-    requires nodes.length <= 64u64
-    reaches none {
-    mutable stack: [u32; 64];
-    mutable visited: [u8; 64];
-    policy_depends_on_non_layout_with_scratch(roots, nodes, edges, sorted_holders, @mutable stack[..], @mutable visited[..])
-}
-
 // 1:1 port of target-layout installation lookup & duplicate/invariant refusal
 // in `evaluate_application`.
 public machine select_target_layout_install(
