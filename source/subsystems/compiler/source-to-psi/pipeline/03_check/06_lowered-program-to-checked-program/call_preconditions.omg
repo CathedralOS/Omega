@@ -670,9 +670,24 @@ public machine comparison_holds(
         ) {
         true -> true,
         false ->
-            match relation in |lpir|::ParameterRelation::LessOrEqual {
-                false -> false,
-                true -> {
+            match relation {
+                |lpir|::ParameterRelation::Equal -> false,
+                |lpir|::ParameterRelation::Less ->
+                    call_strict_upper_bound_holds(
+                        program,
+                        facts,
+                        workspace,
+                        caller_machine_idx,
+                        block_idx,
+                        block,
+                        carrier,
+                        left,
+                        left_length,
+                        right,
+                        right_length,
+                        verdict
+                    ),
+                |lpir|::ParameterRelation::LessOrEqual -> {
                     mutable pending: [PendingUpper; 32];
                     pending[0] = PendingUpper {
                         left: left,
@@ -764,6 +779,7 @@ machine prove_upper_worklist(
                                         inst,
                                         right,
                                         right_length,
+                                        false,
                                         verdict
                                     );
                                     let step: CallUpperArg = match any_ok {
@@ -854,6 +870,50 @@ data CallUpperArg [copy] {
     is_length: bool8;
 }
 
+machine call_strict_upper_bound_holds(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    caller_machine_idx: u32,
+    block_idx: u32,
+    block: u64,
+    carrier: u32,
+    left: u32,
+    left_length: bool8,
+    right: u32,
+    right_length: bool8,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let a_init: u64 = match left_length {
+        true -> 0u64,
+        false -> |branch_bounds|::unique_immutable_init(program, left) as u64
+    };
+    transition a_init == 0u64 || a_init > program.insts.length {
+        true -> false,
+        false -> {
+            let inst: |lpir|::LoweredInst = program.insts[a_init - 1u64];
+            match inst.op == |lpir|::OP_CALL {
+                false -> false,
+                true ->
+                    call_any_upper_bound_holds_direct(
+                        program,
+                        facts,
+                        workspace,
+                        caller_machine_idx,
+                        block_idx,
+                        block,
+                        carrier,
+                        inst,
+                        right,
+                        right_length,
+                        true,
+                        verdict
+                    )
+            }
+        }
+    }
+}
+
 machine call_any_upper_bound_holds_direct(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -865,6 +925,7 @@ machine call_any_upper_bound_holds_direct(
     call_inst: |lpir|::LoweredInst,
     right: u32,
     right_length: bool8,
+    want_strict: bool8,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
     let cid: u64 = |lpir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
@@ -893,6 +954,7 @@ machine call_any_upper_bound_holds_direct(
                         call_inst,
                         right,
                         right_length,
+                        want_strict,
                         verdict,
                         0u64,
                         limit
@@ -914,6 +976,7 @@ machine call_any_upper_bound_holds_direct(
         call_inst: |lpir|::LoweredInst,
         right: u32,
         right_length: bool8,
+        want_strict: bool8,
         verdict: @|cverdict|::CheckedProgramVerdict,
         index: u64,
         limit: u64
@@ -928,6 +991,10 @@ machine call_any_upper_bound_holds_direct(
                 let pstart: u64 = callee.param_start as u64;
                 let param_off: u64 = (up_local -| pstart) -| 1u64;
                 let arg_pos: u64 = (call_inst.arg_b as u64) +| param_off;
+                let arg_rel: |lpir|::ParameterRelation = match want_strict && !row.strict {
+                    true -> |lpir|::ParameterRelation::Less,
+                    false -> |lpir|::ParameterRelation::LessOrEqual
+                };
                 let matched: bool8 = row.owner == callee_slot && row.offset == 0u64 && up_local > pstart && param_off < (callee.param_count as u64)
                     && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length && program.args[arg_pos] != 0u32 && comparison_holds_direct(
                     program,
@@ -937,7 +1004,7 @@ machine call_any_upper_bound_holds_direct(
                     block_idx,
                     block,
                     carrier,
-                    |lpir|::ParameterRelation::LessOrEqual,
+                    arg_rel,
                     program.args[arg_pos],
                     row.is_length,
                     right,
@@ -960,6 +1027,7 @@ machine call_any_upper_bound_holds_direct(
                             call_inst,
                             right,
                             right_length,
+                            want_strict,
                             verdict,
                             index + 1u64,
                             limit
@@ -1356,6 +1424,21 @@ machine comparison_holds_direct(
         true -> right_local,
         false -> right_measured_local
     };
+    let mod_lt_right: bool8 = !(relation in |lpir|::ParameterRelation::Equal) && !eff_left_length && mod_below_right(
+        program,
+        facts,
+        workspace,
+        verdict,
+        caller_machine_idx,
+        carrier,
+        a_init,
+        eff_right,
+        eff_right_length,
+        right_local,
+        inh_right_local,
+        inh_right_length,
+        right_len_target
+    );
     let against_length: bool8 = carrier == |lowered_types|::TYPE_U64 && !eff_left_length && len_right_val != 0u32;
     transition {
         |lowered_types|::type_kind(@facts.pool, carrier) != |lowered_types|::TY_KIND_INT || |lowered_types|::type_data_a(@facts.pool, carrier) != 0 || width == 0 || width > 64 ->
@@ -1365,7 +1448,7 @@ machine comparison_holds_direct(
         relation in |lpir|::ParameterRelation::Equal && !eff_left_length && !eff_right_length && |guards|::payload_equal(program, facts, verdict, eff_left, eff_right) ->
             true,
         same_measured_eq -> !(relation in |lpir|::ParameterRelation::Less),
-        sum_le_right || sub_le_right -> true,
+        sum_le_right || sub_le_right || mod_lt_right -> true,
         // Passing the field instead of its record preserves the very same
         // ordered pair. Match the original receiver and the actual upper argument.
         carrier == |lowered_types|::TYPE_U64 && !eff_left_length && relation in |lpir|::ParameterRelation::LessOrEqual && block < workspace.dominators.length && a_init > 0 && a_init <= (program.inst_count as u64) && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_FIELD_READ && program.insts[a_init - 1].imm_u64 == 0 && program.insts[a_init - 1].type_id == carrier && program.insts[a_init - 1].arg_b < 4294967295 && |record_limits|::proves(program, facts, verdict, @workspace.collection_lengths[..], caller_machine_idx, program.insts[a_init - 1].arg_a, program.insts[a_init - 1].arg_b + 1, 0, eff_right, eff_right_length, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
@@ -1604,6 +1687,71 @@ public machine find_entry_param_inst(
     }
 }
 
+machine mod_below_right(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    carrier: u32,
+    a_init: u64,
+    eff_right: u32,
+    eff_right_length: bool8,
+    right_local: u32,
+    inh_right_local: u32,
+    inh_right_length: bool8,
+    right_len_target: u32
+) -> bool8 {
+    let width: u32 = |lowered_types|::type_data_b(@facts.pool, carrier);
+    let unsigned_carrier: bool8 = |lowered_types|::type_kind(@facts.pool, carrier) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(
+        @facts.pool,
+        carrier
+    ) == 0u32 && width > 0u32 && width <= 64u32;
+    transition !unsigned_carrier || a_init == 0u64 || a_init > program.insts.length || (a_init - 1u64) >= verdict.exact_arithmetic_proved.length
+            || !verdict.exact_arithmetic_proved[a_init - 1u64] {
+        true -> false,
+        false -> {
+            let row: |lpir|::LoweredInst = program.insts[a_init - 1u64];
+            transition row.op != |lpir|::OP_MOD || row.type_id != carrier {
+                true -> false,
+                false -> {
+                    let mod_rhs: u32 = row.arg_b;
+                    let mod_rhs_init: u64 = |branch_bounds|::unique_immutable_init(program, mod_rhs) as u64;
+                    let mod_rhs_is_len: bool8 = mod_rhs_init > 0u64 && mod_rhs_init <= program.insts.length && program.insts[mod_rhs_init - 1u64].op == |lpir|::OP_COLLECTION_LENGTH;
+                    let mod_rhs_col: u32 = match mod_rhs_is_len {
+                        true -> program.insts[mod_rhs_init - 1u64].arg_a,
+                        false -> 0u32
+                    };
+                    let mod_rhs_local: u32 = match mod_rhs_is_len {
+                        true -> |branch_bounds|::stable_collection_local(program, facts, mod_rhs_col),
+                        false -> |branch_bounds|::stable_local(program, mod_rhs)
+                    };
+                    let same_scalar: bool8 = !eff_right_length && !mod_rhs_is_len && (mod_rhs == eff_right || (mod_rhs_local != |lpir|::LOCAL_NONE
+                        && mod_rhs_local == right_local));
+                    let same_len: bool8 = mod_rhs_is_len && right_len_target != 0u32 && |index_bounds|::same_collection_source(
+                        program,
+                        facts,
+                        workspace,
+                        mod_rhs_col,
+                        right_len_target
+                    );
+                    let inherited_le: bool8 = mod_rhs_local != |lpir|::LOCAL_NONE && inh_right_local != |lpir|::LOCAL_NONE && inherited_comparison(
+                        program,
+                        caller_machine_idx,
+                        carrier,
+                        |lpir|::ParameterRelation::LessOrEqual,
+                        mod_rhs_local,
+                        mod_rhs_is_len,
+                        inh_right_local,
+                        inh_right_length
+                    );
+                    same_scalar || same_len || inherited_le
+                }
+            }
+        }
+    }
+}
+
 public machine proves_value_at_most_param(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -1630,6 +1778,41 @@ public machine proves_value_at_most_param(
                 block,
                 carrier,
                 |lpir|::ParameterRelation::LessOrEqual,
+                value_id,
+                false,
+                param_inst,
+                is_length,
+                verdict
+            )
+    }
+}
+
+public machine proves_value_below_param(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_idx: u32,
+    block: u64,
+    carrier: u32,
+    value_id: u32,
+    param_local: u32,
+    is_length: bool8,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let param_inst: u32 = find_entry_param_inst(program, machine_idx, param_local);
+    transition param_inst == 0u32 {
+        true -> false,
+        false ->
+            comparison_holds(
+                program,
+                facts,
+                workspace,
+                machine_idx,
+                block_idx,
+                block,
+                carrier,
+                |lpir|::ParameterRelation::Less,
                 value_id,
                 false,
                 param_inst,

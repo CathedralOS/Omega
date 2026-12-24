@@ -555,6 +555,8 @@ machine index_proved_below_length(
                     let rhs_inst: |lpir|::LoweredInst = program.insts[(rhs_id - 1u32) as u64];
                     rhs_inst.op == |lpir|::OP_COLLECTION_LENGTH && same_extent(program, facts, workspace, rhs_inst.arg_a, collection_val)
                 },
+                idx_inst.op == |lpir|::OP_CALL ->
+                    call_result_below_length(program, facts, machine_idx, block_idx, workspace, collection_val, idx_inst, idx_range),
                 _ -> false
             }
         }
@@ -635,6 +637,103 @@ machine index_proved_below_length(
                     && local == |branch_bounds|::stable_collection_local(program, facts, indexed)
             }
         }
+    }
+}
+
+// Discharge `collection[call(...)]` when the callee proves a strict
+// `ensures result < param` bound against the indexed collection's length.
+machine call_result_below_length(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_idx: u32,
+    block_idx: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    collection_val: u32,
+    call_inst: |lpir|::LoweredInst,
+    idx_range: |cverdict|::Interval
+) -> bool8 {
+    let cid: u64 = |lpir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+    let limit: u64 = match program.result_upper_bound_count <= |lpir|::MAX_RESULT_UPPER_BOUNDS {
+        true -> program.result_upper_bound_count,
+        false -> |lpir|::MAX_RESULT_UPPER_BOUNDS
+    };
+    transition call_inst.type_id != |lowered_types|::TYPE_U64 || !idx_range.known || idx_range.minimum < 0i128 || cid == 0u64 || cid >(program.machine_count as u64)
+            || cid > program.machines.length || cid > program.residual_ensures.length || program.residual_ensures[cid - 1u64] || limit == 0u64 {
+        true -> false,
+        false -> {
+            let callee: |lpir|::LoweredMachine = program.machines[cid - 1u64];
+            transition callee.return_type != call_inst.type_id {
+                true -> false,
+                false -> scan(program, facts, machine_idx, block_idx, workspace, collection_val, callee, cid - 1u64, call_inst, 0u64, limit)
+            }
+        }
+    }
+
+    machine scan(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_idx: u32,
+        block_idx: u32,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        collection_val: u32,
+        callee: |lpir|::LoweredMachine,
+        callee_slot: u64,
+        call_inst: |lpir|::LoweredInst,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= |lpir|::MAX_RESULT_UPPER_BOUNDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let row: |lpir|::ResultUpperBound = program.result_upper_bounds[index];
+                let up_local: u64 = row.param_local as u64;
+                let pstart: u64 = callee.param_start as u64;
+                let param_off: u64 = (up_local -| pstart) -| 1u64;
+                let arg_pos: u64 = (call_inst.arg_b as u64) +| param_off;
+                let arg_ok: bool8 = row.owner == callee_slot && row.offset == 0u64 && row.strict && up_local > pstart && param_off < (callee.param_count as u64)
+                    && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length && program.args[arg_pos] != 0u32;
+                let matched: bool8 = match arg_ok {
+                    false -> false,
+                    true -> {
+                        let arg_val: u32 = program.args[arg_pos];
+                        match row.is_length {
+                            true -> same_collection_source(program, facts, workspace, arg_val, collection_val),
+                            false -> arg_at_most_length(program, facts, machine_idx, block_idx, workspace, arg_val, collection_val)
+                        }
+                    }
+                };
+                transition matched {
+                    true -> true,
+                    false -> scan(program, facts, machine_idx, block_idx, workspace, collection_val, callee, callee_slot, call_inst, index + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine arg_at_most_length(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_idx: u32,
+        block_idx: u32,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        arg_val: u32,
+        collection_val: u32
+    ) -> bool8 {
+        let arg_init: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, arg_val));
+        let len_match: bool8 = arg_init > 0u32 && ((arg_init - 1u32) as u64) < program.insts.length && program.insts[(arg_init - 1u32) as u64].op == |lpir|::OP_COLLECTION_LENGTH
+            && same_collection_source(program, facts, workspace, program.insts[(arg_init - 1u32) as u64].arg_a, collection_val);
+        let arg_local: u32 = count_local(program, facts, arg_val);
+        let coll_local: u32 = |branch_bounds|::stable_collection_local(program, facts, collection_val);
+        len_match || (machine_idx > 0u32 && arg_local != |lpir|::LOCAL_NONE && coll_local != |lpir|::LOCAL_NONE && has_comparison_le_length(
+            program,
+            (machine_idx - 1u32) as u64,
+            |lowered_types|::TYPE_U64,
+            arg_local,
+            false,
+            coll_local
+        ))
     }
 }
 
