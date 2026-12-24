@@ -241,7 +241,16 @@ public machine test_instruction_roster_dense_sparse_and_duplicates()
             terminator: true
         }
     ];
-    let dense_meta: |ir|::RosterMeta = |ir|::build_instruction_roster(@mutable dense_rows[..], 3u64);
+    mutable roster_order: [u64; 4];
+    mutable roster_copy: [|ir|::RosterRow; 4];
+    let dense_built: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(
+        @mutable dense_rows[..],
+        3u64,
+        @mutable roster_order[..],
+        @mutable roster_copy[..]
+    );
+    require_ok(dense_built.ok);
+    let dense_meta: |ir|::RosterMeta = dense_built.meta;
     require_ok(dense_meta.has_dense_base && dense_meta.dense_base == 10u32 && dense_meta.unique_ids);
     require_ok(|ir|::roster_contains(@dense_rows[..], dense_meta, 11u32));
     require_ok(!|ir|::roster_contains(@dense_rows[..], dense_meta, 9u32));
@@ -277,7 +286,14 @@ public machine test_instruction_roster_dense_sparse_and_duplicates()
             terminator: true
         }
     ];
-    let dup_meta: |ir|::RosterMeta = |ir|::build_instruction_roster(@mutable dup_rows[..], 4u64);
+    let dup_built: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(
+        @mutable dup_rows[..],
+        4u64,
+        @mutable roster_order[..],
+        @mutable roster_copy[..]
+    );
+    require_ok(dup_built.ok);
+    let dup_meta: |ir|::RosterMeta = dup_built.meta;
     require_ok(!dup_meta.has_dense_base && !dup_meta.unique_ids);
     // First match preserves block order (block 0 terminator).
     let first5: |ir|::RosterMatch = |ir|::roster_instruction_or_terminator(@dup_rows[..], dup_meta, 5u32);
@@ -372,7 +388,16 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
             terminator: true
         }
     ];
-    let roster_meta: |ir|::RosterMeta = |ir|::build_instruction_roster(@mutable roster_rows[..], 4u64);
+    mutable roster_order: [u64; 4];
+    mutable roster_copy: [|ir|::RosterRow; 4];
+    let roster_built: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(
+        @mutable roster_rows[..],
+        4u64,
+        @mutable roster_order[..],
+        @mutable roster_copy[..]
+    );
+    require_ok(roster_built.ok);
+    let roster_meta: |ir|::RosterMeta = roster_built.meta;
 
     // Inst 1: direct call to machine 5 (x86_64 linkage=8 -> caller_live=40).
     // Inst 2: resolved callable to machines [2, 9] (caller_live=40).
@@ -544,7 +569,16 @@ public machine test_physical_stack_demand_aarch64_cpu_feature_probe_and_arch_ref
     crashes? Trap {
     let machines: [u64; 1] = [5u64];
     mutable roster_rows: [|ir|::RosterRow; 1] = [|ir|::RosterRow { instruction_id: 1u32, block_index: 0u32, row_index: 0u32, terminator: false }];
-    let roster_meta: |ir|::RosterMeta = |ir|::build_instruction_roster(@mutable roster_rows[..], 1u64);
+    mutable roster_order: [u64; 1];
+    mutable roster_copy: [|ir|::RosterRow; 1];
+    let roster_built: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(
+        @mutable roster_rows[..],
+        1u64,
+        @mutable roster_order[..],
+        @mutable roster_copy[..]
+    );
+    require_ok(roster_built.ok);
+    let roster_meta: |ir|::RosterMeta = roster_built.meta;
     let probe_insts: [|psd|::SelectedCallInstRow; 1] = [|psd|::SelectedCallInstRow { instruction_id: 1u32, call_kind: |psd|::CALL_KIND_CPU_FEATURE_PROBE, is_tail_call: false, selected_target_or_contract: 0u64 }];
     let plain_insts: [|psd|::SelectedCallInstRow; 1] = [|psd|::SelectedCallInstRow { instruction_id: 1u32, call_kind: |psd|::CALL_KIND_NONE, is_tail_call: false, selected_target_or_contract: 0u64 }];
     let empty_contracts: [|psd|::CallContractRow; 0] = [];
@@ -1708,8 +1742,10 @@ public machine test_frame_contracts_and_operand_queries()
     require_ok(|s3_fp|::frame_protocol_codec(255u8) == |s3_fp|::CODEC_NONE);
 
     mutable rows: [|ir|::RosterRow; 1];
-    let meta: |ir|::RosterMeta = |ir|::build_instruction_roster(@mutable rows[..], 0u64);
-    require_ok(meta.len == 0u64);
+    mutable order_buf: [u64; 1];
+    mutable copy_buf: [|ir|::RosterRow; 1];
+    let built: |ir|::RosterBuildResult = |ir|::build_instruction_roster_with_scratch(@mutable rows[..], 0u64, @mutable order_buf[..], @mutable copy_buf[..]);
+    require_ok(built.ok && built.meta.len == 0u64);
 
     let ok_slots: [|inv|::FrameSlotInterval; 2] = [
         |inv|::FrameSlotInterval { slot_id: 0u64, offset: 0u64, size: 8u64 },

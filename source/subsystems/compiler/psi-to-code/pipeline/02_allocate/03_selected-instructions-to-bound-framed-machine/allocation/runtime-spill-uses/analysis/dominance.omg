@@ -2,7 +2,6 @@
 // and dominated-use verification for runtime spill rewrites.
 // Mirrors `allocation/recovery/runtime_spill_and_split/runtime_spill/dominance.rs` 1:1.
 
-public const DOM_MAX_BLOCKS: u64 = 64u64;
 public const DOM_NO_BLOCK: u32 = 4294967295u32;
 
 public const DOM_STATUS_OK: u8 = 0u8;
@@ -21,23 +20,6 @@ public data BlockDominanceHeader [copy] {
     function_index: u64;
     block_count: u64;
     postorder_len: u64;
-}
-
-public data BlockDominanceWorkspace {
-    function_index: u64;
-    block_count: u64;
-    enter: [u32; 64];
-    exit: [u32; 64];
-    rank: [u32; 64];
-    postorder: [u32; 64];
-    postorder_len: u64;
-    walk_block: [u32; 64];
-    walk_cursor: [u32; 64];
-    pred_offsets: [u32; 65];
-    pred_edges: [u32; 128];
-    immediate: [u32; 64];
-    first_child: [u32; 64];
-    next_sibling: [u32; 64];
 }
 
 machine init_dom_slices_loop(
@@ -787,47 +769,6 @@ public machine build_block_dominance_with_scratch(
     }
 }
 
-// Mirrors `BlockDominance::of_function` 1:1.
-public machine build_block_dominance(
-    function_index: u64,
-    entry_block: u64,
-    block_count: u64,
-    blocks: @[DomBlockSuccs],
-    ws: @mutable BlockDominanceWorkspace
-) -> u8 {
-    ws.function_index = 0u64;
-    ws.block_count = 0u64;
-    ws.postorder_len = 0u64;
-    match block_count > DOM_MAX_BLOCKS {
-        true -> DOM_STATUS_SOURCE_MISMATCH,
-        false -> {
-            mutable header: BlockDominanceHeader = BlockDominanceHeader { function_index: 0u64, block_count: 0u64, postorder_len: 0u64 };
-            let status: u8 = build_block_dominance_with_scratch(
-                function_index,
-                entry_block,
-                block_count,
-                blocks,
-                @mutable header,
-                @mutable ws.enter[..],
-                @mutable ws.exit[..],
-                @mutable ws.rank[..],
-                @mutable ws.postorder[..],
-                @mutable ws.walk_block[..],
-                @mutable ws.walk_cursor[..],
-                @mutable ws.pred_offsets[..],
-                @mutable ws.pred_edges[..],
-                @mutable ws.immediate[..],
-                @mutable ws.first_child[..],
-                @mutable ws.next_sibling[..]
-            );
-            ws.function_index = header.function_index;
-            ws.block_count = header.block_count;
-            ws.postorder_len = header.postorder_len;
-            status
-        }
-    }
-}
-
 // Unbounded slice-backed `BlockDominance::is_reachable`.
 public machine dominance_is_reachable_from(
     block_count: u64,
@@ -835,14 +776,6 @@ public machine dominance_is_reachable_from(
     block_index: u64
 ) -> bool8 {
     block_index < block_count && block_index < enter.length && enter[block_index] != DOM_NO_BLOCK
-}
-
-// Mirrors `BlockDominance::is_reachable` 1:1.
-public machine dominance_is_reachable(
-    ws: @BlockDominanceWorkspace,
-    block_index: u64
-) -> bool8 {
-    dominance_is_reachable_from(ws.block_count, @ws.enter[..], block_index)
 }
 
 // Unbounded slice-backed `BlockDominance::dominates`.
@@ -862,15 +795,6 @@ public machine dominance_dominates_from(
             a_enter != DOM_NO_BLOCK && t_enter != DOM_NO_BLOCK && a_enter <= t_enter && exit[target_block] <= exit[anchor_block]
         }
     }
-}
-
-// Mirrors `BlockDominance::dominates` 1:1.
-public machine dominance_dominates(
-    ws: @BlockDominanceWorkspace,
-    anchor_block: u64,
-    target_block: u64
-) -> bool8 {
-    dominance_dominates_from(ws.block_count, @ws.enter[..], @ws.exit[..], anchor_block, target_block)
 }
 
 machine check_dominated_uses_slices_loop(
@@ -919,20 +843,4 @@ public machine require_dominated_uses_from(
                 false -> check_dominated_uses_slices_loop(block_count, enter, exit, anchor_block, use_blocks, 0u64)
             }
     }
-}
-
-// Mirrors `dominance.rs::require_dominated_uses` 1:1.
-public machine require_dominated_uses(
-    ws: @BlockDominanceWorkspace,
-    function_index: u64,
-    block_count: u64,
-    anchor_block: u64,
-    use_blocks: @[u64]
-) -> u8 {
-    let header: BlockDominanceHeader = BlockDominanceHeader {
-        function_index: ws.function_index,
-        block_count: ws.block_count,
-        postorder_len: ws.postorder_len
-    };
-    require_dominated_uses_from(header, @ws.enter[..], @ws.exit[..], function_index, block_count, anchor_block, use_blocks)
 }

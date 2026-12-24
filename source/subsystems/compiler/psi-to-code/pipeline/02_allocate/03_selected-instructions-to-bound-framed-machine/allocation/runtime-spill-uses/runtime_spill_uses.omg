@@ -452,19 +452,22 @@ public machine rsu_is_spill_slot_reload_def(
     |cb|::is_spill_slot_reload_def(origin_kind, def_inst_kind, slot_is_local_spill)
 }
 
-public machine rsu_dominance_is_reachable(
-    ws: @|dom|::BlockDominanceWorkspace,
+public machine rsu_dominance_is_reachable_from(
+    block_count: u64,
+    enter: @[u32],
     block_index: u64
 ) -> bool8 {
-    |dom|::dominance_is_reachable(ws, block_index)
+    |dom|::dominance_is_reachable_from(block_count, enter, block_index)
 }
 
-public machine rsu_dominance_dominates(
-    ws: @|dom|::BlockDominanceWorkspace,
+public machine rsu_dominance_dominates_from(
+    block_count: u64,
+    enter: @[u32],
+    exit: @[u32],
     anchor_block: u64,
     target_block: u64
 ) -> bool8 {
-    |dom|::dominance_dominates(ws, anchor_block, target_block)
+    |dom|::dominance_dominates_from(block_count, enter, exit, anchor_block, target_block)
 }
 
 public machine rsu_snapshot_copy_source_use(
