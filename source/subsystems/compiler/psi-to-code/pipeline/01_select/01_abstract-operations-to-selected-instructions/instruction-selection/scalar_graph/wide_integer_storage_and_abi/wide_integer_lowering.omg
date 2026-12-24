@@ -2297,34 +2297,6 @@ public machine emit_wide_call_into(
     }
 }
 
-public machine emit_wide_call(
-    state: @mutable WideState,
-    insts: @mutable [WideInst],
-    slots: @mutable [WideFrameSlot],
-    regs: @mutable [WideRegRecord],
-    wide_defs: @mutable [WideDef],
-    narrow_defs: @[NarrowDef],
-    spec: WideCallSpec,
-    arg_operands: @[u64],
-    result_locations: @[|wide_abi|::WideLocationSpec],
-    call_operands_out: @mutable [u64]
-) -> WideCallEmitResult {
-    mutable result_regs_scratch: [u64; 64];
-    emit_wide_call_into(
-        state,
-        insts,
-        slots,
-        regs,
-        wide_defs,
-        narrow_defs,
-        spec,
-        arg_operands,
-        result_locations,
-        call_operands_out,
-        @mutable result_regs_scratch[..]
-    )
-}
-
 machine load_return_regs_loop(
     state: @mutable WideState,
     insts: @mutable [WideInst],

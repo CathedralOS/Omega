@@ -865,8 +865,19 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
     mutable reg_ranges_out: [|ft|::RegisterRangeEntry; 16];
     mutable block_offsets_out: [u64; 8];
     mutable block_entries_out: [|ft|::RegisterRangeEntry; 16];
+    mutable summaries: [|ft|::RegisterDefSummary; 8];
+    mutable pre_trap: [bool8; 8];
+    mutable unnormalized: [bool8; 8];
+    mutable canonical: [bool8; 8];
+    mutable param_offsets: [u64; 9];
+    mutable param_cursors: [u64; 8];
+    mutable param_args: [u64; 4];
+    mutable pred_offsets: [u64; 3];
+    mutable pred_cursors: [u64; 2];
+    mutable pred_edges: [|ft|::SelectedIncomingEdge; 4];
+    mutable single_defs: [|ft|::SingleDefReg; 8];
 
-    let res: |ft|::FactTransportResult = |ft|::project_function_selection_transport(
+    let res: |ft|::FactTransportResult = |ft|::project_function_selection_transport_into(
         @vregs[..],
         @blocks[..],
         @insts[..],
@@ -885,7 +896,18 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
         0u64,
         @mutable reg_ranges_out[..],
         @mutable block_offsets_out[..],
-        @mutable block_entries_out[..]
+        @mutable block_entries_out[..],
+        @mutable summaries[..],
+        @mutable pre_trap[..],
+        @mutable unnormalized[..],
+        @mutable canonical[..],
+        @mutable param_offsets[..],
+        @mutable param_cursors[..],
+        @mutable param_args[..],
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable pred_edges[..],
+        @mutable single_defs[..]
     );
     // r0, r1, r4 tainted (3); r5 pre-trap (1); r6 multi-def; ONLY r2, r3, r7 receive [0, 100]!
     require_true(res.has_selected_value_ranges);
@@ -1061,8 +1083,19 @@ public machine test_fact_transport_block_refinement_cfg_soundness_and_tracking()
     mutable reg_ranges_out: [|ft|::RegisterRangeEntry; 8];
     mutable block_offsets_out: [u64; 8];
     mutable block_entries_out: [|ft|::RegisterRangeEntry; 16];
+    mutable summaries: [|ft|::RegisterDefSummary; 1];
+    mutable pre_trap: [bool8; 1];
+    mutable unnormalized: [bool8; 1];
+    mutable canonical: [bool8; 1];
+    mutable param_offsets: [u64; 2];
+    mutable param_cursors: [u64; 1];
+    mutable param_args: [u64; 1];
+    mutable pred_offsets: [u64; 6];
+    mutable pred_cursors: [u64; 5];
+    mutable pred_edges: [|ft|::SelectedIncomingEdge; 4];
+    mutable single_defs: [|ft|::SingleDefReg; 1];
 
-    let res: |ft|::FactTransportResult = |ft|::project_function_selection_transport(
+    let res: |ft|::FactTransportResult = |ft|::project_function_selection_transport_into(
         @vregs[..],
         @blocks[..],
         @insts[..],
@@ -1081,7 +1114,18 @@ public machine test_fact_transport_block_refinement_cfg_soundness_and_tracking()
         d2,
         @mutable reg_ranges_out[..],
         @mutable block_offsets_out[..],
-        @mutable block_entries_out[..]
+        @mutable block_entries_out[..],
+        @mutable summaries[..],
+        @mutable pre_trap[..],
+        @mutable unnormalized[..],
+        @mutable canonical[..],
+        @mutable param_offsets[..],
+        @mutable param_cursors[..],
+        @mutable param_args[..],
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable pred_edges[..],
+        @mutable single_defs[..]
     );
     require_true(res.has_selected_value_ranges && res.register_range_count == 1u64);
     require_true(res.block_offset_count == 6u64 && res.block_entry_count == 2u64);
@@ -1378,30 +1422,6 @@ public machine test_unbounded_cfg_rpo_and_fact_transport_into()
         @mutable single_defs160[..]
     );
     require_true(!short_pred.has_selected_value_ranges && short_pred.block_entry_count == 0u64);
-
-    // Negative twin 3: legacy 128-reg/64-block facade fails closed on 160-reg/80-block input.
-    let legacy_res: |ft|::FactTransportResult = |ft|::project_function_selection_transport(
-        @vregs160[..],
-        @blocks80[..],
-        @insts[..],
-        @empty_ops[..],
-        @empty_u64[..],
-        @succs79[..],
-        @empty_binds[..],
-        0u64,
-        0u64,
-        @src_edges79[..],
-        @def_ranges160[..],
-        @refs1[..],
-        false,
-        @seeded160[..],
-        @empty_u64[..],
-        0u64,
-        @mutable reg_ranges_out[..],
-        @mutable block_offsets_out[..],
-        @mutable block_entries_out[..]
-    );
-    require_true(!legacy_res.has_selected_value_ranges && legacy_res.register_range_count == 0u64);
 }
 
 public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
