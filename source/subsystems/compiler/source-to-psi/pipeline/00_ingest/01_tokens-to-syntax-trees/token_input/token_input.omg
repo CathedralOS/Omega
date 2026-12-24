@@ -144,7 +144,8 @@ public machine cursor_advance(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor
 ) -> ParserCursor {
-    let limit: u64 = match cursor.end <= stream.token_len && cursor.end <= |cm|::COMPACT_MAX_TOKENS {
+    let stream_len: u64 = stream.token_len;
+    let limit: u64 = match cursor.end <= stream_len && stream_len <= |cm|::COMPACT_MAX_TOKENS {
         true -> cursor.end,
         false -> token_limit(stream, cursor.end)
     };
@@ -156,13 +157,19 @@ public machine cursor_advance(
                 false -> limit,
                 true -> {
                     let kind_one: u8 = stream.kinds[step_one];
-                    match kind_one < 2u8 || kind_one > 4u8 {
+                    match (kind_one -% 2u8) >= 3u8 {
                         true -> step_one,
                         false -> {
                             let step_two: u64 = step_one + 1u64;
-                            match step_two < limit && (stream.kinds[step_two] < 2u8 || stream.kinds[step_two] > 4u8) {
-                                true -> step_two,
-                                false -> skip_trivia_within(stream, step_two, limit)
+                            match step_two < limit {
+                                false -> limit,
+                                true -> {
+                                    let kind_two: u8 = stream.kinds[step_two];
+                                    match (kind_two -% 2u8) >= 3u8 {
+                                        true -> step_two,
+                                        false -> skip_trivia_within(stream, step_two + 1u64, limit)
+                                    }
+                                }
                             }
                         }
                     }

@@ -725,7 +725,7 @@ machine retain_spellings(
                                 }
                             },
                             true -> {
-                                let next: u64 = path_limit(stream, next_index, end_u32);
+                                let next: u64 = path_limit(stream, next_index, end_u32, classes);
                                 transition {
                                     next <= index || next > token_len -> false,
                                     _ -> {
@@ -774,23 +774,22 @@ machine retain_number(
 machine path_limit(
     stream: @|tokens|::CompactTokenStream,
     index: u64,
-    previous_end: u32
+    previous_end: u32,
+    classes: @[u8; 256]
 ) -> u64
     requires index <= |tokens|::COMPACT_MAX_TOKENS
     terminates by |tokens|::COMPACT_MAX_TOKENS - index {
     transition index >= stream.token_len || index >= |tokens|::COMPACT_MAX_TOKENS {
         true -> index,
         false -> {
-            let code: u8 = stream.kinds[index];
-            let is_path: bool8 = code == |tokens|::KIND_IDENTIFIER || (code >= |tokens|::KEYWORD_BASE && code < |tokens|::PUNCT_BASE) || code == |input|::PUNCT_PIPE
-                || code == |input|::PUNCT_COLON_COLON;
-            transition is_path {
+            let kind_class: u8 = classes[stream.kinds[index] as u64];
+            transition kind_class == 1u8 || kind_class == 2u8 {
                 false -> index,
                 true -> {
                     let start: u32 = stream.starts[index];
                     let end: u32 = stream.starts[index + 1u64];
                     transition start == previous_end && end > start {
-                        true -> path_limit(stream, index + 1u64, end),
+                        true -> path_limit(stream, index + 1u64, end, classes),
                         false -> index
                     }
                 }
