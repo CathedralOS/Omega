@@ -5,6 +5,7 @@ use callable_dispatch.omg as dispatch;
 use {interpreter_element_views}/representation_views.omg as representation;
 use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as machine_body;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
@@ -47,7 +48,8 @@ machine read_u128_le(
                 sign: 0u8,
                 width_bits: 128u16,
                 lo: lo_r.value,
-                hi: hi_r.value
+                hi: hi_r.value,
+                qualifications: 0u64
             },
         false -> |vals|::zero_val()
     }
@@ -79,7 +81,7 @@ machine local_operation(
         tag == 83u8 || tag == 84u8 || tag == 85u8 || tag == 89u8 || tag == 90u8 || tag == 91u8 || tag == 94u8 || tag == 98u8 -> true,
         tag == 101u8 || tag == 102u8 || tag == 103u8 || tag == 105u8 || tag == 108u8 || tag == 111u8 -> true,
         tag >= 112u8 && tag <= 118u8 -> true,
-        tag == 124u8 || tag == 138u8 || tag == 140u8 || tag == 151u8 || tag == 152u8 || tag == 155u8 || tag == 157u8 || tag == 159u8 -> true,
+        tag == 124u8 || tag == 138u8 || tag == 140u8 || tag == 146u8 || tag == 151u8 || tag == 152u8 || tag == 155u8 || tag == 157u8 || tag == 159u8 -> true,
         _ -> false
     }
 }
@@ -181,6 +183,40 @@ machine read_terminator(
     }
 }
 
+// Sentinel status used internally during indexing to distinguish unsupported
+// integer widths (>128, 0, unbounded i/u) from malformed wire structure.
+const INDEX_STATUS_UNAVAILABLE: u8 = 250u8;
+
+machine validate_value_declarations_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    remaining: u64
+) -> u8
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let decl: |callable|::ScalarDeclaration = |callable|::decode_value_declaration(reader, semantic);
+            transition {
+                decl.status != |codec|::CODEC_OK -> decl.status,
+                !|vals|::is_supported_scalar_type(decl.scalar_type) -> INDEX_STATUS_UNAVAILABLE,
+                _ -> validate_value_declarations_loop(reader, semantic, remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine validate_value_declarations(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8]
+) -> u8 {
+    let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+    match count.status != |codec|::CODEC_OK {
+        true -> count.status,
+        false -> validate_value_declarations_loop(reader, semantic, count.value as u64)
+    }
+}
+
 machine skip_ops_for_index(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -198,9 +234,11 @@ machine skip_ops_for_index(
             // The package's synthetic handler tests also build this index.
             // Only admitted_operation can authorize actual dispatch.
             let synthetic: bool8 = site.tag == 35u8 || site.tag == 93u8 || site.tag == 131u8;
+            let scalar_ok: bool8 = site.scalar.identity == 0u64 || |vals|::is_supported_scalar_type(site.scalar.scalar_type);
             transition {
                 site.error != |codec|::CODEC_OK -> site.error,
                 site.crossing -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                !scalar_ok -> INDEX_STATUS_UNAVAILABLE,
                 !synthetic && !admitted_operation(site, semantic, machines) -> |codec|::CODEC_ERR_INVALID_TAG,
                 calls.length > 0 && synthetic && !index_request(semantic, machine_id, site, calls, seen) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> skip_ops_for_index(reader, semantic, machines, machine_id, calls, seen, remaining - 1u64)
@@ -255,9 +293,14 @@ machine read_block_count(
     semantic: @[u8],
     is_entry: bool8
 ) -> |wire|::ReadU32Result {
+    let params_status: u8 = validate_value_declarations(reader, semantic);
+    let erased_status: u8 = match params_status == |codec|::CODEC_OK {
+        true -> |machine_body|::skip_value_declarations(reader, semantic),
+        false -> params_status
+    };
     let status: u8 = match {
-        |machine_body|::skip_value_declarations(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        |machine_body|::skip_value_declarations(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        erased_status == INDEX_STATUS_UNAVAILABLE -> INDEX_STATUS_UNAVAILABLE,
+        erased_status != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         |machine_body|::skip_proof_formals(reader, semantic) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> |machine_body|::skip_block_structural_params_pub(reader, semantic, is_entry)
     };
@@ -293,10 +336,13 @@ machine index_machine_blocks_loop(
                     vm.block_offsets[slot] = blk_off;
                     vm.block_total = slot + 1u64;
                     let count: |wire|::ReadU32Result = read_block_count(reader, semantic, blk_id.value == entry_block);
+                    let ops_status: u8 = match count.status == |codec|::CODEC_OK {
+                        true -> skip_ops_for_index(reader, semantic, machines, machine_id, calls, seen, count.value as u64),
+                        false -> count.status
+                    };
                     transition {
-                        count.status != |codec|::CODEC_OK -> |eng|::INIT_ERR_MALFORMED,
-                        skip_ops_for_index(reader, semantic, machines, machine_id, calls, seen, count.value as u64) != |codec|::CODEC_OK ->
-                            |eng|::INIT_ERR_MALFORMED,
+                        ops_status == INDEX_STATUS_UNAVAILABLE -> |eng|::INIT_ERR_UNAVAILABLE,
+                        ops_status != |codec|::CODEC_OK -> |eng|::INIT_ERR_MALFORMED,
                         read_terminator(reader, semantic, machines).status != |codec|::CODEC_OK -> |eng|::INIT_ERR_MALFORMED,
                         _ -> index_machine_blocks_loop(reader, semantic, machines, machine_id, calls, seen, entry_block, vm, remaining - 1u64)
                     }
@@ -604,6 +650,16 @@ machine index_one_structural_type(
                 true -> {
                     vm.zero_shapes[slot].shared_bytes = view.offset == row.payload_end && !row.header.shape.declares_requires && !row.header.owns_linear_claim
                         && row.header.no_code_affine_cleanup && row.header.descriptor_cleanup && is_shared_bytes(view.value);
+                    vm.zero_shapes[slot].is_bounded_owned_bytes = view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED;
+                    vm.zero_shapes[slot].is_byte_view = view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW || view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_VIEW;
+                    vm.zero_shapes[slot].byte_carrier_access = match view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED {
+                        true -> |tags|::ACCESS_OWNED,
+                        false -> view.value.access
+                    };
+                    vm.zero_shapes[slot].bounded_byte_cap = match view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED || view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_VIEW {
+                        true -> view.value.capacity,
+                        false -> 0u64
+                    };
                     |eng|::INIT_OK
                 }
             }

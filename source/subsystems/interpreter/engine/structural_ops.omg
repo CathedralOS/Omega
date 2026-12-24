@@ -3,6 +3,8 @@ use engine.omg as eng;
 use engine/indexing.omg as idx;
 use engine/paths_and_views.omg as paths;
 use {interpreter_element_views}/representation_views.omg as representation;
+use {interpreter_memory_references}/views/capture.omg;
+use {interpreter_memory_references}/views/origin_backings.omg as orig;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
 use {psi_artifact_wire}/codecs/storage/establish_reference.omg as references;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
@@ -729,6 +731,317 @@ machine exec_struct_leaf_copy(
                             }
                         }
                     }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Projected ReleaseReference (108), DecomposeStructuralValue (140),
+// and UpgradeMutability (146)
+// ============================================================================
+
+machine wire_access_to_origin_access(
+    wire_access: u8
+) -> u8 {
+    transition {
+        wire_access == |tags|::ACCESS_OWNED -> |orig|::ACCESS_OWNED,
+        wire_access == |tags|::ACCESS_SHARED_BORROW -> |orig|::ACCESS_SHARED_BORROW,
+        wire_access == |tags|::ACCESS_MUTABLE_BORROW -> |orig|::ACCESS_MUTABLE_BORROW,
+        wire_access == |tags|::ACCESS_WRITE_ONLY_BORROW -> |orig|::ACCESS_WRITE_ONLY_BORROW,
+        _ -> 255u8
+    }
+}
+
+machine eval_projected_release_segments_loop(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    acc: |st|::PathKey,
+    cur_type: u64,
+    remaining: u64
+) -> |paths|::PathRead
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> |paths|::PathRead { status: |codec|::CODEC_OK, path: acc, type_id: cur_type },
+        false -> {
+            let seg_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+            transition {
+                seg_tag.status != |codec|::CODEC_OK -> |paths|::PathRead { status: seg_tag.status, path: acc, type_id: cur_type },
+                // Projected ReleaseReference forbids Referent indirection (tag 3).
+                seg_tag.value == |places|::SEG_REFERENT -> |paths|::PathRead {
+                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        path: acc,
+                        type_id: cur_type
+                    },
+                _ -> {
+                    let dec: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(reader, semantic, seg_tag.value);
+                    match dec.status != |codec|::CODEC_OK {
+                        true -> |paths|::PathRead { status: dec.status, path: acc, type_id: cur_type },
+                        false ->
+                            match seg_tag.value {
+                                1u8 -> {
+                                    let base_ty: u64 = |idx|::unwrap_ref_type_loop(stypes, cur_type, 8u64);
+                                    let next_ty: u64 = |st|::lookup_field_target_type(vm, base_ty, acc, dec.value.field_index);
+                                    let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_FIELD, dec.value.field_index as u64);
+                                    eval_projected_release_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
+                                },
+                                2u8 -> {
+                                    let next_ty: u64 = |idx|::lookup_elem_target_type(stypes, cur_type);
+                                    let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_INDEX, dec.value.u64_a);
+                                    eval_projected_release_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
+                                },
+                                6u8 -> {
+                                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, dec.value.u64_a);
+                                    match got.found {
+                                        false -> |paths|::PathRead {
+                                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                                path: acc,
+                                                type_id: cur_type
+                                            },
+                                        true -> {
+                                            let next_ty: u64 = |idx|::lookup_elem_target_type(stypes, cur_type);
+                                            let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_INDEX, got.val.lo);
+                                            eval_projected_release_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
+                                        }
+                                    }
+                                },
+                                7u8 -> {
+                                    let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_CASE, dec.value.u64_a);
+                                    eval_projected_release_segments_loop(reader, semantic, stypes, vm, next_p, cur_type, remaining - 1u64)
+                                },
+                                _ -> |paths|::PathRead {
+                                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                        path: acc,
+                                        type_id: cur_type
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Tag 108: Projected ReleaseReference.
+// Validates non-empty Referent-free path into a live structural home, verifies
+// the projected slot holds a reference/view carrier and has not already been
+// released, marks the projection released, and removes any stored byte descriptor.
+machine exec_projected_release_reference(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    unit_result: bool8,
+    payload_end: u64
+) -> |eng|::OpOutcome {
+    let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 108u8 });
+    let place_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let place_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, place_id.value);
+    let seg_count: |wire|::ReadU32Result = match unit_result && place_id.status == |codec|::CODEC_OK && place_lookup.found {
+        true -> |wire|::read_u32(r, semantic),
+        false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
+    };
+    transition seg_count.status == |codec|::CODEC_OK && seg_count.value > 0u32 && (seg_count.value as u64) <= |st|::MAX_PATH_DEPTH {
+        false -> invalid,
+        true -> {
+            let proj: |paths|::PathRead = eval_projected_release_segments_loop(
+                r,
+                semantic,
+                stypes,
+                vm,
+                |st|::empty_path(),
+                place_lookup.binding.type_id,
+                seg_count.value as u64
+            );
+            let full_path: |st|::PathKey = |st|::path_concat_loop(place_lookup.binding.path, proj.path, 0u64);
+            let path_fits: bool8 = (full_path.len as u64) == (place_lookup.binding.path.len as u64) + (proj.path.len as u64);
+            let has_stored_descriptor: bool8 = |st|::byte_field_get(vm, place_lookup.binding.root_id, full_path).found;
+            let carrier_ok: bool8 = |idx|::is_handle_type(stypes, proj.type_id) || has_stored_descriptor;
+            transition proj.status == |codec|::CODEC_OK && r.offset == payload_end && path_fits && carrier_ok && !|st|::is_projected_released(
+                    vm,
+                    place_lookup.binding.root_id,
+                    full_path
+                ) {
+                false -> invalid,
+                true -> {
+                    _ = |st|::byte_field_remove(vm, place_lookup.binding.root_id, full_path);
+                    match |st|::mark_projected_released(vm, place_lookup.binding.root_id, full_path) {
+                        true -> |eng|::cont_op(),
+                        false -> invalid
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Tag 140: DecomposeStructuralValue.
+// Requires Unit result, an Owned structural argument, and a live home/projection
+// that has not already been decomposed.
+machine exec_decompose_structural_value(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    unit_result: bool8,
+    payload_end: u64
+) -> |eng|::OpOutcome {
+    let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 140u8 });
+    let sa: |paths|::StructArgRead = match unit_result {
+        true -> |paths|::eval_structural_argument_with_access(r, semantic, stypes, vm, |tags|::ACCESS_OWNED, false),
+        false -> |paths|::StructArgRead {
+                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                binding: |st|::empty_place()
+            }
+    };
+    transition sa.status == |codec|::CODEC_OK && r.offset == payload_end && !|st|::is_decomposed(vm, sa.binding.root_id, sa.binding.path) {
+        false -> invalid,
+        true ->
+            match |st|::mark_decomposed(vm, sa.binding.root_id, sa.binding.path) {
+                true -> |eng|::cont_op(),
+                false -> invalid
+            }
+    }
+}
+
+// Tag 146: UpgradeMutability (`native_borrows.md:14,66-76`, `capture.rs:1402-1540`).
+// Upgrades a SharedBorrow reference or view descriptor into an Affine MutableBorrow
+// via `{interpreter_memory_references}/views/capture.omg`.
+machine exec_upgrade_mutability(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    has_sres: bool8,
+    has_pres: bool8,
+    pres_id: u64,
+    pres_ty: u64,
+    multiplicity: u8,
+    has_claims: bool8,
+    payload_end: u64
+) -> |eng|::OpOutcome {
+    let invalid: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 146u8 });
+    let header_ok: bool8 = !has_sres && has_pres && multiplicity == |tags|::MULTIPLICITY_AFFINE && !has_claims && !|st|::frame_get_place(vm, pres_id).found;
+    let sa: |paths|::StructArgRead = match header_ok {
+        true -> |paths|::eval_structural_argument_with_access(r, semantic, stypes, vm, |tags|::ACCESS_SHARED_BORROW, false),
+        false -> |paths|::StructArgRead {
+                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                binding: |st|::empty_place()
+            }
+    };
+    transition sa.status == |codec|::CODEC_OK && r.offset == payload_end && sa.binding.kind != |st|::PLACE_BYTES_SEMANTIC {
+        false -> invalid,
+        true -> {
+            let src_row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, sa.binding.type_id, 0u64);
+            let res_row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, pres_ty, 0u64);
+            transition src_row.found && res_row.found && src_row.index < stypes.length && res_row.index < stypes.length && src_row.index < vm.zero_shapes.length
+                    && res_row.index < vm.zero_shapes.length {
+                false -> invalid,
+                true -> {
+                    let src_tag: u8 = stypes[src_row.index].header.shape.shape_tag;
+                    let res_tag: u8 = stypes[res_row.index].header.shape.shape_tag;
+                    let orig_src_acc: u8 = wire_access_to_origin_access(sa.binding.access);
+                    transition {
+                        src_tag == |stype|::TAG_REFERENCE && res_tag == |stype|::TAG_REFERENCE -> {
+                            let orig_in_acc: u8 = wire_access_to_origin_access(stypes[src_row.index].target_access);
+                            let orig_res_acc: u8 = wire_access_to_origin_access(stypes[res_row.index].target_access);
+                            let check: u8 = |capture|::validate_upgrade_mutability(
+                                true,
+                                orig_src_acc,
+                                stypes[src_row.index].target_type,
+                                stypes[res_row.index].target_type,
+                                orig_in_acc,
+                                orig_res_acc,
+                                false,
+                                false,
+                                0u8
+                            );
+                            transition check == |capture|::CAPTURE_ERR_OK {
+                                false -> invalid,
+                                true -> {
+                                    mutable upgraded: |st|::PlaceBinding = sa.binding;
+                                    upgraded.access = |tags|::ACCESS_MUTABLE_BORROW;
+                                    upgraded.type_id = pres_ty;
+                                    upgraded.layout.writable = true;
+                                    match |st|::frame_set_place(vm, pres_id, upgraded) {
+                                        true -> |eng|::cont_op(),
+                                        false -> invalid
+                                    }
+                                }
+                            }
+                        },
+                        src_tag == |stype|::TAG_BYTE_SEQUENCE && res_tag == |stype|::TAG_BYTE_SEQUENCE -> {
+                            let src_shape: |st|::ZeroShape = vm.zero_shapes[src_row.index];
+                            let res_shape: |st|::ZeroShape = vm.zero_shapes[res_row.index];
+                            let shapes_match: bool8 = src_shape.is_byte_view && res_shape.is_byte_view && src_shape.byte_carrier_access == |tags|::ACCESS_SHARED_BORROW
+                                && res_shape.byte_carrier_access == |tags|::ACCESS_MUTABLE_BORROW;
+                            let is_bounded_out: bool8 = res_shape.bounded_byte_cap > 0u64;
+                            let check: u8 = |capture|::validate_upgrade_view_descriptor(
+                                orig_src_acc,
+                                shapes_match,
+                                |capture|::MULTIPLICITY_AFFINE,
+                                false,
+                                has_claims,
+                                false,
+                                false,
+                                true,
+                                true,
+                                true,
+                                is_bounded_out,
+                                sa.binding.len,
+                                res_shape.bounded_byte_cap
+                            );
+                            transition check == |capture|::CAPTURE_ERR_OK {
+                                false -> invalid,
+                                true -> {
+                                    mutable upgraded: |st|::PlaceBinding = sa.binding;
+                                    upgraded.access = |tags|::ACCESS_MUTABLE_BORROW;
+                                    upgraded.type_id = pres_ty;
+                                    upgraded.layout.writable = true;
+                                    match |st|::frame_set_place(vm, pres_id, upgraded) {
+                                        true -> |eng|::cont_op(),
+                                        false -> invalid
+                                    }
+                                }
+                            }
+                        },
+                        src_tag == |stype|::TAG_ELEMENT_VIEW && res_tag == |stype|::TAG_ELEMENT_VIEW -> {
+                            let shapes_match: bool8 = stypes[src_row.index].target_type == stypes[res_row.index].target_type && stypes[src_row.index].target_access == |tags|::ACCESS_SHARED_BORROW
+                                && stypes[res_row.index].target_access == |tags|::ACCESS_MUTABLE_BORROW;
+                            let check: u8 = |capture|::validate_upgrade_view_descriptor(
+                                orig_src_acc,
+                                shapes_match,
+                                |capture|::MULTIPLICITY_AFFINE,
+                                false,
+                                has_claims,
+                                false,
+                                false,
+                                true,
+                                true,
+                                false,
+                                false,
+                                sa.binding.len,
+                                0u64
+                            );
+                            transition check == |capture|::CAPTURE_ERR_OK {
+                                false -> invalid,
+                                true -> {
+                                    mutable upgraded: |st|::PlaceBinding = sa.binding;
+                                    upgraded.access = |tags|::ACCESS_MUTABLE_BORROW;
+                                    upgraded.type_id = pres_ty;
+                                    upgraded.layout.writable = true;
+                                    match |st|::frame_set_place(vm, pres_id, upgraded) {
+                                        true -> |eng|::cont_op(),
+                                        false -> invalid
+                                    }
+                                }
+                            }
+                        },
+                        _ -> invalid
+                    }
+                }
             }
         }
     }

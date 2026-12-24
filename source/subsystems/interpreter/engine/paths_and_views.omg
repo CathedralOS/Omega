@@ -382,11 +382,25 @@ machine eval_structural_arguments_loop(
     transition idx >= total {
         true -> true,
         false -> {
+            mutable peek: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
+            let src_pid: |wire|::ReadU64Result = |wire|::read_id(@mutable peek, semantic);
             let got: StructArgRead = eval_structural_argument(reader, semantic, stypes, vm);
             transition got.status == |codec|::CODEC_OK && idx < |st|::MAX_TMP_ARGS {
                 false -> false,
                 true -> {
                     vm.tmp_places[idx] = got.binding;
+                    vm.tmp_ids[idx] = match src_pid.status == |codec|::CODEC_OK {
+                        true -> src_pid.value,
+                        false -> 0u64
+                    };
+                    let carried: |st|::PlaceQualificationSpans = match src_pid.status == |codec|::CODEC_OK && got.binding.path.len == 0u8 {
+                        true -> |st|::frame_get_place_quals(vm, src_pid.value),
+                        false -> |st|::PlaceQualificationSpans { .. }
+                    };
+                    vm.tmp_place_qual_start[idx] = carried.qual_start;
+                    vm.tmp_place_qual_end[idx] = carried.qual_end;
+                    vm.tmp_place_proj_qual_start[idx] = carried.proj_qual_start;
+                    vm.tmp_place_proj_qual_end[idx] = carried.proj_qual_end;
                     eval_structural_arguments_loop(reader, semantic, stypes, vm, idx + 1u64, total)
                 }
             }

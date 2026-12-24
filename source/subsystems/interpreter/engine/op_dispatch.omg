@@ -1,6 +1,5 @@
 // Top-level operation payload dispatch across scalar, atomic, byte/element, and structural rooms.
 use engine/byte_and_elem_ops.omg as elem_ops;
-use engine/calls_and_control.omg as ctl;
 use engine.omg as eng;
 use engine/indexing.omg as idx;
 use engine/paths_and_views.omg as paths;
@@ -14,9 +13,46 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
-use boundaries.omg as bounds;
 use memory/storage.omg as st;
 use instructions/values.omg as vals;
+
+machine exec_math_binary_primitive(
+    vm: @mutable |st|::InterpreterState,
+    prim: u8,
+    left: |vals|::ScalarVal,
+    right: |vals|::ScalarVal,
+    sres_ty: |places|::ScalarTypeWire,
+    sres_id: u64,
+    qualifications: u64
+) -> |eng|::OpOutcome {
+    let sign: u8 = sres_ty.sub_tag;
+    transition !|vals|::is_supported_int_carrier(sign, sres_ty.width_bits) {
+        true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+        false -> {
+            let w: u16 = |vals|::effective_width(sign, sres_ty.width_bits);
+            let ar: |vals|::ArithResult = match prim {
+                1u8 -> |vals|::int_add(left, right, sign, w, 2u8),
+                2u8 -> |vals|::int_sub(left, right, sign, w, 2u8),
+                3u8 -> |vals|::int_mul(left, right, sign, w, 2u8),
+                4u8 -> |vals|::int_divrem(left, right, sign, w, false, 2u8),
+                5u8 -> |vals|::int_divrem(left, right, sign, w, true, 2u8),
+                6u8 -> |vals|::int_shift(left, right, sign, w, false, false),
+                7u8 -> |vals|::int_shift(left, right, sign, w, true, false),
+                _ -> |vals|::ArithResult { status: |vals|::ARITH_ERR, val: |vals|::zero_val() }
+            };
+            transition {
+                ar.status == |vals|::ARITH_OK ->
+                    match |st|::frame_set_scalar(vm, sres_id, |vals|::with_qualifications(ar.val, qualifications)) {
+                        true -> |eng|::cont_op(),
+                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 29u8 })
+                    },
+                ar.status == |vals|::ARITH_TRAP -> |eng|::yield_op(|eng|::RunEvent::Crashed { cause: 1u8 }),
+                ar.status == |vals|::ARITH_UNAVAILABLE -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                _ -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 30u8 })
+            }
+        }
+    }
+}
 
 machine exec_op_payload(
     r: @mutable |wire|::WireReader,
@@ -41,14 +77,24 @@ machine exec_op_payload(
         // 1: IntegerConstant
         1u8 -> {
             let st_r: |wire|::ReadU8Result = |wire|::read_u8(r, semantic);
-            let raw: |vals|::ScalarVal = |idx|::read_u128_le(r, semantic);
-            transition st_r.status == |codec|::CODEC_OK && raw.tag == |vals|::VAL_INT && has_sres {
-                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 10u8 }),
-                true -> {
-                    let v: |vals|::ScalarVal = |vals|::int_val_from_type(sres_ty, raw.lo, raw.hi);
-                    match |st|::frame_set_scalar(vm, sres_id, v) {
-                        true -> |eng|::cont_op(),
-                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 11u8 })
+            transition {
+                st_r.status != |codec|::CODEC_OK || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 10u8 }),
+                !|vals|::is_supported_scalar_type(sres_ty) -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                st_r.value != 1u8 && st_r.value != 2u8 -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                _ -> {
+                    let raw: |vals|::ScalarVal = |idx|::read_u128_le(r, semantic);
+                    transition raw.tag == |vals|::VAL_INT {
+                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 10u8 }),
+                        true -> {
+                            let v: |vals|::ScalarVal = |vals|::with_qualifications(
+                                |vals|::int_val_from_type(sres_ty, raw.lo, raw.hi),
+                                site.scalar.qualifications
+                            );
+                            match v.tag == |vals|::VAL_INT && |st|::frame_set_scalar(vm, sres_id, v) {
+                                true -> |eng|::cont_op(),
+                                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 11u8 })
+                            }
+                        }
                     }
                 }
             }
@@ -82,11 +128,15 @@ machine exec_op_payload(
         19u8 -> {
             let aid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
             let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
-            transition aid.status == |codec|::CODEC_OK && got.found && has_sres {
-                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 16u8 }),
-                true -> {
+            transition {
+                aid.status != |codec|::CODEC_OK || !got.found || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 16u8 }),
+                !|vals|::is_supported_int_carrier(sres_ty.sub_tag, sres_ty.width_bits) -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                _ -> {
                     let w: u16 = |vals|::effective_width(sres_ty.sub_tag, sres_ty.width_bits);
-                    let v: |vals|::ScalarVal = |vals|::int_bitwise(got.val, got.val, sres_ty.sub_tag, w, 3u8);
+                    let v: |vals|::ScalarVal = |vals|::with_qualifications(
+                        |vals|::int_bitwise(got.val, got.val, sres_ty.sub_tag, w, 3u8),
+                        site.scalar.qualifications
+                    );
                     match |st|::frame_set_scalar(vm, sres_id, v) {
                         true -> |eng|::cont_op(),
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 17u8 })
@@ -102,10 +152,11 @@ machine exec_op_payload(
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 18u8 }),
                 true -> {
                     let cv: |vals|::ArithResult = |vals|::int_convert_exact(got.val, sres_ty.sub_tag, sres_ty.width_bits);
-                    transition cv.status == |vals|::ARITH_OK {
-                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 19u8 }),
-                        true ->
-                            match |st|::frame_set_scalar(vm, sres_id, cv.val) {
+                    transition {
+                        cv.status == |vals|::ARITH_UNAVAILABLE -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                        cv.status != |vals|::ARITH_OK -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 19u8 }),
+                        _ ->
+                            match |st|::frame_set_scalar(vm, sres_id, |vals|::with_qualifications(cv.val, site.scalar.qualifications)) {
                                 true -> |eng|::cont_op(),
                                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 20u8 })
                             }
@@ -120,10 +171,11 @@ machine exec_op_payload(
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 21u8 }),
                 true -> {
                     let cv: |vals|::ArithResult = |vals|::int_convert_exact(got.val, sres_ty.sub_tag, sres_ty.width_bits);
-                    transition cv.status == |vals|::ARITH_OK {
-                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 22u8 }),
-                        true ->
-                            match |st|::frame_set_scalar(vm, sres_id, cv.val) {
+                    transition {
+                        cv.status == |vals|::ARITH_UNAVAILABLE -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                        cv.status != |vals|::ARITH_OK -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 22u8 }),
+                        _ ->
+                            match |st|::frame_set_scalar(vm, sres_id, |vals|::with_qualifications(cv.val, site.scalar.qualifications)) {
                                 true -> |eng|::cont_op(),
                                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 23u8 })
                             }
@@ -147,11 +199,12 @@ machine exec_op_payload(
                                     let cv: |vals|::ArithResult = |vals|::int_convert_exact(got.val, sres_ty.sub_tag, sres_ty.width_bits);
                                     transition {
                                         cv.status == |vals|::ARITH_OK ->
-                                            match |st|::frame_set_scalar(vm, sres_id, cv.val) {
+                                            match |st|::frame_set_scalar(vm, sres_id, |vals|::with_qualifications(cv.val, site.scalar.qualifications)) {
                                                 true -> |eng|::cont_op(),
                                                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 26u8 })
                                             },
                                         cv.status == |vals|::ARITH_TRAP -> |eng|::yield_op(|eng|::RunEvent::Crashed { cause: 1u8 }),
+                                        cv.status == |vals|::ARITH_UNAVAILABLE -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                                         _ -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 27u8 })
                                     }
                                 }
@@ -167,29 +220,7 @@ machine exec_op_payload(
                             let l1: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, a1.value);
                             transition a1.status == |codec|::CODEC_OK && l0.found && l1.found {
                                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 28u8 }),
-                                true -> {
-                                    let sign: u8 = sres_ty.sub_tag;
-                                    let w: u16 = |vals|::effective_width(sign, sres_ty.width_bits);
-                                    let ar: |vals|::ArithResult = match prim.value {
-                                        1u8 -> |vals|::int_add(l0.val, l1.val, sign, w, 2u8),
-                                        2u8 -> |vals|::int_sub(l0.val, l1.val, sign, w, 2u8),
-                                        3u8 -> |vals|::int_mul(l0.val, l1.val, sign, w, 2u8),
-                                        4u8 -> |vals|::int_divrem(l0.val, l1.val, sign, w, false, 2u8),
-                                        5u8 -> |vals|::int_divrem(l0.val, l1.val, sign, w, true, 2u8),
-                                        6u8 -> |vals|::int_shift(l0.val, l1.val, sign, w, false, false),
-                                        7u8 -> |vals|::int_shift(l0.val, l1.val, sign, w, true, false),
-                                        _ -> |vals|::ArithResult { status: |vals|::ARITH_ERR, val: |vals|::zero_val() }
-                                    };
-                                    transition {
-                                        ar.status == |vals|::ARITH_OK ->
-                                            match |st|::frame_set_scalar(vm, sres_id, ar.val) {
-                                                true -> |eng|::cont_op(),
-                                                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 29u8 })
-                                            },
-                                        ar.status == |vals|::ARITH_TRAP -> |eng|::yield_op(|eng|::RunEvent::Crashed { cause: 1u8 }),
-                                        _ -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 30u8 })
-                                    }
-                                }
+                                true -> exec_math_binary_primitive(vm, prim.value, l0.val, l1.val, sres_ty, sres_id, site.scalar.qualifications)
                             }
                         }
                     }
@@ -228,9 +259,11 @@ machine exec_op_payload(
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 35u8 }),
                 true -> {
                     let rv: |vals|::ArithResult = |vals|::scalar_rep_view(got.val, sres_ty);
-                    match rv.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, sres_id, rv.val) {
-                        true -> |eng|::cont_op(),
-                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 36u8 })
+                    transition {
+                        rv.status == |vals|::ARITH_UNAVAILABLE -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                        rv.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, sres_id, |vals|::with_qualifications(rv.val, site.scalar.qualifications)) ->
+                            |eng|::cont_op(),
+                        _ -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 36u8 })
                     }
                 }
             }
@@ -242,9 +275,11 @@ machine exec_op_payload(
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 37u8 }),
                 true -> {
                     let rv: |vals|::ArithResult = |vals|::scalar_rep_view(got.val, sres_ty);
-                    match rv.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, sres_id, rv.val) {
-                        true -> |eng|::cont_op(),
-                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 38u8 })
+                    transition {
+                        rv.status == |vals|::ARITH_UNAVAILABLE -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                        rv.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, sres_id, |vals|::with_qualifications(rv.val, site.scalar.qualifications)) ->
+                            |eng|::cont_op(),
+                        _ -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 38u8 })
                     }
                 }
             }
@@ -261,51 +296,18 @@ machine exec_op_payload(
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 39u8 }),
                 true -> {
                     let rv: |vals|::ArithResult = |vals|::int_bit_op(bop.value, got.val, sres_ty);
-                    match rv.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, sres_id, rv.val) {
-                        true -> |eng|::cont_op(),
-                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 40u8 })
-                    }
-                }
-            }
-        },
-        // 35: BoundaryCall. Resolve through this invocation's installation
-        // before reading the arguments. Never fall through to a host import.
-        35u8 -> {
-            let id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
-            let count: u64 = vm.provider_count;
-            let machines: u64 = summary.counts.machine_count;
-            transition {
-                id.status != |codec|::CODEC_OK || count == 0 || count != summary.counts.boundary_machine_count || count > tables.boundary_machines.length || machines > tables.machines.length ->
-                    |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused),
-                _ -> {
-                    let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(@tables.boundary_machines[..count], id.value);
                     transition {
-                        !found.found || found.index >= count || found.index >= vm.provider_machines.length -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
-                        _ -> {
-                            let body: u64 = vm.provider_machines[found.index];
-                            let args: |ctl|::CallCounts = |ctl|::evaluate_boundary_arguments(r, semantic, stypes, vm);
-                            transition {
-                                !args.ok || args.structural != 0 || body == 0 -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 95u8 }),
-                                _ ->
-                                    |ctl|::call_provider(
-                                        semantic,
-                                        @tables.machines[..machines],
-                                        stypes,
-                                        vm,
-                                        fidx,
-                                        body,
-                                        args,
-                                        has_sres,
-                                        sres_id,
-                                        has_pres,
-                                        pres_id
-                                    )
-                            }
-                        }
+                        rv.status == |vals|::ARITH_UNAVAILABLE -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                        rv.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, sres_id, |vals|::with_qualifications(rv.val, site.scalar.qualifications)) ->
+                            |eng|::cont_op(),
+                        _ -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 40u8 })
                     }
                 }
             }
         },
+        // 35: BoundaryCall. Resolve strictly via this invocation's installed
+        // provider machines or exact host-installed adapter slots keyed by BoundaryMachineId.
+        35u8 -> |eng|::exec_boundary_call_op(r, semantic, summary, tables, stypes, vm, fidx, has_sres, sres_id, sres_ty, has_pres, pres_id),
         // 33: Call (scalar args only)
         33u8 -> |eng|::exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
         // 34: CallUnit, 39: CallStructuralScalar, 50: CallStructuralWithScalarArguments
@@ -654,12 +656,26 @@ machine exec_op_payload(
                 }
             }
         },
-        // 69, 111, 124: EstablishReference / MoveStructuralValue / UpgradeMutability
+        // 69, 111: EstablishReference (plain / with storage), 124: MoveStructuralValue, 146: UpgradeMutability
         69u8 -> |struct_ops|::exec_rebind_struct_arg(r, semantic, stypes, vm, has_pres, pres_id),
         111u8 -> |struct_ops|::establish_stored_reference(r, semantic, stypes, vm, has_pres, pres_id, pres_ty, multiplicity),
         124u8 -> |struct_ops|::exec_rebind_struct_arg(r, semantic, stypes, vm, has_pres, pres_id),
-        // A root release ends the carrier. A projected release leaves
-        // the enclosing place available for its remaining fields.
+        146u8 ->
+            |struct_ops|::exec_upgrade_mutability(
+                r,
+                semantic,
+                stypes,
+                vm,
+                has_sres,
+                has_pres,
+                pres_id,
+                pres_ty,
+                multiplicity,
+                site.claims.count != 0u64,
+                site.payload_end
+            ),
+        // A root release ends the carrier. A projected release validates the
+        // non-empty Referent-free path and retires the projected reference/view.
         70u8 -> {
             let place: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
             match place.status == |codec|::CODEC_OK && |st|::frame_release_place(vm, place.value) {
@@ -667,8 +683,8 @@ machine exec_op_payload(
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 70 })
             }
         },
-        108u8 -> |eng|::cont_op(),
-        140u8 -> |eng|::cont_op(),
+        108u8 -> |struct_ops|::exec_projected_release_reference(r, semantic, stypes, vm, !has_sres && !has_pres, site.payload_end),
+        140u8 -> |struct_ops|::exec_decompose_structural_value(r, semantic, stypes, vm, !has_sres && !has_pres, site.payload_end),
         // 45: NearestIeeeFloatFusedMultiplyAdd
         45u8 -> |scalar_ops|::exec_ieee_float_fma(r, semantic, vm, has_sres, sres_id, sres_ty),
         // 65: IeeeFloatCompare
@@ -687,7 +703,7 @@ machine exec_op_payload(
         // 95: EstablishByteSequenceConcatenation
         95u8 -> |elem_ops|::exec_byte_sequence_concat(r, semantic, stypes, vm, has_pres, pres_id, pres_ty),
         // 96: ByteSequenceStore
-        96u8 -> |elem_ops|::exec_byte_sequence_store(r, semantic, vm),
+        96u8 -> |elem_ops|::exec_byte_sequence_store(r, semantic, stypes, vm, !has_sres && !has_pres),
         // 104: ByteSequencePredicate
         104u8 -> |elem_ops|::exec_byte_sequence_predicate_op(r, semantic, stypes, vm, has_sres, sres_id, sres_ty),
         // 105: ByteSequenceEqual
@@ -752,7 +768,7 @@ machine exec_op_payload(
             let idx_v: |st|::ScalarLookupResult = |paths|::view_count(vm, idx_id.value);
             let val_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, val_id.value);
             let len_v: |st|::ScalarLookupResult = |paths|::view_count(vm, len_id.value);
-            transition len_id.status == |codec|::CODEC_OK && idx_v.found && val_v.found && len_v.found {
+            transition !has_sres && !has_pres && len_id.status == |codec|::CODEC_OK && idx_v.found && val_v.found && len_v.found {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 70u8 }),
                 true ->
                     match |st|::write_place_le_scalar(vm, sa.binding, len_v.val.lo, idx_v.val.lo, val_v.val) {
@@ -762,8 +778,8 @@ machine exec_op_payload(
             }
         },
         // 113: ByteSequenceSubslice, 114: ElementViewSubslice
-        113u8 -> |elem_ops|::exec_subslice_op(r, semantic, stypes, vm, false, has_pres, pres_id, multiplicity),
-        114u8 -> |elem_ops|::exec_subslice_op(r, semantic, stypes, vm, true, has_pres, pres_id, multiplicity),
+        113u8 -> |elem_ops|::exec_subslice_op(r, semantic, stypes, vm, false, has_pres, pres_id, pres_ty, multiplicity),
+        114u8 -> |elem_ops|::exec_subslice_op(r, semantic, stypes, vm, true, has_pres, pres_id, pres_ty, multiplicity),
         // 77: MoveStructuralField
         77u8 -> |struct_ops|::exec_move_struct_field(r, semantic, stypes, vm, has_pres, pres_id, pres_ty),
         // 78, 118, 157: StoreStructuralField
@@ -809,10 +825,11 @@ machine exec_op_payload(
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 75u8 }),
                         true -> {
                             let ar: |vals|::ArithResult = |scalar_ops|::exec_scalar_binary_arith(tag, l0.val, l1.val, sres_ty);
-                            transition ar.status == |vals|::ARITH_OK {
-                                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 76u8 }),
-                                true ->
-                                    match |st|::frame_set_scalar(vm, sres_id, ar.val) {
+                            transition {
+                                ar.status == |vals|::ARITH_UNAVAILABLE -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                                ar.status != |vals|::ARITH_OK -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 76u8 }),
+                                _ ->
+                                    match |st|::frame_set_scalar(vm, sres_id, |vals|::with_qualifications(ar.val, site.scalar.qualifications)) {
                                         true -> |eng|::cont_op(),
                                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 77u8 })
                                     }

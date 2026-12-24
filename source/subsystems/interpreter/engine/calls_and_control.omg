@@ -6,6 +6,7 @@ use engine/structural_ops.omg as struct_ops;
 use record_requests.omg as requests;
 use memory/aggregate_results.omg as aggregates;
 use memory/resident_results.omg as resident;
+use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as machine_body;
@@ -176,6 +177,8 @@ machine charge_successor(
 machine exec_successor_edge(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     kind: u8
@@ -214,12 +217,31 @@ machine exec_successor_edge(
                         0u64,
                         stcnt.value as u64
                     );
-                    transition st_ok {
+                    let clean_cnt: |wire|::ReadU64Result = match st_ok {
+                        true -> |wire|::read_bounded_count(r, semantic, 9u64),
+                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
+                    };
+                    transition clean_cnt.status == |codec|::CODEC_OK {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 110u8 }),
                         true ->
-                            match |eng|::enter_block(semantic, stypes, vm, target.value, false, scnt.value as u64, stcnt.value as u64) {
-                                true -> |eng|::cont_op(),
-                                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 111u8 })
+                            match clean_cnt.value == 0u64 {
+                                true ->
+                                    match |eng|::enter_block(semantic, stypes, vm, target.value, false, scnt.value as u64, stcnt.value as u64) {
+                                        true -> |eng|::cont_op(),
+                                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 111u8 })
+                                    },
+                                false ->
+                                    |eng|::begin_successor_cleanup(
+                                        semantic,
+                                        summary,
+                                        tables,
+                                        vm,
+                                        target.value,
+                                        scnt.value as u64,
+                                        stcnt.value as u64,
+                                        r.offset,
+                                        clean_cnt.value
+                                    )
                             }
                     }
                 }
@@ -264,9 +286,77 @@ machine eval_case_field_payloads_loop(
     }
 }
 
+machine finish_structural_case_arm(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    root_id: u64,
+    base_path: |st|::PathKey,
+    owner_type: u64,
+    active_case: u64,
+    edge_id: u64,
+    target_block: u64
+) -> |eng|::OpOutcome {
+    let charged: |eng|::OpOutcome = charge_successor(vm, edge_id, |schedule|::TERM_STRUCTURAL_CASE);
+    transition charged.kind != 0u8 {
+        true -> charged,
+        false -> {
+            let fcnt: |wire|::ReadU32Result = |wire|::read_u32(r, semantic);
+            let f_ok: bool8 = fcnt.status == |codec|::CODEC_OK && eval_case_field_payloads_loop(
+                r,
+                semantic,
+                vm,
+                root_id,
+                base_path,
+                owner_type,
+                active_case,
+                0u64,
+                fcnt.value as u64
+            );
+            let stcnt: |wire|::ReadU32Result = match f_ok {
+                true -> |wire|::read_u32(r, semantic),
+                false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
+            };
+            let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && |paths|::eval_structural_arguments_loop(r, semantic, stypes, vm, 0u64, stcnt.value as u64);
+            let clean_cnt: |wire|::ReadU64Result = match st_ok {
+                true -> |wire|::read_bounded_count(r, semantic, 9u64),
+                false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
+            };
+            transition clean_cnt.status == |codec|::CODEC_OK {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 117u8 }),
+                true ->
+                    match clean_cnt.value == 0u64 {
+                        true ->
+                            match |eng|::enter_block(semantic, stypes, vm, target_block, false, fcnt.value as u64, stcnt.value as u64) {
+                                true -> |eng|::cont_op(),
+                                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 117u8 })
+                            },
+                        false ->
+                            |eng|::begin_successor_cleanup(
+                                semantic,
+                                summary,
+                                tables,
+                                vm,
+                                target_block,
+                                fcnt.value as u64,
+                                stcnt.value as u64,
+                                r.offset,
+                                clean_cnt.value
+                            )
+                    }
+            }
+        }
+    }
+}
+
 machine exec_structural_case_arms(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     root_id: u64,
@@ -292,42 +382,21 @@ machine exec_structural_case_arms(
                 true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 116u8 }),
                 false ->
                     match cid.value == active_case {
-                        true -> {
-                            let charged: |eng|::OpOutcome = charge_successor(vm, edge_id.value, |schedule|::TERM_STRUCTURAL_CASE);
-                            transition charged.kind != 0u8 {
-                                true -> charged,
-                                false -> {
-                                    let fcnt: |wire|::ReadU32Result = |wire|::read_u32(r, semantic);
-                                    let f_ok: bool8 = fcnt.status == |codec|::CODEC_OK && eval_case_field_payloads_loop(
-                                        r,
-                                        semantic,
-                                        vm,
-                                        root_id,
-                                        base_path,
-                                        owner_type,
-                                        active_case,
-                                        0u64,
-                                        fcnt.value as u64
-                                    );
-                                    let stcnt: |wire|::ReadU32Result = match f_ok {
-                                        true -> |wire|::read_u32(r, semantic),
-                                        false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
-                                    };
-                                    let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && |paths|::eval_structural_arguments_loop(
-                                        r,
-                                        semantic,
-                                        stypes,
-                                        vm,
-                                        0u64,
-                                        stcnt.value as u64
-                                    );
-                                    match st_ok && |eng|::enter_block(semantic, stypes, vm, target.value, false, fcnt.value as u64, stcnt.value as u64) {
-                                        true -> |eng|::cont_op(),
-                                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 117u8 })
-                                    }
-                                }
-                            }
-                        },
+                        true ->
+                            finish_structural_case_arm(
+                                r,
+                                semantic,
+                                summary,
+                                tables,
+                                stypes,
+                                vm,
+                                root_id,
+                                base_path,
+                                owner_type,
+                                active_case,
+                                edge_id.value,
+                                target.value
+                            ),
                         false -> {
                             let s0: u8 = |machine_body|::skip_counted_ids(r, semantic);
                             let s1: u8 = match s0 == |codec|::CODEC_OK {
@@ -340,7 +409,20 @@ machine exec_structural_case_arms(
                             };
                             match s2 != |codec|::CODEC_OK {
                                 true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 118u8 }),
-                                false -> exec_structural_case_arms(r, semantic, stypes, vm, root_id, base_path, owner_type, active_case, remaining - 1u64)
+                                false ->
+                                    exec_structural_case_arms(
+                                        r,
+                                        semantic,
+                                        summary,
+                                        tables,
+                                        stypes,
+                                        vm,
+                                        root_id,
+                                        base_path,
+                                        owner_type,
+                                        active_case,
+                                        remaining - 1u64
+                                    )
                             }
                         }
                     }

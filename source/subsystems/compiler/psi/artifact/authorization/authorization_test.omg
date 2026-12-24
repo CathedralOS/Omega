@@ -1221,3 +1221,48 @@ public machine test_unbounded_selection_questions_slices(
     );
     require_true(admit_refused == |sq|::SQ_ERR_CUSTODY_REFUSED);
 }
+
+public machine test_authorization_rejects_forged_identities_and_invalid_trust(
+    bufs: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap {
+    |auth|::trust_issuer_init(@mutable bufs.issuer);
+    // Empty producer description must fail closed.
+    let empty_desc: [u8; 1] = [0u8];
+    require_true(!|auth|::host_trust_accept(@mutable bufs.issuer, @empty_desc[..0u64], @mutable bufs.trust_a));
+    // Valid non-empty description succeeds.
+    let desc: [u8; 8] = "producer";
+    require_true(|auth|::host_trust_accept(@mutable bufs.issuer, @desc[..], @mutable bufs.trust_a));
+
+    // Zero artifact identity must fail closed on both authorized and contained routes.
+    let zero_id: |auth|::TerminalArtifactIdentity = make_id32(0u8);
+    let h_zero: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle { identity: zero_id, prep_status: |auth|::PREP_OK };
+    require_true(|auth|::authorize_terminal_artifact(h_zero, true, @bufs.trust_a).status == |auth|::TRUST_ERR_EXEC_PREP);
+    require_true(|auth|::admit_contained_interpretation(h_zero).status == |auth|::TRUST_ERR_EXEC_PREP);
+
+    // Unknown prep_status must fail closed.
+    let valid_id: |auth|::TerminalArtifactIdentity = make_id32(7u8);
+    let h_unknown_prep: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle { identity: valid_id, prep_status: 99u8 };
+    require_true(|auth|::authorize_terminal_artifact(h_unknown_prep, true, @bufs.trust_a).status == |auth|::TRUST_ERR_EXEC_PREP);
+    require_true(|auth|::admit_contained_interpretation(h_unknown_prep).status == |auth|::TRUST_ERR_EXEC_PREP);
+
+    // Forged HostProducerTrust with empty or oversized description must fail closed.
+    mutable forged_trust: |auth|::HostProducerTrust;
+    forged_trust.token = 42u64;
+    forged_trust.desc_len = 0u64;
+    let h_ok: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle { identity: valid_id, prep_status: |auth|::PREP_OK };
+    require_true(|auth|::authorize_terminal_artifact(h_ok, true, @forged_trust).status == |auth|::TRUST_ERR_PRODUCER_REQUIRED);
+    forged_trust.desc_len = |auth|::TRUST_MAX_DESC + 1u64;
+    require_true(|auth|::authorize_terminal_artifact(h_ok, true, @forged_trust).status == |auth|::TRUST_ERR_PRODUCER_REQUIRED);
+
+    // Forged AuthorizedTerminalArtifact with zero identity or invalid producer must fail closed in require_artifact / admitted_authorized.
+    mutable forged_auth: |auth|::AuthorizedTerminalArtifact;
+    forged_auth.identity = valid_id;
+    forged_auth.producer = forged_trust;
+    require_true(|auth|::authorized_require_artifact(@forged_auth, @valid_id) == |auth|::TRUST_ERR_ARTIFACT_MISMATCH);
+    require_true(|auth|::admitted_authorized(|auth|::AdmittedTerminalArtifact::Authorized { artifact: forged_auth }).status == |auth|::TRUST_ERR_PRODUCER_REQUIRED);
+
+    mutable forged_cont: |auth|::ContainedTerminalArtifact;
+    require_true(|auth|::contained_require_artifact(@forged_cont, @zero_id) == |auth|::TRUST_ERR_ARTIFACT_MISMATCH);
+}

@@ -24,6 +24,7 @@ machine exec_subslice_op(
     is_element_view: bool8,
     has_pres: bool8,
     pres_id: u64,
+    pres_ty: u64,
     multiplicity: u8
 ) -> |eng|::OpOutcome {
     let sa: |paths|::StructArgRead = |paths|::eval_structural_argument(r, semantic, stypes, vm);
@@ -47,10 +48,32 @@ machine exec_subslice_op(
         true ->
             match is_element_view {
                 false -> {
-                    let sliced_bytes: |st|::PlaceLookupResult = |st|::subslice_byte_place(sa.binding, st_v.val.lo, en_v.val.lo);
-                    match sliced_bytes.found && |st|::frame_set_place(vm, pres_id, sliced_bytes.binding) {
-                        true -> |eng|::cont_op(),
-                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 73u8 })
+                    let requested_access: u8 = match multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED {
+                        true -> |tags|::ACCESS_SHARED_BORROW,
+                        false ->
+                            match multiplicity == |tags|::MULTIPLICITY_AFFINE {
+                                true -> |tags|::ACCESS_MUTABLE_BORROW,
+                                false -> 0u8
+                            }
+                    };
+                    let res_row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, pres_ty, 0u64);
+                    let res_type_ok: bool8 = res_row.found && res_row.index < stypes.length && res_row.index < vm.zero_shapes.length && stypes[res_row.index].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE
+                        && vm.zero_shapes[res_row.index].is_byte_view && vm.zero_shapes[res_row.index].byte_carrier_access == requested_access;
+                    transition requested_access != 0u8 && res_type_ok {
+                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 72u8 }),
+                        true -> {
+                            let sliced_bytes: |st|::PlaceLookupResult = |st|::subslice_byte_place_checked(
+                                sa.binding,
+                                st_v.val.lo,
+                                en_v.val.lo,
+                                requested_access,
+                                pres_ty
+                            );
+                            match sliced_bytes.found && |st|::frame_set_place(vm, pres_id, sliced_bytes.binding) {
+                                true -> |eng|::cont_op(),
+                                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 73u8 })
+                            }
+                        }
                     }
                 },
                 true -> {
@@ -166,35 +189,47 @@ machine exec_byte_sequence_concat(
         true -> |wire|::read_id(r, semantic).status,
         false -> right_op.status
     };
-    transition obl_status == |codec|::CODEC_OK && has_pres {
+    let res_row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, pres_ty, 0u64);
+    let left_len: u64 = left_op.binding.len;
+    let right_len: u64 = right_op.binding.len;
+    let readable_inputs: bool8 = left_op.binding.access != |tags|::ACCESS_WRITE_ONLY_BORROW && right_op.binding.access != |tags|::ACCESS_WRITE_ONLY_BORROW;
+    transition obl_status == |codec|::CODEC_OK && has_pres && readable_inputs && res_row.found && res_row.index < stypes.length && res_row.index < vm.zero_shapes.length
+            && left_len <= 18446744073709551615u64 - right_len {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 175u8 }),
         true -> {
-            let allocated: |st|::ArenaAllocResult = |st|::concat_place_bytes_to_arena(
-                semantic,
-                vm,
-                left_op.binding,
-                left_op.binding.len,
-                right_op.binding,
-                right_op.binding.len
-            );
-            transition allocated.ok {
-                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 176u8 }),
+            let is_bounded_owned: bool8 = stypes[res_row.index].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE && vm.zero_shapes[res_row.index].is_bounded_owned_bytes;
+            let declared_cap: u64 = vm.zero_shapes[res_row.index].bounded_byte_cap;
+            let combined_len: u64 = left_len + right_len;
+            transition is_bounded_owned && combined_len <= declared_cap {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 175u8 }),
                 true -> {
-                    let combined_len: u64 = |vals|::wadd64(left_op.binding.len, right_op.binding.len);
-                    let binding: |st|::PlaceBinding = |st|::PlaceBinding {
-                        access: |tags|::ACCESS_OWNED,
-                        kind: |st|::PLACE_BYTES_ARENA,
-                        layout: |st|::plain_layout(),
-                        root_id: |st|::fresh_root_id(vm),
-                        type_id: pres_ty,
-                        offset: allocated.offset,
-                        len: combined_len,
-                        cap: combined_len,
-                        path: |st|::empty_path()
-                    };
-                    match |st|::frame_set_place(vm, pres_id, binding) {
-                        true -> |eng|::cont_op(),
-                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 177u8 })
+                    let allocated: |st|::ArenaAllocResult = |st|::concat_place_bytes_to_arena(
+                        semantic,
+                        vm,
+                        left_op.binding,
+                        left_len,
+                        right_op.binding,
+                        right_len
+                    );
+                    transition allocated.ok {
+                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 176u8 }),
+                        true -> {
+                            let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                                access: |tags|::ACCESS_OWNED,
+                                kind: |st|::PLACE_BYTES_ARENA,
+                                layout: |st|::plain_layout(),
+                                root_id: |st|::fresh_root_id(vm),
+                                type_id: pres_ty,
+                                offset: allocated.offset,
+                                len: combined_len,
+                                cap: declared_cap,
+                                path: |st|::empty_path()
+                            };
+                            match |st|::frame_set_place(vm, pres_id, binding) {
+                                true -> |eng|::cont_op(),
+                                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 177u8 })
+                            }
+                        }
                     }
                 }
             }
@@ -205,7 +240,9 @@ machine exec_byte_sequence_concat(
 machine exec_byte_sequence_store(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
-    vm: @mutable |st|::InterpreterState
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    unit_result: bool8
 ) -> |eng|::OpOutcome {
     let dest_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
     let src_id: |wire|::ReadU64Result = match dest_id.status == |codec|::CODEC_OK {
@@ -216,24 +253,42 @@ machine exec_byte_sequence_store(
         true -> |wire|::read_id(r, semantic),
         false -> |wire|::ReadU64Result { status: src_id.status, value: 0u64 }
     };
+    let obl_id: |wire|::ReadU64Result = match len_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(r, semantic),
+        false -> |wire|::ReadU64Result { status: len_id.status, value: 0u64 }
+    };
     let dest_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, dest_id.value);
     let src_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, src_id.value);
     let len_lookup: |st|::ScalarLookupResult = |paths|::view_count(vm, len_id.value);
-    transition len_id.status == |codec|::CODEC_OK && dest_lookup.found && src_lookup.found && len_lookup.found && len_lookup.val.lo == src_lookup.binding.len {
+    let dest_row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, dest_lookup.binding.type_id, 0u64);
+    let dest_writable: bool8 = dest_lookup.binding.kind != |st|::PLACE_BYTES_SEMANTIC && dest_lookup.binding.access != |tags|::ACCESS_SHARED_BORROW
+        && (dest_lookup.binding.access == |tags|::ACCESS_OWNED || dest_lookup.binding.access == |tags|::ACCESS_MUTABLE_BORROW || dest_lookup.binding.access == |tags|::ACCESS_WRITE_ONLY_BORROW);
+    let src_readable: bool8 = src_lookup.binding.access != |tags|::ACCESS_WRITE_ONLY_BORROW && (src_lookup.binding.kind == |st|::PLACE_BYTES_SEMANTIC
+        || src_lookup.binding.kind == |st|::PLACE_BYTES_ARENA);
+    transition unit_result && obl_id.status == |codec|::CODEC_OK && dest_id.value != src_id.value && dest_lookup.found && src_lookup.found && len_lookup.found
+            && dest_writable && src_readable && len_lookup.val.lo == src_lookup.binding.len && dest_row.found && dest_row.index < stypes.length
+            && dest_row.index < vm.zero_shapes.length {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 178u8 }),
         true -> {
-            let copied: |st|::ArenaAllocResult = |st|::copy_place_bytes_to_arena(semantic, vm, src_lookup.binding, len_lookup.val.lo);
-            transition copied.ok {
-                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 179u8 }),
+            let dest_is_bounded_owned: bool8 = stypes[dest_row.index].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE && vm.zero_shapes[dest_row.index].is_bounded_owned_bytes;
+            let dest_cap: u64 = vm.zero_shapes[dest_row.index].bounded_byte_cap;
+            transition dest_is_bounded_owned && len_lookup.val.lo <= dest_cap {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 178u8 }),
                 true -> {
-                    mutable updated: |st|::PlaceBinding = dest_lookup.binding;
-                    updated.kind = |st|::PLACE_BYTES_ARENA;
-                    updated.offset = copied.offset;
-                    updated.len = len_lookup.val.lo;
-                    updated.cap = len_lookup.val.lo;
-                    match |st|::frame_set_place(vm, dest_id.value, updated) {
-                        true -> |eng|::cont_op(),
-                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 180u8 })
+                    let copied: |st|::ArenaAllocResult = |st|::copy_place_bytes_to_arena(semantic, vm, src_lookup.binding, len_lookup.val.lo);
+                    transition copied.ok {
+                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 179u8 }),
+                        true -> {
+                            mutable updated: |st|::PlaceBinding = dest_lookup.binding;
+                            updated.kind = |st|::PLACE_BYTES_ARENA;
+                            updated.offset = copied.offset;
+                            updated.len = len_lookup.val.lo;
+                            updated.cap = dest_cap;
+                            match |st|::frame_set_place(vm, dest_id.value, updated) {
+                                true -> |eng|::cont_op(),
+                                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 180u8 })
+                            }
+                        }
                     }
                 }
             }
@@ -331,7 +386,8 @@ machine exec_struct_byte_field_store(
         source_shape_valid: src_lookup.found,
         matches_shared_home: true
     });
-    transition unit_result && len_id.status == |codec|::CODEC_OK && dest_lookup.found && len_lookup.found && store_valid {
+    transition unit_result && len_id.status == |codec|::CODEC_OK && dest_lookup.found && dest_lookup.binding.access != |tags|::ACCESS_SHARED_BORROW
+            && len_lookup.found && store_valid {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 181u8 }),
         true -> {
             let copied: |st|::ArenaAllocResult = |st|::copy_place_bytes_to_arena(semantic, vm, src_lookup.binding, len_lookup.val.lo);

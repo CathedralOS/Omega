@@ -29,6 +29,7 @@ public data CanonicalTerminalArtifactView [copy] {
     entry_machine_id: u64;
     host_authorized: bool8;
     produced_trust: bool8;
+    contained_admitted: bool8;
     expected_scalar_args: u64;
     expected_structural_inputs: u64;
     declared_step_cost: u64;
@@ -40,6 +41,7 @@ public data CanonicalTerminalArtifactView [copy] {
 
 public data TerminalProgramHandle [copy] {
     status: u8;
+    is_contained: bool8;
     terminal_psi_identity: u64;
     entry_machine_id: u64;
     expected_scalar_args: u64;
@@ -80,6 +82,7 @@ public machine canonical_artifact_from_parts(
         entry_machine_id: entry_machine_id,
         host_authorized: true,
         produced_trust: true,
+        contained_admitted: false,
         expected_scalar_args: expected_scalar_args,
         expected_structural_inputs: expected_structural_inputs,
         declared_step_cost: declared_step_cost,
@@ -100,6 +103,7 @@ public machine canonical_artifact_reopened_from_bytes(
         entry_machine_id: produced.entry_machine_id,
         host_authorized: false,
         produced_trust: false,
+        contained_admitted: false,
         expected_scalar_args: produced.expected_scalar_args,
         expected_structural_inputs: produced.expected_structural_inputs,
         declared_step_cost: produced.declared_step_cost,
@@ -110,11 +114,33 @@ public machine canonical_artifact_reopened_from_bytes(
     }
 }
 
+// Mirrors `psi_authorization::admit_contained_interpretation`: admits reopened
+// bytes for contained interpretation only without granting producer trust.
+public machine canonical_artifact_admit_contained(
+    received: CanonicalTerminalArtifactView
+) -> CanonicalTerminalArtifactView {
+    CanonicalTerminalArtifactView {
+        artifact_identity: received.artifact_identity,
+        entry_machine_id: received.entry_machine_id,
+        host_authorized: false,
+        produced_trust: false,
+        contained_admitted: received.artifact_identity != 0u64,
+        expected_scalar_args: received.expected_scalar_args,
+        expected_structural_inputs: received.expected_structural_inputs,
+        declared_step_cost: received.declared_step_cost,
+        requests_effect_at_step: received.requests_effect_at_step,
+        has_effect_request: received.has_effect_request,
+        crashes_at_step: received.crashes_at_step,
+        has_crash_site: received.has_crash_site
+    }
+}
+
 public machine empty_program_handle(
     status: u8
 ) -> TerminalProgramHandle {
     TerminalProgramHandle {
         status: status,
+        is_contained: false,
         terminal_psi_identity: 0u64,
         entry_machine_id: 0u64,
         expected_scalar_args: 0u64,
@@ -137,6 +163,7 @@ public machine terminal_program_retain_authorized(
         false ->
             TerminalProgramHandle {
                 status: ARTIFACT_ERR_OK,
+                is_contained: false,
                 terminal_psi_identity: artifact.artifact_identity,
                 entry_machine_id: artifact.entry_machine_id,
                 expected_scalar_args: artifact.expected_scalar_args,
@@ -160,6 +187,31 @@ public machine terminal_program_borrow_produced(
         false ->
             TerminalProgramHandle {
                 status: ARTIFACT_ERR_OK,
+                is_contained: false,
+                terminal_psi_identity: artifact.artifact_identity,
+                entry_machine_id: artifact.entry_machine_id,
+                expected_scalar_args: artifact.expected_scalar_args,
+                expected_structural_inputs: artifact.expected_structural_inputs,
+                declared_step_cost: artifact.declared_step_cost,
+                requests_effect_at_step: artifact.requests_effect_at_step,
+                has_effect_request: artifact.has_effect_request,
+                crashes_at_step: artifact.crashes_at_step,
+                has_crash_site: artifact.has_crash_site
+            }
+    }
+}
+
+// Mirrors `TerminalProgram::admit_contained`: admits a contained-interpretation
+// artifact without requiring producer trust.
+public machine terminal_program_admit_contained(
+    artifact: @CanonicalTerminalArtifactView
+) -> TerminalProgramHandle {
+    match !artifact.contained_admitted || artifact.artifact_identity == 0u64 {
+        true -> empty_program_handle(ARTIFACT_ERR_UNTRUSTED_REOPENED),
+        false ->
+            TerminalProgramHandle {
+                status: ARTIFACT_ERR_OK,
+                is_contained: true,
                 terminal_psi_identity: artifact.artifact_identity,
                 entry_machine_id: artifact.entry_machine_id,
                 expected_scalar_args: artifact.expected_scalar_args,

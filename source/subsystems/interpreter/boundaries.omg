@@ -1,16 +1,20 @@
-// Hosted boundary classification and checked provider export resolution for
-// `BoundaryCall` (op tag 35) in the Terminal Psi interpreter.
+// Hosted boundary lookup, exact slot kinds, and boundary crash-route validation
+// for `BoundaryCall` (op tag 35) in the Terminal Psi interpreter.
+//
+// Substring-based identity dispatch and unselected `provider_exports` fallthrough
+// are forbidden by `wiki/spec/terminal-psi/calls_and_outcomes.md` and
+// `source-rust/subsystems/interpreter/embedding/instance/instance.rs:540-571`.
+// Host adapters must be explicitly installed by exact `BoundaryMachineId` on
+// `InterpreterState`, and any boundary crash outcome must be validated against
+// the boundary machine's declared `crash_routes`.
 
-use {compiler_foundation}/numerics/intrinsics.omg as ni;
-use {interpreter_host_numerics}/c_integer_word.omg as c_int;
-use {interpreter_host_numerics}/integer_division.omg as c_div;
-use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
-use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {interpreter_embedding_boundary_effects}/crash_and_loans.omg as crash_fx;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
-use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
-use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as provider_schema;
-use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_declaration_encoding}/declarations/crash_routes.omg as crash_wire;
 use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as prop_reader;
+use {psi_declaration_encoding}/terms/proposition_table.omg as prop_table;
 use {psi_declaration_encoding}/wire.omg;
 
 public const HOST_BOUNDARY_NONE: u8 = 0u8;
@@ -29,34 +33,27 @@ public const HOST_C_NUMERIC_ABS: u8 = 1u8;
 public const HOST_C_NUMERIC_TOUPPER: u8 = 2u8;
 public const HOST_C_NUMERIC_LLDIV: u8 = 3u8;
 
-public data NumericBoundaryPlan [copy] {
-    matched: bool8;
-    realization: |num_imp|::NumericRealization;
-}
+const MAX_CRASH_BUCKETS: u64 = 8u64;
+const MAX_CRASH_ALTERNATIVES: u64 = 32u64;
 
 public data BoundaryLookup [copy] {
     found: bool8;
     index: u64;
 }
 
-public data ProviderMachineLookup [copy] {
-    found: bool8;
-    machine_id: u64;
-}
-
 machine find_boundary_loop(
     boundaries: @[|access_calling|::BoundaryMachineRow],
     boundary_id: u64,
-    idx: u64
+    cursor: u64
 ) -> BoundaryLookup
-    requires idx <= boundaries.length
-    terminates by boundaries.length - idx {
-    transition idx >= boundaries.length {
+    requires cursor <= boundaries.length
+    terminates by boundaries.length - cursor {
+    transition cursor >= boundaries.length {
         true -> BoundaryLookup { found: false, index: 0u64 },
         false ->
-            match boundaries[idx].boundary_id == boundary_id {
-                true -> BoundaryLookup { found: true, index: idx },
-                false -> find_boundary_loop(boundaries, boundary_id, idx + 1u64)
+            match boundaries[cursor].boundary_id == boundary_id {
+                true -> BoundaryLookup { found: true, index: cursor },
+                false -> find_boundary_loop(boundaries, boundary_id, cursor + 1u64)
             }
     }
 }
@@ -68,324 +65,120 @@ public machine find_boundary_row(
     find_boundary_loop(boundaries, boundary_id, 0u64)
 }
 
-machine slice_matches_at(
-    haystack: @[u8],
-    needle: @[u8],
-    start: u64,
-    i: u64
-) -> bool8
-    requires start <= haystack.length, needle.length <= haystack.length - start, i <= needle.length
-    terminates by needle.length - i {
-    transition i >= needle.length {
-        true -> true,
-        false ->
-            match haystack[start + i] == needle[i] {
-                false -> false,
-                true -> slice_matches_at(haystack, needle, start, i + 1u64)
-            }
-    }
-}
+// ============================================================================
+// Boundary crash-route decoding and validation (`crash_outcome.rs:53-129`)
+// ============================================================================
 
-machine contains_subslice_loop(
-    haystack: @[u8],
-    needle: @[u8],
-    pos: u64
-) -> bool8
-    requires needle.length <= haystack.length, pos <= haystack.length
-    terminates by haystack.length - pos {
-    transition pos > haystack.length - needle.length {
-        true -> false,
-        false ->
-            match slice_matches_at(haystack, needle, pos, 0u64) {
-                true -> true,
-                false -> {
-                    transition pos < haystack.length {
-                        true -> contains_subslice_loop(haystack, needle, pos + 1u64),
-                        false -> false
-                    }
-                }
-            }
-    }
-}
-
-machine contains_subslice(
-    haystack: @[u8],
-    needle: @[u8]
-) -> bool8 {
-    transition needle.length <= haystack.length {
-        false -> false,
-        true -> contains_subslice_loop(haystack, needle, 0u64)
-    }
-}
-
-// Classify a boundary identity string against the built-in hosted console
-// primitives. Checked before native syscall providers so saved `.psi` programs
-// using `{system}/console/console.omg` and `{system}/console/stderr.omg` run cleanly in the
-// hosted interpreter.
-public machine classify_host_boundary(
+machine classify_predicate_guard(
     semantic: @[u8],
-    identities: @[|prefix|::IdentitySlot],
-    identity_count: u64,
-    identity_index: u32
+    statement: |prop_table|::Statement
 ) -> u8 {
-    let slot: |prefix|::IdentitySlot = |mi|::identity_slot(identities, identity_count, identity_index);
-    transition slot.start < slot.end && slot.end <= semantic.length {
-        false -> HOST_BOUNDARY_NONE,
-        true -> {
-            let text: @[u8] = @semantic[slot.start..slot.end];
+    transition statement.status != |codec|::CODEC_OK || statement.rows == 0u32 || statement.start >= statement.end || statement.end > semantic.length {
+        true -> |crash_fx|::CRASH_GUARD_PREDICATE_UNSUPPORTED,
+        false -> {
+            // Single-row constant propositions (`Truth` / `Falsity`) close directly.
+            // Any parameterized or compound proposition cannot be assumed true without
+            // closed evaluation -> fail closed as unsupported guard.
+            let first_tag: u8 = semantic[statement.start];
             transition {
-                contains_subslice(text, "ErrorConsole::write_line") -> HOST_BOUNDARY_STDERR_WRITE_LINE,
-                contains_subslice(text, "ErrorConsole::write_byte") -> HOST_BOUNDARY_STDERR_WRITE_BYTE,
-                contains_subslice(text, "ErrorConsole::write") -> HOST_BOUNDARY_STDERR_WRITE,
-                contains_subslice(text, "Console::write_line") -> HOST_BOUNDARY_STDOUT_WRITE_LINE,
-                contains_subslice(text, "Console::write_byte") -> HOST_BOUNDARY_STDOUT_WRITE_BYTE,
-                contains_subslice(text, "Console::write_stdout_bytes") -> HOST_BOUNDARY_STDOUT_WRITE,
-                contains_subslice(text, "Console::write") || contains_subslice(text, "SandboxOutput::write") -> HOST_BOUNDARY_STDOUT_WRITE,
-                contains_subslice(text, "Console::read_line") -> HOST_BOUNDARY_STDIN_READ_LINE,
-                contains_subslice(text, "ConsoleIo::write_slice") || contains_subslice(text, "ErrorIo::write_slice") -> HOST_BOUNDARY_POSIX_WRITE_SLICE_FD,
-                contains_subslice(text, "ConsoleIo::write") || contains_subslice(text, "ErrorIo::write") -> HOST_BOUNDARY_POSIX_WRITE_FD,
-                _ -> HOST_BOUNDARY_NONE
+                statement.rows == 1u32 && first_tag == 1u8 -> |crash_fx|::CRASH_GUARD_PREDICATE_TRUE,
+                statement.rows == 1u32 && first_tag == 2u8 -> |crash_fx|::CRASH_GUARD_PREDICATE_FALSE,
+                _ -> |crash_fx|::CRASH_GUARD_PREDICATE_UNSUPPORTED
             }
         }
     }
 }
 
-// Scan one `ProviderExportRow`'s `(boundary_id, machine_id)` member pairs.
-machine scan_export_members(
+machine decode_bucket_guards_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    boundary_id: u64,
-    remaining: u64
-) -> ProviderMachineLookup
-    terminates by remaining {
-    transition remaining == 0u64 {
-        true -> ProviderMachineLookup { found: false, machine_id: 0u64 },
+    alternatives: @mutable [|crash_fx|::CrashRouteAlternative; MAX_CRASH_ALTERNATIVES],
+    alt_top: @mutable u64,
+    remaining_guards: u64,
+    ordinal: u64
+) -> u8
+    requires ordinal <= MAX_CRASH_ALTERNATIVES
+    terminates by remaining_guards {
+    transition remaining_guards == 0u64 {
+        true -> |codec|::CODEC_OK,
         false -> {
-            let bid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            let mid: |wire|::ReadU64Result = match bid.status == |codec|::CODEC_OK {
-                true -> |wire|::read_id(reader, semantic),
-                false -> |wire|::ReadU64Result { status: bid.status, value: 0u64 }
-            };
+            let guard_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+            let slot: u64 = $alt_top;
             transition {
-                mid.status != |codec|::CODEC_OK -> ProviderMachineLookup { found: false, machine_id: 0u64 },
-                bid.value == boundary_id -> ProviderMachineLookup { found: true, machine_id: mid.value },
-                _ -> scan_export_members(reader, semantic, boundary_id, remaining - 1u64)
+                guard_tag.status != |codec|::CODEC_OK -> guard_tag.status,
+                slot >= MAX_CRASH_ALTERNATIVES || ordinal >= MAX_CRASH_ALTERNATIVES -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+                guard_tag.value == |tags|::CRASH_GUARD_TRUTH -> {
+                    alternatives[slot] = |crash_fx|::CrashRouteAlternative {
+                        canonical_order_key: ordinal + 1u64,
+                        guard_outcome_kind: |crash_fx|::CRASH_GUARD_TRUTH,
+                        proposition_is_valid: true
+                    };
+                    $alt_top = slot + 1u64;
+                    decode_bucket_guards_loop(reader, semantic, alternatives, alt_top, remaining_guards - 1u64, ordinal + 1u64)
+                },
+                guard_tag.value == |tags|::CRASH_GUARD_PREDICATE -> {
+                    let stmt: |prop_table|::Statement = |prop_reader|::read(reader, semantic, |prop_reader|::Mode::Canonical);
+                    transition stmt.status != |codec|::CODEC_OK {
+                        true -> stmt.status,
+                        false -> {
+                            alternatives[slot] = |crash_fx|::CrashRouteAlternative {
+                                canonical_order_key: ordinal + 1u64,
+                                guard_outcome_kind: classify_predicate_guard(semantic, stmt),
+                                proposition_is_valid: true
+                            };
+                            $alt_top = slot + 1u64;
+                            decode_bucket_guards_loop(reader, semantic, alternatives, alt_top, remaining_guards - 1u64, ordinal + 1u64)
+                        }
+                    }
+                },
+                _ -> |codec|::CODEC_ERR_INVALID_TAG
             }
         }
     }
 }
 
-machine scan_provider_exports(
+machine decode_crash_buckets_loop(
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    exports: @[|provider_schema|::ProviderExportRow],
-    boundary_id: u64,
-    idx: u64
-) -> ProviderMachineLookup
-    requires idx <= exports.length
-    terminates by exports.length - idx {
-    transition idx >= exports.length {
-        true -> ProviderMachineLookup { found: false, machine_id: 0u64 },
+    buckets: @mutable [|crash_fx|::CrashRouteBucket; MAX_CRASH_BUCKETS],
+    alternatives: @mutable [|crash_fx|::CrashRouteAlternative; MAX_CRASH_ALTERNATIVES],
+    alt_top: @mutable u64,
+    bucket_index: u64,
+    total_buckets: u64
+) -> u8
+    requires total_buckets <= MAX_CRASH_BUCKETS && bucket_index <= total_buckets
+    terminates by total_buckets - bucket_index {
+    transition bucket_index >= total_buckets {
+        true -> |codec|::CODEC_OK,
         false -> {
-            let row: |provider_schema|::ProviderExportRow = exports[idx];
-            mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.members_start };
-            let found: ProviderMachineLookup = scan_export_members(@mutable r, semantic, boundary_id, row.member_count);
-            transition found.found {
-                true -> found,
-                false -> scan_provider_exports(semantic, exports, boundary_id, idx + 1u64)
-            }
-        }
-    }
-}
-
-public machine lookup_exported_provider_machine(
-    semantic: @[u8],
-    counts: @|catalog|::ModuleSectionCounts,
-    tables: @|catalog|::ModuleCatalogTables,
-    boundary_id: u64
-) -> ProviderMachineLookup {
-    transition counts.provider_export_count <= tables.provider_exports.length {
-        false -> ProviderMachineLookup { found: false, machine_id: 0u64 },
-        true -> scan_provider_exports(semantic, @tables.provider_exports[..counts.provider_export_count], boundary_id, 0u64)
-    }
-}
-
-machine empty_numeric_boundary_plan(
-) -> NumericBoundaryPlan {
-    NumericBoundaryPlan {
-        matched: false,
-        realization: |num_imp|::NumericRealization {
-            operation: 0u8,
-            format: |ni|::FLOAT_FORMAT_F64,
-            comparison: 0u8,
-            int_carrier: 0u8,
-            int_domain: 0u8,
-            rounding: 0u8,
-            binary_op: 0u8
-        }
-    }
-}
-
-machine matched_numeric_plan(
-    operation: u8,
-    format: u8,
-    comparison: u8,
-    int_carrier: u8,
-    int_domain: u8,
-    rounding: u8,
-    binary_op: u8
-) -> NumericBoundaryPlan {
-    NumericBoundaryPlan {
-        matched: true,
-        realization: |num_imp|::NumericRealization {
-            operation: operation,
-            format: format,
-            comparison: comparison,
-            int_carrier: int_carrier,
-            int_domain: int_domain,
-            rounding: rounding,
-            binary_op: binary_op
-        }
-    }
-}
-
-machine detect_float_format(
-    identity_text: @[u8]
-) -> u8 {
-    transition {
-        contains_subslice(identity_text, "F32::") || contains_subslice(identity_text, "multiply_then_add_f32") || contains_subslice(identity_text, "named(name(f32))") ->
-            |ni|::FLOAT_FORMAT_F32,
-        contains_subslice(identity_text, "F64::") || contains_subslice(identity_text, "multiply_then_add_f64") || contains_subslice(identity_text, "named(name(f64))") ->
-            |ni|::FLOAT_FORMAT_F64,
-        _ -> 255u8
-    }
-}
-
-machine detect_rounding_direction(
-    identity_text: @[u8]
-) -> u8 {
-    transition {
-        contains_subslice(identity_text, "toward_zero") -> |num_imp|::ROUND_TOWARD_ZERO,
-        contains_subslice(identity_text, "toward_positive") -> |num_imp|::ROUND_TOWARD_POSITIVE,
-        contains_subslice(identity_text, "toward_negative") -> |num_imp|::ROUND_TOWARD_NEGATIVE,
-        _ -> 255u8
-    }
-}
-
-machine detect_to_int_domain(
-    identity_text: @[u8]
-) -> u8 {
-    transition {
-        contains_subslice(identity_text, "saturating") -> |num_imp|::TO_INT_SATURATING,
-        contains_subslice(identity_text, "trapping") -> |num_imp|::TO_INT_TRAPPING,
-        _ -> |num_imp|::TO_INT_EXACT
-    }
-}
-
-machine classify_from_integer_boundary(
-    identity_text: @[u8],
-    format: u8
-) -> NumericBoundaryPlan {
-    transition {
-        contains_subslice(identity_text, "::from_i8") -> matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I8, 0u8, 0u8, 0u8),
-        contains_subslice(identity_text, "::from_i16") ->
-            matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I16, 0u8, 0u8, 0u8),
-        contains_subslice(identity_text, "::from_i32") ->
-            matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I32, 0u8, 0u8, 0u8),
-        contains_subslice(identity_text, "::from_i64") ->
-            matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I64, 0u8, 0u8, 0u8),
-        contains_subslice(identity_text, "::from_u8") -> matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U8, 0u8, 0u8, 0u8),
-        contains_subslice(identity_text, "::from_u16") ->
-            matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U16, 0u8, 0u8, 0u8),
-        contains_subslice(identity_text, "::from_u32") ->
-            matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U32, 0u8, 0u8, 0u8),
-        contains_subslice(identity_text, "::from_u64") ->
-            matched_numeric_plan(|num_imp|::OP_FROM_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U64, 0u8, 0u8, 0u8),
-        _ -> empty_numeric_boundary_plan()
-    }
-}
-
-machine classify_to_integer_boundary(
-    identity_text: @[u8],
-    format: u8
-) -> NumericBoundaryPlan {
-    let domain: u8 = detect_to_int_domain(identity_text);
-    transition {
-        contains_subslice(identity_text, "to_i8") ->
-            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I8, domain, 0u8, 0u8),
-        contains_subslice(identity_text, "to_i16") ->
-            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I16, domain, 0u8, 0u8),
-        contains_subslice(identity_text, "to_i32") ->
-            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I32, domain, 0u8, 0u8),
-        contains_subslice(identity_text, "to_i64") ->
-            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_I64, domain, 0u8, 0u8),
-        contains_subslice(identity_text, "to_u8") ->
-            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U8, domain, 0u8, 0u8),
-        contains_subslice(identity_text, "to_u16") ->
-            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U16, domain, 0u8, 0u8),
-        contains_subslice(identity_text, "to_u32") ->
-            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U32, domain, 0u8, 0u8),
-        contains_subslice(identity_text, "to_u64") ->
-            matched_numeric_plan(|num_imp|::OP_TRUNCATE_TO_INTEGER, format, 0u8, |num_imp|::INT_CARRIER_U64, domain, 0u8, 0u8),
-        _ -> empty_numeric_boundary_plan()
-    }
-}
-
-// Classify a Psi boundary identity against canonical IEEE 754 numeric imports
-// handled by `{interpreter_numeric_imports}/numeric_imports.omg`.
-public machine classify_numeric_boundary(
-    semantic: @[u8],
-    identities: @[|prefix|::IdentitySlot],
-    identity_count: u64,
-    identity_index: u32
-) -> NumericBoundaryPlan {
-    let slot: |prefix|::IdentitySlot = |mi|::identity_slot(identities, identity_count, identity_index);
-    transition slot.start < slot.end && slot.end <= semantic.length {
-        false -> empty_numeric_boundary_plan(),
-        true -> {
-            let identity_text: @[u8] = @semantic[slot.start..slot.end];
-            let format: u8 = detect_float_format(identity_text);
-            transition format == 255u8 {
-                true -> empty_numeric_boundary_plan(),
+            let raw_cause: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+            let cause: |wire|::ReadU8Result = match raw_cause.status == |codec|::CODEC_OK {
+                true -> |tags|::decode_crash_cause_tag(raw_cause.value),
+                false -> raw_cause
+            };
+            let guard_count: |wire|::ReadU64Result = match cause.status == |codec|::CODEC_OK {
+                true -> |wire|::read_bounded_count(reader, semantic, 1u64),
+                false -> |wire|::ReadU64Result { status: cause.status, value: 0u64 }
+            };
+            transition guard_count.status != |codec|::CODEC_OK || guard_count.value == 0u64 {
+                true ->
+                    match guard_count.status != |codec|::CODEC_OK {
+                        true -> guard_count.status,
+                        false -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER
+                    },
                 false -> {
-                    let rounding: u8 = detect_rounding_direction(identity_text);
-                    transition {
-                        rounding != 255u8 && contains_subslice(identity_text, "fused_multiply_add") ->
-                            matched_numeric_plan(|num_imp|::OP_DIRECTED_FUSED_MULTIPLY_ADD, format, 0u8, 0u8, 0u8, rounding, 0u8),
-                        rounding != 255u8 && contains_subslice(identity_text, "square_root") ->
-                            matched_numeric_plan(|num_imp|::OP_DIRECTED_SQUARE_ROOT, format, 0u8, 0u8, 0u8, rounding, 0u8),
-                        rounding != 255u8 && contains_subslice(identity_text, "::add_toward_") ->
-                            matched_numeric_plan(|num_imp|::OP_DIRECTED_BINARY, format, 0u8, 0u8, 0u8, rounding, |num_imp|::BINOP_ADD),
-                        rounding != 255u8 && contains_subslice(identity_text, "::subtract_toward_") ->
-                            matched_numeric_plan(|num_imp|::OP_DIRECTED_BINARY, format, 0u8, 0u8, 0u8, rounding, |num_imp|::BINOP_SUBTRACT),
-                        rounding != 255u8 && contains_subslice(identity_text, "::multiply_toward_") ->
-                            matched_numeric_plan(|num_imp|::OP_DIRECTED_BINARY, format, 0u8, 0u8, 0u8, rounding, |num_imp|::BINOP_MULTIPLY),
-                        rounding != 255u8 && contains_subslice(identity_text, "::divide_toward_") ->
-                            matched_numeric_plan(|num_imp|::OP_DIRECTED_BINARY, format, 0u8, 0u8, 0u8, rounding, |num_imp|::BINOP_DIVIDE),
-                        contains_subslice(identity_text, "multiply_then_add") ->
-                            matched_numeric_plan(|num_imp|::OP_MULTIPLY_THEN_ADD, format, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "fused_multiply_add") ->
-                            matched_numeric_plan(|num_imp|::OP_FUSED_MULTIPLY_ADD, format, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "square_root") -> matched_numeric_plan(|num_imp|::OP_SQUARE_ROOT, format, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "F32::from_f64") ->
-                            matched_numeric_plan(|num_imp|::OP_CONVERT_FORMAT, |ni|::FLOAT_FORMAT_F32, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "F64::from_f32") ->
-                            matched_numeric_plan(|num_imp|::OP_CONVERT_FORMAT, |ni|::FLOAT_FORMAT_F64, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "::from_") -> classify_from_integer_boundary(identity_text, format),
-                        contains_subslice(identity_text, "to_i") || contains_subslice(identity_text, "to_u") ->
-                            classify_to_integer_boundary(identity_text, format),
-                        contains_subslice(identity_text, "::add") -> matched_numeric_plan(|num_imp|::OP_ADD, format, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "::subtract") -> matched_numeric_plan(|num_imp|::OP_SUBTRACT, format, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "::multiply") -> matched_numeric_plan(|num_imp|::OP_MULTIPLY, format, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "::divide") -> matched_numeric_plan(|num_imp|::OP_DIVIDE, format, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "::negate") -> matched_numeric_plan(|num_imp|::OP_NEGATE, format, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "::minimum") -> matched_numeric_plan(|num_imp|::OP_MINIMUM, format, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "::maximum") -> matched_numeric_plan(|num_imp|::OP_MAXIMUM, format, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "::is_nan") -> matched_numeric_plan(|num_imp|::OP_IS_NAN, format, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "::is_finite") -> matched_numeric_plan(|num_imp|::OP_IS_FINITE, format, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "::is_normal") -> matched_numeric_plan(|num_imp|::OP_IS_NORMAL, format, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "::is_subnormal") -> matched_numeric_plan(|num_imp|::OP_IS_SUBNORMAL, format, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        contains_subslice(identity_text, "::is_infinite") -> matched_numeric_plan(|num_imp|::OP_IS_INFINITE, format, 0u8, 0u8, 0u8, 0u8, 0u8),
-                        _ -> empty_numeric_boundary_plan()
+                    let alt_start: u64 = $alt_top;
+                    let g_status: u8 = decode_bucket_guards_loop(reader, semantic, alternatives, alt_top, guard_count.value, 0u64);
+                    transition g_status != |codec|::CODEC_OK {
+                        true -> g_status,
+                        false -> {
+                            buckets[bucket_index] = |crash_fx|::CrashRouteBucket {
+                                cause_id: cause.value as u32,
+                                alternative_start_index: alt_start,
+                                alternative_count: guard_count.value
+                            };
+                            decode_crash_buckets_loop(reader, semantic, buckets, alternatives, alt_top, bucket_index + 1u64, total_buckets)
+                        }
                     }
                 }
             }
@@ -393,29 +186,53 @@ public machine classify_numeric_boundary(
     }
 }
 
-// Classify C numeric host library boundaries (`abs`, `toupper`, `lldiv`) backed by
-// `{interpreter_host_numerics}/{c_integer_word,integer_division}.omg`.
-public machine classify_c_numeric_boundary(
+// Validate a reported boundary crash (`cause_tag`) against the boundary row's
+// declared `crash_routes` in `semantic`. Fails closed with a non-OK crash outcome
+// code when the boundary declares no routes, when the route wire encoding is
+// invalid, when `cause_tag` is undeclared, or when no guard alternative is proven true.
+public machine validate_boundary_crash_route(
     semantic: @[u8],
-    identities: @[|prefix|::IdentitySlot],
-    identity_count: u64,
-    identity_index: u32
+    row: |access_calling|::BoundaryMachineRow,
+    cause_tag: u8
 ) -> u8 {
-    let slot: |prefix|::IdentitySlot = |mi|::identity_slot(identities, identity_count, identity_index);
-    transition slot.start < slot.end && slot.end <= semantic.length {
-        false -> HOST_C_NUMERIC_NONE,
-        true -> {
-            let identity_text: @[u8] = @semantic[slot.start..slot.end];
-            let empty_library: [u8; 1] = [0u8];
-            let direct_word_kind: u8 = |c_int|::matches_c_integer_word_locator(|c_int|::PLATFORM_LOCATOR_ELF_LIBC, @empty_library[0u64..0u64], identity_text);
+    let valid_cause: |wire|::ReadU8Result = |tags|::decode_crash_cause_tag(cause_tag);
+    transition {
+        valid_cause.status != |codec|::CODEC_OK -> |crash_fx|::CRASH_OUTCOME_UNDECLARED_CAUSE,
+        !row.has_crash_routes -> |crash_fx|::CRASH_OUTCOME_UNDECLARED_CAUSE,
+        row.crash_routes_start >= semantic.length -> |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION,
+        _ -> {
+            // First validate canonical wire order with the authoritative declaration reader.
+            mutable check_reader: |wire|::WireReader = |wire|::WireReader { offset: row.crash_routes_start };
+            let canonical_count: |wire|::ReadU64Result = |crash_wire|::read(@mutable check_reader, semantic);
             transition {
-                direct_word_kind == |c_int|::C_INT_FUNC_ABS || contains_subslice(identity_text, "::abs)") || contains_subslice(identity_text, "::c_abs") ->
-                    HOST_C_NUMERIC_ABS,
-                direct_word_kind == |c_int|::C_INT_FUNC_TOUPPER || contains_subslice(identity_text, "::toupper)") || contains_subslice(identity_text, "::c_toupper") ->
-                    HOST_C_NUMERIC_TOUPPER,
-                |c_div|::matches_lldiv_locator(|c_div|::LLDIV_LOCATOR_ELF_LIBC, @empty_library[0u64..0u64], identity_text) || contains_subslice(identity_text, "::lldiv)") ->
-                    HOST_C_NUMERIC_LLDIV,
-                _ -> HOST_C_NUMERIC_NONE
+                canonical_count.status != |codec|::CODEC_OK -> |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION,
+                canonical_count.value > MAX_CRASH_BUCKETS -> |crash_fx|::CRASH_OUTCOME_LIMIT_EXCEEDED,
+                _ -> {
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.crash_routes_start };
+                    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 1u64);
+                    transition count.status != |codec|::CODEC_OK || count.value != canonical_count.value {
+                        true -> |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION,
+                        false -> {
+                            mutable buckets: [|crash_fx|::CrashRouteBucket; MAX_CRASH_BUCKETS];
+                            mutable alternatives: [|crash_fx|::CrashRouteAlternative; MAX_CRASH_ALTERNATIVES];
+                            mutable alt_top: u64 = 0u64;
+                            let decode_status: u8 = decode_crash_buckets_loop(
+                                @mutable reader,
+                                semantic,
+                                @mutable buckets,
+                                @mutable alternatives,
+                                @mutable alt_top,
+                                0u64,
+                                count.value
+                            );
+                            transition {
+                                decode_status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG -> |crash_fx|::CRASH_OUTCOME_LIMIT_EXCEEDED,
+                                decode_status != |codec|::CODEC_OK || alt_top > MAX_CRASH_ALTERNATIVES -> |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION,
+                                _ -> |crash_fx|::validate_boundary_crash_outcome(@buckets[..], count.value, @alternatives[..alt_top], true, cause_tag as u32)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

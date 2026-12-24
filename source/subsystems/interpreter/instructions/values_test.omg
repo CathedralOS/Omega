@@ -173,7 +173,8 @@ public machine test_int_bit_op_128bit_and_narrow_ctz_clz()
         sign: |places|::INT_WIRE_ADDRESS,
         width_bits: 64u16,
         lo: 4096u64,
-        hi: 0u64
+        hi: 0u64,
+        ..
     };
     require_ok(|vals|::scalar_to_numeric_scalar(addr_val).kind == 8u8);
 
@@ -182,7 +183,8 @@ public machine test_int_bit_op_128bit_and_narrow_ctz_clz()
         sign: 0u8,
         width_bits: 0u16,
         lo: 7u64,
-        hi: 9u64
+        hi: 9u64,
+        ..
     };
     require_ok(|vals|::scalar_to_numeric_scalar(call_val).kind == 9u8);
 
@@ -191,10 +193,60 @@ public machine test_int_bit_op_128bit_and_narrow_ctz_clz()
         sign: |places|::INT_WIRE_UNSIGNED,
         width_bits: 64u16,
         lo: 42u64,
-        hi: 1u64
+        hi: 1u64,
+        ..
     };
     require_ok(|vals|::scalar_to_numeric_scalar(wide_u64_oob).kind == 7u8);
 
     let normal_u64: |vals|::ScalarVal = |vals|::u64_val(42u64);
     require_ok(|vals|::scalar_to_numeric_scalar(normal_u64).kind == 6u8);
+}
+
+public machine test_wide_and_unbounded_integers_fail_closed_unavailable()
+    satisfies ValueTests::run
+    crashes? Trap {
+    let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
+    let signed: u8 = |places|::INT_WIRE_SIGNED;
+    let unbounded_s: u8 = |places|::INT_WIRE_UNBOUNDED_SIGNED;
+    let unbounded_u: u8 = |places|::INT_WIRE_UNBOUNDED_UNSIGNED;
+
+    // Positive twins: 1-bit through 128-bit fixed carriers and address are supported.
+    require_ok(|vals|::is_supported_int_carrier(unsigned, 1u16));
+    require_ok(|vals|::is_supported_int_carrier(signed, 1u16));
+    require_ok(|vals|::is_supported_int_carrier(unsigned, 128u16));
+    require_ok(|vals|::is_supported_int_carrier(signed, 128u16));
+    require_ok(|vals|::is_supported_int_carrier(|places|::INT_WIRE_ADDRESS, 64u16));
+
+    // Negative twins: width 0, width > 128 (e.g. u129, i256), and unbounded i/u MUST fail closed (never truncate!).
+    require_ok(!|vals|::is_supported_int_carrier(unsigned, 0u16));
+    require_ok(!|vals|::is_supported_int_carrier(signed, 0u16));
+    require_ok(!|vals|::is_supported_int_carrier(unsigned, 129u16));
+    require_ok(!|vals|::is_supported_int_carrier(signed, 256u16));
+    require_ok(!|vals|::is_supported_int_carrier(unbounded_s, 0u16));
+    require_ok(!|vals|::is_supported_int_carrier(unbounded_u, 0u16));
+
+    let u256_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: unsigned,
+        width_bits: 256u16,
+        contract_id: 0u64
+    };
+    let unbounded_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: unbounded_s,
+        width_bits: 0u16,
+        contract_id: 0u64
+    };
+    require_ok(|vals|::int_val_from_type(u256_ty, 1u64, 0u64).tag == |vals|::VAL_UNIT);
+    require_ok(|vals|::int_val_from_type(unbounded_ty, 1u64, 0u64).tag == |vals|::VAL_UNIT);
+
+    let one_u64: |vals|::ScalarVal = |vals|::u64_val(1u64);
+    require_ok(|vals|::int_add(one_u64, one_u64, unsigned, 256u16, 0u8).status == |vals|::ARITH_UNAVAILABLE);
+    require_ok(|vals|::int_sub(one_u64, one_u64, signed, 192u16, 2u8).status == |vals|::ARITH_UNAVAILABLE);
+    require_ok(|vals|::int_mul(one_u64, one_u64, unbounded_s, 0u16, 2u8).status == |vals|::ARITH_UNAVAILABLE);
+    require_ok(|vals|::int_divrem(one_u64, one_u64, unbounded_u, 0u16, false, 2u8).status == |vals|::ARITH_UNAVAILABLE);
+    require_ok(|vals|::int_shift(one_u64, one_u64, unsigned, 256u16, false, true).status == |vals|::ARITH_UNAVAILABLE);
+    require_ok(|vals|::int_convert_exact(one_u64, unsigned, 256u16).status == |vals|::ARITH_UNAVAILABLE);
+    require_ok(|vals|::int_convert_exact(one_u64, unbounded_s, 0u16).status == |vals|::ARITH_UNAVAILABLE);
+    require_ok(|vals|::scalar_rep_view(one_u64, u256_ty).status == |vals|::ARITH_UNAVAILABLE);
 }
