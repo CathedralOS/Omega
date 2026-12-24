@@ -28,6 +28,14 @@ public data Pending {
     bound: bool8;
 }
 
+public data ServiceState [copy] {
+    reaches_count: u64;
+    invoke_count: u64;
+    explicit: bool8;
+    bound: bool8;
+    overflow: bool8;
+}
+
 public data Issue [copy] {
     case Missing;
     case Trailing;
@@ -192,6 +200,181 @@ machine members(
                             transition |facts|::clause_boundary(source, stream, next, clause in Clause::Refinement) {
                                 true -> Result::Parsed { kind: |syntax|::ClauseKind::Reaches, rest: next },
                                 false -> members(source, stream, next, generation, table, stack, pending, clause, remaining - 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_effect_slice(
+    handles: @mutable [|spans|::PageHandle],
+    state: @mutable ServiceState,
+    clause: Clause,
+    handle: |spans|::PageHandle
+) -> bool8 {
+    let reaches: u64 = state.reaches_count;
+    let invokes: u64 = state.invoke_count;
+    let capacity: u64 = handles.length;
+    transition {
+        handle.arena_index == 0 -> false,
+        invokes >= capacity || reaches >= capacity - invokes -> {
+            state.overflow = true;
+            false
+        },
+        clause in Clause::Invokes -> {
+            handles[capacity - invokes - 1] = handle;
+            state.invoke_count = invokes + 1;
+            true
+        },
+        _ -> {
+            handles[reaches] = handle;
+            state.reaches_count = reaches + 1;
+            true
+        }
+    }
+}
+
+public machine publish_slice(
+    handles: @mutable [|spans|::PageHandle],
+    state: @mutable ServiceState,
+    item: @mutable |syntax|::Machine,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> bool8 {
+    let generation: u32 = item.path.start.generation;
+    let reaches: u64 = state.reaches_count;
+    let invokes: u64 = state.invoke_count;
+    let capacity: u64 = handles.length;
+    let first: u64 = table.type_references.argument_count;
+    let dst_cap: u64 = table.type_references.arguments.length;
+    transition {
+        first > dst_cap || reaches > dst_cap || invokes > dst_cap || reaches > capacity || invokes > capacity -> false,
+        first + reaches + invokes > dst_cap || reaches > capacity - invokes -> false,
+        reaches > 0 && handles[reaches - 1].arena_index == 0 -> false,
+        _ -> {
+            let invoke_start: u64 = first + reaches;
+            let end: u64 = invoke_start + invokes;
+            copy_reaches(@handles[0..reaches], @mutable table.type_references.arguments[first..invoke_start], 0);
+            publish_invokes(@handles[capacity - invokes..], @mutable table.type_references.arguments[invoke_start..end], 0);
+            table.type_references.argument_count = end;
+            item.service_reaches = |args|::span(first, reaches, generation);
+            item.invokes = |args|::span(invoke_start, invokes, generation);
+            item.service_reach_is_explicit = state.explicit;
+            item.service_reach_is_installation_bound = state.bound;
+            state.reaches_count = 0;
+            state.invoke_count = 0;
+            true
+        }
+    }
+
+    machine copy_reaches(
+        source: @[|spans|::PageHandle],
+        destination: @mutable [|spans|::PageHandle],
+        index: u64
+    )
+        requires source.length == destination.length, index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
+            false -> {},
+            true -> {
+                destination[index] = source[index];
+                copy_reaches(source, destination, index + 1)
+            }
+        }
+    }
+}
+
+public machine parse_slice(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    handles: @mutable [|spans|::PageHandle],
+    state: @mutable ServiceState,
+    clause: Clause
+) -> Result {
+    transition {
+        state.reaches_count > handles.length || state.reaches_count > 4294967295u64 -> Result::Incomplete,
+        clause in Clause::Invokes -> members_slice(source, stream, cursor, generation, table, stack, handles, state, clause, 1),
+        _ -> {
+            let bound: bool8 = |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS_EQUAL;
+            let none: bool8 = !bound && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "none");
+            let first: |input|::ParserCursor = match bound || none {
+                true -> |input|::cursor_advance(stream, cursor),
+                false -> cursor
+            };
+            let boundary: bool8 = |facts|::clause_boundary(source, stream, first, clause in Clause::Refinement);
+            let count: u32 = state.reaches_count as u32;
+            let status: u32 = |checks|::validate_reaches_clause_transition(state.bound, count, bound, none, boundary, boundary);
+            state.explicit = true;
+            transition {
+                status == |checks|::REACHES_CHECK_DUPLICATE_INSTALLATION_BOUND -> Result::Invalid { issue: Issue::DuplicateBound, site: cursor },
+                status == |checks|::REACHES_CHECK_COMBINED_WITH_BOUND -> Result::Invalid { issue: Issue::Combined, site: cursor },
+                status == |checks|::REACHES_CHECK_NONE_WITH_TRAILING -> Result::Invalid { issue: Issue::Trailing, site: first },
+                status == |checks|::REACHES_CHECK_EMPTY_CLAUSE ->
+                    Result::Invalid {
+                        issue: match bound {
+                            true -> Issue::EmptyBound,
+                            false -> Issue::Missing
+                        },
+                        site: first
+                    },
+                none -> Result::Parsed { kind: |syntax|::ClauseKind::ReachesNone, rest: first },
+                _ -> {
+                    state.bound = bound;
+                    members_slice(source, stream, first, generation, table, stack, handles, state, clause, handles.length)
+                }
+            }
+        }
+    }
+}
+
+machine members_slice(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    handles: @mutable [|spans|::PageHandle],
+    state: @mutable ServiceState,
+    clause: Clause,
+    remaining: u64
+) -> Result
+    terminates by remaining {
+    let head: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    let replacement: u32 = |checks|::classify_retired_operational_reach(|text|::spelling(source, head));
+    transition {
+        remaining == 0 -> {
+            state.overflow = true;
+            Result::Incomplete
+        },
+        !(clause in Clause::Invokes) && replacement != |checks|::RETIRED_REACH_NONE ->
+            Result::Invalid {
+                issue: Issue::Retired { name: head, replacement: replacement },
+                site: |input|::cursor_advance(stream, cursor)
+            },
+        _ -> {
+            transition |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Effect, table, stack) {
+                |refs|::TypeResult::Incomplete -> Result::Incomplete,
+                |refs|::TypeResult::Refused { error, site } -> Result::Type { error: error, site: site },
+                |refs|::TypeResult::Parsed { handle, rest } -> {
+                    transition {
+                        rest.pos <= cursor.pos || !push_effect_slice(handles, state, clause, handle) -> Result::Incomplete,
+                        clause in Clause::Invokes -> Result::Parsed { kind: |syntax|::ClauseKind::Invokes, rest: rest },
+                        _ -> {
+                            let code: u8 = |input|::cursor_code(stream, rest);
+                            let next: |input|::ParserCursor = match code == |input|::PUNCT_COMMA || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PLUS {
+                                true -> |input|::cursor_advance(stream, rest),
+                                false -> rest
+                            };
+                            transition |facts|::clause_boundary(source, stream, next, clause in Clause::Refinement) {
+                                true -> Result::Parsed { kind: |syntax|::ClauseKind::Reaches, rest: next },
+                                false -> members_slice(source, stream, next, generation, table, stack, handles, state, clause, remaining - 1)
                             }
                         }
                     }
