@@ -7,7 +7,10 @@ use {psi_declaration_encoding}/error.omg;
 use {psi_wire_block_wire}/block_wire.omg as block;
 use publication/canonical_publish.omg as canon;
 use publication/machines/checks/operation_checks.omg as checks;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use publication/machines/encoding/operation_encoding.omg as encoding;
+use publication/machines/graph/machine_graph.omg as mgraph;
 
 public trait ByteAccessTests {
     machine run(
@@ -158,4 +161,81 @@ public machine test_write_encodes_value_before_length(
     require_ok(buffers.artifact[0] == |tags|::OP_BYTE_SEQUENCE_WRITE);
     require_ok(buffers.artifact[writer.offset - 32] == 1 && buffers.artifact[writer.offset - 24] == 2);
     require_ok(buffers.artifact[writer.offset - 16] == 3 && buffers.artifact[writer.offset - 8] == 7);
+}
+
+public machine test_runtime_indexed_structural_ops_require_obligations(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap {
+    |canon|::reset_publish_input(@mutable buffers.input);
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, first_op: 0, op_count: 1, .. };
+    buffers.input.blocks.count = 1;
+    buffers.input.ops[0] = |scalar|::ScalarOperation { id: 1, kind: |canon|::OP_STRUCTURAL_DISPATCH, constant: 0, .. };
+    buffers.input.op_count = 1;
+    buffers.input.path_segs[0] = |canon|::PublishedPathSeg { tag: |places|::SEG_RUNTIME_INDEX, u64_a: 2, u64_b: 7, .. };
+    buffers.input.path_seg_count = 1;
+    buffers.input.struct_op_count = 1;
+    let spec: |canon|::PublishedMachineSpec = |canon|::PublishedMachineSpec { id: 1, first_block: 0, block_count: 1, .. };
+
+    // Positive twins: runtime-indexed structural leaf copy and field stores require obligations.
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |tags|::OP_STRUCTURAL_LEAF_COPY,
+        first_a: 0,
+        count_a: 1,
+        ..
+    };
+    require_ok(|mgraph|::has_block_obligations(@buffers.input, spec, 1));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT,
+        first_a: 0,
+        count_a: 1,
+        ..
+    };
+    require_ok(|mgraph|::has_block_obligations(@buffers.input, spec, 1));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        first_a: 0,
+        count_a: 1,
+        ..
+    };
+    require_ok(|mgraph|::has_block_obligations(@buffers.input, spec, 1));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING,
+        first_a: 0,
+        count_a: 1,
+        ..
+    };
+    require_ok(|mgraph|::has_block_obligations(@buffers.input, spec, 1));
+
+    // Negative twins: static field path or empty path does not mark obligations.
+    buffers.input.path_segs[0] = |canon|::PublishedPathSeg { tag: |places|::SEG_FIELD, field_index: 1, .. };
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |tags|::OP_STRUCTURAL_LEAF_COPY,
+        first_a: 0,
+        count_a: 1,
+        ..
+    };
+    require_ok(!|mgraph|::has_block_obligations(@buffers.input, spec, 1));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        first_a: 0,
+        count_a: 1,
+        ..
+    };
+    require_ok(!|mgraph|::has_block_obligations(@buffers.input, spec, 1));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |tags|::OP_STRUCTURAL_LEAF_COPY,
+        first_a: 0,
+        count_a: 0,
+        ..
+    };
+    require_ok(!|mgraph|::has_block_obligations(@buffers.input, spec, 1));
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        first_a: 0,
+        count_a: 0,
+        ..
+    };
+    require_ok(!|mgraph|::has_block_obligations(@buffers.input, spec, 1));
 }

@@ -597,7 +597,7 @@ public machine plain_storage(
     let count: u64 = definition.members.count as u64;
     let plain: bool8 = (!defaulting || (definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && !definition.properties.erased))
         && (definition.generics.type_parameters.count == 0 || !defaulting || (defaulting && application != 0)) && (definition.generics.lifetime_parameters.count == 0
-        || (defaulting && application != 0 && definition.generics.type_parameters.count == 0 && definition.requires_facts.count == 0)) && definition.access_policy.arena_index == 0
+        || ((!defaulting || application != 0) && definition.generics.type_parameters.count == 0 && definition.requires_facts.count == 0)) && definition.access_policy.arena_index == 0
         && definition.quotient.carrier.arena_index == 0 && definition.retired.count == 0;
     transition {
         !plain -> false,
@@ -748,7 +748,10 @@ machine direct_field(
                         let resolved_len: |types|::FixedArrayLength = |types|::array_length(@typed.pool, ty);
                         let elem_kind: u8 = |types|::type_kind(@typed.pool, |types|::type_data_a(@typed.pool, ty));
                         let array_ok: bool8 = context in FieldUse::Default || elem_kind == |types|::TY_KIND_ARRAY || elem_kind == |types|::TY_KIND_GENERIC_PARAM
-                            || resolved_len in |types|::FixedArrayLength::ConstParameter || |types|::scalar_array_extent(@typed.pool, ty) in |types|::FixedArrayLength::Literal;
+                            || elem_kind == |types|::TY_KIND_GENERIC_INSTANCE || resolved_len in |types|::FixedArrayLength::ConstParameter || |types|::scalar_array_extent(
+                            @typed.pool,
+                            ty
+                        ) in |types|::FixedArrayLength::Literal;
                         transition depth > 0 && !(context in FieldUse::Payload) && element_type.generation == tables.text.sources[0].generation
                                 && same_extent(length, resolved_len, context) && array_ok {
                             false -> false,
@@ -756,6 +759,12 @@ machine direct_field(
                                 supported(tables, resolved, typed, element_type.arena_index as u64, |types|::type_data_a(@typed.pool, ty), context, depth - 1)
                         }
                     },
+                    |references|::TypeReferenceNode::Reference { access,.. } ->
+                        !(context in FieldUse::Default) && access == |semantics|::REF_SHARED && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE
+                            && |types|::type_data_b(@typed.pool, ty) == |types|::REF_ACCESS_SHARED && |types|::type_kind(
+                            @typed.pool,
+                            |types|::type_data_a(@typed.pool, ty)
+                        ) == |types|::TY_KIND_SLICE && |types|::type_data_a(@typed.pool, |types|::type_data_a(@typed.pool, ty)) == |types|::TYPE_U8,
                     _ -> false
                 }
             }
@@ -837,9 +846,9 @@ machine direct_field(
         context: FieldUse
     ) -> bool8 {
         let owner: u64 = |types|::type_data_a(@typed.pool, instance) as u64;
-        context in FieldUse::Default && reference > 0 && reference <= resolved.type_syms.length && reference <= tables.type_references.count && owner > 0
-            && owner <= resolved.data_lifetime_count.length && resolved.data_lifetime_count[owner - 1] > 0 && resolved.type_syms[reference - 1] as u64 == owner
-            && |types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_c(@typed.pool, instance) == 0
+        reference > 0 && reference <= resolved.type_syms.length && reference <= tables.type_references.count && owner > 0 && owner <= resolved.data_lifetime_count.length
+            && resolved.data_lifetime_count[owner - 1] > 0 && resolved.type_syms[reference - 1] as u64 == owner && |types|::type_kind(@typed.pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE
+            && |types|::type_data_c(@typed.pool, instance) == 0
     }
 
     machine named(

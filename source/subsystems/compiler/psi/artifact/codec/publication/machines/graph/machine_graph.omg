@@ -205,7 +205,7 @@ machine boundary_call_target(
     }
 }
 
-machine has_block_obligations(
+public machine has_block_obligations(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedMachineSpec,
     remaining: u64
@@ -251,11 +251,16 @@ machine block_requirements(
                 true -> {
                     let row: |canon|::PublishedStructOp = input.struct_ops[op.constant];
                     let tag: u8 = row.op_tag;
-                    measured_access(tag) || structural_data_obligation(input, row) || ((tag == |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED)
-                        && indexed(input, row.first_a as u64, row.count_a as u64)) || (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0
-                        || (tag != |sop_enc|::OP_CALL_SCALAR && has_loan(input, row.first_a as u64, row.count_a as u64)))) || (tag == |sop_enc|::OP_BOUNDARY_CALL
-                        && (row.count_b != 0 || has_loan(input, row.first_a as u64, row.count_a as u64))) || tag == |sop_enc|::OP_TRAPPING_INTEGER
-                        || (tag >= |sop_enc|::OP_INTEGER_EXACT_CAST && tag <= |sop_enc|::OP_SATURATING_INTEGER_REMAINDER)
+                    measured_access(tag) || structural_data_obligation(input, row) || (runtime_indexed_path_tag(tag) && indexed(
+                        input,
+                        row.first_a as u64,
+                        row.count_a as u64
+                    )) || (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0 || (tag != |sop_enc|::OP_CALL_SCALAR && has_loan(
+                        input,
+                        row.first_a as u64,
+                        row.count_a as u64
+                    )))) || (tag == |sop_enc|::OP_BOUNDARY_CALL && (row.count_b != 0 || has_loan(input, row.first_a as u64, row.count_a as u64)))
+                        || tag == |sop_enc|::OP_TRAPPING_INTEGER || (tag >= |sop_enc|::OP_INTEGER_EXACT_CAST && tag <= |sop_enc|::OP_SATURATING_INTEGER_REMAINDER)
                 },
                 false -> scalar_call_obligations(input, op)
             };
@@ -304,6 +309,13 @@ machine block_requirements(
     ) -> bool8 {
         tag == |sop_enc|::OP_BYTE_SEQUENCE_READ || tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE || tag == |storage_ops|::OP_ELEMENT_VIEW_READ || tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED
             || tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE || tag == |sop_enc|::OP_BYTE_SEQUENCE_SUBSLICE || tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE
+    }
+
+    machine runtime_indexed_path_tag(
+        tag: u8
+    ) -> bool8 {
+        tag == |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |sop_enc|::OP_STRUCTURAL_LEAF_COPY
+            || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING
     }
 
     machine indexed(

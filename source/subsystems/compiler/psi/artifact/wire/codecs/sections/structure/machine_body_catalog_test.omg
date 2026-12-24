@@ -2038,3 +2038,105 @@ public machine test_sync_retry_ranked_scc_roundtrip_and_refusals()
     require_error_result(|catalog|::decode_machine_body_prefix(@buffer[0..encoded_len], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
     buffer[last_kind_offset] = 3u8;
 }
+
+public machine test_structural_leaf_copy_and_store_field_bind_projection_obligations()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap {
+    mutable buffer: [u8; 512];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    write_minimal_machine_header(@mutable writer, @mutable buffer[..], 11u64, 0u8, 1u64);
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 2u64));
+
+    // Op 31: OP_STRUCTURAL_LEAF_COPY (84u8) source=1, path=[SEG_RUNTIME_INDEX(6u8, index=4, obligation=205)].
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 31u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8)); // Scalar
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 100u64)); // value id
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8)); // SCALAR_INTEGER
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8)); // INT_WIRE_UNSIGNED
+    require_ok(|wire|::write_u16(@mutable writer, @mutable buffer[..], 64u16));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 0u64)); // qualifications
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 84u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 6u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 4u64));
+    let copy_obligation_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 205u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+
+    // Op 32: OP_STORE_STRUCTURAL_FIELD_REPLACE (118u8) dest=2, path=[SEG_RUNTIME_INDEX(6u8, index=7, obligation=206)], field=3, value=(5, Owned, []).
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 32u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8)); // Unit
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 118u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 6u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 7u64));
+    let store_obligation_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 206u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 3u64));
+    write_structural_argument(@mutable writer, @mutable buffer[..], 5u64, 1u8);
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+
+    // ReturnUnit terminator
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 13u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 0u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+
+    let encoded_len: u64 = writer.offset;
+    require_true(encoded_len <= buffer.length && copy_obligation_offset < encoded_len && store_obligation_offset < encoded_len);
+
+    mutable sites: |evidence|::SiteMatches;
+    sites.work.limit = 128;
+    mutable keys: [|prefix|::IdentitySlot; 2];
+    keys[0] = |prefix|::IdentitySlot { start: 11u64, end: 205u64 };
+    keys[1] = |prefix|::IdentitySlot { start: 11u64, end: 206u64 };
+    mutable reader: |wire|::WireReader;
+    mutable row: |catalog|::MachineBodyRow;
+    mutable goals: [|evidence|::GoalLink; 2];
+    mutable values: [|evidence|::ValueSlot; 16];
+    mutable formals: [|contracts|::CallableContractRow; 1];
+    mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
+    mutable edges: [u64; 1];
+    mutable ops_index: |evidence|::SiteOperationIndex;
+    require_ok(|catalog|::decode_body_with_sites(
+        @mutable reader,
+        @buffer[..encoded_len],
+        @mutable row,
+        @mutable edges[..0],
+        0,
+        |catalog|::CallableScope::Detached,
+        @formals[..0],
+        @descriptors[..0],
+        @keys[..],
+        @mutable sites,
+        @mutable ops_index.dense_operations[..],
+        @mutable ops_index.sparse_operations[..],
+        @mutable ops_index.sparse_sealed[..],
+        @mutable goals[..],
+        @mutable values[..]
+    ));
+    require_true(reader.offset == encoded_len && !sites.exhausted && !sites.ambiguous && sites.matched == 2);
+    require_true(goals[0].psi_operation == 31u64 && goals[0].projection_index == 4u64 && goals[0].site.operation == 0u8);
+    require_true(goals[1].psi_operation == 32u64 && goals[1].projection_index == 7u64 && goals[1].site.operation == 0u8);
+
+    // Negative twin 1: zero obligation ID on OP_STRUCTURAL_LEAF_COPY fails closed.
+    buffer[copy_obligation_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[..encoded_len], 0u64), |codec|::CODEC_ERR_ZERO_IDENTITY, 0u64);
+    buffer[copy_obligation_offset] = 205u8;
+
+    // Negative twin 2: zero obligation ID on OP_STORE_STRUCTURAL_FIELD_REPLACE fails closed.
+    buffer[store_obligation_offset] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[..encoded_len], 0u64), |codec|::CODEC_ERR_ZERO_IDENTITY, 0u64);
+}

@@ -349,11 +349,11 @@ public machine read_operands(
                 false -> |element_views|::read_collection(bytes, pos, op, locals, runtime_indices)
             } && (op.left == 0 || (|local_records|::is_open_view(locals, op.left) && !|local_records|::has_child_view(locals, op.left, true))
                 || !|local_records|::open_view_aliases(locals, op.left, true)),
-        (locals.open_reference != 0 || |local_records|::has_open_views(locals)) && ((storage_operation(op.kind) && !|call_operands|::returns_record(op.kind)) || (unit_operation(op.kind) && op.kind != |scalar|::UNIT_CALL)) ->
+        (locals.open_reference != 0 || |local_records|::has_open_views(locals)) && ((storage_operation(op.kind) && !|call_operands|::returns_record(op.kind) && !(locals.open_reference == 0 && op.kind == |structural|::OP_ESTABLISH_RECORD)) || (unit_operation(op.kind) && op.kind != |scalar|::UNIT_CALL)) ->
             false,
         locals.open_reference != 0 && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (|scalar|::local_record_operation(op.kind) || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
             false,
-        |local_records|::has_open_views(locals) && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && |scalar|::local_record_operation(op.kind) ->
+        |local_records|::has_open_views(locals) && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && op.kind != |structural|::OP_ESTABLISH_RECORD && |scalar|::local_record_operation(op.kind) ->
             false,
         produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].byte_view && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY ->
             false,
@@ -478,7 +478,7 @@ public machine read_operands(
             let source_id: u64 = |local_records|::local_id(locals, source.value);
             mutable path: |places|::StructuralPathList;
             let status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
-            let field: bool8 = path.len != 0 && path.segments[0].tag == |places|::SEG_FIELD;
+            let field: bool8 = path.len != 0 && (path.segments[0].tag == |places|::SEG_FIELD || (path.len >= 2 && path.segments[0].tag == |places|::SEG_CASE));
             let runtime_view_copy: bool8 = path.len == 1 && path.segments[0].tag == |places|::SEG_RUNTIME_INDEX && source_id > 0 && source_id <= locals.slots.length
                 && locals.slots[source_id - 1].live && locals.slots[source_id - 1].byte_view && locals.slots[source_id - 1].view_field_count > 0;
             transition {

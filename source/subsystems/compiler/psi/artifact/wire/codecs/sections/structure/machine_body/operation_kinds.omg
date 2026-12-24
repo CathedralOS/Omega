@@ -93,6 +93,9 @@ public machine decode_operation_payload(
         operation_tag == 97u8 -> decode_element_view_write(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 89u8 || operation_tag == 90u8 -> decode_projected_place(reader, bytes, keys, sites, psi_operation, goals, operation_tag == 90u8),
         operation_tag == 108u8 -> decode_projected_place(reader, bytes, keys, sites, 0, goals, false),
+        operation_tag == 84u8 -> decode_structural_leaf_copy(reader, bytes, keys, sites, psi_operation, goals),
+        operation_tag == 78u8 || operation_tag == 118u8 || operation_tag == 157u8 ->
+            decode_store_structural_field(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag <= 50u8 -> decode_operation_kind_low(reader, bytes, keys, sites, operation_tag),
         operation_tag <= 110u8 -> decode_operation_kind_mid(reader, bytes, keys, sites, operation_tag),
         operation_tag <= 159u8 -> decode_operation_kind_high(reader, bytes, keys, sites, operation_tag),
@@ -243,10 +246,8 @@ machine decode_operation_kind_mid(
         operation_tag == 69u8 -> |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites),
         operation_tag == 75u8 -> decode_structural_scalar_field_store(reader, bytes, keys, sites, true),
         operation_tag == 77u8 -> decode_move_structural_field(reader, bytes, keys, sites),
-        operation_tag == 78u8 -> decode_store_structural_field(reader, bytes, keys, sites),
         operation_tag == 79u8 || operation_tag == 98u8 -> decode_establish_element_view(reader, bytes, keys, sites),
         operation_tag == 83u8 -> decode_establish_structural_case(reader, bytes, keys, sites),
-        operation_tag == 84u8 -> decode_structural_leaf_copy(reader, bytes, keys, sites),
         operation_tag == 85u8 -> |mb_leaf|::skip_canonical_structural_field(reader, bytes),
         operation_tag == 91u8 -> decode_trapping_integer(reader, bytes).inputs.status,
         operation_tag == 93u8 -> decode_atomic_access(reader, bytes, keys, sites, false),
@@ -278,7 +279,6 @@ machine decode_operation_kind_high(
             |mb_leaf|::skip_structural_argument(reader, bytes, keys, sites),
         operation_tag == 116u8 -> decode_restricted_primitive_store(reader, bytes, keys, sites),
         operation_tag == 117u8 -> decode_establish_primitive_local(reader, bytes),
-        operation_tag == 118u8 || operation_tag == 157u8 -> decode_store_structural_field(reader, bytes, keys, sites),
         operation_tag == 119u8 -> decode_atomic_fence(reader, bytes),
         operation_tag == 120u8 -> decode_establish_access_reference(reader, bytes, keys, sites),
         operation_tag == 121u8 -> decode_register_access(reader, bytes, true),
@@ -837,11 +837,13 @@ machine decode_store_structural_field(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
     let destination_status: u8 = |wire|::read_id(reader, bytes).status;
     let path_status: u8 = match destination_status == |codec|::CODEC_OK {
-        true -> |mb_leaf|::skip_structural_path(reader, bytes, keys, sites),
+        true -> |mb_leaf|::read_structural_path(reader, bytes, keys, sites, psi_operation, goals),
         false -> destination_status
     };
     let field_status: u8 = match path_status == |codec|::CODEC_OK {
@@ -966,11 +968,13 @@ machine decode_structural_leaf_copy(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
     let source_status: u8 = |wire|::read_id(reader, bytes).status;
     match source_status == |codec|::CODEC_OK {
-        true -> |mb_leaf|::skip_structural_path(reader, bytes, keys, sites),
+        true -> |mb_leaf|::read_structural_path(reader, bytes, keys, sites, psi_operation, goals),
         false -> source_status
     }
 }

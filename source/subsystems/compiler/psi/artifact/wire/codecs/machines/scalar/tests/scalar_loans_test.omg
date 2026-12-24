@@ -836,3 +836,80 @@ public machine test_concurrent_open_element_views_and_aliasing()
     |fixtures|::require_true(|homes|::finish_reference(@mutable locals, 3u64, false));
     |fixtures|::require_true(!|homes|::has_open_views(@locals));
 }
+
+public machine test_establish_record_with_open_mutable_view_refuses_aliased_source()
+    satisfies ScalarLoansTests::run
+    crashes? Trap {
+    let u8_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(8));
+    mutable locals: |homes|::Locals;
+    locals.count = 4;
+    // Place 1: [u8; 4] aliased by open mutable view place 3.
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 10,
+        extent: 4,
+        element: u8_wire,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        explicit_elements: false,
+        ..
+    };
+    // Place 2: [u8; 4] disjoint from open mutable view place 3.
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        storage: 10,
+        extent: 4,
+        element: u8_wire,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        explicit_elements: false,
+        ..
+    };
+    // Place 3: open mutable element view referencing place 1.
+    locals.slots[2] = |homes|::Place {
+        live: true,
+        byte_view: true,
+        view_mutable: true,
+        origin: 1,
+        storage: 12,
+        element_storage: 1,
+        view_element: u8_wire,
+        count: 2,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    // Place 4: destination record { field_id=1: [u8; 4] }.
+    locals.slots[3] = |homes|::Place {
+        live: true,
+        storage: 11,
+        count: 4,
+        first: 0,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.members[0] = |homes|::Member { id: 1, first: 0, width: 4, storage: 10, nested: false, .. };
+    locals.member_count = 1;
+    locals.first_member[0] = 0;
+    |fixtures|::require_true(|homes|::add_open_view(@mutable locals, 3u64));
+
+    // Wire encoding: field_id=1 (0..8), RECORD_FIELD_STRUCTURAL=1 (8), place (9..17), ACCESS_OWNED (17), path_len=0 (18..22).
+    mutable wire: [u8; 22];
+    wire[0] = 1u8;
+    wire[8] = |structural|::RECORD_FIELD_STRUCTURAL;
+    wire[17] = |tags|::ACCESS_OWNED;
+
+    mutable records: |inputs|::Table;
+    mutable values: [u64; 4];
+    mutable pos: |cursor|::Cursor;
+
+    // Negative twin: source place 1 aliased by open mutable view place 3 fails closed.
+    wire[9] = 1u8;
+    mutable bad_op: |body|::ScalarOperation = |body|::ScalarOperation { id: 20, kind: |structural|::OP_ESTABLISH_RECORD, left: 4, .. };
+    |fixtures|::require_true(!|body|::read_initializers(@wire[..], @mutable pos, @mutable locals, @mutable records, @mutable bad_op, 0, @mutable values[..], 1));
+
+    // Positive twin: disjoint source place 2 succeeds while mutable view on place 1 remains open.
+    wire[9] = 2u8;
+    pos.offset = 0;
+    records.count = 0;
+    mutable ok_op: |body|::ScalarOperation = |body|::ScalarOperation { id: 21, kind: |structural|::OP_ESTABLISH_RECORD, left: 4, .. };
+    |fixtures|::require_true(|body|::read_initializers(@wire[..], @mutable pos, @mutable locals, @mutable records, @mutable ok_op, 0, @mutable values[..], 1));
+    |fixtures|::require_true(pos.offset == wire.length && ok_op.record_arguments.count == 1 && records.rows[0].place == 2);
+}
