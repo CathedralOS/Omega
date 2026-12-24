@@ -394,6 +394,55 @@ public machine stable_collection_local(
     }
 }
 
+// Return the canonical immutable source local when `local` is initialized by a
+// value-preserving exact integer widening cast (`u8..u32 -> u64`, `i8..i32 -> i64`,
+// or strictly narrower unsigned -> signed). Fails closed on mutable sources,
+// narrowing casts, or sign-changing unsigned/signed conversions.
+public machine widening_cast_source_local(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    local: u32
+) -> u32 {
+    let slot: u64 = local as u64;
+    transition slot == 0u64 || slot > program.locals.length || program.locals[slot - 1u64].is_mutable || program.locals[slot - 1u64].is_param {
+        true -> 0u32,
+        false -> {
+            let value: u32 = |value_origins|::unique_store(program, local);
+            let vid: u64 = value as u64;
+            transition vid == 0u64 || vid > program.insts.length || vid >(program.inst_count as u64) {
+                true -> 0u32,
+                false -> {
+                    let inst: |ir|::LoweredInst = program.insts[vid - 1u64];
+                    let raw_src: u32 = match inst.op == |ir|::OP_CAST && inst.imm_u64 == 0u64 {
+                        true -> loaded_local(program, inst.arg_a),
+                        false -> 0u32
+                    };
+                    let src: u64 = raw_src as u64;
+                    transition src == 0u64 || src > program.locals.length || program.locals[src - 1u64].is_mutable {
+                        true -> 0u32,
+                        false -> {
+                            let src_ty: u32 = unwrap_integer_carrier(facts, program.locals[src - 1u64].type_id);
+                            let dst_ty: u32 = unwrap_integer_carrier(facts, inst.type_id);
+                            let src_int: bool8 = |types|::type_kind(@facts.pool, src_ty) == |types|::TY_KIND_INT;
+                            let dst_int: bool8 = |types|::type_kind(@facts.pool, dst_ty) == |types|::TY_KIND_INT;
+                            let src_signed: bool8 = |types|::type_data_a(@facts.pool, src_ty) != 0u32;
+                            let dst_signed: bool8 = |types|::type_data_a(@facts.pool, dst_ty) != 0u32;
+                            let src_w: u32 = |types|::type_data_b(@facts.pool, src_ty);
+                            let dst_w: u32 = |types|::type_data_b(@facts.pool, dst_ty);
+                            let preserving: bool8 = src_int && dst_int && src_w > 0u32 && src_w <= 64u32 && dst_w > 0u32 && dst_w <= 64u32 && ((src_signed == dst_signed
+                                && src_w <= dst_w) || (!src_signed && dst_signed && src_w < dst_w));
+                            match preserving {
+                                true -> canonical_local(program, raw_src),
+                                false -> 0u32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine canonical_local(
     program: @|ir|::LoweredProgram,
     local: u32

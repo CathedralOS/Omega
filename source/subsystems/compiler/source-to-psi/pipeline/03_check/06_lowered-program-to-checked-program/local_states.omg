@@ -742,7 +742,7 @@ machine merge_predecessor_local_states(
                             true -> |branch_bounds|::canonical_local(program, (global_slot + 1u64) as u32) as u64,
                             false -> global_slot + 1u64
                         };
-                        let range: |cverdict|::Interval = |branch_bounds|::narrow_with_program(
+                        let base_range: |cverdict|::Interval = |branch_bounds|::narrow_with_program(
                             program,
                             facts,
                             verdict,
@@ -751,6 +751,15 @@ machine merge_predecessor_local_states(
                             narrow_local,
                             workspace.exit_ranges[cell_slot]
                         );
+                        let cast_src: u32 = match workspace.exit_init[cell_slot] && has_branch_local && !program.locals[global_slot].is_mutable
+                                && !program.locals[global_slot].is_param {
+                            true -> |branch_bounds|::widening_cast_source_local(program, facts, (global_slot + 1u64) as u32),
+                            false -> 0u32
+                        };
+                        let range: |cverdict|::Interval = match cast_src != 0u32 && (cast_src as u64) != narrow_local {
+                            true -> |branch_bounds|::narrow_with_program(program, facts, verdict, pred_branch, target, cast_src as u64, base_range),
+                            false -> base_range
+                        };
                         let pred_mask: u64 = workspace.exit_kb_mask[cell_slot];
                         let pred_val: u64 = workspace.exit_kb_value[cell_slot];
                         let pred_width: u32 = workspace.exit_kb_width[cell_slot];
