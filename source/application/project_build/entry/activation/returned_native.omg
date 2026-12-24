@@ -287,3 +287,100 @@ machine valid_export(
         _ -> false
     }
 }
+
+const MAX_EXPORTS_CHECK: u64 = 128u64;
+
+machine target_family(
+    target: u8
+) -> u8 {
+    match target {
+        |catalog|::TARGET_WINDOWS_X86_64 -> |decoder|::TARGET_FAMILY_PE,
+        |catalog|::TARGET_WINDOWS_ARM64 -> |decoder|::TARGET_FAMILY_PE,
+        |catalog|::TARGET_UEFI_X86_64 -> |decoder|::TARGET_FAMILY_PE,
+        |catalog|::TARGET_LINUX_ARM64 -> |decoder|::TARGET_FAMILY_ELF,
+        |catalog|::TARGET_LINUX_X86_64 -> |decoder|::TARGET_FAMILY_ELF,
+        |catalog|::TARGET_LINUX_RISCV64 -> |decoder|::TARGET_FAMILY_ELF,
+        |catalog|::TARGET_MACOS_ARM64 -> |decoder|::TARGET_FAMILY_MACHO,
+        |catalog|::TARGET_MACOS_X86_64 -> |decoder|::TARGET_FAMILY_MACHO,
+        |catalog|::TARGET_IOS_ARM64 -> |decoder|::TARGET_FAMILY_MACHO,
+        |catalog|::TARGET_IOS_ARM64_SIMULATOR -> |decoder|::TARGET_FAMILY_MACHO,
+        |catalog|::TARGET_WASM32_WASI -> |decoder|::TARGET_FAMILY_WASM,
+        |catalog|::TARGET_WASM32_FREESTANDING -> |decoder|::TARGET_FAMILY_WASM,
+        |catalog|::TARGET_WASM32_WASI_P2 -> |decoder|::TARGET_FAMILY_WASM,
+        |catalog|::TARGET_WASM64_WASI -> |decoder|::TARGET_FAMILY_WASM,
+        |catalog|::TARGET_WASM64_FREESTANDING -> |decoder|::TARGET_FAMILY_WASM,
+        _ -> 255u8
+    }
+}
+
+machine collect_target_exports(
+    rows: @[Binding],
+    target: u8,
+    exports: @mutable [|decoder|::DecodedExportLocator],
+    index: u64,
+    count: @mutable u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index == rows.length {
+        true -> true,
+        false -> {
+            let row: Binding = rows[index];
+            transition row.target == target {
+                false -> collect_target_exports(rows, target, exports, index + 1u64, count),
+                true ->
+                    match row.locator {
+                        |requests|::Locator::Export { value,.. } -> {
+                            let at: u64 = $count;
+                            transition at >= exports.length {
+                                true -> false,
+                                false -> {
+                                    exports[at] = value;
+                                    $count = at + 1u64;
+                                    collect_target_exports(rows, target, exports, index + 1u64, count)
+                                }
+                            }
+                        },
+                        _ -> collect_target_exports(rows, target, exports, index + 1u64, count)
+                    }
+            }
+        }
+    }
+}
+
+// Validate every foreign export binding selected for `target` against the
+// product kind, target family, UTF-8 (for Wasm), and uniqueness rules.
+public machine validate_exports(
+    native: @Executed,
+    target: u8,
+    is_shared_library: bool8
+) -> u8 {
+    let count: u64 = native.count;
+    let used: u64 = native.pool.used;
+    transition {
+        count == 0u64 -> |decoder|::EXPORT_TABLE_OK,
+        count > native.rows.length || used > native.pool.bytes.length -> |decoder|::EXPORT_TABLE_ERR_INVALID_LOCATOR,
+        _ -> {
+            mutable exports: [|decoder|::DecodedExportLocator; MAX_EXPORTS_CHECK];
+            mutable export_count: u64 = 0u64;
+            transition !collect_target_exports(@native.rows[..count], target, @mutable exports[..], 0u64, @mutable export_count) {
+                true -> |decoder|::EXPORT_TABLE_ERR_INVALID_LOCATOR,
+                false ->
+                    match export_count == 0u64 {
+                        true -> |decoder|::EXPORT_TABLE_OK,
+                        false ->
+                            match export_count <= exports.length {
+                                false -> |decoder|::EXPORT_TABLE_ERR_INVALID_LOCATOR,
+                                true ->
+                                    |decoder|::validate_foreign_export_table(
+                                        @native.pool.bytes[..used],
+                                        target_family(target),
+                                        is_shared_library,
+                                        @exports[..export_count]
+                                    ).status
+                            }
+                    }
+            }
+        }
+    }
+}
