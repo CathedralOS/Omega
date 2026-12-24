@@ -85,13 +85,13 @@ public data ExpressionError [copy] {
     case GuardTail;
     case EmptyEvidence;
     case ExplicitArguments;
-    case NonCallableDescription(span: |rel|::SyntaxSpan);
-    case RetiredRootBinding(span: |rel|::SyntaxSpan);
+    case NonCallableDescription(start: u32, end: u32);
+    case RetiredRootBinding(start: u32, end: u32);
     case InvalidOmission;
     case InclusiveRangeMissingEnd;
     case ChainedComparison;
     case GenericCall;
-    case ConstantPolicy(span: |rel|::SyntaxSpan, spelling_end: u64);
+    case ConstantPolicy(start: u32, end: u32, spelling_end: u32);
     case InvalidFloat;
     case RetiredReal;
     case UnknownFloatSuffix;
@@ -2222,12 +2222,9 @@ machine fast_binary_frame_leaf(
                     }
                 },
                 next_infix.policy != |domain|::ARITH_EXACT && constant_position -> {
-                    let op_start: u64 = stream.starts[pos] as u64;
-                    let op_end: u64 = stream.starts[pos + 1u64] as u64;
-                    stack.fast_error = ExpressionError::ConstantPolicy {
-                        span: |rel|::SyntaxSpan { start: op_start, end: op_end },
-                        spelling_end: op_end
-                    };
+                    let op_start: u32 = stream.starts[pos];
+                    let op_end: u32 = stream.starts[pos + 1u64];
+                    stack.fast_error = ExpressionError::ConstantPolicy { start: op_start, end: op_end, spelling_end: op_end };
                     stack.fast_pos = pos;
                     FAST_LEAF_REFUSED
                 },
@@ -2325,7 +2322,16 @@ machine fast_simple_call_frame_leaf(
                             let built: |rel|::PageHandle = fast_emit_plain_call(source, table, callee, handles, call_loc);
                             transition {
                                 built.arena_index == 0u32 && |calls|::is_applied_name(table, callee) -> {
-                                    stack.fast_error = ExpressionError::NonCallableDescription { span: call_loc.span };
+                                    stack.fast_error = ExpressionError::NonCallableDescription {
+                                        start: match call_loc.span.start <= 4294967295u64 {
+                                            true -> call_loc.span.start as u32,
+                                            false -> 0u32
+                                        },
+                                        end: match call_loc.span.end <= 4294967295u64 {
+                                            true -> call_loc.span.end as u32,
+                                            false -> 0u32
+                                        }
+                                    };
                                     stack.fast_pos = pos;
                                     FAST_LEAF_REFUSED
                                 },
@@ -2458,7 +2464,16 @@ machine fast_close_call_leaf(
             };
             transition {
                 built.arena_index == 0u32 && |calls|::is_applied_name(table, callee) -> {
-                    stack.fast_error = ExpressionError::NonCallableDescription { span: call_loc.span };
+                    stack.fast_error = ExpressionError::NonCallableDescription {
+                        start: match call_loc.span.start <= 4294967295u64 {
+                            true -> call_loc.span.start as u32,
+                            false -> 0u32
+                        },
+                        end: match call_loc.span.end <= 4294967295u64 {
+                            true -> call_loc.span.end as u32,
+                            false -> 0u32
+                        }
+                    };
                     stack.fast_pos = pos;
                     FAST_LEAF_REFUSED
                 },
@@ -2504,12 +2519,9 @@ machine fast_enclosed_frame_leaf(
             let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
             transition {
                 next_infix.policy != |domain|::ARITH_EXACT && constant_position -> {
-                    let op_start: u64 = stream.starts[pos] as u64;
-                    let op_end: u64 = stream.starts[pos + 1u64] as u64;
-                    stack.fast_error = ExpressionError::ConstantPolicy {
-                        span: |rel|::SyntaxSpan { start: op_start, end: op_end },
-                        spelling_end: op_end
-                    };
+                    let op_start: u32 = stream.starts[pos];
+                    let op_end: u32 = stream.starts[pos + 1u64];
+                    stack.fast_error = ExpressionError::ConstantPolicy { start: op_start, end: op_end, spelling_end: op_end };
                     stack.fast_pos = pos;
                     FAST_LEAF_REFUSED
                 },
@@ -3330,7 +3342,16 @@ machine fast_value(
                             let built: |rel|::PageHandle = fast_emit_plain_call(source, table, handle, |rel|::PageHandleSpan { .. }, call_location);
                             transition {
                                 built.arena_index == 0u32 && |calls|::is_applied_name(table, handle) -> {
-                                    stack.fast_error = ExpressionError::NonCallableDescription { span: call_location.span };
+                                    stack.fast_error = ExpressionError::NonCallableDescription {
+                                        start: match call_location.span.start <= 4294967295u64 {
+                                            true -> call_location.span.start as u32,
+                                            false -> 0u32
+                                        },
+                                        end: match call_location.span.end <= 4294967295u64 {
+                                            true -> call_location.span.end as u32,
+                                            false -> 0u32
+                                        }
+                                    };
                                     stack.fast_pos = first_arg;
                                     FAST_REFUSED
                                 },
@@ -3526,12 +3547,9 @@ machine fast_value(
                             let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
                             transition next_infix.policy != |domain|::ARITH_EXACT && constant_position {
                                 true -> {
-                                    let op_start: u64 = stream.starts[pos] as u64;
-                                    let op_end: u64 = stream.starts[pos + 1u64] as u64;
-                                    stack.fast_error = ExpressionError::ConstantPolicy {
-                                        span: |rel|::SyntaxSpan { start: op_start, end: op_end },
-                                        spelling_end: op_end
-                                    };
+                                    let op_start: u32 = stream.starts[pos];
+                                    let op_end: u32 = stream.starts[pos + 1u64];
+                                    stack.fast_error = ExpressionError::ConstantPolicy { start: op_start, end: op_end, spelling_end: op_end };
                                     stack.fast_pos = pos;
                                     FAST_REFUSED
                                 },
@@ -4421,7 +4439,23 @@ machine push_operator(
     transition {
         next.infix.precedence == 0 -> Step::Stop { result: ExpressionResult::Incomplete },
         next.infix.policy != |domain|::ARITH_EXACT && site.constant_position -> {
-            refuse(ExpressionError::ConstantPolicy { span: next.span.span, spelling_end: next.spelling_end }, site)
+            refuse(
+                ExpressionError::ConstantPolicy {
+                    start: match next.span.span.start <= 4294967295u64 {
+                        true -> next.span.span.start as u32,
+                        false -> 0u32
+                    },
+                    end: match next.span.span.end <= 4294967295u64 {
+                        true -> next.span.span.end as u32,
+                        false -> 0u32
+                    },
+                    spelling_end: match next.spelling_end <= 4294967295u64 {
+                        true -> next.spelling_end as u32,
+                        false -> 0u32
+                    }
+                },
+                site
+            )
         },
         next.span.source_id > 4294967295u64 || next.span.span.start > 4294967295u64 || next.span.span.end > 4294967295u64 ->
             Step::Stop { result: ExpressionResult::Incomplete },
@@ -4816,7 +4850,19 @@ machine finish_arguments(
                             };
                             transition {
                                 handle.arena_index == 0u32 && |calls|::is_applied_name(table, owner) ->
-                                    refuse(ExpressionError::NonCallableDescription { span: location.span }, closing),
+                                    refuse(
+                                        ExpressionError::NonCallableDescription {
+                                            start: match location.span.start <= 4294967295u64 {
+                                                true -> location.span.start as u32,
+                                                false -> 0u32
+                                            },
+                                            end: match location.span.end <= 4294967295u64 {
+                                                true -> location.span.end as u32,
+                                                false -> 0u32
+                                            }
+                                        },
+                                        closing
+                                    ),
                                 handle.arena_index == 0u32 -> Step::Stop { result: ExpressionResult::Incomplete },
                                 _ ->
                                     Step::Value {

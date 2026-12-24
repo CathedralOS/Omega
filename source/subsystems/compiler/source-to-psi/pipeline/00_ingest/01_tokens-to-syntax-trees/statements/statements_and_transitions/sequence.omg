@@ -1078,7 +1078,22 @@ machine finish_fast_expression_statement(
     };
     transition {
         retired.start < retired.end ->
-            set_refused(stack, Issue::Expression { error: |expressions|::ExpressionError::RetiredRootBinding { span: retired } }, cursor),
+            set_refused(
+                stack,
+                Issue::Expression {
+                    error: |expressions|::ExpressionError::RetiredRootBinding {
+                        start: match retired.start <= 4294967295u64 {
+                            true -> retired.start as u32,
+                            false -> 0u32
+                        },
+                        end: match retired.end <= 4294967295u64 {
+                            true -> retired.end as u32,
+                            false -> 0u32
+                        }
+                    }
+                },
+                cursor
+            ),
         next_code == |input|::PUNCT_SEMICOLON -> fast_emit_semi_statement(source, stream, cursor, generation, table, stack, handle, is_call, rest),
         next_code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL -> fast_emit_assign_statement(source, stream, rest, generation, table, stack, handle),
         next_code == |input|::PUNCT_RIGHT_BRACE && id > 0u64 && id <= table.expressions.spans.length ->
@@ -1632,7 +1647,23 @@ machine expression_statement(
     let id: u64 = handle.arena_index as u64;
     let retired: |spans|::SyntaxSpan = retired_root_receiver(source, @table.expressions, id);
     transition retired.start < retired.end {
-        true -> set_refused(stack, Issue::Expression { error: |expressions|::ExpressionError::RetiredRootBinding { span: retired } }, cursor),
+        true ->
+            set_refused(
+                stack,
+                Issue::Expression {
+                    error: |expressions|::ExpressionError::RetiredRootBinding {
+                        start: match retired.start <= 4294967295u64 {
+                            true -> retired.start as u32,
+                            false -> 0u32
+                        },
+                        end: match retired.end <= 4294967295u64 {
+                            true -> retired.end as u32,
+                            false -> 0u32
+                        }
+                    }
+                },
+                cursor
+            ),
         false -> {
             transition {
                 code == |input|::PUNCT_SEMICOLON -> expression_or_call(stream, rest, table, stack, handle, cursor, false),
