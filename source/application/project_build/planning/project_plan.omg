@@ -127,7 +127,7 @@ public machine finished(
 public data ProductResolution [copy] {
     case PageCapacity;
     case RetainInvalid;
-    case RetainRefused(source_id: u64);
+    case RetainRefused(source_id: u64, error: |syntax|::ParseResult);
     case MissingProviders;
     case Resolved(resolved: |resolver|::ModuleResult);
 }
@@ -156,8 +156,9 @@ public machine resolve_retained_product<'build>(
 ) -> ProductPass {
     transition captured {
         |batch|::BatchResult::PageCapacity -> ProductPass::Finished { result: ProductResolution::PageCapacity },
-        |batch|::BatchResult::Refused { source_id,.. } -> ProductPass::Finished {
-                result: ProductResolution::RetainRefused { source_id: source_id }
+        |batch|::BatchResult::Refused { source_id, error } ->
+            ProductPass::Finished {
+                result: ProductResolution::RetainRefused { source_id: source_id, error: error }
             },
         |batch|::BatchResult::Complete { .. } -> {
             let result: |resolver|::ModuleResult = |build_sources|::resolve_entry(roots, inputs, slabs, resolved);

@@ -838,8 +838,14 @@ machine lower_product<'stage, 'library, 'build>(
             );
             transition resolution {
                 |plan_core|::ProductResolution::PageCapacity -> |plan_core|::SourceCheck::PageCapacity,
-                |plan_core|::ProductResolution::RetainRefused { source_id } -> {
-                    report_query_file(SourceCommand::Build { verbose: true }, logical_path, inputs, source_id, 0, "stage 01 imported source parse failed");
+                |plan_core|::ProductResolution::RetainRefused { source_id, error } -> {
+                    report_build_input_error(
+                        SourceCommand::Build { verbose: true },
+                        logical_path,
+                        |plan_core|::BuildInputResult::ParseFailed { source_id: source_id, error: error },
+                        inputs,
+                        ""
+                    );
                     |plan_core|::SourceCheck::InvalidImports
                 },
                 |plan_core|::ProductResolution::RetainInvalid -> {
@@ -2272,11 +2278,22 @@ machine build_input_error(
                         true -> "installed Build source exceeds hosted token storage",
                         false -> "authored Build source exceeds hosted token storage"
                     },
-                _ ->
+                |syntax|::ParseResult::Incomplete ->
+                    match installed {
+                        true -> "installed Build source parsing is incomplete (parser capacity or unsupported form)",
+                        false -> "authored Build source parsing is incomplete (parser capacity or unsupported form)"
+                    },
+                |syntax|::ParseResult::Lex { .. } ->
+                    match installed {
+                        true -> "could not lex the installed Build source",
+                        false -> "could not lex the authored Build source"
+                    },
+                |syntax|::ParseResult::Parse { .. } ->
                     match installed {
                         true -> "could not parse the installed Build source",
                         false -> "could not parse the authored Build source"
-                    }
+                    },
+                |syntax|::ParseResult::Complete -> "unexpected completed parse refusal"
             },
         |plan_core|::BuildInputResult::Resolution { result } -> {
             transition result {
