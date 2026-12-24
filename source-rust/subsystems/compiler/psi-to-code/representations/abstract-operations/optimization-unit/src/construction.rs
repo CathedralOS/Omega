@@ -109,6 +109,66 @@ pub fn reconstruct_psi_optimization_unit_with_inputs_and_context_taking(
 /// functions whose blocks were moved into the unit. Only needed when an
 /// optional consumer (such as acyclic inlining or audit retention) requires
 /// populated `AbstractBlock` sequences on `plan`.
+#[inline]
+fn placeholder_operation() -> AbstractOperation {
+    AbstractOperation::BooleanConstant {
+        psi_operation: OperationId::new(1).expect("nonzero sentinel OperationId"),
+        result: ValueId::new(1).expect("nonzero sentinel ValueId"),
+        result_type: semantic_vocabulary::ScalarType::Boolean,
+        value: false,
+    }
+}
+
+/// Moves every `OptimizationNode::operation` out of `unit` into `plan` so
+/// target-neutral abstract inlining mutates operations without cloning the
+/// whole program. The caller MUST pair this with
+/// [`refresh_functions_after_abstract_inlining_taking`] to restore unmodified
+/// operations and move modified functions back into `unit`.
+pub fn take_plan_blocks_for_inlining(
+    plan: &mut AbstractOperationPlan,
+    unit: &mut PsiOptimizationUnit,
+) {
+    assert_eq!(
+        plan.functions.len(),
+        unit.functions.rows.len(),
+        "plan and unit function rosters must match when taking blocks for inlining"
+    );
+    for (target, source) in plan
+        .functions
+        .iter_mut()
+        .zip(unit.functions.rows.iter_mut())
+    {
+        assert_eq!(
+            target.machine, source.machine,
+            "plan and unit machine order must match when taking blocks for inlining"
+        );
+        if !target.blocks.is_empty() || source.blocks.is_empty() {
+            continue;
+        }
+        target.blocks = source
+            .blocks
+            .iter_mut()
+            .map(|block| abstract_operations::AbstractBlock {
+                block: block.id,
+                structural_parameters: block.structural_parameters.clone(),
+                parameters: block
+                    .parameters
+                    .iter()
+                    .map(|parameter| abstract_operations::AbstractParameter {
+                        value: parameter.value,
+                        scalar_type: parameter.scalar_type,
+                    })
+                    .collect(),
+                operations: block
+                    .nodes
+                    .iter_mut()
+                    .map(|node| std::mem::replace(&mut node.operation, placeholder_operation()))
+                    .collect(),
+            })
+            .collect();
+    }
+}
+
 pub fn restore_plan_blocks(plan: &mut AbstractOperationPlan, unit: &PsiOptimizationUnit) {
     let restore = |(target, source): (&mut AbstractFunction, &PsiOptimizationFunction)| {
         if !target.blocks.is_empty() || source.blocks.is_empty() {
@@ -2220,6 +2280,119 @@ pub fn operation_ownership(operation: &AbstractOperation) -> InlineList<Ownershi
 /// machines after target-neutral abstract-operation inlining, preserving all
 /// verified module custody metadata and recomputing the canonical unit digest
 /// and identity.
+/// Zero-clone counterpart to [`refresh_functions_after_abstract_inlining`]:
+/// pairs with [`take_plan_blocks_for_inlining`] by moving unmodified
+/// operations straight back into `unit` and moving modified functions' blocks
+/// into freshly rebuilt `PsiOptimizationFunction` rows.
+pub fn refresh_functions_after_abstract_inlining_taking(
+    unit: &mut PsiOptimizationUnit,
+    plan: &mut AbstractOperationPlan,
+    modified_machines: &[MachineId],
+) -> Result<(), OptimizationUnitBuildError> {
+    assert_eq!(
+        plan.functions.len(),
+        unit.functions.rows.len(),
+        "plan and unit function rosters must match when restoring blocks after inlining"
+    );
+    let mut is_modified = vec![false; unit.functions.rows.len()];
+    let mut modified_indices = Vec::with_capacity(modified_machines.len());
+    for &machine in modified_machines {
+        if let Some(unit_index) = unit.function_index(machine)
+            && !is_modified[unit_index]
+        {
+            is_modified[unit_index] = true;
+            modified_indices.push(unit_index);
+        }
+    }
+    for (unit_index, (abstract_function, unit_function)) in plan
+        .functions
+        .iter_mut()
+        .zip(unit.functions.rows.iter_mut())
+        .enumerate()
+    {
+        if is_modified[unit_index] {
+            continue;
+        }
+        assert_eq!(
+            abstract_function.machine, unit_function.machine,
+            "plan and unit machine order must match when restoring unmodified blocks"
+        );
+        let taken_blocks = std::mem::take(&mut abstract_function.blocks);
+        for (source_block, dest_block) in taken_blocks
+            .into_iter()
+            .zip(unit_function.blocks.iter_mut())
+        {
+            for (operation, node) in source_block
+                .operations
+                .into_iter()
+                .zip(dest_block.nodes.iter_mut())
+            {
+                node.operation = operation;
+            }
+        }
+    }
+    if modified_indices.is_empty() {
+        return Ok(());
+    }
+    let mut built = Vec::with_capacity(modified_indices.len());
+    for unit_index in modified_indices {
+        let abstract_function = &mut plan.functions[unit_index];
+        let digest = super::identity::unit_encoding::function_row_digest(abstract_function);
+        let rebuilt =
+            reconstruct_psi_optimization_function_seed_taking_inner(abstract_function, true)?;
+        built.push((unit_index, rebuilt, digest));
+    }
+    merge_refreshed_functions(unit, built);
+    Ok(())
+}
+
+fn merge_refreshed_functions(
+    unit: &mut PsiOptimizationUnit,
+    built: Vec<(usize, PsiOptimizationFunction, [u8; 32])>,
+) {
+    for (unit_index, mut rebuilt, digest) in built {
+        let previous = &mut unit.functions.rows[unit_index];
+        if !previous.structural_places.is_empty() {
+            if rebuilt.structural_places.len() > 16 {
+                let mut existing_ids: Vec<semantic_vocabulary::PlaceId> = rebuilt
+                    .structural_places
+                    .iter()
+                    .map(|entry| entry.id)
+                    .collect();
+                if !existing_ids.is_sorted() {
+                    existing_ids.sort_unstable();
+                }
+                for prior_place in &previous.structural_places {
+                    if existing_ids.binary_search(&prior_place.id).is_err() {
+                        rebuilt.structural_places.push(*prior_place);
+                    }
+                }
+            } else {
+                for prior_place in &previous.structural_places {
+                    if !rebuilt
+                        .structural_places
+                        .iter()
+                        .any(|entry| entry.id == prior_place.id)
+                    {
+                        rebuilt.structural_places.push(*prior_place);
+                    }
+                }
+            }
+        }
+        rebuilt.content_entry_claims = std::mem::take(&mut previous.content_entry_claims);
+        rebuilt.verified_contract = previous.verified_contract.take();
+        rebuilt.evidence_contract_lanes = std::mem::take(&mut previous.evidence_contract_lanes);
+        rebuilt.declared_service_reach = std::mem::take(&mut previous.declared_service_reach);
+        *previous = rebuilt;
+        if let Some(slot) = unit.functions.row_digests.get_mut(unit_index) {
+            *slot = digest;
+        }
+    }
+    unit.functions.digest =
+        super::identity::unit_encoding::combine_function_digests(&unit.functions.row_digests);
+    unit.identity = recompute_psi_optimization_unit_identity(unit);
+}
+
 pub fn refresh_functions_after_abstract_inlining(
     unit: &mut PsiOptimizationUnit,
     plan: &AbstractOperationPlan,
@@ -2261,49 +2434,6 @@ pub fn refresh_functions_after_abstract_inlining(
         .into_iter()
         .map(|(_, unit_index, abstract_function)| build_one((unit_index, abstract_function)))
         .collect::<Result<Vec<_>, _>>()?;
-    for (unit_index, mut rebuilt, digest) in built {
-        let previous = &mut unit.functions.rows[unit_index];
-        // Preserve module-attached custody metadata while keeping rebuilt
-        // structural_places (which include newly spliced callee places) plus
-        // any prior entries not emitted directly by operations.
-        if !previous.structural_places.is_empty() {
-            if rebuilt.structural_places.len() > 16 {
-                let mut existing_ids: Vec<semantic_vocabulary::PlaceId> = rebuilt
-                    .structural_places
-                    .iter()
-                    .map(|entry| entry.id)
-                    .collect();
-                if !existing_ids.is_sorted() {
-                    existing_ids.sort_unstable();
-                }
-                for prior_place in &previous.structural_places {
-                    if existing_ids.binary_search(&prior_place.id).is_err() {
-                        rebuilt.structural_places.push(*prior_place);
-                    }
-                }
-            } else {
-                for prior_place in &previous.structural_places {
-                    if !rebuilt
-                        .structural_places
-                        .iter()
-                        .any(|entry| entry.id == prior_place.id)
-                    {
-                        rebuilt.structural_places.push(*prior_place);
-                    }
-                }
-            }
-        }
-        rebuilt.content_entry_claims = std::mem::take(&mut previous.content_entry_claims);
-        rebuilt.verified_contract = previous.verified_contract.take();
-        rebuilt.evidence_contract_lanes = std::mem::take(&mut previous.evidence_contract_lanes);
-        rebuilt.declared_service_reach = std::mem::take(&mut previous.declared_service_reach);
-        *previous = rebuilt;
-        if let Some(slot) = unit.functions.row_digests.get_mut(unit_index) {
-            *slot = digest;
-        }
-    }
-    unit.functions.digest =
-        super::identity::unit_encoding::combine_function_digests(&unit.functions.row_digests);
-    unit.identity = recompute_psi_optimization_unit_identity(unit);
+    merge_refreshed_functions(unit, built);
     Ok(())
 }
