@@ -14,7 +14,7 @@ Alpha remains open.
 | Trace a language | Open its folder, then choose its interpreter or compiler. |
 | Inspect the trusted inputs | [Alpha semantics](alpha/SEMANTICS.md) and [Beta tape audit](beta/AUDIT.md) |
 | Run a check | [Bootstrap tests](../tests/bootstrap/README.md) and [artifact checks](../tools/bootstrap/README.md) |
-| Verify a claim | [Contract](CONTRACT.md), [tested routes](../wiki/development/bootstrap/README.md) and [open work](../TASKS_BOOTSTRAP.md) |
+| Verify a claim | [Contract](CONTRACT.md) and [tested routes](../wiki/development/bootstrap/README.md) |
 | Change a stage | [Design and retention criteria](MINIMIZATION.md) |
 
 ## Execution choices

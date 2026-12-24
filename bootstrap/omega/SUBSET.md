@@ -28,7 +28,7 @@ the Omega compiler closure is established by Stage 1 (`omega0`) compiling
 unmodified `source/application/build.omg` into `omega`, passing the negative
 rejection suites, and reproducing itself. Do **not** add new proof/checker
 rules or language features to `bootstrap/omega/compiler/` without an explicit
-owner ruling in [OWNER_QUESTIONS_BOOTSTRAP.md](../../OWNER_QUESTIONS_BOOTSTRAP.md).
+owner ruling (surface directly to the owners or open a GitHub issue).
 
 ## Guarded self-host compiler roots
 
@@ -112,8 +112,8 @@ the Epsilon bootstrap compiler implements.
 **Hard ceiling — owner approval required.** Any change that widens what the
 self-host closure may use, adds a new language construct to
 `bootstrap/omega/compiler/`, or adds static proof/bounds/termination/borrow
-checking in Epsilon is **design-blocked** and requires a closed owner ruling in
-[OWNER_QUESTIONS_BOOTSTRAP.md](../../OWNER_QUESTIONS_BOOTSTRAP.md). Before
+checking in Epsilon is **design-blocked** and requires an explicit owner ruling
+(surface directly to the owners or open a GitHub issue). Before
 escalating, show that refactoring `source/` within the existing subset cannot
 avoid the construct and that it passes the
 [retention test](../MINIMIZATION.md#retention-test). Once approved, update this
