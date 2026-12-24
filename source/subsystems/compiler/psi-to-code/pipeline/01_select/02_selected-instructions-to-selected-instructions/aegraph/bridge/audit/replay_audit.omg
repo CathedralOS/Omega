@@ -186,26 +186,26 @@ public machine compare_scalar_observation(
         true -> {
             totals.checked = totals.checked + 1u64;
         },
-        _ -> {}
+        false -> {}
     };
     let origin_changed: bool8 = retained.origin_kind != SCALAR_ORIGIN_MATCHING;
     match origin_changed && totals.changed < 18446744073709551615u64 {
         true -> {
             totals.changed = totals.changed + 1u64;
         },
-        _ -> {}
+        false -> {}
     };
     match retained.origin_kind == SCALAR_ORIGIN_TRANSPORT && totals.transports < 18446744073709551615u64 {
         true -> {
             totals.transports = totals.transports + 1u64;
         },
-        _ -> {}
+        false -> {}
     };
     match retained.origin_kind == SCALAR_ORIGIN_SCRATCH && totals.scratch < 18446744073709551615u64 {
         true -> {
             totals.scratch = totals.scratch + 1u64;
         },
-        _ -> {}
+        false -> {}
     };
     match original.has_literal {
         false -> {},
@@ -216,7 +216,7 @@ public machine compare_scalar_observation(
                         true -> {
                             totals.missing = totals.missing + 1u64;
                         },
-                        _ -> {}
+                        false -> {}
                     },
                 true ->
                     match original.literal_word != retained.literal_word {
@@ -228,25 +228,25 @@ public machine compare_scalar_observation(
                                 true -> {
                                     totals.literals = totals.literals + 1u64;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             match original.crossed_block && totals.crossing_at_visit < 18446744073709551615u64 {
                                 true -> {
                                     totals.crossing_at_visit = totals.crossing_at_visit + 1u64;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             match !original.crossed_block && retained.crossed_block && totals.local_to_crossing < 18446744073709551615u64 {
                                 true -> {
                                     totals.local_to_crossing = totals.local_to_crossing + 1u64;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             match origin_changed && totals.shared < 18446744073709551615u64 {
                                 true -> {
                                     totals.shared = totals.shared + 1u64;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                         }
                     }
@@ -268,7 +268,7 @@ machine fill_identity_order(
             order[slot_index] = slot_index;
             fill_identity_order(order, item_count, slot_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -291,14 +291,14 @@ machine collect_output_stages_loop(
                             stage_order[write_index] = plan_index;
                             $stage_count = write_index + 1u64;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             collect_output_stages_loop(plans, plan_index + 1u64, stage_order, stage_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -621,14 +621,14 @@ machine collect_stage_visits_loop(
                             visit_order[write_index] = visit_index;
                             $visit_count = write_index + 1u64;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             collect_stage_visits_loop(visits, visit_index + 1u64, stage, visit_order, visit_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -707,10 +707,10 @@ machine compare_observation_slots_loop(
                     compare_scalar_observation(totals, visit_values[before_pos], output_values[after_pos]);
                     compare_observation_slots_loop(visit_values, output_values, before_start, after_start, slot_count, slot_index + 1u64, totals)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -789,7 +789,7 @@ machine check_stage_output_rows_loop(
                                                                         true -> {
                                                                             $checked_functions = done_count + 1u64;
                                                                         },
-                                                                        _ -> {}
+                                                                        false -> {}
                                                                     };
                                                                     check_stage_output_rows_loop(
                                                                         stage,
@@ -921,7 +921,7 @@ public machine reconcile_final_outputs_slice(
                 true -> {
                     sort_output_order_loop(outputs, output_order, outputs.length, 1u64);
                 },
-                _ -> {}
+                false -> {}
             };
             mutable stage_count: u64 = 0u64;
             collect_output_stages_loop(plans, 0u64, stage_order, @mutable stage_count);
@@ -929,7 +929,7 @@ public machine reconcile_final_outputs_slice(
                 true -> {
                     sort_stage_order_loop(plans, stage_order, stage_count, 1u64);
                 },
-                _ -> {}
+                false -> {}
             };
             mutable output_cursor: u64 = 0u64;
             mutable checked_functions: u64 = 0u64;
@@ -1368,7 +1368,7 @@ public machine validate_contract_paths_disjoint(
                         true -> {
                             sort_contract_order_loop(contracts, hops, order_out, contracts.length, 1u64);
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     check_disjoint_adjacent_loop(contracts, hops, @order_out[..], contracts.length, 0u64)
                 }
@@ -1700,7 +1700,7 @@ machine check_visit_contracts_range_loop(
                                 true -> {
                                     $visited_count = v_cur + 1u64;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             match call_row.path_len > 0u64 {
                                 true -> {
@@ -1709,17 +1709,17 @@ machine check_visit_contracts_range_loop(
                                         true -> {
                                             $nested_count = n_cur + 1u64;
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     let h_cur: u64 = $hop_count;
                                     match call_row.path_len <= 18446744073709551615u64 - h_cur {
                                         true -> {
                                             $hop_count = h_cur + call_row.path_len;
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             check_visit_contracts_range_loop(
                                 input_stage_serial,
@@ -1789,7 +1789,7 @@ machine compare_last_visit_to_output_loop(
                                                                 true -> {
                                                                     $published_count = p_cur + 1u64;
                                                                 },
-                                                                _ -> {}
+                                                                false -> {}
                                                             };
                                                             compare_last_visit_to_output_loop(
                                                                 visits,
@@ -1838,14 +1838,14 @@ machine collect_stage_passes_loop(
                             pass_order[write_index] = pass_index;
                             $pass_count = write_index + 1u64;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             collect_stage_passes_loop(passes, pass_index + 1u64, input_stage, output_stage, pass_order, pass_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2174,7 +2174,7 @@ machine reconcile_origin_pairs_loop(
                 true -> {
                     sort_pass_order_loop(passes, pass_order, pass_count, 1u64);
                 },
-                _ -> {}
+                false -> {}
             };
             let pair_status: u8 = process_stage_passes_loop(
                 input_stage,

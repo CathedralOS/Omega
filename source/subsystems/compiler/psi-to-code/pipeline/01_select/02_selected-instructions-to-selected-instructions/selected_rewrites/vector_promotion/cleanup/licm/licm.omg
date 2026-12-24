@@ -327,7 +327,7 @@ public machine compute_dominators(
                 };
                 init_doms(n, entry_idx, all_mask, out_doms, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -400,9 +400,9 @@ public machine compute_dominators(
             true ->
                 match pass_once(preds_mask, n, entry_idx, all_mask, out_doms, 0u64, false) {
                     true -> iterate(preds_mask, n, entry_idx, all_mask, out_doms, rem - 1u64),
-                    _ -> {}
+                    false -> {}
                 },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -596,7 +596,7 @@ public machine compute_loop_peak_live_bits_with_scratch(
                 pred_masks[i] = 0u64;
                 init_sets(blocks, n, live_in, live_out, pred_masks, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 

@@ -439,7 +439,7 @@ machine fallthrough_reaches_loop(
                         }
                     }
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -475,7 +475,7 @@ public machine can_merge_single_predecessor_pair(
             && candidate.b2_origin != ORIGIN_OPERATION) || candidate.b2_terminator_kind == TERM_OPERATION_TRAP || candidate.b2_terminator_kind == TERM_OPERATION_INVOKE_NO_NORMAL
             || candidate.b2_has_nonsemantic_continuation {
         true -> false,
-        _ -> {
+        false -> {
             let source_ok: bool8 = match candidate.same_source_only {
                 true -> candidate.b1_source_block == candidate.b2_source_block,
                 _ -> !candidate.b2_source_has_block_origin_mem_access && !candidate.b2_has_normalized_foreign_call
@@ -496,7 +496,7 @@ public machine can_merge_single_predecessor_pair(
                                 candidate.b1_index,
                                 fallthrough_edge_count + 1u64
                             ),
-                        _ -> true
+                        false -> true
                     },
                 _ -> false
             };
@@ -724,14 +724,14 @@ machine step_roundtrip_alias(
                     has_f32_to_bits[row.dst_vreg] = true;
                     f32_to_bits_val[row.dst_vreg] = f32_to_bits_val[row.src_vreg];
                 },
-                _ -> {}
+                false -> {}
             };
             match has_f64_to_bits[row.src_vreg] {
                 true -> {
                     has_f64_to_bits[row.dst_vreg] = true;
                     f64_to_bits_val[row.dst_vreg] = f64_to_bits_val[row.src_vreg];
                 },
-                _ -> {}
+                false -> {}
             };
             false
         },

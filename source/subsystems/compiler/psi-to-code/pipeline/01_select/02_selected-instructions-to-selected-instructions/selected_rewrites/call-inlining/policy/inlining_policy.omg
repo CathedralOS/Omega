@@ -159,7 +159,7 @@ public machine analyze_callee_cycles_with_scratch(
                 out_in_cycle[i] = false;
                 zero_outputs(out_preds, out_in_cycle, i + 1u64, n)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -175,7 +175,7 @@ public machine analyze_callee_cycles_with_scratch(
                 visited[i] = false;
                 clear_visited(visited, i + 1u64, n)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -214,7 +214,7 @@ public machine analyze_callee_cycles_with_scratch(
                 let blk: CfgBlock = blocks[i];
                 let ok0: bool8 = match blk.succ_count >= 1u64 {
                     true -> inc_pred(blk.succ_0, count, out_preds),
-                    _ -> true
+                    false -> true
                 };
                 let ok1: bool8 = match ok0 && blk.succ_count >= 2u64 {
                     true -> inc_pred(blk.succ_1, count, out_preds),
@@ -225,7 +225,7 @@ public machine analyze_callee_cycles_with_scratch(
                     _ -> count_preds(blocks, i + 1u64, count, out_preds)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -326,7 +326,7 @@ public machine analyze_callee_cycles_with_scratch(
                 out_in_cycle[i] = can_reach_self(blocks, count, i, visited, queue);
                 mark_cycles(blocks, i + 1u64, count, out_in_cycle, visited, queue)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

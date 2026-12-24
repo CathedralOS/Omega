@@ -568,7 +568,7 @@ machine copy_state_loop(
             dst_words[slot_index] = src_words[slot_index];
             copy_state_loop(src_regs, src_words, dst_regs, dst_words, count, slot_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -893,12 +893,12 @@ machine stable_partition_direct_step(
                 }
             }
         },
-        _ -> {
+        false -> {
             match pos < members.length {
                 true -> {
                     members[pos] = key_reg;
                 },
-                _ -> {}
+                false -> {}
             };
         }
     }
@@ -921,7 +921,7 @@ machine stable_partition_direct_loop(
             stable_partition_direct_step(premises, bits, members, start, key_reg, key_is_direct, slot_index);
             stable_partition_direct_loop(premises, bits, members, start, member_count, slot_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1906,10 +1906,10 @@ machine prove_shared_literal_group_core(
                                                 true -> {
                                                     stable_partition_direct_loop(premises, shared_bits, members, part_start, member_count, part_start);
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     match !group_proof_applies(original, @members[..], member_count, shared_bits) {
                                         true ->

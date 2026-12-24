@@ -571,11 +571,11 @@ public machine restore_block_local_refinements(
                     true -> {
                         entry_ranges[slot.vreg_index] = slot.previous;
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 walk_reverse(saved, remaining - 1u64, entry_ranges)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -632,15 +632,13 @@ machine invalid_propagate_outcome(
 machine prop_input_arity(
     kind: u8
 ) -> u8 {
-    match kind {
-        2u8 -> 1u8,
-        3u8 -> 1u8,
-        7u8 -> 1u8,
-        8u8 -> 2u8,
-        9u8 -> 1u8,
-        12u8 -> 1u8,
-        13u8 -> 2u8,
-        _ -> 0u8
+    match kind == 8u8 || kind == 13u8 {
+        true -> 2u8,
+        false ->
+            match kind == 2u8 || kind == 3u8 || kind == 7u8 || kind == 9u8 || kind == 12u8 {
+                true -> 1u8,
+                false -> 0u8
+            }
     }
 }
 

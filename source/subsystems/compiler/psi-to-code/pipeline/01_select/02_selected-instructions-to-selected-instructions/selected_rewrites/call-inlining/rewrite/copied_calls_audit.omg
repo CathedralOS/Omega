@@ -291,10 +291,13 @@ public machine check_tail_demotion(
     let row_ok: bool8 = d.constraint_row_found && d.row_operands_match && d.effects_match;
     let cont_ok: bool8 = d.copy_term_is_jump && d.copied_is_last_instr && d.succ_block_matches_cont && d.succ_source_matches && d.succ_role_matches_op
         && d.succ_extra_fields_empty;
-    match {
-        !shape_ok || !row_ok -> AUDIT_ERR_DEMOTION,
-        !cont_ok -> AUDIT_ERR_CONTINUATION,
-        _ -> AUDIT_OK
+    match !shape_ok || !row_ok {
+        true -> AUDIT_ERR_DEMOTION,
+        false ->
+            match !cont_ok {
+                true -> AUDIT_ERR_CONTINUATION,
+                false -> AUDIT_OK
+            }
     }
 }
 
@@ -539,10 +542,13 @@ public machine audit_parameter_prefix_plan(
         true -> AUDIT_ERR_PARAM_TRANSFER,
         false -> {
             let needed: u64 = audit_formals_step(formals, 0u64, actual_uses, has_direct_copy_for_formal, has_f32_bits, has_f64_bits, 0u64);
-            match {
-                needed == NO_U64 -> AUDIT_ERR_PARAM_VIEW,
-                needed != actual_transfer_instr_count -> AUDIT_ERR_PARAM_TRANSFER,
-                _ -> AUDIT_OK
+            match needed == NO_U64 {
+                true -> AUDIT_ERR_PARAM_VIEW,
+                false ->
+                    match needed != actual_transfer_instr_count {
+                        true -> AUDIT_ERR_PARAM_TRANSFER,
+                        false -> AUDIT_OK
+                    }
             }
         }
     }

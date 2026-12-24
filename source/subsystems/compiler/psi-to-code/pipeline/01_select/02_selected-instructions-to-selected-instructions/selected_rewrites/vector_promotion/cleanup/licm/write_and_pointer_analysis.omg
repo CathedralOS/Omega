@@ -179,7 +179,7 @@ machine seed_inst_origins_loop(
             };
             seed_inst_origins_loop(insts, inst_index + 1u64, multi_def_mask, origins, escapes)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -249,10 +249,10 @@ machine propagate_origins_rounds(
             let changed: bool8 = propagate_origins_once(insts, 0u64, multi_def_mask, origins, false);
             match changed {
                 true -> propagate_origins_rounds(insts, multi_def_mask, origins, remaining_rounds - 1u64),
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -353,13 +353,13 @@ machine scan_escapes_loop(
                                 true -> {
                                     mark_root_escaped(o0, escapes);
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             match inst.has_operand_1 {
                 true -> {
@@ -371,17 +371,17 @@ machine scan_escapes_loop(
                                 true -> {
                                     mark_root_escaped(o1, escapes);
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             scan_escapes_loop(insts, inst_index + 1u64, origins, escapes)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -417,7 +417,7 @@ machine copy_or_zero_origins_loop(
             };
             copy_or_zero_origins_loop(src, idx + 1u64, multi_def_mask, dst, escapes)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -439,7 +439,7 @@ machine mark_truncated_initial_origins_loop(
             };
             mark_truncated_initial_origins_loop(src, idx + 1u64, escapes)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -558,7 +558,7 @@ machine record_ptr_write_origin(
                                                 true -> {
                                                     summary.has_unknown_write = true;
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                         },
                                         false -> {
@@ -577,7 +577,7 @@ machine record_ptr_write_origin(
                 true -> {
                     summary.has_unknown_write = true;
                 },
-                _ -> {}
+                false -> {}
             };
         }
     }
@@ -689,7 +689,7 @@ machine scan_loop_inst_writes_loop(
                                                                     summary.has_any_write = true;
                                                                     summary.has_unknown_write = true;
                                                                 },
-                                                                _ -> {}
+                                                                false -> {}
                                                             };
                                                         }
                                                     };
@@ -705,7 +705,7 @@ machine scan_loop_inst_writes_loop(
                 }
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -788,11 +788,11 @@ machine scan_loop_mem_accesses_loop(
                         }
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             scan_loop_mem_accesses_loop(insts, accesses, access_index + 1u64, summary)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

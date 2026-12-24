@@ -386,7 +386,7 @@ machine clear_shift_reachable_loop(
             reachable[idx] = false;
             clear_shift_reachable_loop(reachable, count, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

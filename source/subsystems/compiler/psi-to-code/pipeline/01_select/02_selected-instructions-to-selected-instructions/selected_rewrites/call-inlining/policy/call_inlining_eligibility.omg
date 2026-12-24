@@ -392,7 +392,7 @@ machine check_callee_outgoing_single_site_loop(
                 _ -> check_callee_outgoing_single_site_loop(slots, slot_count, first_site, slot_index + 1)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -450,7 +450,7 @@ machine all_params_copyable_loop(
                 true -> all_params_copyable_loop(param_can_copy, param_count, param_index + 1),
                 _ -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -468,7 +468,7 @@ machine all_params_in_class_loop(
                 true -> all_params_in_class_loop(param_classes, param_count, expected_class, param_index + 1),
                 _ -> false
             },
-        _ -> true
+        false -> true
     }
 }
 

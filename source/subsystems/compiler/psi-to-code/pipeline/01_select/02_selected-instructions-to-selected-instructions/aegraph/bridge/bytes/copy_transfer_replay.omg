@@ -930,7 +930,7 @@ machine scan_class_sources_loop(
                         true -> {
                             $alt_count = cur_alts + 1u64;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     match !$has_latest || $latest_limit < limit {
                         true -> {
@@ -944,11 +944,11 @@ machine scan_class_sources_loop(
                                 true -> {
                                     $tied = true;
                                 },
-                                _ -> {}
+                                false -> {}
                             }
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             scan_class_sources_loop(
                 original,
@@ -966,7 +966,7 @@ machine scan_class_sources_loop(
                 tied
             )
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1091,7 +1091,7 @@ machine build_expected_actions_loop(
                                         true -> {
                                             $merged = true;
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     match target_is_x86 {
                                         true -> class_expr.val0 <= 4294967295u64,
@@ -1179,7 +1179,7 @@ machine clear_written_mask_loop(
             mask[slot_index] = false;
             clear_written_mask_loop(mask, count, slot_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

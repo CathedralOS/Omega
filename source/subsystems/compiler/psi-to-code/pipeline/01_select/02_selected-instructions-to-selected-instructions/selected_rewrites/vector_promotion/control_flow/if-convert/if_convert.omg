@@ -189,7 +189,7 @@ public machine arm_instructions_are_safe(
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -279,15 +279,15 @@ public machine audit_diamond_mdefs(
     requires then_len <= then_mdefs.length && else_len <= else_mdefs.length && live_len <= live_before_branch.length {
     let then_sorted: bool8 = match then_len > 1u64 {
         true -> is_strictly_ascending(then_mdefs, then_len, 1u64),
-        _ -> true
+        false -> true
     };
     let else_sorted: bool8 = match else_len > 1u64 {
         true -> is_strictly_ascending(else_mdefs, else_len, 1u64),
-        _ -> true
+        false -> true
     };
     let live_sorted: bool8 = match live_len > 1u64 {
         true -> is_non_decreasing(live_before_branch, live_len, 1u64),
-        _ -> true
+        false -> true
     };
     match !(then_sorted && else_sorted && live_sorted) {
         true -> MdefAudit { admitted: false, shared_count: 0u64, asymmetric_count: 0u64 },
@@ -317,7 +317,7 @@ public machine audit_diamond_mdefs(
                     true -> is_strictly_ascending(arr, len, idx + 1u64),
                     _ -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -334,7 +334,7 @@ public machine audit_diamond_mdefs(
                     true -> is_non_decreasing(arr, len, idx + 1u64),
                     _ -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -521,7 +521,7 @@ public machine find_trailing_flag_group_start(
                             arm_read_registers,
                             arm_read_count
                         ),
-                    _ -> true
+                    false -> true
                 };
                 transition row_conflicts {
                     true -> true,

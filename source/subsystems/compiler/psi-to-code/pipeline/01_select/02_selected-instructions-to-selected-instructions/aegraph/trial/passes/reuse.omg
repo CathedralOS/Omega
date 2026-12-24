@@ -96,7 +96,7 @@ machine u64_sift_down(
                     items[best_child] = tmp;
                     u64_sift_down(items, len, best_child)
                 },
-                _ -> {}
+                false -> {}
             }
         }
     }
@@ -257,7 +257,7 @@ machine snapshots_sift_down(
                     rows[best_child] = tmp;
                     snapshots_sift_down(rows, len, best_child)
                 },
-                _ -> {}
+                false -> {}
             }
         }
     }

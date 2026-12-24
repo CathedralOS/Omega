@@ -63,7 +63,7 @@ public machine function_contribution(
                 slots[i] = RankSlot { stamp: 0u64, rank: 0u64 };
                 clear_slots(slots, n, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -268,11 +268,11 @@ public machine function_contribution(
                     true -> {
                         slots[vr] = RankSlot { stamp: block_stamp, rank: rank_val };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 record_defs(ops, slots, vreg_count, block_stamp, rank_val, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

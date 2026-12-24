@@ -157,16 +157,16 @@ public machine aarch64_pair_mate_bit(
     let sum64: u64 = (eff_base_off as u64) + (byte_offset as u64);
     match mem_kind == MEM_SCALAR_LOAD_8 && sum64 == 8u64 {
         true -> 1u8,
-        _ ->
+        false ->
             match mem_kind == MEM_SCALAR_STORE_8 && sum64 == 8u64 {
                 true -> 2u8,
-                _ ->
+                false ->
                     match mem_kind == MEM_PACKED_LOAD_128 && sum64 == 16u64 {
                         true -> 4u8,
-                        _ ->
+                        false ->
                             match mem_kind == MEM_PACKED_STORE_128 && sum64 == 16u64 {
                                 true -> 8u8,
-                                _ -> 0u8
+                                false -> 0u8
                             }
                     }
             }
@@ -249,9 +249,9 @@ public machine propagate_copy_addr_off(
             true ->
                 match pass_once(copies, n, table, 0u64, false) {
                     true -> run_rounds(copies, n, table, rem - 1u64),
-                    _ -> {}
+                    false -> {}
                 },
-            _ -> {}
+            false -> {}
         }
     }
 }

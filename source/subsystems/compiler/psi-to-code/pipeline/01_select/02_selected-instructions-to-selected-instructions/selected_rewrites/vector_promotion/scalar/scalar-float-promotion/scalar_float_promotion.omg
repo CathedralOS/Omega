@@ -485,11 +485,11 @@ public machine invalidate_vreg(
                     true -> {
                         gpr_to_xmm[i] = GprXmmEntry { active: false, gpr: 0u32, is_double: false, xmm: 0u32 };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 clear_gx(vreg, gpr_to_xmm, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -518,11 +518,11 @@ public machine invalidate_vreg(
                             is_double: false
                         };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 clear_pl(vreg, pending_loads, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -540,11 +540,11 @@ public machine invalidate_vreg(
                     true -> {
                         local_stores[i] = LocalVec128StoreEntry { active: false, slot: 0u32, byte_offset: 0u32, vec_vreg: 0u32 };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 clear_st(vreg, local_stores, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -595,7 +595,7 @@ public machine invalidate_store_at_frame(
                     true ->
                         match total_ok {
                             true -> ranges_overlap(row.byte_offset, 16u32, total_off, store_len),
-                            _ -> true
+                            false -> true
                         },
                     _ -> false
                 };
@@ -603,11 +603,11 @@ public machine invalidate_store_at_frame(
                     true -> {
                         local_stores[i] = LocalVec128StoreEntry { active: false, slot: 0u32, byte_offset: 0u32, vec_vreg: 0u32 };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 evict_stores(slot, total_ok, total_off, store_len, local_stores, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -632,7 +632,7 @@ public machine invalidate_store_at_frame(
                                     _ -> false
                                 }
                             },
-                            _ -> true
+                            false -> true
                         },
                     _ -> false
                 };
@@ -649,11 +649,11 @@ public machine invalidate_store_at_frame(
                             is_double: false
                         };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 evict_loads_for_slot(slot, frame_addrs, pending_loads, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -677,7 +677,7 @@ public machine invalidate_store_at_frame(
                 };
                 clear_all_loads(pending_loads, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

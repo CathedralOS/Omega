@@ -525,7 +525,7 @@ public machine match_direct_gpr_splat(
                     _ -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -567,12 +567,12 @@ public machine record_vreg_use_block(
         true -> {
             use_blocks[vreg] = block_idx;
         },
-        _ ->
+        false ->
             match prev != block_idx {
                 true -> {
                     use_blocks[vreg] = MULTI_BLOCK;
                 },
-                _ -> {}
+                false -> {}
             }
     }
 }
@@ -619,11 +619,11 @@ public machine clear_call_clobbered_slot_bytes(
                     true -> {
                         bytes[idx] = sym_unknown();
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 step(bytes, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
