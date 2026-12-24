@@ -419,11 +419,11 @@ machine valid_case_init(
     transition {
         variant == 0 || variant > |lowered_types|::MAX_SYMBOLS -> false,
         limit > |lpir|::MAX_LOWERED_ARGS || base > |lpir|::MAX_LOWERED_ARGS || count > |lpir|::MAX_LOWERED_ARGS - base || base + count > limit -> false,
-        !|lowered_types|::is_variant(facts, variant as u32) || inst.arg_b != facts.variant_arity[variant - 1] -> false,
+        !|lowered_types|::is_variant(facts, variant as u32) || inst.arg_b != |lowered_types|::variant_arity_at(facts, variant - 1) -> false,
         !|lowered_types|::case_matches_subject(facts, variant as u32, inst.type_id) -> false,
         inst.type_id != facts.sym_types[variant - 1] && !|lowered_types|::valid_data_application(facts, inst.type_id) -> false,
         _ ->
-            match |lpir|::payload_for(program, facts.variant_owner[variant - 1], variant as u32) {
+            match |lpir|::payload_for(program, |lowered_types|::variant_owner_at(facts, variant - 1), variant as u32) {
                 |lpir|::SourceRecord::Fields { first, count as arity } ->
                     arity == inst.arg_b && arguments_match(
                         program,
@@ -880,10 +880,10 @@ machine field_implies(
             let record_kind: u8 = |lowered_types|::type_kind(@facts.pool, record_ty);
             let owner: u64 = |lowered_types|::type_data_a(@facts.pool, record_ty) as u64;
             transition !recv_is_shared || (record_kind != |lowered_types|::TY_KIND_DATA && record_kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE)
-                    || owner == 0u64 || owner > program.records.length {
+                    || owner == 0u64 || owner > |lpir|::MAX_RECORD_SYMBOLS {
                 true -> false,
                 false ->
-                    match program.records[owner - 1u64] {
+                    match |lpir|::record_at(program, owner - 1u64) {
                         |lpir|::SourceRecord::Fields { first, count } -> {
                             let field_off: u64 = field_inst.arg_b as u64;
                             let field_idx: u64 = (first as u64) +| field_off;

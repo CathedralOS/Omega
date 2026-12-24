@@ -138,7 +138,7 @@ public machine test_join_preserves_only_common_remainder_bits()
     |fixture_types|::seed(@mutable program.types);
     let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 1, 0, 0);
     |ir|::init_lowered_program(@mutable program);
-    program.records[0] = |ir|::SourceRecord::Fields { first: 0, count: 1 };
+    |ir|::set_record_at(@mutable program, 0, |ir|::SourceRecord::Fields { first: 0, count: 1 });
     program.fields[0] = |ir|::SourceField { symbol: 2, type_id: |types|::TYPE_U16, .. };
     program.field_count = 1;
     program.field_bounds[0] = |ir|::FieldBound { owner: 1, depth: 1, multiple: 2, .. };
@@ -1203,8 +1203,8 @@ machine build_call_borrowed_return_program(
     let mut_inner: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, inner_ty, |types|::REF_ACCESS_MUTABLE, 0);
     let shared_box: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, box_ty, |types|::REF_ACCESS_SHARED, 0);
     |ir|::init_lowered_program(program);
-    program.records[0] = |ir|::SourceRecord::Fields { first: 0, count: 1 };
-    program.records[1] = |ir|::SourceRecord::Fields { first: 1, count: 1 };
+    |ir|::set_record_at(program, 0, |ir|::SourceRecord::Fields { first: 0, count: 1 });
+    |ir|::set_record_at(program, 1, |ir|::SourceRecord::Fields { first: 1, count: 1 });
     program.types.sym_types[9] = |types|::TYPE_U64;
     program.types.sym_types[10] = inner_ty;
     program.fields[0] = |ir|::SourceField { symbol: 10, type_id: |types|::TYPE_U64, .. };
@@ -1434,7 +1434,7 @@ machine build_correlated_field_guard_program(
     let arr_ty: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 4 });
     let ref_arr: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, arr_ty, |types|::REF_ACCESS_SHARED, 0);
     |ir|::init_lowered_program(program);
-    program.records[0] = |ir|::SourceRecord::Fields { first: 0, count: 1 };
+    |ir|::set_record_at(program, 0, |ir|::SourceRecord::Fields { first: 0, count: 1 });
     program.types.sym_types[9] = |types|::TYPE_BOOL;
     program.fields[0] = |ir|::SourceField { symbol: 10, type_id: |types|::TYPE_BOOL, .. };
     program.field_count = 1;
@@ -1523,8 +1523,8 @@ machine build_local_call_borrowed_program(
     let mut_inner: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, inner_ty, |types|::REF_ACCESS_MUTABLE, 0);
     let shared_box: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, box_ty, |types|::REF_ACCESS_SHARED, 0);
     |ir|::init_lowered_program(program);
-    program.records[0] = |ir|::SourceRecord::Fields { first: 0, count: 1 };
-    program.records[1] = |ir|::SourceRecord::Fields { first: 1, count: 1 };
+    |ir|::set_record_at(program, 0, |ir|::SourceRecord::Fields { first: 0, count: 1 });
+    |ir|::set_record_at(program, 1, |ir|::SourceRecord::Fields { first: 1, count: 1 });
     program.types.sym_types[9] = |types|::TYPE_U64;
     program.types.sym_types[10] = inner_ty;
     program.fields[0] = |ir|::SourceField { symbol: 10, type_id: |types|::TYPE_U64, .. };

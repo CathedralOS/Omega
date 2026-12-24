@@ -432,8 +432,8 @@ machine applied_operand(
             let slot: u64 = member -| 1;
             let argument: u32 = typed.pool.args[argument_at];
             transition {
-                member == 0 || member >(resolved.symbol_count as u64) || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.boundary_owner.length -> 0,
-                resolved.symbol_kind[slot] != |symbols|::KIND_STATE || resolved.symbol_parent[slot] != resolved.selection_protocol || typed.boundary_owner[slot] != resolved.selection_protocol ->
+                member == 0 || member >(resolved.symbol_count as u64) || slot >= |symbols|::MAX_SYMBOLS || slot >= |lowered|::MAX_SYMBOLS -> 0,
+                resolved.symbol_kind[slot] != |symbols|::KIND_STATE || resolved.symbol_parent[slot] != resolved.selection_protocol || |lowered|::boundary_owner_at(typed, slot) != resolved.selection_protocol ->
                     0,
                 !|symbols|::matches_protocol(resolved, slot, row.protocol) -> 0,
                 resolved.parameter_count[slot] != 1 || |symbols|::lifetime_count_at(resolved, slot) != 0 -> 0,
@@ -498,8 +498,8 @@ machine selection_member(
             let slot: u64 = (member as u64) -| 1;
             let argument: u32 = typed.pool.args[first];
             transition {
-                member == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.boundary_owner.length -> false,
-                resolved.symbol_kind[slot] != |symbols|::KIND_STATE || resolved.symbol_parent[slot] != resolved.selection_protocol || typed.boundary_owner[slot] != resolved.selection_protocol ->
+                member == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= |lowered|::MAX_SYMBOLS -> false,
+                resolved.symbol_kind[slot] != |symbols|::KIND_STATE || resolved.symbol_parent[slot] != resolved.selection_protocol || |lowered|::boundary_owner_at(typed, slot) != resolved.selection_protocol ->
                     false,
                 !|symbols|::matches_protocol(resolved, slot, protocol) -> false,
                 protocol == |ops|::SEL_PROTO_PREPARE_TESTS ->
@@ -536,9 +536,8 @@ public machine classify(
     let result: u32 = |types|::type_data_c(@typed.pool, signature);
     let limit: u64 = typed.pool.args_count as u64;
     transition {
-        owner == 0 || member == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.boundary_owner.length ->
-            Request::Unsupported,
-        resolved.symbol_parent[slot] != owner || typed.boundary_owner[slot] != owner || resolved.symbol_kind[slot] != |symbols|::KIND_STATE ->
+        owner == 0 || member == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= |lowered|::MAX_SYMBOLS -> Request::Unsupported,
+        resolved.symbol_parent[slot] != owner || |lowered|::boundary_owner_at(typed, slot) != owner || resolved.symbol_kind[slot] != |symbols|::KIND_STATE ->
             Request::Unsupported,
         |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || count == 0 -> Request::Unsupported,
         first > limit || count > limit - first || first > typed.pool.args.length || count > typed.pool.args.length - first -> Request::Unsupported,

@@ -140,8 +140,8 @@ public machine test_record_construction_proves_each_declared_field_bound()
     let inner: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 2, 0, 0);
     let outer: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 3, 0, 0);
     |lpir|::init_lowered_program(@mutable program);
-    program.records[1] = |lpir|::SourceRecord::Fields { first: 0, count: 1 };
-    program.records[2] = |lpir|::SourceRecord::Fields { first: 1, count: 2 };
+    |lpir|::set_record_at(@mutable program, 1, |lpir|::SourceRecord::Fields { first: 0, count: 1 });
+    |lpir|::set_record_at(@mutable program, 2, |lpir|::SourceRecord::Fields { first: 1, count: 2 });
     program.fields[0] = |lpir|::SourceField { symbol: 4, type_id: |lowered_types|::TYPE_U64, .. };
     program.fields[1] = |lpir|::SourceField { symbol: 5, type_id: |lowered_types|::TYPE_U64, .. };
     program.fields[2] = |lpir|::SourceField { symbol: 6, type_id: inner, .. };
@@ -2029,7 +2029,7 @@ public machine test_boundary_target_keeps_its_exact_signature()
     let signature: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_MACHINE, at, 1, |lowered_types|::TYPE_U64);
     program.types.sym_types[1] = signature;
     program.types.sym_types[2] = signature;
-    program.types.boundary_owner[1] = 1;
+    _ = |lowered_types|::set_boundary_owner(@mutable program.types, 1, 1);
     |fixture_types|::boundary(@mutable program.types, 2, signature);
     |lpir|::init_lowered_program(@mutable program);
     let block: u32 = |lpir|::append_block(@mutable program);
@@ -2445,7 +2445,7 @@ public machine test_affine_local_binding_consumes_one_live_resident()
     );
     |lpir|::init_lowered_program(@mutable program);
     |lpir|::set_affine_record(@mutable program, 50u64, true);
-    program.records[50] = |lpir|::SourceRecord::Fields { first: 0, count: 0 };
+    |lpir|::set_record_at(@mutable program, 50, |lpir|::SourceRecord::Fields { first: 0, count: 0 });
     let input: u32 = |lpir|::append_local(@mutable program, 10, record, true, false);
     let output: u32 = |lpir|::append_local(@mutable program, 11, record, false, true);
     let block: u32 = |lpir|::append_block(@mutable program);
@@ -2525,7 +2525,7 @@ public machine test_affine_call_moves_consume_the_actual_and_its_local()
     let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 51, 0, 0);
     |lpir|::init_lowered_program(@mutable program);
     |lpir|::set_affine_record(@mutable program, 50u64, true);
-    program.records[50] = |lpir|::SourceRecord::Fields { first: 0, count: 0 };
+    |lpir|::set_record_at(@mutable program, 50, |lpir|::SourceRecord::Fields { first: 0, count: 0 });
     let param: u32 = |lpir|::append_local(@mutable program, 10, record, true, false);
     _ = |lpir|::append_local(@mutable program, 11, record, true, false);
     let block: u32 = |lpir|::append_block(@mutable program);
@@ -2579,7 +2579,7 @@ public machine test_affine_call_moves_consume_the_actual_and_its_local()
     let outer: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 52, 0, 0);
     |lpir|::set_affine_record(@mutable program, 50u64, true);
     |lpir|::set_affine_record(@mutable program, 51u64, true);
-    program.records[51] = |lpir|::SourceRecord::Fields { first: 0, count: 1 };
+    |lpir|::set_record_at(@mutable program, 51, |lpir|::SourceRecord::Fields { first: 0, count: 1 });
     program.fields[0] = |lpir|::SourceField { symbol: 53, type_id: record, .. };
     program.types.sym_types[52] = record;
     program.field_count = 1;
@@ -2647,7 +2647,7 @@ public machine test_payload_evidence_requires_the_selected_edge_and_subject()
     read.imm_u64 = 53;
     require_ok(|bounds|::payload_case(@program, @program.types, @branches[..], @positive, @empty, read, false) == 0);
     read.imm_u64 = 52;
-    program.records[50] = |lpir|::SourceRecord::Cases { first: 0, count: 3 };
+    |lpir|::set_record_at(@mutable program, 50, |lpir|::SourceRecord::Cases { first: 0, count: 3 });
     program.cases[0] = |lpir|::SourceCase { symbol: 52, .. };
     program.cases[1] = |lpir|::SourceCase { symbol: 53, .. };
     program.cases[2] = |lpir|::SourceCase { symbol: 54, .. };
@@ -2866,8 +2866,8 @@ public machine test_write_only_places_cannot_supply_values_or_hide_indexed_debt(
     let destination: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_REFERENCE, owner, 2, 0);
     let writable: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_REFERENCE, array, 2, 0);
     |lpir|::init_lowered_program(@mutable program);
-    program.records[0] = |lpir|::SourceRecord::Fields { first: 0, count: 1 };
-    program.records[1] = |lpir|::SourceRecord::Fields { first: 1, count: 1 };
+    |lpir|::set_record_at(@mutable program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 1 });
+    |lpir|::set_record_at(@mutable program, 1, |lpir|::SourceRecord::Fields { first: 1, count: 1 });
     program.types.sym_types[2] = array;
     program.types.sym_types[3] = |lowered_types|::TYPE_U64;
     program.fields[0] = |lpir|::SourceField { symbol: 3, type_id: array, .. };
@@ -2939,8 +2939,8 @@ public machine test_sibling_call_loans_end_together_only_on_first_use()
         0
     );
     |lpir|::init_lowered_program(@mutable program);
-    program.records[0] = |lpir|::SourceRecord::Fields { first: 0, count: 2 };
-    program.records[1] = |lpir|::SourceRecord::Fields { first: 2, count: 1 };
+    |lpir|::set_record_at(@mutable program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 2 });
+    |lpir|::set_record_at(@mutable program, 1, |lpir|::SourceRecord::Fields { first: 2, count: 1 });
     program.types.sym_types[2] = element;
     program.types.sym_types[3] = element;
     program.types.sym_types[4] = |lowered_types|::TYPE_U32;
@@ -3030,7 +3030,7 @@ public machine test_shared_call_temporary_expires_without_closing_sibling_loans(
     require_ok(|fixture_types|::append_type_arg(@mutable program.types.pool, shared));
     let signature: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_MACHINE, first, 1, |lowered_types|::TYPE_U64);
     program.types.sym_types[1] = signature;
-    program.types.boundary_owner[1] = 1;
+    _ = |lowered_types|::set_boundary_owner(@mutable program.types, 1, 1);
     |fixture_types|::boundary(@mutable program.types, 2, signature);
     |lpir|::init_lowered_program(@mutable program);
     let binding: u32 = |lpir|::append_local(@mutable program, 2, record, true, true);
@@ -4369,8 +4369,8 @@ public machine test_zero_remainder_survives_exact_arithmetic_and_record_projecti
     let raw: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1, 0, 0);
     let bounded: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 2, 0, 0);
     |lpir|::init_lowered_program(@mutable program);
-    program.records[0] = |lpir|::SourceRecord::Fields { first: 0, count: 1 };
-    program.records[1] = |lpir|::SourceRecord::Fields { first: 1, count: 1 };
+    |lpir|::set_record_at(@mutable program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 1 });
+    |lpir|::set_record_at(@mutable program, 1, |lpir|::SourceRecord::Fields { first: 1, count: 1 });
     program.fields[0] = |lpir|::SourceField { symbol: 3, type_id: |lowered_types|::TYPE_U16, .. };
     program.fields[1] = |lpir|::SourceField { symbol: 4, type_id: |lowered_types|::TYPE_U16, .. };
     program.types.sym_types[2] = |lowered_types|::TYPE_U16;
@@ -4472,7 +4472,7 @@ public machine test_multiple_parameter_is_checked_on_both_sides_of_call()
     |fixture_types|::seed(@mutable program.types);
     let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1, 0, 0);
     |lpir|::init_lowered_program(@mutable program);
-    program.records[0] = |lpir|::SourceRecord::Fields { first: 0, count: 1 };
+    |lpir|::set_record_at(@mutable program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 1 });
     program.fields[0] = |lpir|::SourceField { symbol: 2, type_id: |lowered_types|::TYPE_U16, .. };
     program.field_count = 1;
     program.field_bounds[0] = |lpir|::FieldBound { owner: 1, depth: 1, multiple: 2, .. };
@@ -4531,7 +4531,7 @@ public machine test_sibling_equality_requires_both_writes_and_the_scalar_bound()
     let counter: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1, 0, 0);
     let destination: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_REFERENCE, counter, 2, 0);
     |lpir|::init_lowered_program(@mutable program);
-    program.records[0] = |lpir|::SourceRecord::Fields { first: 0, count: 2 };
+    |lpir|::set_record_at(@mutable program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 2 });
     program.fields[0] = |lpir|::SourceField { symbol: 2, type_id: |lowered_types|::TYPE_I32, .. };
     program.fields[1] = |lpir|::SourceField { symbol: 3, type_id: |lowered_types|::TYPE_I32, .. };
     program.types.sym_types[1] = |lowered_types|::TYPE_I32;
@@ -4762,7 +4762,7 @@ public machine test_boundary_call_enforces_trap_and_abort_crash_contracts()
     let first: u32 = program.types.pool.args_count;
     let signature: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_MACHINE, first, 0u32, |lowered_types|::TYPE_U64);
     program.types.sym_types[1] = signature;
-    program.types.boundary_owner[1] = 1u32;
+    _ = |lowered_types|::set_boundary_owner(@mutable program.types, 1, 1u32);
     _ = |lowered_types|::set_boundary_crash(@mutable program.types, 1u64, |lowered_types|::BOUNDARY_CRASH_TRAP);
     |fixture_types|::boundary(@mutable program.types, 2u32, signature);
 
@@ -4816,7 +4816,7 @@ public machine test_boundary_call_enforces_scalar_field_and_unproved_preconditio
     program.types.pool.args_count = 1u32;
     let signature: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_MACHINE, 0u32, 1u32, |lowered_types|::TYPE_U64);
     program.types.sym_types[1] = signature;
-    program.types.boundary_owner[1] = 1u32;
+    _ = |lowered_types|::set_boundary_owner(@mutable program.types, 1, 1u32);
     |fixture_types|::boundary(@mutable program.types, 2u32, signature);
 
     // Positive 1: scalar `requires x > 0` satisfied by `5u64`.
@@ -5299,8 +5299,8 @@ public machine test_disjoint_receiver_field_restoration_and_mutable_local_field_
     program.fields[0] = |lpir|::SourceField { symbol: 100u32, type_id: |lowered_types|::TYPE_I32, .. };
     program.fields[1] = |lpir|::SourceField { symbol: 101u32, type_id: |lowered_types|::TYPE_I32, .. };
     program.field_count = 2u64;
-    program.records[49] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
-    program.records[50] = |lpir|::SourceRecord::Fields { first: 1u32, count: 1u32 };
+    |lpir|::set_record_at(@mutable program, 49, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    |lpir|::set_record_at(@mutable program, 50, |lpir|::SourceRecord::Fields { first: 1u32, count: 1u32 });
 
     mutable b_counter: |lpir|::FieldBound;
     b_counter.owner = 50u32;
@@ -5363,7 +5363,7 @@ public machine test_disjoint_receiver_field_restoration_and_mutable_local_field_
     program.fields[0] = |lpir|::SourceField { symbol: 110u32, type_id: |lowered_types|::TYPE_U32, .. };
     program.fields[1] = |lpir|::SourceField { symbol: 111u32, type_id: |lowered_types|::TYPE_U32, .. };
     program.field_count = 2u64;
-    program.records[51] = |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 };
+    |lpir|::set_record_at(@mutable program, 51, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
 
     // Machine 0: gap(count: u32, used: u32) requires used <= count { count - used }
     let p_cnt: u32 = |lpir|::append_local(@mutable program, 20u32, |lowered_types|::TYPE_U32, true, false);
@@ -6066,11 +6066,11 @@ public machine test_mutable_window_borrowed_case_test_and_nested_zero_structural
         |lowered_types|::REF_ACCESS_SHARED,
         0
     );
-    program.types.variant_owner[10] = 10u32;
-    program.types.variant_arity[10] = 0u32;
+    _ = |lowered_types|::set_variant_owner(@mutable program.types, 10, 10u32);
+    _ = |lowered_types|::set_variant_arity(@mutable program.types, 10, 0u32);
     program.types.sym_types[10] = choice_ty;
-    program.types.variant_owner[11] = 13u32;
-    program.types.variant_arity[11] = 0u32;
+    _ = |lowered_types|::set_variant_owner(@mutable program.types, 11, 13u32);
+    _ = |lowered_types|::set_variant_arity(@mutable program.types, 11, 0u32);
     program.types.sym_types[11] = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 13, 0, 0);
 
     // Positive: nested array zero-init + mutable slice window + borrowed sum case test.
@@ -6340,10 +6340,10 @@ public machine test_build_prelude_checked_program_admits_valid_and_refuses_misma
     program.types.sym_types[7] = byte_slice;
     program.types.sym_types[8] = target_ty;
     program.types.sym_types[9] = target_ty;
-    program.types.variant_owner[6] = 6u32;
-    program.types.variant_arity[6] = 1u32;
-    program.types.variant_owner[9] = 9u32;
-    program.types.variant_arity[9] = 0u32;
+    _ = |lowered_types|::set_variant_owner(@mutable program.types, 6, 6u32);
+    _ = |lowered_types|::set_variant_arity(@mutable program.types, 6, 1u32);
+    _ = |lowered_types|::set_variant_owner(@mutable program.types, 9, 9u32);
+    _ = |lowered_types|::set_variant_arity(@mutable program.types, 9, 0u32);
 
     |lpir|::init_lowered_program(@mutable program);
 
@@ -6390,9 +6390,9 @@ public machine test_build_prelude_checked_program_admits_valid_and_refuses_misma
         has_retired: false
     };
     program.case_count = 2u64;
-    program.records[2] = |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 };
-    program.records[5] = |lpir|::SourceRecord::Cases { first: 0u32, count: 1u32 };
-    program.records[8] = |lpir|::SourceRecord::Cases { first: 1u32, count: 1u32 };
+    |lpir|::set_record_at(@mutable program, 2, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    |lpir|::set_record_at(@mutable program, 5, |lpir|::SourceRecord::Cases { first: 0u32, count: 1u32 });
+    |lpir|::set_record_at(@mutable program, 8, |lpir|::SourceRecord::Cases { first: 1u32, count: 1u32 });
 
     // Machine 1: build(builder: @mutable BuildPlan)
     let b0: u32 = |lpir|::append_block(@mutable program);
@@ -6639,8 +6639,8 @@ public machine test_record_domain_alias_copy_and_mutable_ref_param_bounds()
     program.types.sym_types[21] = |lowered_types|::TYPE_I32;
 
     |lpir|::init_lowered_program(@mutable program);
-    program.records[9] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
-    program.records[10] = |lpir|::SourceRecord::Fields { first: 1u32, count: 2u32 };
+    |lpir|::set_record_at(@mutable program, 9, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    |lpir|::set_record_at(@mutable program, 10, |lpir|::SourceRecord::Fields { first: 1u32, count: 2u32 });
     program.fields[0] = |lpir|::SourceField { symbol: 20u32, type_id: |lowered_types|::TYPE_I32, .. };
     program.fields[1] = |lpir|::SourceField { symbol: 21u32, type_id: player_ty, .. };
     program.fields[2] = |lpir|::SourceField { symbol: 22u32, type_id: |lowered_types|::TYPE_I32, .. };
@@ -6778,7 +6778,7 @@ public machine test_boundary_call_result_ensures_propagation_and_fail_closed_twi
     require_ok(|fixture_types|::append_type_arg(@mutable program.types.pool, |lowered_types|::TYPE_U64));
     let sig_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_MACHINE, at, 1u32, |lowered_types|::TYPE_U64);
     program.types.sym_types[49] = sig_ty;
-    program.types.boundary_owner[49] = 40u32;
+    _ = |lowered_types|::set_boundary_owner(@mutable program.types, 49, 40u32);
     |fixture_types|::boundary(@mutable program.types, 50, sig_ty);
 
     |lpir|::init_lowered_program(@mutable program);
@@ -7123,12 +7123,12 @@ public machine test_constructor_establishes_only_its_own_payload_equality()
     let interval: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 6, 0, 0);
     program.types.sym_types[5] = interval;
     program.types.sym_types[6] = interval;
-    program.types.variant_owner[6] = 6;
-    program.types.variant_arity[6] = 2;
+    _ = |lowered_types|::set_variant_owner(@mutable program.types, 6, 6);
+    _ = |lowered_types|::set_variant_arity(@mutable program.types, 6, 2);
     program.types.sym_types[7] = |lowered_types|::TYPE_U64;
     program.types.sym_types[8] = |lowered_types|::TYPE_U64;
     |lpir|::init_lowered_program(@mutable program);
-    program.records[5] = |lpir|::SourceRecord::Cases { first: 0, count: 1 };
+    |lpir|::set_record_at(@mutable program, 5, |lpir|::SourceRecord::Cases { first: 0, count: 1 });
     program.cases[0] = |lpir|::SourceCase { symbol: 7, first: 0, count: 2, .. };
     program.case_count = 1;
     program.fields[0] = |lpir|::SourceField { symbol: 8, type_id: |lowered_types|::TYPE_U64, .. };
@@ -7187,7 +7187,7 @@ public machine test_length_bound_tracks_both_fields()
     program.types.sym_types[5] = |lowered_types|::TYPE_U64;
     program.types.sym_types[6] = |lowered_types|::TYPE_U64;
     |lpir|::init_lowered_program(@mutable program);
-    program.records[3] = |lpir|::SourceRecord::Fields { first: 0, count: 3 };
+    |lpir|::set_record_at(@mutable program, 3, |lpir|::SourceRecord::Fields { first: 0, count: 3 });
     program.fields[0] = |lpir|::SourceField { symbol: 5, type_id: view, .. };
     program.fields[1] = |lpir|::SourceField { symbol: 6, type_id: |lowered_types|::TYPE_U64, .. };
     program.fields[2] = |lpir|::SourceField { symbol: 7, type_id: |lowered_types|::TYPE_U64, .. };
@@ -7266,7 +7266,7 @@ public machine test_boundary_limits_the_reach_of_an_uncalled_implementation()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted);
     // A boundary requirement with no service rows promises reaches none.
-    program.types.boundary_owner[9] = 3;
+    _ = |lowered_types|::set_boundary_owner(@mutable program.types, 9, 3);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION && verdict.refusal.machine_index == 1 && verdict.refusal.related_id == 10);
     program.reach.counts[0] = 0;
@@ -7396,8 +7396,8 @@ public machine test_case_type_equations_prune_infeasible_arms_and_refuse_mismatc
     let case_int: u32 = 21u32;
     let case_bool: u32 = 22u32;
     let data_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, owner, 0u32, 0u32);
-    program.types.variant_owner[case_int - 1u32] = owner;
-    program.types.variant_owner[case_bool - 1u32] = owner;
+    _ = |lowered_types|::set_variant_owner(@mutable program.types, (case_int - 1u32) as u64, owner);
+    _ = |lowered_types|::set_variant_owner(@mutable program.types, (case_bool - 1u32) as u64, owner);
     program.types.sym_types[case_int - 1u32] = data_ty;
     program.types.sym_types[case_bool - 1u32] = data_ty;
     let arg_start: u32 = program.types.pool.args_count;
@@ -7405,7 +7405,7 @@ public machine test_case_type_equations_prune_infeasible_arms_and_refuse_mismatc
     let value_i32: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_GENERIC_INSTANCE, owner, arg_start, 1u32);
 
     |lpir|::init_lowered_program(@mutable program);
-    program.records[(owner - 1u32) as u64] = |lpir|::SourceRecord::Cases { first: 0u32, count: 2u32 };
+    |lpir|::set_record_at(@mutable program, (owner - 1u32) as u64, |lpir|::SourceRecord::Cases { first: 0u32, count: 2u32 });
     program.cases[0] = |lpir|::SourceCase { symbol: case_int, .. };
     program.cases[1] = |lpir|::SourceCase { symbol: case_bool, .. };
     program.case_count = 2u64;
@@ -7472,7 +7472,7 @@ public machine test_selected_boundary_provider_edge_refuses_unranked_cycle_and_a
     let sig_start: u32 = program.types.pool.args_count;
     require_ok(|fixture_types|::append_type_arg(@mutable program.types.pool, |lowered_types|::TYPE_U64));
     let req_sig: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_MACHINE, sig_start, 1u32, |lowered_types|::TYPE_U64);
-    program.types.boundary_owner[boundary_req - 1u32] = 29u32;
+    _ = |lowered_types|::set_boundary_owner(@mutable program.types, (boundary_req - 1u32) as u64, 29u32);
     program.types.sym_types[boundary_req - 1u32] = req_sig;
     program.types.boundary_applications[0] = |lowered_types|::BoundaryApplication { symbol: boundary_req, signature: req_sig, .. };
     program.types.boundary_count = 1u64;
@@ -7728,10 +7728,10 @@ public machine test_composite_record_and_case_layout_query_geometry_twins()
     program.cases[1] = |lpir|::SourceCase { symbol: 31u32, first: 4u32, count: 1u32, .. };
     program.case_count = 2u64;
 
-    program.records[0] = |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 };
-    program.records[1] = |lpir|::SourceRecord::Fields { first: 2u32, count: 2u32 };
-    program.records[2] = |lpir|::SourceRecord::Cases { first: 0u32, count: 2u32 };
-    program.records[3] = |lpir|::SourceRecord::Fields { first: 5u32, count: 1u32 };
+    |lpir|::set_record_at(@mutable program, 0, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    |lpir|::set_record_at(@mutable program, 1, |lpir|::SourceRecord::Fields { first: 2u32, count: 2u32 });
+    |lpir|::set_record_at(@mutable program, 2, |lpir|::SourceRecord::Cases { first: 0u32, count: 2u32 });
+    |lpir|::set_record_at(@mutable program, 3, |lpir|::SourceRecord::Fields { first: 5u32, count: 1u32 });
 
     let b_entry: u32 = |lpir|::append_block(@mutable program);
     |lpir|::begin_block_insts(@mutable program, b_entry);
@@ -8773,7 +8773,7 @@ public machine test_guarded_field_read_and_peer_slice_length_bounds()
         program.fields[0u64] = |lpir|::SourceField { symbol: 21u32, type_id: |lowered_types|::TYPE_U64, .. };
         program.types.sym_types[20u64] = |lowered_types|::TYPE_U64;
         program.field_count = 1u64;
-        program.records[19u64] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
+        |lpir|::set_record_at(@mutable program, 19u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
 
         let enc_local: u32 = |lpir|::append_local(@mutable program, 1u32, shared_slice_ty, true, false);
         let cur_local: u32 = |lpir|::append_local(@mutable program, 2u32, mut_cursor_ty, true, false);
@@ -9651,7 +9651,7 @@ public machine test_disjoint_param_field_write_preserves_and_invalidates_bounds(
     program.types.sym_types[22] = |lowered_types|::TYPE_U64;
 
     |lpir|::init_lowered_program(@mutable program);
-    program.records[9] = |lpir|::SourceRecord::Fields { first: 0u32, count: 4u32 };
+    |lpir|::set_record_at(@mutable program, 9, |lpir|::SourceRecord::Fields { first: 0u32, count: 4u32 });
     program.fields[0] = |lpir|::SourceField { symbol: 20u32, type_id: array_ty, .. };
     program.fields[1] = |lpir|::SourceField { symbol: 21u32, type_id: |lowered_types|::TYPE_U64, .. };
     program.fields[2] = |lpir|::SourceField { symbol: 22u32, type_id: |lowered_types|::TYPE_U64, .. };
@@ -9733,7 +9733,7 @@ public machine test_disjoint_param_field_write_preserves_and_invalidates_bounds(
     program.fields[0].type_id = array_ty;
     program.insts[1].type_id = array_ty;
     program.insts[6].type_id = array_ty;
-    program.records[9] = |lpir|::SourceRecord::Cases { first: 0u32, count: 1u32 };
+    |lpir|::set_record_at(@mutable program, 9, |lpir|::SourceRecord::Cases { first: 0u32, count: 1u32 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict));
 }
@@ -10056,7 +10056,7 @@ public machine test_byte_field_subslice_qualification_twins()
     _ = |lowered_types|::set_domain_predicate_mask(@mutable program.types, 3u64, 4u8);
 
     |lpir|::init_lowered_program(@mutable program);
-    program.records[0] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
+    |lpir|::set_record_at(@mutable program, 0, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
     program.fields[0] = |lpir|::SourceField { symbol: field_sym, type_id: arr_ty, .. };
     program.field_count = 1u64;
     program.locals[0] = |lpir|::LoweredLocal { type_id: shared_rec, is_param: true, .. };
@@ -10421,12 +10421,12 @@ public machine test_policy_case_payload_requires_the_declared_integer_carrier()
     let saturating: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_POLICY_INTEGER, |lowered_types|::TYPE_I32, 88, 0);
     program.types.sym_types[5] = command;
     program.types.sym_types[6] = command;
-    program.types.variant_owner[6] = 6;
-    program.types.variant_arity[6] = 1;
+    _ = |lowered_types|::set_variant_owner(@mutable program.types, 6, 6);
+    _ = |lowered_types|::set_variant_arity(@mutable program.types, 6, 1);
     program.types.sym_types[7] = wrapping;
 
     |lpir|::init_lowered_program(@mutable program);
-    program.records[5] = |lpir|::SourceRecord::Cases { first: 0, count: 1 };
+    |lpir|::set_record_at(@mutable program, 5, |lpir|::SourceRecord::Cases { first: 0, count: 1 });
     program.cases[0] = |lpir|::SourceCase { symbol: 7, first: 0, count: 1, .. };
     program.case_count = 1;
     program.fields[0] = |lpir|::SourceField { symbol: 8, type_id: wrapping, .. };
@@ -10493,7 +10493,7 @@ public machine test_policy_integer_field_projection_twins()
     program.types.sym_types[field_sym - 1] = wrap_i32;
 
     |lpir|::init_lowered_program(@mutable program);
-    program.records[data_sym - 1] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
+    |lpir|::set_record_at(@mutable program, (data_sym - 1) as u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
     program.fields[0] = |lpir|::SourceField {
         symbol: field_sym,
         type_id: wrap_i32,
@@ -10899,14 +10899,14 @@ machine run_generic_case_loan_test(
     program.types.sym_types[0] = declared;
     program.types.sym_types[1] = declared;
     program.types.sym_types[2] = declared;
-    program.types.variant_owner[1] = 1;
-    program.types.variant_owner[2] = 1;
-    program.types.variant_arity[1] = 1;
-    program.types.variant_arity[2] = 0;
+    _ = |lowered_types|::set_variant_owner(@mutable program.types, 1, 1);
+    _ = |lowered_types|::set_variant_owner(@mutable program.types, 2, 1);
+    _ = |lowered_types|::set_variant_arity(@mutable program.types, 1, 1);
+    _ = |lowered_types|::set_variant_arity(@mutable program.types, 2, 0);
     _ = |lowered_types|::set_data_parameters(@mutable program.types, 0u64, |lowered_types|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
 
     |lpir|::init_lowered_program(@mutable program);
-    program.records[0] = |lpir|::SourceRecord::Cases { first: 0u32, count: 2u32 };
+    |lpir|::set_record_at(@mutable program, 0, |lpir|::SourceRecord::Cases { first: 0u32, count: 2u32 });
     program.cases[0] = |lpir|::SourceCase { symbol: 2u32, first: 0u32, count: 1u32, .. };
     program.cases[1] = |lpir|::SourceCase { symbol: 3u32, first: 0u32, count: 0u32, .. };
     program.case_count = 2u64;
@@ -11046,8 +11046,8 @@ machine run_record_loan_test(
         true -> width,
         false -> width +| 1
     };
-    program.records[0] = |lpir|::SourceRecord::Fields { first: 0, count: 1 };
-    program.records[1] = |lpir|::SourceRecord::Fields { first: 1, count: count };
+    |lpir|::set_record_at(@mutable program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 1 });
+    |lpir|::set_record_at(@mutable program, 1, |lpir|::SourceRecord::Fields { first: 1, count: count });
     program.fields[0] = |lpir|::SourceField { symbol: 2, type_id: inner_ty, .. };
     fields(@mutable program, arr_ty, extra, width as u64, count as u64);
     program.field_count = 1 + (count as u64);
@@ -11183,7 +11183,7 @@ machine run_window_over_borrow_test(
     program.types.sym_types[1] = arr_ty;
 
     |lpir|::init_lowered_program(@mutable program);
-    program.records[0] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
+    |lpir|::set_record_at(@mutable program, 0, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
     program.fields[0] = |lpir|::SourceField { symbol: 2u32, type_id: arr_ty, .. };
     program.field_count = 1u64;
 
@@ -11497,19 +11497,19 @@ machine seed_rvalue_sum_lower_bound_program(
     let sum_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 62u32, 0u32, 0u32);
     |lpir|::init_lowered_program(program);
     |lpir|::set_affine_record(program, 60u64, true);
-    program.records[60u64] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
+    |lpir|::set_record_at(program, 60u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
     program.fields[0u64] = |lpir|::SourceField { symbol: 63u32, type_id: |lowered_types|::TYPE_U64, .. };
     program.fields[1u64] = |lpir|::SourceField { symbol: 66u32, type_id: box_ty, .. };
     program.types.sym_types[62u64] = |lowered_types|::TYPE_U64;
     program.types.sym_types[65u64] = box_ty;
     program.types.sym_types[63u64] = sum_ty;
     program.types.sym_types[64u64] = sum_ty;
-    program.types.variant_owner[63u64] = 62u32;
-    program.types.variant_owner[64u64] = 62u32;
+    _ = |lowered_types|::set_variant_owner(@mutable program.types, 63u64, 62u32);
+    _ = |lowered_types|::set_variant_owner(@mutable program.types, 64u64, 62u32);
     program.types.symbol_count = 80u64;
     program.types.publication.symbol_count = 80u32;
     program.field_count = 2u64;
-    program.records[61u64] = |lpir|::SourceRecord::Cases { first: 0u32, count: 2u32 };
+    |lpir|::set_record_at(program, 61u64, |lpir|::SourceRecord::Cases { first: 0u32, count: 2u32 });
     program.cases[0u64] = |lpir|::SourceCase { symbol: 64u32, first: 1u32, count: 1u32, .. };
     program.cases[1u64] = |lpir|::SourceCase { symbol: 65u32, first: 0u32, count: 0u32, .. };
     program.case_count = 2u64;

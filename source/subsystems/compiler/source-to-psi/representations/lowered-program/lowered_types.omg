@@ -249,10 +249,10 @@ public data LoweredTypes {
     sym_types: [u32; MAX_SYMBOLS];
     binding_domains: SparseTypeU32Table;
     byte_field_domains: SparseTypeU32Table;
-    boundary_owner: [u32; MAX_SYMBOLS];
+    boundary_owner: SparseTypeU32Table;
     boundary_crashes: SparseTypeU8Table;
-    variant_owner: [u32; MAX_SYMBOLS];
-    variant_arity: [u32; MAX_SYMBOLS];
+    variant_owner: SparseTypeU32Table;
+    variant_arity: SparseTypeU32Table;
     domain_predicates: SparseTypeU8Table;
     erased_data: [u32; MAX_ERASED_DATA];
     erased_data_count: u64;
@@ -354,7 +354,7 @@ public machine is_variant(
     facts: @LoweredTypes,
     symbol: u32
 ) -> bool8 {
-    symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && facts.variant_owner[(symbol - 1) as u64] != 0
+    symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && variant_owner_at(facts, (symbol - 1) as u64) != 0
 }
 
 // Case membership inspects the tag through borrows. The same declaration
@@ -368,7 +368,7 @@ public machine case_matches_subject(
         false -> false,
         true -> {
             let slot: u64 = (variant - 1) as u64;
-            let owner: u32 = facts.variant_owner[slot];
+            let owner: u32 = variant_owner_at(facts, slot);
             let declared: u32 = facts.sym_types[slot];
             owner != 0 && type_kind(@facts.pool, declared) == TY_KIND_DATA && type_data_a(@facts.pool, declared) == owner && subject_owner(
                 @facts.pool,
@@ -588,7 +588,7 @@ public machine boundary_signature(
     let is_sealed: bool8 = |publication|::is_sealed_primitive(@facts.publication.primitives, symbol);
     transition {
         id == 0 || id > MAX_SYMBOLS -> TYPE_NONE,
-        !is_sealed && (facts.boundary_owner[id - 1] == 0 || (facts.boundary_owner[id - 1] as u64) > MAX_SYMBOLS) -> TYPE_NONE,
+        !is_sealed && (boundary_owner_at(facts, id - 1) == 0 || (boundary_owner_at(facts, id - 1) as u64) > MAX_SYMBOLS) -> TYPE_NONE,
         _ -> {
             let signature: u32 = facts.sym_types[id - 1];
             let output: u32 = type_data_c(@facts.pool, signature);
@@ -612,7 +612,7 @@ public machine applied_boundary_signature(
             let member: u64 = row.symbol as u64;
             let declared: u32 = boundary_signature(facts, row.symbol);
             transition {
-                member == 0 || member > facts.boundary_owner.length || declared == TYPE_NONE -> TYPE_NONE,
+                member == 0 || member > MAX_SYMBOLS || declared == TYPE_NONE -> TYPE_NONE,
                 row.receiver == TYPE_NONE && row.member_arguments == TYPE_NONE && row.signature == declared -> declared,
                 row.member_arguments != TYPE_NONE ->
                     match row.receiver == TYPE_NONE && type_kind(@facts.pool, row.member_arguments) == TY_KIND_GENERIC_INSTANCE && type_data_a(
@@ -626,7 +626,7 @@ public machine applied_boundary_signature(
                         true -> row.signature,
                         false -> TYPE_NONE
                     },
-                type_kind(@facts.pool, row.receiver) != TY_KIND_GENERIC_INSTANCE || type_data_a(@facts.pool, row.receiver) != facts.boundary_owner[member - 1] ->
+                type_kind(@facts.pool, row.receiver) != TY_KIND_GENERIC_INSTANCE || type_data_a(@facts.pool, row.receiver) != boundary_owner_at(facts, member - 1) ->
                     TYPE_NONE,
                 type_kind(@facts.pool, row.signature) != TY_KIND_MACHINE || type_data_c(@facts.pool, row.signature) == TYPE_NONE -> TYPE_NONE,
                 _ -> row.signature
@@ -1650,6 +1650,138 @@ public machine set_declaration(
                     false
                 }
             }
+        }
+    }
+}
+
+public machine boundary_owner_at(
+    facts: @LoweredTypes,
+    slot: u64
+) -> u32 {
+    |publication|::pub_u32_table_at(
+        @facts.boundary_owner.buckets[..],
+        @facts.boundary_owner.keys[..],
+        @facts.boundary_owner.values[..],
+        facts.boundary_owner.count,
+        slot
+    )
+}
+
+public machine set_boundary_owner(
+    facts: @mutable LoweredTypes,
+    slot: u64,
+    value: u32
+) -> bool8 {
+    let res: |publication|::SparseIndexInsert = |publication|::pub_u32_table_set(
+        @mutable facts.boundary_owner.buckets[..],
+        @mutable facts.boundary_owner.keys[..],
+        @mutable facts.boundary_owner.entry_buckets[..],
+        @mutable facts.boundary_owner.values[..],
+        facts.boundary_owner.count,
+        slot,
+        value
+    );
+    match res.ok {
+        true -> {
+            match res.inserted && facts.boundary_owner.count < MAX_SPARSE_TYPE_U32 {
+                true -> {
+                    facts.boundary_owner.count = facts.boundary_owner.count + 1u64;
+                },
+                false -> {}
+            };
+            true
+        },
+        false -> {
+            facts.boundary_owner.overflowed = true;
+            false
+        }
+    }
+}
+
+public machine variant_owner_at(
+    facts: @LoweredTypes,
+    slot: u64
+) -> u32 {
+    |publication|::pub_u32_table_at(
+        @facts.variant_owner.buckets[..],
+        @facts.variant_owner.keys[..],
+        @facts.variant_owner.values[..],
+        facts.variant_owner.count,
+        slot
+    )
+}
+
+public machine set_variant_owner(
+    facts: @mutable LoweredTypes,
+    slot: u64,
+    value: u32
+) -> bool8 {
+    let res: |publication|::SparseIndexInsert = |publication|::pub_u32_table_set(
+        @mutable facts.variant_owner.buckets[..],
+        @mutable facts.variant_owner.keys[..],
+        @mutable facts.variant_owner.entry_buckets[..],
+        @mutable facts.variant_owner.values[..],
+        facts.variant_owner.count,
+        slot,
+        value
+    );
+    match res.ok {
+        true -> {
+            match res.inserted && facts.variant_owner.count < MAX_SPARSE_TYPE_U32 {
+                true -> {
+                    facts.variant_owner.count = facts.variant_owner.count + 1u64;
+                },
+                false -> {}
+            };
+            true
+        },
+        false -> {
+            facts.variant_owner.overflowed = true;
+            false
+        }
+    }
+}
+
+public machine variant_arity_at(
+    facts: @LoweredTypes,
+    slot: u64
+) -> u32 {
+    |publication|::pub_u32_table_at(
+        @facts.variant_arity.buckets[..],
+        @facts.variant_arity.keys[..],
+        @facts.variant_arity.values[..],
+        facts.variant_arity.count,
+        slot
+    )
+}
+
+public machine set_variant_arity(
+    facts: @mutable LoweredTypes,
+    slot: u64,
+    value: u32
+) -> bool8 {
+    let res: |publication|::SparseIndexInsert = |publication|::pub_u32_table_set(
+        @mutable facts.variant_arity.buckets[..],
+        @mutable facts.variant_arity.keys[..],
+        @mutable facts.variant_arity.entry_buckets[..],
+        @mutable facts.variant_arity.values[..],
+        facts.variant_arity.count,
+        slot,
+        value
+    );
+    match res.ok {
+        true -> {
+            match res.inserted && facts.variant_arity.count < MAX_SPARSE_TYPE_U32 {
+                true -> {
+                    facts.variant_arity.count = facts.variant_arity.count + 1u64;
+                },
+                false -> {}
+            };
+            true
+        },
+        false -> {
+            facts.variant_arity.overflowed = true;
+            false
         }
     }
 }

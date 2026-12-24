@@ -165,10 +165,10 @@ public machine qualified_literal(
                                 let rec_kind: u8 = |types|::type_kind(@typed.pool, rec_ty);
                                 let owner: u64 = |types|::type_data_a(@typed.pool, rec_ty) as u64;
                                 transition !recv_is_shared || (rec_kind != |types|::TY_KIND_DATA && rec_kind != |types|::TY_KIND_GENERIC_INSTANCE)
-                                        || owner == 0u64 || owner > program.records.length {
+                                        || owner == 0u64 || owner > |ir|::MAX_RECORD_SYMBOLS {
                                     true -> false,
                                     false ->
-                                        match program.records[owner - 1u64] {
+                                        match |ir|::record_at(program, owner - 1u64) {
                                             |ir|::SourceRecord::Fields { first, count } -> {
                                                 let field_off: u64 = row.arg_b as u64;
                                                 let field_idx: u64 = (first as u64) +| field_off;
