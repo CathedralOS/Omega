@@ -170,8 +170,9 @@ pub(super) fn execute(
             stderr_bytes: limits.capture.stderr_bytes,
             combined_bytes: usize::try_from(limits.combined_output_bytes).unwrap_or(usize::MAX),
         }),
-        standard_input: standard_input(inputs, profile)
-            .map(|bytes| Box::new(std::io::Cursor::new(bytes)) as Box<dyn std::io::Read + Send>),
+        standard_input: standard_input(inputs, profile).map(|bytes| {
+            terminal_runtime::TerminalStandardInput::Slice(std::io::Cursor::new(bytes))
+        }),
         clock: None,
         program_launch: Default::default(),
         guest_arguments: Vec::new(),

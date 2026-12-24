@@ -174,7 +174,7 @@ pub(in crate::execution::host_imports) struct WindowsStdIoImport<'input> {
     u64_type: IntegerType,
     i32_type: IntegerType,
     u32_type: IntegerType,
-    input: Option<Arc<Mutex<Box<dyn Read + Send + 'input>>>>, // Finite replay stdin; None refuses ReadFile.
+    input: Option<Arc<Mutex<crate::execution::TerminalStandardInput<'input>>>>, // Finite replay stdin; None refuses ReadFile.
     output: BufferedStreams,    // Private buffered stdout/stderr sink.
     last_error: Arc<AtomicU32>, // Shared per-invocation Win32 error code read by GetLastError.
 }
@@ -189,7 +189,7 @@ impl<'input> WindowsStdIoImport<'input> {
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         _storage_layouts: &[NativeBorrowedStorageLayout],
-        input: Option<Arc<Mutex<Box<dyn Read + Send + 'input>>>>,
+        input: Option<Arc<Mutex<crate::execution::TerminalStandardInput<'input>>>>,
         output: BufferedStreams,
         last_error: Arc<AtomicU32>,
         allow_get_last_error: bool,

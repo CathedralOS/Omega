@@ -101,7 +101,7 @@ impl WasiP1Op {
     pub(super) fn execute(
         self,
         state: &mut WasmHostState<'_>,
-        guest_memory: &mut dyn TerminalGuestMemory,
+        guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
         args: &[TerminalScalarValue],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let errno = match self {
@@ -457,7 +457,7 @@ impl WasiP1Op {
 
 fn exec_fd_write(
     state: &mut WasmHostState<'_>,
-    guest_memory: &mut dyn TerminalGuestMemory,
+    guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
     args: &[TerminalScalarValue],
     positional: bool,
 ) -> Result<i32, TerminalEffectRejection> {
@@ -524,7 +524,7 @@ fn exec_fd_write(
 
 fn exec_fd_read(
     state: &mut WasmHostState<'_>,
-    guest_memory: &mut dyn TerminalGuestMemory,
+    guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
     args: &[TerminalScalarValue],
     positional: bool,
 ) -> Result<i32, TerminalEffectRejection> {
@@ -596,7 +596,7 @@ fn exec_fd_read(
 
 fn exec_path_open(
     state: &mut WasmHostState<'_>,
-    guest_memory: &mut dyn TerminalGuestMemory,
+    guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
     args: &[TerminalScalarValue],
 ) -> Result<i32, TerminalEffectRejection> {
     let dir_fd = scalar_i32(args, 0)?;
@@ -647,7 +647,7 @@ fn exec_path_open(
 
 fn exec_fd_readdir(
     state: &mut WasmHostState<'_>,
-    guest_memory: &mut dyn TerminalGuestMemory,
+    guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
     args: &[TerminalScalarValue],
 ) -> Result<i32, TerminalEffectRejection> {
     let fd = scalar_i32(args, 0)?;
@@ -704,7 +704,7 @@ fn exec_fd_readdir(
 // padding after the 1-byte `filetype` field at offset 16.
 fn write_filestat(
     state: &mut WasmHostState<'_>,
-    guest_memory: &mut dyn TerminalGuestMemory,
+    guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
     buf_ptr: u32,
     st: WasiStat,
 ) -> Result<i32, TerminalEffectRejection> {

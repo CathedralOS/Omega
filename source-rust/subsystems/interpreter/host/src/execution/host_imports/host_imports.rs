@@ -479,7 +479,7 @@ pub(super) fn matches_c_library_symbol(
 
 pub struct HostContext<'host> {
     output: buffered_output::BufferedStreams, // Shared across root and child components.
-    input: Option<std::sync::Arc<std::sync::Mutex<Box<dyn std::io::Read + Send + 'host>>>>, // Finite replay stdin cursor; `None` denies stdin.
+    input: Option<std::sync::Arc<std::sync::Mutex<super::TerminalStandardInput<'host>>>>, // Finite replay stdin cursor; `None` denies stdin.
     clock: Option<std::sync::Arc<std::sync::Mutex<clock::TerminalClockEnvironment>>>, // Shared snapshot or live clock environment.
     addresses: std::sync::Arc<std::sync::Mutex<network_address::AddressValues>>, // Append-only opaque `in_addr` store.
     native: native_provider::NativeContext,
@@ -535,7 +535,7 @@ impl<'host> HostContext<'host> {
         })
     }
     pub fn new(
-        input: Option<Box<dyn std::io::Read + Send + 'host>>,
+        input: Option<super::TerminalStandardInput<'host>>,
         clock: Option<clock::TerminalClockEnvironment>,
         native_provider: Option<native_provider_runtime::NativeProviderCommand>,
         native_services: super::TerminalNativeServiceDelegation,

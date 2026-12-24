@@ -158,7 +158,7 @@ fn psi_cases(
     for input in inputs {
         let outcome = TerminalOutcome::from(psi::execute(
             report,
-            Some(Box::new(input.open()?)),
+            Some(terminal_runtime::TerminalStandardInput::File(input.open()?)),
             budget,
             directories.clone(),
             program_launch.clone(),

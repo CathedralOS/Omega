@@ -137,7 +137,7 @@ impl WasiP2Op {
     pub(super) fn execute(
         self,
         state: &mut WasmHostState<'_>,
-        guest_memory: &mut dyn TerminalGuestMemory,
+        guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
         args: &[TerminalScalarValue],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         match self {
@@ -673,7 +673,7 @@ fn wasi_to_p2_err(errno: i32) -> u32 {
 
 fn write_p2_unit_result(
     state: &mut WasmHostState<'_>,
-    guest_memory: &mut dyn TerminalGuestMemory,
+    guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
     retptr: u32,
     res: Result<(), i32>,
 ) -> Result<(), TerminalEffectRejection> {
@@ -689,7 +689,7 @@ fn write_p2_unit_result(
 // `result<descriptor-stat, error-code>` with `option<datetime>` tags.
 fn write_p2_stat(
     state: &mut WasmHostState<'_>,
-    guest_memory: &mut dyn TerminalGuestMemory,
+    guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
     retptr: u32,
     st: fs::WasiStat,
 ) -> Result<(), TerminalEffectRejection> {

@@ -197,7 +197,9 @@ fn run() -> Result<bool, String> {
             work_budget: budget.get(),
             domain_exit: terminal_runtime::TerminalDomainExitDelegation::IsolatedContainingDomain,
             output_limits: None,
-            standard_input: Some(Box::new(std::io::stdin())),
+            standard_input: Some(terminal_runtime::TerminalStandardInput::Stdin(
+                std::io::stdin(),
+            )),
             clock: None,
             program_launch: Default::default(),
             guest_arguments: Vec::new(),
