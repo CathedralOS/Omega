@@ -18,6 +18,7 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 use {system}/filesystem/filesystem.omg as fs;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const ALPHA_REQUEST_STAGING_CAPACITY: u64 = |standalone|::OCREQ_STAGING_LIMIT_BYTES + 1u64;
 public const ALPHA_PSIART_CAPACITY: u64 = |compiler|::ARTIFACT_CAPACITY;
@@ -924,7 +925,7 @@ machine compile_extracted_subject_to_alpha(
     requires file_count <= workspace.catalog_files.length && edge_count <= workspace.builds.product_edges.length
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
     ensures result.response_length <= response_output.length
-    reaches none
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let outcome: |compiler|::Outcome = |compiler|::compile(
         request_bytes,
@@ -953,6 +954,7 @@ public machine emit_published(
 ) -> StandaloneDispatchOutcome
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
     ensures result.response_length <= response_output.length
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition {
         written == 0 || written > workspace.artifact.length -> unsupported_request(response_output),
@@ -1133,7 +1135,7 @@ public machine dispatch(
     response_output: @mutable [u8]
 ) -> Dispatch
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
-    reaches none
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition truncated || request_bytes.length > |standalone|::OCREQ_STAGING_LIMIT_BYTES {
         true -> {

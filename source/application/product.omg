@@ -72,10 +72,11 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arguments/options" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution" }));
     let alpha_entry_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "execution/alpha_entry" });
-    let alpha_entry_reach: [BoundaryServiceReference; 3] = [
+    let alpha_entry_reach: [BoundaryServiceReference; 4] = [
         Build::service::<|process_authority|::StandardInput>(builder),
         Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
+        Build::service::<|process_exit|::ProcessExit>(builder),
+        Build::service::<|vm|::OsPageMemory>(builder)
     ];
     _ = |dependency|::add(builder, alpha_entry_dep, @alpha_entry_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/syntax-trees" }));
