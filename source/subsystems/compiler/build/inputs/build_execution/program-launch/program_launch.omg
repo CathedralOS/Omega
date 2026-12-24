@@ -136,23 +136,27 @@ machine bytes_eq_loop(
     ) -> bool8
         requires left.length == right.length && offset <= left.length
         terminates by left.length - offset {
-        transition {
-            left.length >= 8u64 && offset <= left.length - 8u64 ->
-                match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) {
-                    true -> word_eq(left, right, offset + 8u64),
-                    false -> false
-                },
-            left.length >= 4u64 && offset <= left.length - 4u64 ->
-                match |byte_obs|::load_u32_le(left, offset) == |byte_obs|::load_u32_le(right, offset) {
-                    true -> word_eq(left, right, offset + 4u64),
-                    false -> false
-                },
-            offset < left.length ->
-                match left[offset] == right[offset] {
-                    true -> word_eq(left, right, offset + 1u64),
-                    false -> false
-                },
-            _ -> true
+        match offset == left.length {
+            true -> true,
+            false -> {
+                transition {
+                    left.length >= 8u64 && offset <= left.length - 8u64 ->
+                        match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) {
+                            true -> word_eq(left, right, offset + 8u64),
+                            false -> false
+                        },
+                    left.length >= 4u64 && offset <= left.length - 4u64 ->
+                        match |byte_obs|::load_u32_le(left, offset) == |byte_obs|::load_u32_le(right, offset) {
+                            true -> word_eq(left, right, offset + 4u64),
+                            false -> false
+                        },
+                    _ ->
+                        match left[offset] == right[offset] {
+                            true -> word_eq(left, right, offset + 1u64),
+                            false -> false
+                        }
+                }
+            }
         }
     }
 }
@@ -174,20 +178,24 @@ machine copy_bytes_loop(
     )
         requires input.length <= out.length && offset <= input.length
         terminates by input.length - offset {
-        transition {
-            input.length >= 8u64 && offset <= input.length - 8u64 -> {
-                |byte_obs|::store_u64_le(out, offset, |byte_obs|::load_u64_le(input, offset));
-                copy_words(out, input, offset + 8u64)
-            },
-            input.length >= 4u64 && offset <= input.length - 4u64 -> {
-                |byte_obs|::store_u32_le(out, offset, |byte_obs|::load_u32_le(input, offset));
-                copy_words(out, input, offset + 4u64)
-            },
-            offset < input.length -> {
-                out[offset] = input[offset];
-                copy_words(out, input, offset + 1u64)
-            },
-            _ -> {}
+        match offset == input.length {
+            true -> {},
+            false -> {
+                transition {
+                    input.length >= 8u64 && offset <= input.length - 8u64 -> {
+                        |byte_obs|::store_u64_le(out, offset, |byte_obs|::load_u64_le(input, offset));
+                        copy_words(out, input, offset + 8u64)
+                    },
+                    input.length >= 4u64 && offset <= input.length - 4u64 -> {
+                        |byte_obs|::store_u32_le(out, offset, |byte_obs|::load_u32_le(input, offset));
+                        copy_words(out, input, offset + 4u64)
+                    },
+                    _ -> {
+                        out[offset] = input[offset];
+                        copy_words(out, input, offset + 1u64)
+                    }
+                }
+            }
         }
     }
 }

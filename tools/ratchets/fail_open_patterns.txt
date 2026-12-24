@@ -216,7 +216,6 @@
 2 source/subsystems/compiler/build/inputs/trees/captured_source.omg
 1 source/subsystems/compiler/build/inputs/trees/portable_paths.omg
 3 source/subsystems/compiler/build/inputs/trees/staged_output_tree.omg
-1 source/subsystems/compiler/build/model/accounting/receipts.omg
 4 source/subsystems/compiler/build/model/policy/behavior_exclusions.omg
 1 source/subsystems/compiler/build/planning/package-review/authority-review/authority_review.omg
 3 source/subsystems/compiler/build/planning/package-review/declaration-review/declarations_and_callables_review.omg
@@ -225,7 +224,6 @@
 2 source/subsystems/compiler/build/planning/package-review/declaration-review/representations_review.omg
 2 source/subsystems/compiler/build/planning/package-review/policy_and_preparations.omg
 2 source/subsystems/compiler/build/providers/model/plans.omg
-1 source/subsystems/compiler/build/providers/model/service_schemas.omg
 3 source/subsystems/compiler/build/providers/validation/acceptance.omg
 1 source/subsystems/compiler/build/publication/components_wasm.omg
 2 source/subsystems/compiler/build/publication/publication.omg
