@@ -6170,3 +6170,279 @@ public machine test_field_diff_strict_index_wrong_slice_refuses()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
+
+// Dominating equality branch (`count == buf.length`) on an SSA case payload
+// (no backing local) proves `count <= buf.length` via `argument_order::guarded`.
+// mode 0: `count == buf.length` true arm -> callee requires `count <= buf.length` -> admits.
+// mode 1: `count == buf.length` true arm -> callee requires `count < buf.length` (strict) -> refuses.
+// mode 2: `count == buf.length` false arm -> callee requires `count <= buf.length` -> refuses.
+machine build_argument_order_equality_edge_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |fixture_types|::seed(@mutable program.types);
+    let slice_u64_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
+    let mut_slice_ty: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |types|::TY_KIND_REFERENCE,
+        slice_u64_ty,
+        |types|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let sum_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 74u32, 0u32, 0u32);
+    |ir|::init_lowered_program(program);
+    |ir|::set_record_at(program, 73u64, |ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    program.types.sym_types[194] = test_type_u16(|types|::TYPE_U64);
+    program.fields[0] = |ir|::SourceField { symbol: 195u32, type_id: |types|::TYPE_U64, .. };
+    program.field_count = 1u64;
+
+    // Machine 0 (`callee`): (buf: @mutable [u64], count: u64) -> u64
+    let m0_buf: u32 = |ir|::append_local(program, 1010u32, mut_slice_ty, true, false);
+    let m0_cnt: u32 = |ir|::append_local(program, 1011u32, |types|::TYPE_U64, true, false);
+    let b0: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, mut_slice_ty, m0_buf, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, m0_cnt, 0u32, 0u64);
+    let z0: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, z0, 0u32, 0u32, 0u32);
+
+    // Machine 1 (`caller`): (buf: @mutable [u64], outcome: Sum) -> u64
+    let m1_buf: u32 = |ir|::append_local(program, 1012u32, mut_slice_ty, true, false);
+    let m1_out: u32 = |ir|::append_local(program, 1013u32, sum_ty, true, false);
+    let b_entry: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, mut_slice_ty, m1_buf, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, sum_ty, m1_out, 0u32, 0u64);
+    let lout: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, sum_ty, m1_out, 0u32, 0u64);
+    let payload_cnt: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_FIELD_READ, |types|::TYPE_U64, lout, 0u32, 0u64);
+    let lbuf0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, mut_slice_ty, m1_buf, 0u32, 0u64);
+    let blen: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, lbuf0, 0u32, 0u64);
+    let eq_cmp: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_EQ, |types|::TYPE_BOOL, payload_cnt, blen, 0u64);
+
+    let b_call: u32 = |ir|::append_block(program);
+    let lbuf1: u32 = |ir|::append_inst(program, b_call, |ir|::OP_LOAD_LOCAL, mut_slice_ty, m1_buf, 0u32, 0u64);
+    let cbase: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(program, lbuf1) && |ir|::append_arg(program, payload_cnt));
+    let cres: u32 = |ir|::append_inst(program, b_call, |ir|::OP_CALL, |types|::TYPE_U64, 1010u32, cbase, 2u64);
+    |ir|::set_block_terminator(program, b_call, |ir|::TERM_RETURN, cres, 0u32, 0u32, 0u32);
+
+    let b_ret: u32 = |ir|::append_block(program);
+    let zr: u32 = |ir|::append_inst(program, b_ret, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_ret, |ir|::TERM_RETURN, zr, 0u32, 0u32, 0u32);
+
+    |ir|::set_block_terminator(
+        program,
+        b_entry,
+        |ir|::TERM_BRANCH,
+        eq_cmp,
+        0u32,
+        match mode == 2u8 {
+            true -> b_ret,
+            false -> b_call
+        },
+        match mode == 2u8 {
+            true -> b_call,
+            false -> b_ret
+        }
+    );
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1010u32,
+        spec_id: 1010u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 1011u32,
+        spec_id: 1011u32,
+        param_start: 2u32,
+        param_count: 2u32,
+        local_start: 2u32,
+        local_count: 2u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b_entry,
+        block_start: 1u32,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 2u32;
+
+    program.comparisons[0] = |ir|::ParameterComparison {
+        owner: 0u64,
+        carrier: |types|::TYPE_U64,
+        left: m0_cnt,
+        left_length: false,
+        right: m0_buf,
+        right_length: true,
+        relation: match mode == 1u8 {
+            true -> |ir|::ParameterRelation::Less,
+            false -> |ir|::ParameterRelation::LessOrEqual
+        }
+    };
+    program.comparison_count = 1u64;
+}
+
+public machine test_argument_order_equality_edge_admits()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_argument_order_equality_edge_program(@mutable program, 0u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_argument_order_equality_edge_strict_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_argument_order_equality_edge_program(@mutable program, 1u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_argument_order_equality_edge_false_arm_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_argument_order_equality_edge_program(@mutable program, 2u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}
+
+// Case-payload `OP_FIELD_READ` (`imm_u64 != 0`) guarded by `count < buf.length`
+// proves `buf[count] = 0` via `projection_bounds::guarded_field_length`.
+// mode 0: `count < buf.length` -> `buf[count] = 0` -> admits.
+// mode 1: `count <= buf.length` (non-strict) -> refuses OOB.
+// mode 2: `count < other.length` -> `buf[count] = 0` -> refuses OOB.
+machine build_case_payload_index_bound_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |fixture_types|::seed(@mutable program.types);
+    let slice_u64_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
+    let mut_slice_ty: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |types|::TY_KIND_REFERENCE,
+        slice_u64_ty,
+        |types|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let sum_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 75u32, 0u32, 0u32);
+    _ = |types|::set_variant_owner(@mutable program.types, 75u64, 75u32);
+    program.types.sym_types[75] = test_type_u16(sum_ty);
+    |ir|::init_lowered_program(program);
+    |ir|::set_record_at(program, 74u64, |ir|::SourceRecord::Cases { first: 0u32, count: 1u32 });
+    program.types.sym_types[195] = test_type_u16(|types|::TYPE_U64);
+    program.cases[0] = |ir|::SourceCase { symbol: 76u32, first: 0u32, count: 1u32, .. };
+    program.case_count = 1u64;
+    program.fields[0] = |ir|::SourceField { symbol: 196u32, type_id: |types|::TYPE_U64, .. };
+    program.field_count = 1u64;
+
+    let m0_buf: u32 = |ir|::append_local(program, 1014u32, mut_slice_ty, true, false);
+    let m0_other: u32 = |ir|::append_local(program, 1015u32, mut_slice_ty, true, false);
+    let m0_out: u32 = |ir|::append_local(program, 1016u32, sum_ty, true, false);
+
+    let b_entry: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, mut_slice_ty, m0_buf, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, mut_slice_ty, m0_other, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, sum_ty, m0_out, 0u32, 0u64);
+    let lout: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, sum_ty, m0_out, 0u32, 0u64);
+    let is_rem: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_CASE_TEST, |types|::TYPE_BOOL, lout, 0u32, 76u64);
+
+    let b_rem: u32 = |ir|::append_block(program);
+    let cnt: u32 = |ir|::append_inst(program, b_rem, |ir|::OP_FIELD_READ, |types|::TYPE_U64, lout, 0u32, 76u64);
+    let lchk: u32 = |ir|::append_inst(
+        program,
+        b_rem,
+        |ir|::OP_LOAD_LOCAL,
+        mut_slice_ty,
+        match mode == 2u8 {
+            true -> m0_other,
+            false -> m0_buf
+        },
+        0u32,
+        0u64
+    );
+    let clen: u32 = |ir|::append_inst(program, b_rem, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, lchk, 0u32, 0u64);
+    let cmp: u32 = |ir|::append_inst(
+        program,
+        b_rem,
+        match mode == 1u8 {
+            true -> |ir|::OP_LE,
+            false -> |ir|::OP_LT
+        },
+        |types|::TYPE_BOOL,
+        cnt,
+        clen,
+        0u64
+    );
+
+    let b_write: u32 = |ir|::append_block(program);
+    let lbuf: u32 = |ir|::append_inst(program, b_write, |ir|::OP_LOAD_LOCAL, mut_slice_ty, m0_buf, 0u32, 0u64);
+    let val0: u32 = |ir|::append_inst(program, b_write, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b_write, |ir|::OP_INDEX_WRITE, |types|::TYPE_UNIT, lbuf, cnt, val0 as u64);
+    let ret1: u32 = |ir|::append_inst(program, b_write, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
+    |ir|::set_block_terminator(program, b_write, |ir|::TERM_RETURN, ret1, 0u32, 0u32, 0u32);
+
+    let b_ret: u32 = |ir|::append_block(program);
+    let zr: u32 = |ir|::append_inst(program, b_ret, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_ret, |ir|::TERM_RETURN, zr, 0u32, 0u32, 0u32);
+
+    |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, is_rem, 0u32, b_rem, b_ret);
+    |ir|::set_block_terminator(program, b_rem, |ir|::TERM_BRANCH, cmp, 0u32, b_write, b_ret);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1014u32,
+        spec_id: 1014u32,
+        param_start: 0u32,
+        param_count: 3u32,
+        local_start: 0u32,
+        local_count: 3u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b_entry,
+        block_start: 0u32,
+        block_count: 4u32,
+        ..
+    };
+    program.machine_count = 1u32;
+}
+
+public machine test_case_payload_index_bound_admits()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_case_payload_index_bound_program(@mutable program, 0u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_case_payload_index_bound_le_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_case_payload_index_bound_program(@mutable program, 1u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_case_payload_index_bound_wrong_slice_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_case_payload_index_bound_program(@mutable program, 2u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}

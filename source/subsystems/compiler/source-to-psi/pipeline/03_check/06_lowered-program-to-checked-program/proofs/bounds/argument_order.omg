@@ -188,9 +188,17 @@ machine extend(
             let yes: bool8 = |branches|::has_block(@path.positive, slot);
             let no: bool8 = |branches|::has_block(@path.negative, slot);
             let branch: |branches|::Branch = branches[slot];
-            let edge: |records|::Comparison = |records|::comparison(branch, yes, no);
             let order: |branches|::Order = |branches|::order(branch.op, yes, true);
-            let strict: bool8 = current.strict || !order.equal;
+            let exact_eq: bool8 = yes != no && order.equal && !order.less && !order.greater && branch.left_value != 0u32 && branch.right_value != 0u32;
+            let raw_edge: |records|::Comparison = |records|::comparison(branch, yes, no);
+            let edge: |records|::Comparison = match {
+                raw_edge.low != 0u32 && raw_edge.high != 0u32 -> raw_edge,
+                !exact_eq -> raw_edge,
+                same(program, history, branch.left_value, current.read) -> |records|::Comparison { low: branch.left_value, high: branch.right_value },
+                same(program, history, branch.right_value, current.read) -> |records|::Comparison { low: branch.right_value, high: branch.left_value },
+                _ -> raw_edge
+            };
+            let strict: bool8 = current.strict || (!exact_eq && !order.equal);
             let strength: u8 = match strict {
                 true -> 2,
                 false -> 1
