@@ -495,7 +495,6 @@ machine remap_leaf(
                                 next_len: len,
                                 budget: budget_default()
                             },
-                        arguments.length >(|lv|::U32_MAX as u64) || node.payload < (arguments.length as u32) -> remap_failure(KERNEL_ERR_OVERFLOW, len),
                         _ ->
                             |syntax|::intern(
                                 intern_slots,
