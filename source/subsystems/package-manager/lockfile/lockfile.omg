@@ -671,19 +671,6 @@ public machine lockfile_parse_purpose_name(
     |lfw|::parse_purpose_name(name)
 }
 
-public machine lockfile_derive_occurrence_purpose_masks(
-    package_key_ids: @[u64],
-    package_count: u64,
-    root_key_id: u64,
-    requests: @[|oros|::DependencyRequestEdge],
-    request_count: u64,
-    purpose_masks: @mutable [u8; 16]
-) -> |oros|::OccurrenceRosterVerdict
-    requires package_count <= package_key_ids.length && package_count <= |oros|::MAX_LOCK_PACKAGES
-    requires request_count <= requests.length && request_count <= |oros|::MAX_LOCK_REQUESTS {
-    |oros|::derive_occurrence_purpose_masks(package_key_ids, package_count, root_key_id, requests, request_count, purpose_masks)
-}
-
 public machine lockfile_derive_occurrence_purpose_masks_csr(
     package_key_ids: @[u64],
     package_count: u64,

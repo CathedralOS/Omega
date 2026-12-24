@@ -6,8 +6,6 @@
 // - Zero-copy lock target occurrence coverage, semantic-binding source membership, execution
 //   profile, target profile, and decision subject validation
 
-public const MAX_LOCK_PACKAGES: u64 = 16u64;
-public const MAX_LOCK_REQUESTS: u64 = 32u64;
 const UNRESOLVED_TARGET: u64 = 18446744073709551615u64;
 
 public const PURPOSE_PRODUCT: u8 = 0u8;
@@ -549,35 +547,6 @@ public machine derive_occurrence_purpose_masks_csr(
     }
 }
 
-// Fixed-16 compatibility wrapper over `derive_occurrence_purpose_masks_csr`.
-public machine derive_occurrence_purpose_masks(
-    package_key_ids: @[u64],
-    package_count: u64,
-    root_key_id: u64,
-    requests: @[DependencyRequestEdge],
-    request_count: u64,
-    purpose_masks: @mutable [u8; 16]
-) -> OccurrenceRosterVerdict
-    requires package_count <= package_key_ids.length && package_count <= MAX_LOCK_PACKAGES
-    requires request_count <= requests.length && request_count <= MAX_LOCK_REQUESTS {
-    mutable edge_starts: [u32; 16];
-    mutable edge_ends: [u32; 16];
-    mutable edge_targets: [u32; 32];
-    mutable pending: [u32; 16];
-    derive_occurrence_purpose_masks_csr(
-        package_key_ids,
-        package_count,
-        root_key_id,
-        requests,
-        request_count,
-        @mutable edge_starts[..],
-        @mutable edge_ends[..],
-        @mutable edge_targets[..],
-        @mutable pending[..],
-        @mutable purpose_masks[..]
-    )
-}
-
 machine mask_occurrence_count(
     purpose_mask: u8
 ) -> u64 {
@@ -807,8 +776,7 @@ machine validate_lock_occurrences_slice_loop(
     }
 }
 
-// Unbounded slice-backed port of `PackageLockTarget::validate` lifting the
-// `MAX_LOCK_PACKAGES = 16` and `MAX_LOCK_REQUESTS = 32` fixed caps.
+// Unbounded slice-backed port of `PackageLockTarget::validate`.
 public machine validate_lock_target_occurrences_csr(
     has_workspace_root_catalog_input: bool8,
     has_catalog_preparation: bool8,
@@ -906,55 +874,4 @@ public machine validate_lock_target_occurrences_csr(
                     }
             }
     }
-}
-
-// Fixed-16 compatibility wrapper over `validate_lock_target_occurrences_csr`.
-public machine validate_lock_target_occurrences(
-    has_workspace_root_catalog_input: bool8,
-    has_catalog_preparation: bool8,
-    package_key_ids: @[u64],
-    package_identities: @[u64],
-    sorted_package_identities: @[u64],
-    package_count: u64,
-    root_key_id: u64,
-    requests: @[DependencyRequestEdge],
-    request_count: u64,
-    occurrences: @[LockOccurrenceRow],
-    occurrence_count: u64,
-    target_profile: u64,
-    source_subject_digest: u64,
-    decision_subject_digest: u64
-) -> LockTargetVerdict
-    requires package_count <= package_key_ids.length
-    requires package_count <= package_identities.length
-    requires package_count <= sorted_package_identities.length
-    requires package_count <= MAX_LOCK_PACKAGES
-    requires request_count <= requests.length && request_count <= MAX_LOCK_REQUESTS
-    requires occurrence_count <= occurrences.length {
-    mutable edge_starts: [u32; 16];
-    mutable edge_ends: [u32; 16];
-    mutable edge_targets: [u32; 32];
-    mutable pending: [u32; 16];
-    mutable purpose_masks: [u8; 16];
-    validate_lock_target_occurrences_csr(
-        has_workspace_root_catalog_input,
-        has_catalog_preparation,
-        package_key_ids,
-        package_identities,
-        sorted_package_identities,
-        package_count,
-        root_key_id,
-        requests,
-        request_count,
-        occurrences,
-        occurrence_count,
-        target_profile,
-        source_subject_digest,
-        decision_subject_digest,
-        @mutable edge_starts[..],
-        @mutable edge_ends[..],
-        @mutable edge_targets[..],
-        @mutable pending[..],
-        @mutable purpose_masks[..]
-    )
 }

@@ -194,14 +194,22 @@ machine check_phase2_resolution_and_review(
     let sum27: |pm_sub_27|::CaptureSummary = |pm_sub_27|::summarize_captured_entries(@entries27, 0u64);
     let pkg_ids28: [u64; 1] = [1u64];
     let empty_reqs28: [|pm_sub_28|::DependencyRequestEdge; 0] = [];
-    mutable masks28: [u8; 16];
-    let verdict28: |pm_sub_28|::OccurrenceRosterVerdict = |pm_sub_28|::derive_occurrence_purpose_masks(
+    mutable edge_starts28: [u32; 1];
+    mutable edge_ends28: [u32; 1];
+    mutable edge_targets28: [u32; 0];
+    mutable pending28: [u32; 1];
+    mutable masks28: [u8; 1];
+    let verdict28: |pm_sub_28|::OccurrenceRosterVerdict = |pm_sub_28|::derive_occurrence_purpose_masks_csr(
         @pkg_ids28[..],
         1u64,
         1u64,
         @empty_reqs28[..],
         0u64,
-        @mutable masks28
+        @mutable edge_starts28[..],
+        @mutable edge_ends28[..],
+        @mutable edge_targets28[..],
+        @mutable pending28[..],
+        @mutable masks28[..]
     );
     let verdict28_ok: bool8 = match verdict28 {
         |pm_sub_28|::OccurrenceRosterVerdict::Ok -> true,
