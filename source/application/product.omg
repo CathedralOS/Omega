@@ -137,6 +137,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source/rewrite" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "commands/rewrite/analysis" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project_build/entry" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project_build/incremental" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project_build/test_groups" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/evaluation/host/requests" }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });

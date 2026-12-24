@@ -17,8 +17,7 @@
 
 use {build_evaluation_activation}/activation.omg as act;
 use {build_evaluation_activation}/modular_proof_plan.omg as mpp;
-use {checked_program_to_psi}/machine_summary_v2.omg as summary_v2;
-use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
+use {psi_artifact_wire}/machine_summary_v2.omg as summary_v2;
 use {omega_arena}/csr_table.omg as csr;
 use {omega_arena}/epoch_marks.omg as marks;
 use {omega_arena}/direct_probe.omg as probe;
@@ -204,7 +203,7 @@ public machine tier6a_emit_and_frame_section6(
     out_slab: @mutable [u8],
     out_frame: @mutable [u8]
 ) -> Tier6aEmitResult {
-    let emitted: |summary_v2|::MachineSummaryV2EmitResult = |stage07|::emit_canonical_machine_summaries_v2(
+    let emitted: |summary_v2|::MachineSummaryV2EmitResult = |summary_v2|::emit_machine_summaries_v2_slab(
         enc,
         semantic,
         inputs,
@@ -316,7 +315,7 @@ public machine tier6a_verify_and_plan(
                         dirty_marks
                     ),
                 false -> {
-                    let verified: |sec6|::AlignedMachineSummaryDecodeResult = |stage07|::verify_canonical_machine_summaries_v2(
+                    let verified: |sec6|::AlignedMachineSummaryDecodeResult = |summary_v2|::verify_machine_summaries_v2_slab(
                         enc,
                         @frame[decoded.payload_start..decoded.payload_end],
                         account,

@@ -1,5 +1,5 @@
 use {compiler_facade}/source_imports.omg as import_paths;
-use {compiler_facade}/prior_proof_store.omg as prior_proof;
+use {application_incremental}/prior_proof_store.omg as prior_proof;
 use {system}/arguments/arguments.omg as argv;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {compiler_facade}/installed_publication.omg as publication_api;

@@ -10,8 +10,8 @@
 //   complete canonical wire bytes. Editing one machine body changes only that
 //   machine's digest (and the aggregate table content digest).
 
-use {psi_artifact_wire}/interface_summary.omg as sec6;
-use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use interface_summary.omg as sec6;
+use loading_and_sections.omg as loading;
 use {wire}/hashes/digest_encoder.omg as de;
 
 // Describes one machine's canonical contract metadata and byte spans inside a

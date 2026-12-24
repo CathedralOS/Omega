@@ -30,7 +30,7 @@
 
 use tier6a_modular_proof_pipeline.omg as t6a;
 use {build_evaluation_activation}/modular_proof_plan.omg as mpp;
-use {checked_program_to_psi}/machine_summary_v2.omg as summary_v2;
+use {psi_artifact_wire}/machine_summary_v2.omg as summary_v2;
 use {omega_arena}/csr_table.omg as csr;
 use {omega_arena}/direct_probe.omg as probe;
 use {omega_arena}/epoch_marks.omg as marks;

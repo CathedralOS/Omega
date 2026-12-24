@@ -477,45 +477,7 @@ machine permits_facade_modular_proof_pipeline(
     imported: @[u8]
 ) -> bool8
     reaches none {
-    transition |byte_buffers|::slice_equal(consumer, "facade") {
-        false -> false,
-        true ->
-            (|byte_buffers|::slice_equal(input, "build/evaluation/activation") && (reads_from(
-                owner,
-                file,
-                has_imported,
-                imported,
-                "/tier6a_modular_proof_pipeline.omg",
-                "activation.omg"
-            ) || reads_from(owner, file, has_imported, imported, "/tier6a_modular_proof_pipeline.omg", "modular_proof_plan.omg") || reads_from(
-                owner,
-                file,
-                has_imported,
-                imported,
-                "/tier6a_modular_proof_pipeline_test.omg",
-                "modular_proof_plan.omg"
-            ))) || (|byte_buffers|::slice_equal(input, "build/publication") && (reads_from(
-                owner,
-                file,
-                has_imported,
-                imported,
-                "/tier6a_modular_proof_pipeline.omg",
-                "psi_section_stream.omg"
-            ) || reads_from(owner, file, has_imported, imported, "/tier6a_modular_proof_pipeline_test.omg", "psi_section_stream.omg"))) || (|byte_buffers|::slice_equal(
-                input,
-                publish_path()
-            ) && (reads_from(owner, file, has_imported, imported, "/tier6a_modular_proof_pipeline.omg", "machine_summary_v2.omg") || reads_from(
-                owner,
-                file,
-                has_imported,
-                imported,
-                "/tier6a_modular_proof_pipeline.omg",
-                "publish_canonical_psiart.omg"
-            ) || reads_from(owner, file, has_imported, imported, "/tier6a_modular_proof_pipeline_test.omg", "machine_summary_v2.omg"))) || (|byte_buffers|::slice_equal(
-                input,
-                "source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program"
-            ) && reads_from(owner, file, has_imported, imported, "/tier6a_modular_proof_pipeline_test.omg", "proof_read_deps.omg"))
-    }
+    false
 }
 
 machine permits_facade_installed_entry(
