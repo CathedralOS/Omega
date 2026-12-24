@@ -1,13 +1,5 @@
 // Semantic schema graph nodes, pools, and structural validation.
 // Mirrors `source-rust/subsystems/compiler/psi/types/reflection/{nodes,schema}.rs` 1:1.
-
-public const SCHEMA_MAX_NODES: u64 = 16u64;
-public const SCHEMA_MAX_BYTES: u64 = 1024u64;
-public const SCHEMA_MAX_HANDLES: u64 = 32u64;
-public const SCHEMA_MAX_U64S: u64 = 32u64;
-public const SCHEMA_MAX_TPARAMS: u64 = 8u64;
-public const SCHEMA_MAX_LIFETIMES: u64 = 8u64;
-
 // SchemaNode kinds.
 public const NODE_INVALID: u8 = 0u8;
 public const NODE_DECLARATION: u8 = 1u8;
@@ -89,26 +81,6 @@ public data SchemaNode [copy] {
     lifetimes: RangeSpan;
 }
 
-public data SchemaGraph {
-    node_count: u64;
-    root: u32;
-    authority_kind: u8;
-    requester: TextSpan;
-    source_revision: TextSpan;
-    revision: u64;
-    nodes: [SchemaNode; 16];
-    bytes_len: u64;
-    bytes: [u8; 1024];
-    handles_len: u64;
-    handles: [u32; 32];
-    u64s_len: u64;
-    u64s: [u64; 32];
-    tparams_len: u64;
-    tparams: [TypeParamRow; 8];
-    lifetimes_len: u64;
-    lifetimes: [TextSpan; 8];
-}
-
 public data SchemaGraphHeader [copy] {
     node_count: u64;
     root: u32;
@@ -123,34 +95,9 @@ public data SchemaGraphHeader [copy] {
     lifetimes_len: u64;
 }
 
-public data GovernedFieldsResult [copy] {
-    status: u8;
-    count: u64;
-    fields: [u32; 32];
-}
-
 public data GovernedFieldsSliceResult [copy] {
     status: u8;
     count: u64;
-}
-
-public machine schema_header_of(
-    g: @SchemaGraph
-) -> SchemaGraphHeader
-    reaches none {
-    SchemaGraphHeader {
-        node_count: g.node_count,
-        root: g.root,
-        authority_kind: g.authority_kind,
-        requester: g.requester,
-        source_revision: g.source_revision,
-        revision: g.revision,
-        bytes_len: g.bytes_len,
-        handles_len: g.handles_len,
-        u64s_len: g.u64s_len,
-        tparams_len: g.tparams_len,
-        lifetimes_len: g.lifetimes_len
-    }
 }
 
 public machine text_none(
@@ -239,26 +186,6 @@ public machine schema_init_slice(
     }
 }
 
-public machine schema_init(
-    g: @mutable SchemaGraph,
-    authority_kind: u8
-)
-    reaches none {
-    mutable hdr: SchemaGraphHeader = zero_value::<SchemaGraphHeader>();
-    _ = schema_init_slice(@mutable hdr, @mutable g.nodes[..], authority_kind);
-    g.node_count = hdr.node_count;
-    g.root = hdr.root;
-    g.authority_kind = hdr.authority_kind;
-    g.requester = hdr.requester;
-    g.source_revision = hdr.source_revision;
-    g.revision = hdr.revision;
-    g.bytes_len = hdr.bytes_len;
-    g.handles_len = hdr.handles_len;
-    g.u64s_len = hdr.u64s_len;
-    g.tparams_len = hdr.tparams_len;
-    g.lifetimes_len = hdr.lifetimes_len;
-}
-
 public machine schema_push_bytes_slice(
     hdr: @mutable SchemaGraphHeader,
     bytes: @mutable [u8],
@@ -292,17 +219,6 @@ public machine schema_push_bytes_slice(
             _ -> {}
         }
     }
-}
-
-public machine schema_push_bytes(
-    g: @mutable SchemaGraph,
-    src: @[u8]
-) -> TextSpan
-    reaches none {
-    mutable hdr: SchemaGraphHeader = schema_header_of(g);
-    let span: TextSpan = schema_push_bytes_slice(@mutable hdr, @mutable g.bytes[..], src);
-    g.bytes_len = hdr.bytes_len;
-    span
 }
 
 public machine schema_push_handles_slice(
@@ -340,17 +256,6 @@ public machine schema_push_handles_slice(
     }
 }
 
-public machine schema_push_handles(
-    g: @mutable SchemaGraph,
-    src: @[u32]
-) -> RangeSpan
-    reaches none {
-    mutable hdr: SchemaGraphHeader = schema_header_of(g);
-    let span: RangeSpan = schema_push_handles_slice(@mutable hdr, @mutable g.handles[..], src);
-    g.handles_len = hdr.handles_len;
-    span
-}
-
 public machine schema_push_u64s_slice(
     hdr: @mutable SchemaGraphHeader,
     u64s: @mutable [u64],
@@ -384,28 +289,6 @@ public machine schema_push_u64s_slice(
             _ -> {}
         }
     }
-}
-
-public machine schema_push_u64s(
-    g: @mutable SchemaGraph,
-    src: @[u64]
-) -> RangeSpan
-    reaches none {
-    mutable hdr: SchemaGraphHeader = schema_header_of(g);
-    let span: RangeSpan = schema_push_u64s_slice(@mutable hdr, @mutable g.u64s[..], src);
-    g.u64s_len = hdr.u64s_len;
-    span
-}
-
-public machine schema_push_node(
-    g: @mutable SchemaGraph,
-    node: SchemaNode
-) -> u32
-    reaches none {
-    mutable hdr: SchemaGraphHeader = schema_header_of(g);
-    let handle: u32 = schema_push_node_slice(@mutable hdr, @mutable g.nodes[..], node);
-    g.node_count = hdr.node_count;
-    handle
 }
 
 machine span_in_bounds_slice(
@@ -811,13 +694,6 @@ public machine schema_validate_slice(
     }
 }
 
-public machine schema_validate(
-    g: @SchemaGraph
-) -> u8
-    reaches none {
-    schema_validate_slice(schema_header_of(g), @g.nodes[..], @g.bytes[..], @g.handles[..], SCHEMA_MAX_U64S)
-}
-
 machine clear_seen_slice(
     seen: @mutable [bool8],
     idx: u64,
@@ -1023,22 +899,4 @@ public machine schema_governed_fields_slice(
             _ -> SCHEMA_OK
         }
     }
-}
-
-public machine schema_governed_fields(
-    g: @SchemaGraph
-) -> GovernedFieldsResult
-    reaches none {
-    mutable seen: [bool8; 16];
-    mutable output: GovernedFieldsResult = zero_value::<GovernedFieldsResult>();
-    let res: GovernedFieldsSliceResult = schema_governed_fields_slice(
-        schema_header_of(g),
-        @g.nodes[..],
-        @g.handles[..],
-        @mutable seen[..],
-        @mutable output.fields[..]
-    );
-    output.status = res.status;
-    output.count = res.count;
-    output
 }

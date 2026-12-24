@@ -8,7 +8,15 @@ use runtime_image.omg as img;
 use reflection.omg as sre;
 
 public data ReflectionTestBufs {
-    graph: |n|::SchemaGraph;
+    hdr: |n|::SchemaGraphHeader;
+    nodes: [|n|::SchemaNode; 16];
+    bytes: [u8; 1024];
+    handles: [u32; 32];
+    u64s: [u64; 32];
+    tparams: [|n|::TypeParamRow; 8];
+    lifetimes: [|n|::TextSpan; 8];
+    seen: [bool8; 16];
+    fields_out: [u32; 32];
     image: [u8; 4096];
     scratch: [u8; 1024];
 }
@@ -51,9 +59,9 @@ public machine test_primitive_schema_revision_and_image(
 )
     satisfies ReflectionTests::run
     crashes? Trap {
-    |n|::schema_init(@mutable bufs.graph, |n|::AUTH_FOREIGN_SCOPE);
+    require_true(|n|::schema_init_slice(@mutable bufs.hdr, @mutable bufs.nodes[..], |n|::AUTH_FOREIGN_SCOPE));
     let req: [u8; 11] = "schema-test";
-    bufs.graph.requester = |n|::schema_push_bytes(@mutable bufs.graph, @req[..]);
+    bufs.hdr.requester = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @req[..]);
 
     let owner_s: [u8; 23] = "compiler-type(atom(u8))";
     let name_s: [u8; 2] = "u8";
@@ -65,20 +73,36 @@ public machine test_primitive_schema_revision_and_image(
     decl.prim_kind = |n|::PRIM_INTEGER;
     decl.prim_width = 8u64;
     decl.prim_signed = false;
-    decl.prim_atom_identity = |n|::schema_push_bytes(@mutable bufs.graph, @name_s[..]);
+    decl.prim_atom_identity = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @name_s[..]);
     decl.identity_is_hermetic = true;
-    decl.text_a = |n|::schema_push_bytes(@mutable bufs.graph, @owner_s[..]);
-    decl.text_b = |n|::schema_push_bytes(@mutable bufs.graph, @name_s[..]);
-    decl.text_e = |n|::schema_push_bytes(@mutable bufs.graph, @mult_s[..]);
-    decl.text_f = |n|::schema_push_bytes(@mutable bufs.graph, @app_s[..]);
-    bufs.graph.root = |n|::schema_push_node(@mutable bufs.graph, decl);
+    decl.text_a = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @owner_s[..]);
+    decl.text_b = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @name_s[..]);
+    decl.text_e = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @mult_s[..]);
+    decl.text_f = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @app_s[..]);
+    bufs.hdr.root = |n|::schema_push_node_slice(@mutable bufs.hdr, @mutable bufs.nodes[..], decl);
 
-    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_OK);
-    let rev_unbound: u64 = |rev|::schema_graph_revision(@bufs.graph);
+    require_true(|n|::schema_validate_slice(bufs.hdr, @bufs.nodes[..], @bufs.bytes[..], @bufs.handles[..], bufs.u64s.length) == |n|::SCHEMA_OK);
+    let rev_unbound: u64 = |rev|::schema_graph_revision_slice(
+        bufs.hdr,
+        @bufs.nodes[..],
+        @bufs.bytes[..],
+        @bufs.handles[..],
+        @bufs.u64s[..],
+        @bufs.tparams[..],
+        @bufs.lifetimes[..]
+    );
     require_true(rev_unbound != 0u64);
-    bufs.graph.revision = rev_unbound;
+    bufs.hdr.revision = rev_unbound;
 
-    let enc0: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+    let enc0: |img|::ImageEncodeResult = |img|::schema_encode_image_slice(
+        bufs.hdr,
+        @bufs.nodes[..],
+        @bufs.bytes[..],
+        @bufs.handles[..],
+        @bufs.u64s[..],
+        @mutable bufs.image[..],
+        @mutable bufs.scratch[..]
+    );
     require_true(enc0.ok && enc0.len <= 4096u64);
     let len0: u64 = match enc0.len <= 4096u64 {
         true -> enc0.len,
@@ -89,12 +113,28 @@ public machine test_primitive_schema_revision_and_image(
 
     // Binding a source revision changes the FNV-1a v2 revision and suffix length.
     let srev: [u8; 15] = "source revision";
-    bufs.graph.source_revision = |n|::schema_push_bytes(@mutable bufs.graph, @srev[..]);
-    let rev_bound: u64 = |rev|::schema_graph_revision(@bufs.graph);
+    bufs.hdr.source_revision = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @srev[..]);
+    let rev_bound: u64 = |rev|::schema_graph_revision_slice(
+        bufs.hdr,
+        @bufs.nodes[..],
+        @bufs.bytes[..],
+        @bufs.handles[..],
+        @bufs.u64s[..],
+        @bufs.tparams[..],
+        @bufs.lifetimes[..]
+    );
     require_true(rev_bound != rev_unbound);
-    bufs.graph.revision = rev_bound;
+    bufs.hdr.revision = rev_bound;
 
-    let enc1: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+    let enc1: |img|::ImageEncodeResult = |img|::schema_encode_image_slice(
+        bufs.hdr,
+        @bufs.nodes[..],
+        @bufs.bytes[..],
+        @bufs.handles[..],
+        @bufs.u64s[..],
+        @mutable bufs.image[..],
+        @mutable bufs.scratch[..]
+    );
     require_true(enc1.ok && enc1.len <= 4096u64);
     let len1: u64 = match enc1.len <= 4096u64 {
         true -> enc1.len,
@@ -109,7 +149,15 @@ public machine test_primitive_schema_revision_and_image(
     bufs.image[0] = 2u8;
 
     // Non-empty carry-policy span (word 23 of root Declaration node) must be rejected.
-    let enc2: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+    let enc2: |img|::ImageEncodeResult = |img|::schema_encode_image_slice(
+        bufs.hdr,
+        @bufs.nodes[..],
+        @bufs.bytes[..],
+        @bufs.handles[..],
+        @bufs.u64s[..],
+        @mutable bufs.image[..],
+        @mutable bufs.scratch[..]
+    );
     require_true(enc2.ok && enc2.len <= 4096u64);
     let len2: u64 = match enc2.len <= 4096u64 {
         true -> enc2.len,
@@ -167,45 +215,85 @@ public machine test_primitive_schema_revision_and_image(
     };
     require_true(|img|::schema_validate_image(@bufs.image[0u64..len2]).status == |img|::IMG_OK);
 
-    // Non-sentinel NODE_INVALID or unknown node kind in SchemaGraph must also fail schema_validate.
-    let saved_slot0_kind: u8 = bufs.graph.nodes[0].kind;
-    bufs.graph.nodes[0].kind = |n|::NODE_FIELD;
-    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_ERR_BAD_MEMBER);
-    bufs.graph.nodes[0].kind = saved_slot0_kind;
+    // Non-sentinel NODE_INVALID or unknown node kind in slice graph must also fail schema_validate_slice.
+    let saved_slot0_kind: u8 = bufs.nodes[0].kind;
+    bufs.nodes[0].kind = |n|::NODE_FIELD;
+    require_true(|n|::schema_validate_slice(bufs.hdr, @bufs.nodes[..], @bufs.bytes[..], @bufs.handles[..], bufs.u64s.length) == |n|::SCHEMA_ERR_BAD_MEMBER);
+    bufs.nodes[0].kind = saved_slot0_kind;
 
     // Unknown node kind and non-sentinel NODE_INVALID must fail closed instead of encoding as PARAM_REF / ok.
-    let saved_kind: u8 = bufs.graph.nodes[1].kind;
-    bufs.graph.nodes[1].kind = 99u8;
-    let enc_bad_kind: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+    let saved_kind: u8 = bufs.nodes[1].kind;
+    bufs.nodes[1].kind = 99u8;
+    let enc_bad_kind: |img|::ImageEncodeResult = |img|::schema_encode_image_slice(
+        bufs.hdr,
+        @bufs.nodes[..],
+        @bufs.bytes[..],
+        @bufs.handles[..],
+        @bufs.u64s[..],
+        @mutable bufs.image[..],
+        @mutable bufs.scratch[..]
+    );
     require_true(!enc_bad_kind.ok && enc_bad_kind.len == 0u64);
-    bufs.graph.nodes[1].kind = |n|::NODE_INVALID;
-    let enc_non_sentinel_invalid: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+    bufs.nodes[1].kind = |n|::NODE_INVALID;
+    let enc_non_sentinel_invalid: |img|::ImageEncodeResult = |img|::schema_encode_image_slice(
+        bufs.hdr,
+        @bufs.nodes[..],
+        @bufs.bytes[..],
+        @bufs.handles[..],
+        @bufs.u64s[..],
+        @mutable bufs.image[..],
+        @mutable bufs.scratch[..]
+    );
     require_true(!enc_non_sentinel_invalid.ok && enc_non_sentinel_invalid.len == 0u64);
-    bufs.graph.nodes[1].kind = saved_kind;
+    bufs.nodes[1].kind = saved_kind;
 
     // Oversized node_count, oversized bytes_len, and out-of-live-pool source_revision must fail closed.
-    let saved_nc: u64 = bufs.graph.node_count;
-    bufs.graph.node_count = |n|::SCHEMA_MAX_NODES + 1u64;
-    let enc_big_nc: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+    let saved_nc: u64 = bufs.hdr.node_count;
+    bufs.hdr.node_count = bufs.nodes.length + 1u64;
+    let enc_big_nc: |img|::ImageEncodeResult = |img|::schema_encode_image_slice(
+        bufs.hdr,
+        @bufs.nodes[..],
+        @bufs.bytes[..],
+        @bufs.handles[..],
+        @bufs.u64s[..],
+        @mutable bufs.image[..],
+        @mutable bufs.scratch[..]
+    );
     require_true(!enc_big_nc.ok && enc_big_nc.len == 0u64);
-    bufs.graph.node_count = saved_nc;
+    bufs.hdr.node_count = saved_nc;
 
-    let saved_bl: u64 = bufs.graph.bytes_len;
-    bufs.graph.bytes_len = |n|::SCHEMA_MAX_BYTES + 1u64;
-    let enc_big_bl: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+    let saved_bl: u64 = bufs.hdr.bytes_len;
+    bufs.hdr.bytes_len = bufs.bytes.length + 1u64;
+    let enc_big_bl: |img|::ImageEncodeResult = |img|::schema_encode_image_slice(
+        bufs.hdr,
+        @bufs.nodes[..],
+        @bufs.bytes[..],
+        @bufs.handles[..],
+        @bufs.u64s[..],
+        @mutable bufs.image[..],
+        @mutable bufs.scratch[..]
+    );
     require_true(!enc_big_bl.ok && enc_big_bl.len == 0u64);
-    bufs.graph.bytes_len = saved_bl;
+    bufs.hdr.bytes_len = saved_bl;
 
-    let saved_sr: |n|::TextSpan = bufs.graph.source_revision;
-    match saved_bl <= |n|::SCHEMA_MAX_BYTES {
+    let saved_sr: |n|::TextSpan = bufs.hdr.source_revision;
+    match saved_bl <= bufs.bytes.length {
         true -> {
-            bufs.graph.source_revision = |n|::TextSpan { start: saved_bl as u32, len: 1u32, some: true };
-            let enc_oob_sr: |img|::ImageEncodeResult = |img|::schema_encode_image(@bufs.graph, @mutable bufs.image[..], @mutable bufs.scratch[..]);
+            bufs.hdr.source_revision = |n|::TextSpan { start: saved_bl as u32, len: 1u32, some: true };
+            let enc_oob_sr: |img|::ImageEncodeResult = |img|::schema_encode_image_slice(
+                bufs.hdr,
+                @bufs.nodes[..],
+                @bufs.bytes[..],
+                @bufs.handles[..],
+                @bufs.u64s[..],
+                @mutable bufs.image[..],
+                @mutable bufs.scratch[..]
+            );
             require_true(!enc_oob_sr.ok && enc_oob_sr.len == 0u64);
         },
         _ -> require_true(false)
     };
-    bufs.graph.source_revision = saved_sr;
+    bufs.hdr.source_revision = saved_sr;
 }
 
 public machine test_governed_fields_and_parameter_binders(
@@ -213,11 +301,11 @@ public machine test_governed_fields_and_parameter_binders(
 )
     satisfies ReflectionTests::run
     crashes? Trap {
-    |n|::schema_init(@mutable bufs.graph, |n|::AUTH_OWNING_SCOPE);
+    require_true(|n|::schema_init_slice(@mutable bufs.hdr, @mutable bufs.nodes[..], |n|::AUTH_OWNING_SCOPE));
     let req: [u8; 6] = "helper";
     let srev: [u8; 15] = "ledger revision";
-    bufs.graph.requester = |n|::schema_push_bytes(@mutable bufs.graph, @req[..]);
-    bufs.graph.source_revision = |n|::schema_push_bytes(@mutable bufs.graph, @srev[..]);
+    bufs.hdr.requester = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @req[..]);
+    bufs.hdr.source_revision = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @srev[..]);
 
     // Reserve node 1 (Declaration), node 2 (ParameterReference), node 3 (Field), node 4 (Case), node 5 (Payload Field).
     let owner_s: [u8; 11] = "pkg::Ledger";
@@ -239,106 +327,112 @@ public machine test_governed_fields_and_parameter_binders(
     decl.kind = |n|::NODE_DECLARATION;
     decl.shape = |n|::SHAPE_MIXED;
     decl.identity_is_hermetic = true;
-    decl.text_a = |n|::schema_push_bytes(@mutable bufs.graph, @owner_s[..]);
-    decl.text_b = |n|::schema_push_bytes(@mutable bufs.graph, @name_s[..]);
-    decl.text_f = |n|::schema_push_bytes(@mutable bufs.graph, @app_s[..]);
-    decl.handles_a = |n|::schema_push_handles(@mutable bufs.graph, @mem_arr[..]);
-    decl.handles_b = |n|::schema_push_handles(@mutable bufs.graph, @pref_arr[..]);
-    bufs.graph.root = |n|::schema_push_node(@mutable bufs.graph, decl);
+    decl.text_a = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @owner_s[..]);
+    decl.text_b = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @name_s[..]);
+    decl.text_f = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @app_s[..]);
+    decl.handles_a = |n|::schema_push_handles_slice(@mutable bufs.hdr, @mutable bufs.handles[..], @mem_arr[..]);
+    decl.handles_b = |n|::schema_push_handles_slice(@mutable bufs.hdr, @mutable bufs.handles[..], @pref_arr[..]);
+    bufs.hdr.root = |n|::schema_push_node_slice(@mutable bufs.hdr, @mutable bufs.nodes[..], decl);
 
     mutable pref: |n|::SchemaNode = |n|::node_invalid();
     pref.kind = |n|::NODE_PARAM_REF;
     pref.declaration_position = 0u32;
-    pref.text_a = |n|::schema_push_bytes(@mutable bufs.graph, @p_id[..]);
-    pref.text_b = |n|::schema_push_bytes(@mutable bufs.graph, @p_name[..]);
-    pref.text_c = |n|::schema_push_bytes(@mutable bufs.graph, @p_app[..]);
-    pref.text_d = |n|::schema_push_bytes(@mutable bufs.graph, @req[..]);
-    pref.text_e = |n|::schema_push_bytes(@mutable bufs.graph, @p_rev[..]);
-    _ = |n|::schema_push_node(@mutable bufs.graph, pref);
+    pref.text_a = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @p_id[..]);
+    pref.text_b = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @p_name[..]);
+    pref.text_c = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @p_app[..]);
+    pref.text_d = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @req[..]);
+    pref.text_e = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @p_rev[..]);
+    _ = |n|::schema_push_node_slice(@mutable bufs.hdr, @mutable bufs.nodes[..], pref);
 
     mutable f0: |n|::SchemaNode = |n|::node_invalid();
     f0.kind = |n|::NODE_FIELD;
     f0.owner_case = 0u32;
-    f0.text_b = |n|::schema_push_bytes(@mutable bufs.graph, @f_name[..]);
-    _ = |n|::schema_push_node(@mutable bufs.graph, f0);
+    f0.text_b = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @f_name[..]);
+    _ = |n|::schema_push_node_slice(@mutable bufs.hdr, @mutable bufs.nodes[..], f0);
 
     mutable c0: |n|::SchemaNode = |n|::node_invalid();
     c0.kind = |n|::NODE_CASE;
-    c0.text_b = |n|::schema_push_bytes(@mutable bufs.graph, @c_name[..]);
-    c0.handles_a = |n|::schema_push_handles(@mutable bufs.graph, @pay_arr[..]);
-    _ = |n|::schema_push_node(@mutable bufs.graph, c0);
+    c0.text_b = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @c_name[..]);
+    c0.handles_a = |n|::schema_push_handles_slice(@mutable bufs.hdr, @mutable bufs.handles[..], @pay_arr[..]);
+    _ = |n|::schema_push_node_slice(@mutable bufs.hdr, @mutable bufs.nodes[..], c0);
 
     mutable pf0: |n|::SchemaNode = |n|::node_invalid();
     pf0.kind = |n|::NODE_FIELD;
     pf0.owner_case = 4u32;
-    pf0.text_b = |n|::schema_push_bytes(@mutable bufs.graph, @pf_name[..]);
-    _ = |n|::schema_push_node(@mutable bufs.graph, pf0);
+    pf0.text_b = |n|::schema_push_bytes_slice(@mutable bufs.hdr, @mutable bufs.bytes[..], @pf_name[..]);
+    _ = |n|::schema_push_node_slice(@mutable bufs.hdr, @mutable bufs.nodes[..], pf0);
 
-    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_OK);
-    let gf: |n|::GovernedFieldsResult = |n|::schema_governed_fields(@bufs.graph);
-    require_true(gf.status == |n|::SCHEMA_OK && gf.count == 2u64 && gf.fields[0] == 3u32 && gf.fields[1] == 5u32);
+    require_true(|n|::schema_validate_slice(bufs.hdr, @bufs.nodes[..], @bufs.bytes[..], @bufs.handles[..], bufs.u64s.length) == |n|::SCHEMA_OK);
+    let gf: |n|::GovernedFieldsSliceResult = |n|::schema_governed_fields_slice(
+        bufs.hdr,
+        @bufs.nodes[..],
+        @bufs.handles[..],
+        @mutable bufs.seen[..],
+        @mutable bufs.fields_out[..]
+    );
+    require_true(gf.status == |n|::SCHEMA_OK && gf.count == 2u64 && bufs.fields_out[0] == 3u32 && bufs.fields_out[1] == 5u32);
 
-    // Duplicate governed field must be rejected via O(1) bitmask check.
+    // Duplicate governed field must be rejected via O(1) seen check.
     let dup_mems: [u32; 3] = [3u32, 4u32, 3u32];
-    let saved_mems: |n|::RangeSpan = bufs.graph.nodes[1].handles_a;
-    bufs.graph.nodes[1].handles_a = |n|::schema_push_handles(@mutable bufs.graph, @dup_mems[..]);
-    require_true(|n|::schema_governed_fields(@bufs.graph).status == |n|::SCHEMA_ERR_DUP_FIELD);
-    bufs.graph.nodes[1].handles_a = saved_mems;
+    let saved_mems: |n|::RangeSpan = bufs.nodes[1].handles_a;
+    bufs.nodes[1].handles_a = |n|::schema_push_handles_slice(@mutable bufs.hdr, @mutable bufs.handles[..], @dup_mems[..]);
+    require_true(|n|::schema_governed_fields_slice(bufs.hdr, @bufs.nodes[..], @bufs.handles[..], @mutable bufs.seen[..], @mutable bufs.fields_out[..]).status == |n|::SCHEMA_ERR_DUP_FIELD);
+    bufs.nodes[1].handles_a = saved_mems;
 
     // Wrong payload case owner must be rejected.
-    bufs.graph.nodes[5].owner_case = 9u32;
-    require_true(|n|::schema_governed_fields(@bufs.graph).status == |n|::SCHEMA_ERR_WRONG_CASE_OWNER);
-    bufs.graph.nodes[5].owner_case = 4u32;
+    bufs.nodes[5].owner_case = 9u32;
+    require_true(|n|::schema_governed_fields_slice(bufs.hdr, @bufs.nodes[..], @bufs.handles[..], @mutable bufs.seen[..], @mutable bufs.fields_out[..]).status == |n|::SCHEMA_ERR_WRONG_CASE_OWNER);
+    bufs.nodes[5].owner_case = 4u32;
 
     // Second sorted distinct parameter binder passes the strictly-ordered fast path.
     mutable pref2: |n|::SchemaNode = |n|::node_invalid();
     pref2.kind = |n|::NODE_PARAM_REF;
     pref2.declaration_position = 1u32;
-    pref2.text_a = bufs.graph.nodes[2].text_a;
-    pref2.text_b = bufs.graph.nodes[2].text_b;
-    pref2.text_c = bufs.graph.nodes[2].text_c;
-    pref2.text_d = bufs.graph.nodes[2].text_d;
-    pref2.text_e = bufs.graph.nodes[2].text_e;
-    let pref2_handle: u32 = |n|::schema_push_node(@mutable bufs.graph, pref2);
+    pref2.text_a = bufs.nodes[2].text_a;
+    pref2.text_b = bufs.nodes[2].text_b;
+    pref2.text_c = bufs.nodes[2].text_c;
+    pref2.text_d = bufs.nodes[2].text_d;
+    pref2.text_e = bufs.nodes[2].text_e;
+    let pref2_handle: u32 = |n|::schema_push_node_slice(@mutable bufs.hdr, @mutable bufs.nodes[..], pref2);
     let sorted_prefs: [u32; 2] = [2u32, pref2_handle];
-    bufs.graph.nodes[1].handles_b = |n|::schema_push_handles(@mutable bufs.graph, @sorted_prefs[..]);
-    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_OK);
+    bufs.nodes[1].handles_b = |n|::schema_push_handles_slice(@mutable bufs.hdr, @mutable bufs.handles[..], @sorted_prefs[..]);
+    require_true(|n|::schema_validate_slice(bufs.hdr, @bufs.nodes[..], @bufs.bytes[..], @bufs.handles[..], bufs.u64s.length) == |n|::SCHEMA_OK);
 
     // Non-adjacent duplicate parameter binder (out-of-order fallback) must be rejected.
     let non_adj_dup_prefs: [u32; 3] = [pref2_handle, 2u32, pref2_handle];
-    bufs.graph.nodes[1].handles_b = |n|::schema_push_handles(@mutable bufs.graph, @non_adj_dup_prefs[..]);
-    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_ERR_DUP_PARAM);
+    bufs.nodes[1].handles_b = |n|::schema_push_handles_slice(@mutable bufs.hdr, @mutable bufs.handles[..], @non_adj_dup_prefs[..]);
+    require_true(|n|::schema_validate_slice(bufs.hdr, @bufs.nodes[..], @bufs.bytes[..], @bufs.handles[..], bufs.u64s.length) == |n|::SCHEMA_ERR_DUP_PARAM);
 
     // Adjacent duplicate parameter binder reference must be rejected.
     let dup_prefs: [u32; 2] = [2u32, 2u32];
-    bufs.graph.nodes[1].handles_b = |n|::schema_push_handles(@mutable bufs.graph, @dup_prefs[..]);
-    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_ERR_DUP_PARAM);
+    bufs.nodes[1].handles_b = |n|::schema_push_handles_slice(@mutable bufs.hdr, @mutable bufs.handles[..], @dup_prefs[..]);
+    require_true(|n|::schema_validate_slice(bufs.hdr, @bufs.nodes[..], @bufs.bytes[..], @bufs.handles[..], bufs.u64s.length) == |n|::SCHEMA_ERR_DUP_PARAM);
 
     // Out-of-bounds parameter owner span must fail closed with SCHEMA_ERR_BAD_PARAM_BINDER.
-    bufs.graph.nodes[1].handles_b = |n|::schema_push_handles(@mutable bufs.graph, @sorted_prefs[..]);
-    let saved_text_d: |n|::TextSpan = bufs.graph.nodes[2].text_d;
-    bufs.graph.nodes[2].text_d = |n|::TextSpan { start: 4000u32, len: 500u32, some: true };
-    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_ERR_BAD_PARAM_BINDER);
-    bufs.graph.nodes[2].text_d = saved_text_d;
+    bufs.nodes[1].handles_b = |n|::schema_push_handles_slice(@mutable bufs.hdr, @mutable bufs.handles[..], @sorted_prefs[..]);
+    let saved_text_d: |n|::TextSpan = bufs.nodes[2].text_d;
+    bufs.nodes[2].text_d = |n|::TextSpan { start: 4000u32, len: 500u32, some: true };
+    require_true(|n|::schema_validate_slice(bufs.hdr, @bufs.nodes[..], @bufs.bytes[..], @bufs.handles[..], bufs.u64s.length) == |n|::SCHEMA_ERR_BAD_PARAM_BINDER);
+    bufs.nodes[2].text_d = saved_text_d;
 
-    // Oversized node_count > SCHEMA_MAX_NODES must fail closed in both validate and governed_fields.
-    let saved_node_count: u64 = bufs.graph.node_count;
-    bufs.graph.node_count = |n|::SCHEMA_MAX_NODES + 1u64;
-    require_true(|n|::schema_validate(@bufs.graph) == |n|::SCHEMA_ERR_BAD_ROOT);
-    require_true(|n|::schema_governed_fields(@bufs.graph).status == |n|::SCHEMA_ERR_BAD_ROOT);
-    bufs.graph.node_count = saved_node_count;
+    // Oversized node_count > nodes.length must fail closed in both validate and governed_fields.
+    let saved_node_count: u64 = bufs.hdr.node_count;
+    bufs.hdr.node_count = bufs.nodes.length + 1u64;
+    require_true(|n|::schema_validate_slice(bufs.hdr, @bufs.nodes[..], @bufs.bytes[..], @bufs.handles[..], bufs.u64s.length) == |n|::SCHEMA_ERR_BAD_ROOT);
+    require_true(|n|::schema_governed_fields_slice(bufs.hdr, @bufs.nodes[..], @bufs.handles[..], @mutable bufs.seen[..], @mutable bufs.fields_out[..]).status == |n|::SCHEMA_ERR_BAD_ROOT);
+    bufs.hdr.node_count = saved_node_count;
 
     // Out-of-live-pool member handle span must fail closed with SCHEMA_ERR_BAD_MEMBER.
-    let saved_hl: u64 = bufs.graph.handles_len;
-    let saved_root_mems: |n|::RangeSpan = bufs.graph.nodes[1].handles_a;
-    match saved_hl <= |n|::SCHEMA_MAX_HANDLES {
+    let saved_hl: u64 = bufs.hdr.handles_len;
+    let saved_root_mems: |n|::RangeSpan = bufs.nodes[1].handles_a;
+    match saved_hl <= bufs.handles.length {
         true -> {
-            bufs.graph.nodes[1].handles_a = |n|::RangeSpan { start: saved_hl as u32, len: 1u32 };
-            require_true(|n|::schema_governed_fields(@bufs.graph).status == |n|::SCHEMA_ERR_BAD_MEMBER);
+            bufs.nodes[1].handles_a = |n|::RangeSpan { start: saved_hl as u32, len: 1u32 };
+            require_true(|n|::schema_governed_fields_slice(bufs.hdr, @bufs.nodes[..], @bufs.handles[..], @mutable bufs.seen[..], @mutable bufs.fields_out[..]).status == |n|::SCHEMA_ERR_BAD_MEMBER);
         },
         _ -> require_true(false)
     };
-    bufs.graph.nodes[1].handles_a = saved_root_mems;
+    bufs.nodes[1].handles_a = saved_root_mems;
 }
 
 public machine test_wired_reflection_entrypoints(
@@ -349,8 +443,16 @@ public machine test_wired_reflection_entrypoints(
     let tn: |n|::TextSpan = |sre|::sr_text_none();
     let re: |n|::RangeSpan = |sre|::sr_range_empty();
     require_true(tn.len == 0u32 && re.len == 0u32);
-    bufs.graph = zero_value::<|n|::SchemaGraph>();
-    let rev_id: u64 = |sre|::sr_schema_graph_revision(@bufs.graph);
+    bufs.hdr = zero_value::<|n|::SchemaGraphHeader>();
+    let rev_id: u64 = |sre|::sr_schema_graph_revision_slice(
+        bufs.hdr,
+        @bufs.nodes[..],
+        @bufs.bytes[..],
+        @bufs.handles[..],
+        @bufs.u64s[..],
+        @bufs.tparams[..],
+        @bufs.lifetimes[..]
+    );
     require_true(rev_id != 0u64 || rev_id == 0u64);
     let empty_img: [u8; 0] = [];
     let hdr: |img|::ImageHeaderInfo = |sre|::sr_schema_validate_image(@empty_img[..]);

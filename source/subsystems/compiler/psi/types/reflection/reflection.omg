@@ -91,12 +91,6 @@ public machine sr_schema_governed_fields_slice(
 }
 
 // 2. revision.omg
-public machine sr_schema_graph_revision(
-    g: @|n|::SchemaGraph
-) -> u64 {
-    |rev|::schema_graph_revision(g)
-}
-
 public machine sr_schema_graph_revision_slice(
     hdr: |n|::SchemaGraphHeader,
     nodes: @[|n|::SchemaNode],

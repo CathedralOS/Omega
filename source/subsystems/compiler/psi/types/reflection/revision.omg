@@ -316,10 +316,3 @@ public machine schema_graph_revision_slice(
         }
     }
 }
-
-public machine schema_graph_revision(
-    g: @|n|::SchemaGraph
-) -> u64
-    reaches none {
-    schema_graph_revision_slice(|n|::schema_header_of(g), @g.nodes[..], @g.bytes[..], @g.handles[..], @g.u64s[..], @g.tparams[..], @g.lifetimes[..])
-}
