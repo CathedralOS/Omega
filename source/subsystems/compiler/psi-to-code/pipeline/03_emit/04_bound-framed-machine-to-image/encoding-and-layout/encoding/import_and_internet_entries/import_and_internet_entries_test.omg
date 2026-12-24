@@ -98,7 +98,18 @@ public machine test_windows_internet_rel8_and_hosted_failure_patchers()
         condition: |ent|::COND_UNCONDITIONAL
     };
 
-    let code: |ent|::AuxExportCode = |ent|::encode_windows_internet_steps(@steps[..], 5u64);
+    mutable small_lset: [bool8; 4];
+    mutable small_lpos: [u64; 4];
+    mutable small_ffield: [u64; 8];
+    mutable small_ftarget: [u64; 8];
+    let code: |ent|::AuxExportCode = |ent|::encode_windows_internet_steps_with_scratch(
+        @steps[..],
+        5u64,
+        @mutable small_lset[..],
+        @mutable small_lpos[..],
+        @mutable small_ffield[..],
+        @mutable small_ftarget[..]
+    );
     assert_true(code.status == |ent|::STATUS_OK && code.len == 7u64);
     assert_true(code.bytes[0u64] == 0x73u8 && code.bytes[1u64] == 3u8);
     assert_true(code.bytes[5u64] == 0xebu8 && code.bytes[6u64] == 0xf9u8);
@@ -107,7 +118,14 @@ public machine test_windows_internet_rel8_and_hosted_failure_patchers()
     mutable dup_steps: [|ent|::AuxStep; 16];
     dup_steps[0u64] = steps[0u64];
     dup_steps[1u64] = steps[0u64];
-    assert_true(|ent|::encode_windows_internet_steps(@dup_steps[..], 2u64).status == |ent|::STATUS_DUPLICATE_LABEL);
+    assert_true(|ent|::encode_windows_internet_steps_with_scratch(
+        @dup_steps[..],
+        2u64,
+        @mutable small_lset[..],
+        @mutable small_lpos[..],
+        @mutable small_ffield[..],
+        @mutable small_ftarget[..]
+    ).status == |ent|::STATUS_DUPLICATE_LABEL);
 
     // Hosted failure branch patching: x86_64 forward rel32 (+12) and AArch64 forward imm26 (+16 => +4 words => 0x14000004).
     mutable x86_buf: [u8; 256];
@@ -138,7 +156,14 @@ public machine test_windows_internet_rel8_and_hosted_failure_patchers()
         condition: 99u8
     };
     bad_cond_steps[1u64] = steps[0u64];
-    assert_true(|ent|::encode_windows_internet_steps(@bad_cond_steps[..], 2u64).status == |ent|::STATUS_INVALID_RECIPE);
+    assert_true(|ent|::encode_windows_internet_steps_with_scratch(
+        @bad_cond_steps[..],
+        2u64,
+        @mutable small_lset[..],
+        @mutable small_lpos[..],
+        @mutable small_ffield[..],
+        @mutable small_ftarget[..]
+    ).status == |ent|::STATUS_INVALID_RECIPE);
 
     // Slice-backed `encode_windows_internet_steps_with_scratch` supports >16 steps, >4 labels, >8 fixups over dirty scratch.
     mutable big_steps: [|ent|::AuxStep; 18];

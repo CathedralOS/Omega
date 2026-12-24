@@ -43,8 +43,6 @@ public const DT_VERSYM: u64 = 1879048176u64; // 0x6fff_fff0
 public const DT_VERNEED: u64 = 1879048190u64; // 0x6fff_fffe
 public const DT_VERNEEDNUM: u64 = 1879048191u64; // 0x6fff_ffff
 
-public const MAX_HASH_SYMBOLS: u64 = 32u64;
-public const MAX_HASH_CHAINS: u64 = 33u64;
 public const MAX_FRAGMENTS: u64 = 32u64;
 
 public const LAYOUT_OK: u8 = 0u8;
@@ -83,24 +81,6 @@ public data ElfGnuHashHeader [copy] {
     bloom0: u64;
     bucket0: u32;
     chain_count: u64;
-}
-
-public data ElfSysvHash {
-    bucket_count: u32;
-    chain_count: u32;
-    buckets: [u32; 32];
-    chains: [u32; 33];
-}
-
-public data ElfGnuHash {
-    bucket_count: u32;
-    symbol_offset: u32;
-    bloom_count: u32;
-    bloom_shift: u32;
-    bloom0: u64;
-    bucket0: u32;
-    chain_count: u64;
-    chains: [u32; 32];
 }
 
 public data ElfVersionNeedAuxiliary [copy] {
@@ -330,28 +310,6 @@ public machine build_sysv_hash_slices(
     }
 }
 
-public machine build_sysv_hash(
-    out: @mutable ElfSysvHash,
-    pool: @[u8],
-    names: @[NameSpan]
-) -> bool8 {
-    match names.length > MAX_HASH_SYMBOLS {
-        true -> false,
-        _ -> {
-            mutable tails: [u32; 32];
-            let hdr: ElfSysvHashHeader = build_sysv_hash_slices(pool, names, @mutable out.buckets[..], @mutable out.chains[..], @mutable tails[..]);
-            match hdr.ok {
-                true -> {
-                    out.bucket_count = hdr.bucket_count;
-                    out.chain_count = hdr.chain_count;
-                    true
-                },
-                _ -> false
-            }
-        }
-    }
-}
-
 // Unbounded slice-backed GNU `.gnu.hash` builder (caller supplies `chains` of length >= names.length).
 public machine build_gnu_hash_slices(
     pool: @[u8],
@@ -438,32 +396,6 @@ data GnuFillResult [copy] {
     bloom0: u64;
 }
 
-public machine build_gnu_hash(
-    out: @mutable ElfGnuHash,
-    pool: @[u8],
-    names: @[NameSpan]
-) -> bool8 {
-    match names.length > MAX_HASH_SYMBOLS {
-        true -> false,
-        _ -> {
-            let hdr: ElfGnuHashHeader = build_gnu_hash_slices(pool, names, @mutable out.chains[..]);
-            match hdr.ok {
-                true -> {
-                    out.bucket_count = hdr.bucket_count;
-                    out.symbol_offset = hdr.symbol_offset;
-                    out.bloom_count = hdr.bloom_count;
-                    out.bloom_shift = hdr.bloom_shift;
-                    out.bloom0 = hdr.bloom0;
-                    out.bucket0 = hdr.bucket0;
-                    out.chain_count = hdr.chain_count;
-                    true
-                },
-                _ -> false
-            }
-        }
-    }
-}
-
 public machine encode_dynsym(
     out: @mutable [u8],
     pos: u64,
@@ -547,19 +479,6 @@ public machine encode_sysv_hash_slices(
     }
 }
 
-public machine encode_sysv_hash(
-    out: @mutable [u8],
-    pos: u64,
-    hash: @ElfSysvHash
-) -> |cb|::WriteResult {
-    let hdr: ElfSysvHashHeader = ElfSysvHashHeader {
-        ok: true,
-        bucket_count: hash.bucket_count,
-        chain_count: hash.chain_count
-    };
-    encode_sysv_hash_slices(out, pos, hdr, @hash.buckets[..], @hash.chains[..])
-}
-
 public machine encode_gnu_hash_slices(
     out: @mutable [u8],
     pos: u64,
@@ -581,24 +500,6 @@ public machine encode_gnu_hash_slices(
             }
         }
     }
-}
-
-public machine encode_gnu_hash(
-    out: @mutable [u8],
-    pos: u64,
-    hash: @ElfGnuHash
-) -> |cb|::WriteResult {
-    let hdr: ElfGnuHashHeader = ElfGnuHashHeader {
-        ok: true,
-        bucket_count: hash.bucket_count,
-        symbol_offset: hash.symbol_offset,
-        bloom_count: hash.bloom_count,
-        bloom_shift: hash.bloom_shift,
-        bloom0: hash.bloom0,
-        bucket0: hash.bucket0,
-        chain_count: hash.chain_count
-    };
-    encode_gnu_hash_slices(out, pos, hdr, @hash.chains[..])
 }
 
 public machine encode_versym(
