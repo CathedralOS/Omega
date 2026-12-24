@@ -111,7 +111,69 @@ public data PlacementWorkspace {
     plan_has: [bool8; 64];
     plan_choice: [u64; 64];
     frames: [SearchFrame; 65];
-    oracle_ws: |bo|::OracleWorkspace;
+    oracle_plan_choice: [u32; 64];
+    oracle_active: [bool8; 64];
+    oracle_complete: [bool8; 64];
+    oracle_verify_stack: [|bo|::OracleVerifyFrameU32; 256];
+}
+
+machine pack_plan_choice_u32_loop(
+    plan_has: @[bool8],
+    plan_choice: @[u64],
+    out_u32: @mutable [u32],
+    count: u64,
+    idx: u64
+) -> bool8
+    requires count <= plan_has.length && count <= plan_choice.length && count <= out_u32.length && idx <= count
+    terminates by count - idx {
+    transition idx < count {
+        false -> true,
+        true ->
+            match !plan_has[idx] {
+                true -> {
+                    out_u32[idx] = |bo|::ORACLE_NO_CHOICE;
+                    pack_plan_choice_u32_loop(plan_has, plan_choice, out_u32, count, idx + 1u64)
+                },
+                false -> {
+                    let ch: u64 = plan_choice[idx];
+                    match ch < (|bo|::ORACLE_NO_CHOICE as u64) {
+                        false -> false,
+                        true -> {
+                            out_u32[idx] = ch as u32;
+                            pack_plan_choice_u32_loop(plan_has, plan_choice, out_u32, count, idx + 1u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine unpack_plan_choice_u32_loop(
+    plan_u32: @[u32],
+    out_has: @mutable [bool8],
+    out_choice: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= plan_u32.length && count <= out_has.length && count <= out_choice.length && idx <= count
+    terminates by count - idx {
+    transition idx < count {
+        false -> {},
+        true -> {
+            let ch: u32 = plan_u32[idx];
+            match ch == |bo|::ORACLE_NO_CHOICE {
+                true -> {
+                    out_has[idx] = false;
+                    out_choice[idx] = 0u64;
+                },
+                false -> {
+                    out_has[idx] = true;
+                    out_choice[idx] = ch as u64;
+                }
+            };
+            unpack_plan_choice_u32_loop(plan_u32, out_has, out_choice, count, idx + 1u64)
+        }
+    }
 }
 
 machine sat_add_u64(
@@ -1765,81 +1827,110 @@ machine check_placement_slices(
     chk_saved: @mutable [bool8],
     chk_raw_has: @mutable [bool8],
     chk_raw_cutoff: @mutable [u64],
-    oracle_ws: @mutable |bo|::OracleWorkspace
+    oracle_plan_choice: @mutable [u32],
+    oracle_active: @mutable [bool8],
+    oracle_complete: @mutable [bool8],
+    oracle_verify_stack: @mutable [|bo|::OracleVerifyFrameU32]
 ) -> bool8
     requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
     requires first_has.length == 64u64 && first_pos.length == 64u64
     requires plan_has.length == class_count && plan_choice.length == class_count
     requires saved_len <= saved_list.length && raw_len <= raw_class.length && raw_len <= raw_source.length && order_len <= order_list.length
-    requires chk_written.length == 64u64 && chk_saved.length == 64u64 && chk_raw_has.length == 64u64 && chk_raw_cutoff.length == 64u64 {
-    let ver: |bo|::OracleOutcome = |bo|::oracle_verify(class_count, classes, choices, child_edges, roots, plan_has, plan_choice, oracle_ws);
-    match ver.status != |bo|::ORACLE_OK {
-        true -> false,
-        false -> {
-            mutable actual_bytes: u64 = ver.bytes;
-            init_check_state_loop(class_count, classes, choice_meta, plan_has, plan_choice, chk_written, chk_saved, chk_raw_has, chk_raw_cutoff, 0u64);
-            match !check_raw_entries_loop(
-                    class_count,
-                    classes,
-                    choices,
-                    choice_meta,
-                    plan_has,
-                    plan_choice,
-                    first_has,
-                    raw_class,
-                    raw_source,
-                    raw_len,
-                    chk_raw_has,
-                    chk_raw_cutoff,
-                    0u64
-                ) {
+    requires chk_written.length == 64u64 && chk_saved.length == 64u64 && chk_raw_has.length == 64u64 && chk_raw_cutoff.length == 64u64
+    requires oracle_plan_choice.length == 64u64 {
+    match pack_plan_choice_u32_loop(plan_has, plan_choice, oracle_plan_choice, class_count, 0u64) {
+        false -> false,
+        true -> {
+            let ver: |bo|::OracleOutcome = |bo|::oracle_verify_u32(
+                class_count,
+                classes,
+                choices,
+                child_edges,
+                roots,
+                @oracle_plan_choice[0u64..class_count],
+                oracle_active,
+                oracle_complete,
+                oracle_verify_stack
+            );
+            match ver.status != |bo|::ORACLE_OK {
                 true -> false,
-                false ->
-                    match !check_saved_entries_loop(
+                false -> {
+                    mutable actual_bytes: u64 = ver.bytes;
+                    init_check_state_loop(class_count, classes, choice_meta, plan_has, plan_choice, chk_written, chk_saved, chk_raw_has, chk_raw_cutoff, 0u64);
+                    match !check_raw_entries_loop(
                             class_count,
                             classes,
+                            choices,
                             choice_meta,
-                            copy,
-                            vectors_mask,
-                            first_has,
                             plan_has,
                             plan_choice,
-                            saved_list,
-                            saved_len,
-                            @mutable actual_bytes,
-                            chk_saved,
-                            chk_written,
+                            first_has,
+                            raw_class,
+                            raw_source,
+                            raw_len,
+                            chk_raw_has,
+                            chk_raw_cutoff,
                             0u64
                         ) {
                         true -> false,
                         false ->
-                            match actual_bytes != answer_bytes {
+                            match !check_saved_entries_loop(
+                                    class_count,
+                                    classes,
+                                    choice_meta,
+                                    copy,
+                                    vectors_mask,
+                                    first_has,
+                                    plan_has,
+                                    plan_choice,
+                                    saved_list,
+                                    saved_len,
+                                    @mutable actual_bytes,
+                                    chk_saved,
+                                    chk_written,
+                                    0u64
+                                ) {
                                 true -> false,
                                 false ->
-                                    match !check_replay_order_loop(
-                                            class_count,
-                                            classes,
-                                            choices,
-                                            choice_meta,
-                                            child_edges,
-                                            vectors_mask,
-                                            first_has,
-                                            first_pos,
-                                            plan_has,
-                                            plan_choice,
-                                            order_list,
-                                            order_len,
-                                            chk_written,
-                                            chk_saved,
-                                            chk_raw_has,
-                                            chk_raw_cutoff,
-                                            0u64
-                                        ) {
+                                    match actual_bytes != answer_bytes {
                                         true -> false,
-                                        false -> check_all_covered_loop(class_count, classes, choice_meta, first_has, plan_has, plan_choice, chk_written, 0u64)
+                                        false ->
+                                            match !check_replay_order_loop(
+                                                    class_count,
+                                                    classes,
+                                                    choices,
+                                                    choice_meta,
+                                                    child_edges,
+                                                    vectors_mask,
+                                                    first_has,
+                                                    first_pos,
+                                                    plan_has,
+                                                    plan_choice,
+                                                    order_list,
+                                                    order_len,
+                                                    chk_written,
+                                                    chk_saved,
+                                                    chk_raw_has,
+                                                    chk_raw_cutoff,
+                                                    0u64
+                                                ) {
+                                                true -> false,
+                                                false ->
+                                                    check_all_covered_loop(
+                                                        class_count,
+                                                        classes,
+                                                        choice_meta,
+                                                        first_has,
+                                                        plan_has,
+                                                        plan_choice,
+                                                        chk_written,
+                                                        0u64
+                                                    )
+                                            }
                                     }
                             }
                     }
+                }
             }
         }
     }
@@ -1900,7 +1991,10 @@ public machine placement_check(
                                 @mutable ws.chk_saved[..],
                                 @mutable ws.chk_raw_has[..],
                                 @mutable ws.chk_raw_cutoff[..],
-                                @mutable ws.oracle_ws
+                                @mutable ws.oracle_plan_choice[..],
+                                @mutable ws.oracle_active[..],
+                                @mutable ws.oracle_complete[..],
+                                @mutable ws.oracle_verify_stack[..]
                             )
                     }
             }
@@ -2469,19 +2563,30 @@ machine placement_search_loop(
                         true -> {
                             // Leaf cover found: price with optional uncharged filter + `cheapest`.
                             let filter_ok: bool8 = match has_uncharged_filter {
-                                true -> {
-                                    let uv: |bo|::OracleOutcome = |bo|::oracle_verify(
-                                        class_count,
-                                        uncharged_classes,
-                                        uncharged_choices,
-                                        uncharged_child_edges,
-                                        roots,
-                                        @ws.plan_has[0u64..class_count],
-                                        @ws.plan_choice[0u64..class_count],
-                                        @mutable ws.oracle_ws
-                                    );
-                                    uv.status == |bo|::ORACLE_OK && uv.bytes == uncharged_min_bytes
-                                },
+                                true ->
+                                    match pack_plan_choice_u32_loop(
+                                            @ws.plan_has[..],
+                                            @ws.plan_choice[..],
+                                            @mutable ws.oracle_plan_choice[..],
+                                            class_count,
+                                            0u64
+                                        ) {
+                                        false -> false,
+                                        true -> {
+                                            let uv: |bo|::OracleOutcome = |bo|::oracle_verify_u32(
+                                                class_count,
+                                                uncharged_classes,
+                                                uncharged_choices,
+                                                uncharged_child_edges,
+                                                roots,
+                                                @ws.oracle_plan_choice[0u64..class_count],
+                                                @mutable ws.oracle_active[..],
+                                                @mutable ws.oracle_complete[..],
+                                                @mutable ws.oracle_verify_stack[..]
+                                            );
+                                            uv.status == |bo|::ORACLE_OK && uv.bytes == uncharged_min_bytes
+                                        }
+                                    },
                                 false -> true
                             };
                             let leaf_err: u8 = match filter_ok {
@@ -2938,7 +3043,10 @@ machine verify_best_in_workspace(
                 @mutable ws.chk_saved[..],
                 @mutable ws.chk_raw_has[..],
                 @mutable ws.chk_raw_cutoff[..],
-                @mutable ws.oracle_ws
+                @mutable ws.oracle_plan_choice[..],
+                @mutable ws.oracle_active[..],
+                @mutable ws.oracle_complete[..],
+                @mutable ws.oracle_verify_stack[..]
             ),
         false -> false
     }
@@ -2953,8 +3061,7 @@ public machine placement_minimum(
     child_edges: @[u32],
     roots: @[u32],
     relaxed_bytes: u64,
-    relaxed_has: @[bool8],
-    relaxed_choice: @[u64],
+    relaxed_choice: @[u32],
     copy: CopyBytes,
     original_bytes: u64,
     remaining_budget: u64,
@@ -2978,7 +3085,7 @@ public machine placement_minimum(
                         order_len: 0u64
                     },
                 false ->
-                    match relaxed_has.length != class_count || relaxed_choice.length != class_count {
+                    match relaxed_choice.length != class_count {
                         true -> PlacementOutcome {
                                 status: PLACEMENT_ERR_INVALID_PLAN,
                                 bytes: 0u64,
@@ -2987,15 +3094,16 @@ public machine placement_minimum(
                                 order_len: 0u64
                             },
                         false -> {
-                            let ver: |bo|::OracleOutcome = |bo|::oracle_verify(
+                            let ver: |bo|::OracleOutcome = |bo|::oracle_verify_u32(
                                 class_count,
                                 classes,
                                 choices,
                                 child_edges,
                                 roots,
-                                relaxed_has,
                                 relaxed_choice,
-                                @mutable ws.oracle_ws
+                                @mutable ws.oracle_active[..],
+                                @mutable ws.oracle_complete[..],
+                                @mutable ws.oracle_verify_stack[..]
                             );
                             match ver.status != |bo|::ORACLE_OK || ver.bytes != relaxed_bytes {
                                 true ->
@@ -3017,13 +3125,23 @@ public machine placement_minimum(
                                                 order_len: 0u64
                                             },
                                         false -> {
-                                            copy_bool_slice_loop(relaxed_has, @mutable ws.plan_has[..], class_count, 0u64);
-                                            copy_u64_slice_loop(relaxed_choice, @mutable ws.plan_choice[..], class_count, 0u64);
+                                            unpack_plan_choice_u32_loop(
+                                                relaxed_choice,
+                                                @mutable ws.plan_has[..],
+                                                @mutable ws.plan_choice[..],
+                                                class_count,
+                                                0u64
+                                            );
                                             actions_build(class_count, classes, choices, choice_meta, child_edges, ws);
                                             match actions_order(0u64, ws) {
                                                 true -> {
-                                                    copy_bool_slice_loop(relaxed_has, @mutable ws.best_plan_has[..], class_count, 0u64);
-                                                    copy_u64_slice_loop(relaxed_choice, @mutable ws.best_plan_choice[..], class_count, 0u64);
+                                                    unpack_plan_choice_u32_loop(
+                                                        relaxed_choice,
+                                                        @mutable ws.best_plan_has[..],
+                                                        @mutable ws.best_plan_choice[..],
+                                                        class_count,
+                                                        0u64
+                                                    );
                                                     ws.best_saved_len = 0u64;
                                                     ws.best_raw_len = 0u64;
                                                     ws.best_order_len = ws.scratch_order_len;

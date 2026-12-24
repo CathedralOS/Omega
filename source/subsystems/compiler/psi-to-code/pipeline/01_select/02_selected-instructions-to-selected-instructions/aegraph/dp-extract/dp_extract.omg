@@ -49,19 +49,6 @@ public machine dpe_arm64_mov_imm64_bytes(
     |bc|::arm64_mov_imm64_bytes(bits)
 }
 
-public machine dpe_oracle_verify(
-    class_count: u64,
-    classes: @[|bo|::OracleClassSpan],
-    choices: @[|bo|::OracleChoice],
-    child_edges: @[u32],
-    roots: @[u32],
-    plan_has: @[bool8],
-    plan_choice: @[u64],
-    ws: @mutable |bo|::OracleWorkspace
-) -> |bo|::OracleOutcome {
-    |bo|::oracle_verify(class_count, classes, choices, child_edges, roots, plan_has, plan_choice, ws)
-}
-
 public machine dpe_copy_bytes_for_class(
     copy: |bp|::CopyBytes,
     is_vector: bool8
