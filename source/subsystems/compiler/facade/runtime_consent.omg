@@ -9,11 +9,6 @@ public const ORDERING_LESS: u8 = 0u8;
 public const ORDERING_EQUAL: u8 = 1u8;
 public const ORDERING_GREATER: u8 = 2u8;
 
-public const MAX_REALIZED_PERMISSIONS: u64 = 32u64;
-public const MAX_COMPONENT_ASSUMPTIONS: u64 = 32u64;
-public const MAX_RUNTIME_SERVICE_PERMISSIONS: u64 = 32u64;
-public const MAX_BINDING_GRANTS: u64 = 8u64;
-
 public const BINDING_ROLE_GENERAL: u8 = 0u8;
 public const BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32: u8 = 1u8;
 
@@ -79,7 +74,7 @@ public data TraitDeclarationRecord [copy] {
 }
 
 // Source-free metadata describing one checked Product boundary service candidate
-// so review and locked execution can match `AcceptedSemanticBinding` without `TypedTrees`.
+// so review and locked execution can match `AcceptedSemanticBindingSlice` without `TypedTrees`.
 public data ReviewedServiceCandidate [copy] {
     service_id: u64;
     declaration_path: TextSpan;
@@ -90,17 +85,7 @@ public data ReviewedServiceCandidate [copy] {
     package_identity: Digest32;
 }
 
-public data AcceptedSemanticBinding [copy] {
-    role: u8;
-    package_identity: Digest32;
-    declaration_path: TextSpan;
-    normalized_schema_digest: Digest32;
-    provider_plan_digest: Digest32;
-    permission_count: u64;
-    permissions: [ServiceTerminalAuthorityPermission; 8];
-}
-
-// Unbounded flat-CSR counterpart of `AcceptedSemanticBinding`: indexes
+// Flat-CSR semantic binding record: indexes
 // `permission_start..permission_start + permission_count` in a caller-owned
 // `ServiceTerminalAuthorityPermission` slice.
 public data AcceptedSemanticBindingSlice [copy] {
@@ -148,11 +133,6 @@ public data RealizedPermissionRow [copy] {
     permitted: TerminalAuthorityDisposition;
 }
 
-public data RealizedServicePermissions {
-    rows: [RealizedPermissionRow; 32];
-    row_count: u64;
-}
-
 public data RealizedPermissionLookup [copy] {
     found: bool8;
     permitted: TerminalAuthorityDisposition;
@@ -177,27 +157,12 @@ public data PackagePolicyComponentAssumption [copy] {
     bound_rows_hash: u64;
 }
 
-public data ComponentAssumptionList {
-    rows: [PackagePolicyComponentAssumption; 32];
-    row_count: u64;
-}
-
 public data RuntimeServiceRequirementRow [copy] {
     callable_text: TextSpan;
     requirement_identity: PackageReviewNominalIdentity;
 }
 
-public data RuntimeServiceDeclarationRecord [copy] {
-    declaration_path: TextSpan;
-    package_identity: Digest32;
-    is_process_exit_service: bool8;
-    has_service_identity: bool8;
-    service_identity: PackageReviewNominalIdentity;
-    requirement_count: u64;
-    requirements: [RuntimeServiceRequirementRow; 8];
-}
-
-// Unbounded flat-CSR counterpart of `RuntimeServiceDeclarationRecord`: indexes
+// Flat-CSR runtime service declaration record: indexes
 // `requirement_start..requirement_start + requirement_count` in a caller-owned
 // `RuntimeServiceRequirementRow` slice.
 public data RuntimeServiceDeclarationSlice [copy] {
@@ -216,24 +181,10 @@ public data RuntimeServicePermission [copy] {
     permitted: TerminalAuthorityDisposition;
 }
 
-public data CollectedRuntimePermissions {
-    rows: [RuntimeServicePermission; 32];
-    row_count: u64;
-}
-
 public data RootProviderGrantRow [copy] {
     provider_package: Digest32;
     target_profile_id: u64;
     provider_plan_digest: Digest32;
-}
-
-public data TerminalPermissionAcceptance {
-    expected_package: Digest32;
-    expected_target_profile_id: u64;
-    permission_count: u64;
-    permissions: [RuntimeServicePermission; 32];
-    assumption_count: u64;
-    assumptions: [PackagePolicyComponentAssumption; 32];
 }
 
 public data ConsentComparisonResult [copy] {
@@ -515,12 +466,12 @@ public machine nominal_identity_equals(
     )
 }
 
-// Source-free matcher for `AcceptedSemanticBinding` over checked Product
+// Source-free matcher for `AcceptedSemanticBindingSlice` over checked Product
 // service candidates without requiring `TypedTrees`.
 public machine reviewed_service_declaration_from(
     candidates: @[ReviewedServiceCandidate],
     candidate_text_pool: @[u8],
-    binding: AcceptedSemanticBinding,
+    binding: AcceptedSemanticBindingSlice,
     binding_text_pool: @[u8]
 ) -> ReviewedServiceDeclarationResult
     reaches none {
@@ -529,7 +480,7 @@ public machine reviewed_service_declaration_from(
     machine scan_candidates(
         entries: @[ReviewedServiceCandidate],
         candidate_pool: @[u8],
-        target_binding: AcceptedSemanticBinding,
+        target_binding: AcceptedSemanticBindingSlice,
         binding_pool: @[u8],
         candidate_index: u64,
         match_count: u64,
@@ -626,7 +577,7 @@ public machine reviewed_nominal_identity_from(
 public machine reviewed_service_declaration(
     traits: @[TraitDeclarationRecord],
     source_text_pool: @[u8],
-    binding: AcceptedSemanticBinding,
+    binding: AcceptedSemanticBindingSlice,
     binding_text_pool: @[u8]
 ) -> ReviewedServiceDeclarationResult
     reaches none {
@@ -635,7 +586,7 @@ public machine reviewed_service_declaration(
     machine scan_traits(
         entries: @[TraitDeclarationRecord],
         source_pool: @[u8],
-        target_binding: AcceptedSemanticBinding,
+        target_binding: AcceptedSemanticBindingSlice,
         binding_pool: @[u8],
         trait_index: u64,
         match_count: u64,
@@ -954,22 +905,8 @@ public machine realized_service_permissions_new_slice(
     }
 }
 
-// Build a sorted, duplicate-free receiver permission table from raw permission rows.
-public machine realized_service_permissions_new(
-    rows: @[ServiceTerminalAuthorityPermission],
-    identities: @[TextSpan],
-    identity_text_pool: @[u8],
-    output: @mutable RealizedServicePermissions
-) -> u32
-    reaches none {
-    mutable count: u64 = 0u64;
-    let status: u32 = realized_service_permissions_new_slice(rows, identities, identity_text_pool, @mutable output.rows[..], @mutable count);
-    output.row_count = count;
-    status
-}
-
-// Unbounded slice-backed lookup mirroring `lookup_realized_permission`: checks
-// first, last, then binary searches the interior slice.
+// Unbounded slice-backed lookup: checks first, last, then binary searches the
+// interior slice.
 public machine lookup_realized_permission_slice(
     rows: @[RealizedPermissionRow],
     count: u64,
@@ -1134,26 +1071,6 @@ public machine lookup_realized_permission_slice(
     }
 }
 
-// 1:1 port of `lookup_realized_permission`: checks first, last, then binary
-// searches the interior slice.
-public machine lookup_realized_permission(
-    realized: @RealizedServicePermissions,
-    realized_text_pool: @[u8],
-    target_schema: Digest32,
-    target_requirement_pool: @[u8],
-    target_requirement_span: TextSpan
-) -> RealizedPermissionLookup
-    reaches none {
-    lookup_realized_permission_slice(
-        @realized.rows[..],
-        realized.row_count,
-        realized_text_pool,
-        target_schema,
-        target_requirement_pool,
-        target_requirement_span
-    )
-}
-
 // Slice-backed check that a package-supplied permission matches the binding's
 // schema, names a non-empty requirement identity, and has its exact authority.
 public machine realized_supplied_requirement_slice(
@@ -1219,28 +1136,6 @@ public machine realized_supplied_requirement_slice(
             }
         }
     }
-}
-
-// Check that a package-supplied permission matches the binding's schema, names
-// a non-empty requirement identity, and has its exact authority on this target.
-public machine realized_supplied_requirement(
-    realized: @RealizedServicePermissions,
-    realized_text_pool: @[u8],
-    binding: AcceptedSemanticBinding,
-    binding_identities: @[TextSpan],
-    binding_text_pool: @[u8],
-    grant: ServiceTerminalAuthorityPermission
-) -> SuppliedRequirementResult
-    reaches none {
-    realized_supplied_requirement_slice(
-        @realized.rows[..],
-        realized.row_count,
-        realized_text_pool,
-        binding.normalized_schema_digest,
-        binding_identities,
-        binding_text_pool,
-        grant
-    )
 }
 
 public machine compare_component_assumptions(
@@ -1416,19 +1311,6 @@ public machine collect_component_assumptions_slice(
     }
 }
 
-// Project scoped, verified supplier premises into canonically sorted rows for
-// review and locked execution.
-public machine collect_component_assumptions(
-    inputs: @[ComponentAssumptionInput],
-    output: @mutable ComponentAssumptionList
-) -> |outcome|::DiagnosticRecord
-    reaches none {
-    mutable count: u64 = 0u64;
-    let diag: |outcome|::DiagnosticRecord = collect_component_assumptions_slice(inputs, @mutable output.rows[..], @mutable count);
-    output.row_count = count;
-    diag
-}
-
 // Verify every authored root provider grant names a selected provider for the target profile.
 public machine verify_selected_provider_grants(
     selected_grants: @[RootProviderGrantRow],
@@ -1583,10 +1465,10 @@ machine verify_lock_match_slices(
     }
 }
 
-// Unbounded flat-CSR counterpart of `compare_runtime_consent`: accepts
-// arbitrary-length lock permissions/assumptions, binding grants, service
-// declarations/requirements, and caller-owned scratch slices with no fixed
-// 8-grant or 32-row caps.
+// Unbounded flat-CSR runtime consent comparison: validates product package
+// identity, selected root provider grants, realized receiver permissions,
+// service and requirement nominal identities, and exact lock agreement on
+// runtime permissions and component assumptions over caller-owned slices.
 public machine compare_runtime_consent_slices(
     accepted_expected_package: Digest32,
     accepted_expected_target_profile_id: u64,
@@ -1886,277 +1768,6 @@ public machine compare_runtime_consent_slices(
                                                         )
                                                 }
                                             }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                }
-            }
-        }
-    }
-}
-
-// 1:1 port of `runtime_consent::compare`: validates product package identity,
-// selected root provider grants, realized receiver permissions, service and
-// requirement nominal identities, and exact lock agreement on runtime permissions
-// and component assumptions.
-public machine compare_runtime_consent(
-    accepted: @TerminalPermissionAcceptance,
-    accepted_text_pool: @[u8],
-    has_product_package: bool8,
-    product_package: Digest32,
-    target_profile_id: u64,
-    selected_grants: @[RootProviderGrantRow],
-    authored_root_grants: @[RootProviderGrantRow],
-    proposal_permissions: @[ServiceTerminalAuthorityPermission],
-    proposal_identities: @[TextSpan],
-    proposal_text_pool: @[u8],
-    components: @ComponentAssumptionList,
-    bindings: @[AcceptedSemanticBinding],
-    binding_identities: @[TextSpan],
-    binding_text_pool: @[u8],
-    service_declarations: @[RuntimeServiceDeclarationRecord],
-    declaration_text_pool: @[u8]
-) -> ConsentComparisonResult
-    reaches none {
-    match has_product_package {
-        false -> consent_comparison_failure(CONSENT_ERROR_MISSING_PRODUCT_PACKAGE_IDENTITY),
-        true ->
-            match verify_selected_provider_grants(selected_grants, authored_root_grants, target_profile_id) {
-                false -> consent_comparison_failure(CONSENT_ERROR_ROOT_PROVIDER_GRANT_MISMATCH),
-                true -> {
-                    mutable realized: RealizedServicePermissions;
-                    let build_status: u32 = realized_service_permissions_new(proposal_permissions, proposal_identities, proposal_text_pool, @mutable realized);
-                    match build_status == CONSENT_OK {
-                        false -> consent_comparison_failure(build_status),
-                        true -> {
-                            mutable collected: CollectedRuntimePermissions;
-                            collected.row_count = 0u64;
-                            let collect_status: u32 = collect_binding_permissions(
-                                @realized,
-                                proposal_text_pool,
-                                bindings,
-                                binding_identities,
-                                binding_text_pool,
-                                service_declarations,
-                                declaration_text_pool,
-                                0u64,
-                                @mutable collected
-                            );
-                            match collect_status == CONSENT_OK {
-                                false -> consent_comparison_failure(collect_status),
-                                true ->
-                                    match accepted.permission_count <= MAX_RUNTIME_SERVICE_PERMISSIONS && accepted.assumption_count <= MAX_COMPONENT_ASSUMPTIONS
-                                            && components.row_count <= MAX_COMPONENT_ASSUMPTIONS {
-                                        false -> consent_comparison_failure(CONSENT_ERROR_ACCEPTED_LOCK_MISMATCH),
-                                        true ->
-                                            verify_lock_match_slices(
-                                                accepted.expected_package,
-                                                accepted.expected_target_profile_id,
-                                                @accepted.permissions[0u64..accepted.permission_count],
-                                                @accepted.assumptions[0u64..accepted.assumption_count],
-                                                accepted_text_pool,
-                                                product_package,
-                                                target_profile_id,
-                                                @collected.rows[..],
-                                                collected.row_count,
-                                                declaration_text_pool,
-                                                @components.rows[0u64..components.row_count]
-                                            )
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-    }
-
-    machine find_service_declaration(
-        declarations: @[RuntimeServiceDeclarationRecord],
-        declaration_pool: @[u8],
-        binding: AcceptedSemanticBinding,
-        binding_pool: @[u8],
-        declaration_index: u64
-    ) -> u64
-        reaches none
-        requires declaration_index <= declarations.length
-        terminates by declarations.length - declaration_index {
-        match declaration_index < declarations.length {
-            false -> declarations.length,
-            true -> {
-                let candidate: RuntimeServiceDeclarationRecord = declarations[declaration_index];
-                let path_matches: bool8 = text_spans_equal(declaration_pool, candidate.declaration_path, binding_pool, binding.declaration_path);
-                let owner_matches: bool8 = match binding.role == BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32 {
-                    true -> candidate.is_process_exit_service,
-                    false -> digest32_equals(candidate.package_identity, binding.package_identity)
-                };
-                match path_matches && owner_matches && candidate.has_service_identity {
-                    true -> declaration_index,
-                    false -> find_service_declaration(declarations, declaration_pool, binding, binding_pool, declaration_index + 1u64)
-                }
-            }
-        }
-    }
-
-    machine find_requirement_identity(
-        service: RuntimeServiceDeclarationRecord,
-        declaration_pool: @[u8],
-        callable_pool: @[u8],
-        callable_span: TextSpan,
-        requirement_index: u64
-    ) -> u64
-        reaches none
-        requires service.requirement_count <= MAX_BINDING_GRANTS
-        requires requirement_index <= service.requirement_count
-        terminates by service.requirement_count - requirement_index {
-        match requirement_index < service.requirement_count {
-            false -> MAX_BINDING_GRANTS,
-            true -> {
-                let requirement_row: RuntimeServiceRequirementRow = service.requirements[requirement_index];
-                match text_spans_equal(declaration_pool, requirement_row.callable_text, callable_pool, callable_span) {
-                    true -> requirement_index,
-                    false -> find_requirement_identity(service, declaration_pool, callable_pool, callable_span, requirement_index + 1u64)
-                }
-            }
-        }
-    }
-
-    machine collect_grants_for_binding(
-        realized: @RealizedServicePermissions,
-        realized_pool: @[u8],
-        binding: AcceptedSemanticBinding,
-        binding_identities: @[TextSpan],
-        binding_pool: @[u8],
-        service: RuntimeServiceDeclarationRecord,
-        declaration_pool: @[u8],
-        grant_index: u64,
-        collected: @mutable CollectedRuntimePermissions
-    ) -> u32
-        reaches none
-        requires binding.permission_count <= MAX_BINDING_GRANTS
-        requires grant_index <= binding.permission_count
-        terminates by binding.permission_count - grant_index {
-        match grant_index < binding.permission_count {
-            false -> CONSENT_OK,
-            true -> {
-                let grant: ServiceTerminalAuthorityPermission = binding.permissions[grant_index];
-                let supplied: SuppliedRequirementResult = realized_supplied_requirement(
-                    realized,
-                    realized_pool,
-                    binding,
-                    binding_identities,
-                    binding_pool,
-                    grant
-                );
-                match supplied.ok {
-                    false -> supplied.error_code,
-                    true ->
-                        match service.requirement_count <= MAX_BINDING_GRANTS {
-                            false -> CONSENT_ERROR_REQUIREMENT_IDENTITY_LOOKUP_FAILED,
-                            true -> {
-                                let requirement_slot: u64 = find_requirement_identity(service, declaration_pool, binding_pool, supplied.requirement_text, 0u64);
-                                match requirement_slot < MAX_BINDING_GRANTS {
-                                    false -> CONSENT_ERROR_REQUIREMENT_IDENTITY_LOOKUP_FAILED,
-                                    true -> {
-                                        let write_slot: u64 = collected.row_count;
-                                        match write_slot < MAX_RUNTIME_SERVICE_PERMISSIONS {
-                                            false -> CONSENT_ERROR_RUNTIME_PERMISSIONS_CAPACITY,
-                                            true -> {
-                                                let requirement_row: RuntimeServiceRequirementRow = service.requirements[requirement_slot];
-                                                collected.rows[write_slot] = RuntimeServicePermission {
-                                                    service_identity: service.service_identity,
-                                                    requirement_identity: requirement_row.requirement_identity,
-                                                    permitted: grant.permitted
-                                                };
-                                                collected.row_count = write_slot + 1u64;
-                                                collect_grants_for_binding(
-                                                    realized,
-                                                    realized_pool,
-                                                    binding,
-                                                    binding_identities,
-                                                    binding_pool,
-                                                    service,
-                                                    declaration_pool,
-                                                    grant_index + 1u64,
-                                                    collected
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                }
-            }
-        }
-    }
-
-    machine collect_binding_permissions(
-        realized: @RealizedServicePermissions,
-        realized_pool: @[u8],
-        binding_entries: @[AcceptedSemanticBinding],
-        binding_identities: @[TextSpan],
-        binding_pool: @[u8],
-        declarations: @[RuntimeServiceDeclarationRecord],
-        declaration_pool: @[u8],
-        binding_index: u64,
-        collected: @mutable CollectedRuntimePermissions
-    ) -> u32
-        reaches none
-        requires binding_index <= binding_entries.length
-        terminates by binding_entries.length - binding_index {
-        match binding_index < binding_entries.length {
-            false -> CONSENT_OK,
-            true -> {
-                let binding: AcceptedSemanticBinding = binding_entries[binding_index];
-                match binding.permission_count == 0u64 {
-                    true ->
-                        collect_binding_permissions(
-                            realized,
-                            realized_pool,
-                            binding_entries,
-                            binding_identities,
-                            binding_pool,
-                            declarations,
-                            declaration_pool,
-                            binding_index + 1u64,
-                            collected
-                        ),
-                    false ->
-                        match binding.permission_count <= MAX_BINDING_GRANTS {
-                            false -> CONSENT_ERROR_RUNTIME_PERMISSIONS_CAPACITY,
-                            true -> {
-                                let service_slot: u64 = find_service_declaration(declarations, declaration_pool, binding, binding_pool, 0u64);
-                                match service_slot < declarations.length {
-                                    false -> CONSENT_ERROR_SERVICE_DECLARATION_LOOKUP_FAILED,
-                                    true -> {
-                                        let service: RuntimeServiceDeclarationRecord = declarations[service_slot];
-                                        let grant_status: u32 = collect_grants_for_binding(
-                                            realized,
-                                            realized_pool,
-                                            binding,
-                                            binding_identities,
-                                            binding_pool,
-                                            service,
-                                            declaration_pool,
-                                            0u64,
-                                            collected
-                                        );
-                                        match grant_status == CONSENT_OK {
-                                            false -> grant_status,
-                                            true ->
-                                                collect_binding_permissions(
-                                                    realized,
-                                                    realized_pool,
-                                                    binding_entries,
-                                                    binding_identities,
-                                                    binding_pool,
-                                                    declarations,
-                                                    declaration_pool,
-                                                    binding_index + 1u64,
-                                                    collected
-                                                )
                                         }
                                     }
                                 }

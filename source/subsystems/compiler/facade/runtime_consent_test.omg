@@ -119,8 +119,8 @@ machine fill_consent_assumptions(
 public machine test_unbounded_runtime_consent_slices_and_csr()
     satisfies RuntimeConsentTests::run
     crashes? Trap {
-    // 40 permissions + 40 component assumptions + 1 binding with 40 grants (> MAX_BINDING_GRANTS = 8,
-    // > MAX_REALIZED_PERMISSIONS = 32, > MAX_COMPONENT_ASSUMPTIONS = 32, > MAX_RUNTIME_SERVICE_PERMISSIONS = 32).
+    // 40 permissions + 40 component assumptions + 1 binding with 40 grants
+    // (exceeding legacy 8-grant / 32-row fixed caps).
     let schema: |consent|::Digest32 = |consent|::digest32_filled(0x21u8);
     let pkg: |consent|::Digest32 = |consent|::digest32_filled(0x33u8);
     let plan: |consent|::Digest32 = |consent|::digest32_filled(0x44u8);
@@ -153,10 +153,7 @@ public machine test_unbounded_runtime_consent_slices_and_csr()
         0u64
     );
 
-    // 1. Realized service permissions slice build + binary search past 32 cap.
-    mutable fixed_realized: |consent|::RealizedServicePermissions;
-    require_true(|consent|::realized_service_permissions_new(@proposal_perms[..], @req_spans[..], @name_pool[..], @mutable fixed_realized) == |consent|::CONSENT_ERROR_PERMISSIONS_CAPACITY_EXCEEDED);
-
+    // 1. Realized service permissions slice build + binary search past legacy 32 cap.
     mutable realized_rows: [|consent|::RealizedPermissionRow; 40];
     mutable realized_count: u64 = 0u64;
     require_true(|consent|::realized_service_permissions_new_slice(
@@ -202,12 +199,9 @@ public machine test_unbounded_runtime_consent_slices_and_csr()
     require_true(lk21.found && lk21.permitted.authority_mask == 2u64);
     require_true(lk39.found && lk39.permitted.authority_mask == 2u64);
 
-    // 2. Component assumptions slice collection + sorting past 32 cap.
+    // 2. Component assumptions slice collection + sorting past legacy 32 cap.
     mutable assumption_inputs: [|consent|::ComponentAssumptionInput; 40];
     fill_consent_assumptions(comp, @mutable assumption_inputs[..], 0u64);
-
-    mutable fixed_assumptions: |consent|::ComponentAssumptionList;
-    require_true(|consent|::collect_component_assumptions(@assumption_inputs[..], @mutable fixed_assumptions).message_code == |consent|::CONSENT_ERROR_COMPONENT_ASSUMPTIONS_CAPACITY);
 
     mutable sorted_assumptions: [|consent|::PackagePolicyComponentAssumption; 40];
     mutable assumption_count: u64 = 0u64;

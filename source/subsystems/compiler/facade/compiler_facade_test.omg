@@ -115,62 +115,9 @@ public machine test_runtime_consent_realized_permissions_and_exit_guard()
     // Exact 1:1 port of `the_exit_implementation_cannot_satisfy_the_supplied_exit_permission`
     // Text pool: "ProcessExit::exit_process" (0..25), "ProcessExitPrimitive" (25..45), "ProcessExit" (45..56)
     let text_pool: [u8; 56] = [
-        80u8,
-        114u8,
-        111u8,
-        99u8,
-        101u8,
-        115u8,
-        115u8,
-        69u8,
-        120u8,
-        105u8,
-        116u8,
-        58u8,
-        58u8,
-        101u8,
-        120u8,
-        105u8,
-        116u8,
-        95u8,
-        112u8,
-        114u8,
-        111u8,
-        99u8,
-        101u8,
-        115u8,
-        115u8,
-        80u8,
-        114u8,
-        111u8,
-        99u8,
-        101u8,
-        115u8,
-        115u8,
-        69u8,
-        120u8,
-        105u8,
-        116u8,
-        80u8,
-        114u8,
-        105u8,
-        109u8,
-        105u8,
-        116u8,
-        105u8,
-        118u8,
-        101u8,
-        80u8,
-        114u8,
-        111u8,
-        99u8,
-        101u8,
-        115u8,
-        115u8,
-        69u8,
-        120u8,
-        105u8,
-        116u8
+        80u8, 114u8, 111u8, 99u8, 101u8, 115u8, 115u8, 69u8, 120u8, 105u8, 116u8, 58u8, 58u8, 101u8, 120u8, 105u8, 116u8, 95u8, 112u8, 114u8, 111u8, 99u8,
+        101u8, 115u8, 115u8, 80u8, 114u8, 111u8, 99u8, 101u8, 115u8, 115u8, 69u8, 120u8, 105u8, 116u8, 80u8, 114u8, 105u8, 109u8, 105u8, 116u8, 105u8, 118u8,
+        101u8, 80u8, 114u8, 111u8, 99u8, 101u8, 115u8, 115u8, 69u8, 120u8, 105u8, 116u8
     ];
     let identities: [|consent|::TextSpan; 2] = [
         |consent|::TextSpan { offset: 0u32, length: 25u32 },
@@ -197,23 +144,22 @@ public machine test_runtime_consent_realized_permissions_and_exit_guard()
         permitted: termination
     };
 
-    mutable binding: |consent|::AcceptedSemanticBinding;
-    binding.role = |consent|::BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32;
-    binding.package_identity = package_id;
-    binding.declaration_path = |consent|::TextSpan { offset: 45u32, length: 11u32 };
-    binding.normalized_schema_digest = schema;
-    binding.provider_plan_digest = plan_digest;
-    binding.permission_count = 1u64;
-    binding.permissions[0u64] = grant;
-
     let valid_rows: [|consent|::ServiceTerminalAuthorityPermission; 2] = [implementation, grant];
-    mutable realized: |consent|::RealizedServicePermissions;
-    require_true(|consent|::realized_service_permissions_new(valid_rows[0u64..2u64], identities[0u64..2u64], text_pool[0u64..56u64], @mutable realized) == |consent|::CONSENT_OK);
-
-    let matched: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement(
-        @realized,
+    mutable realized_rows: [|consent|::RealizedPermissionRow; 4];
+    mutable realized_count: u64 = 0u64;
+    require_true(|consent|::realized_service_permissions_new_slice(
+        valid_rows[0u64..2u64],
+        identities[0u64..2u64],
         text_pool[0u64..56u64],
-        binding,
+        @mutable realized_rows[..],
+        @mutable realized_count
+    ) == |consent|::CONSENT_OK);
+
+    let matched: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement_slice(
+        @realized_rows[..],
+        realized_count,
+        text_pool[0u64..56u64],
+        schema,
         identities[0u64..2u64],
         text_pool[0u64..56u64],
         grant
@@ -222,11 +168,18 @@ public machine test_runtime_consent_realized_permissions_and_exit_guard()
 
     // Substituting only the implementation permission must fail
     let impl_only: [|consent|::ServiceTerminalAuthorityPermission; 1] = [implementation];
-    require_true(|consent|::realized_service_permissions_new(impl_only[0u64..1u64], identities[0u64..2u64], text_pool[0u64..56u64], @mutable realized) == |consent|::CONSENT_OK);
-    let impl_res: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement(
-        @realized,
+    require_true(|consent|::realized_service_permissions_new_slice(
+        impl_only[0u64..1u64],
+        identities[0u64..2u64],
         text_pool[0u64..56u64],
-        binding,
+        @mutable realized_rows[..],
+        @mutable realized_count
+    ) == |consent|::CONSENT_OK);
+    let impl_res: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement_slice(
+        @realized_rows[..],
+        realized_count,
+        text_pool[0u64..56u64],
+        schema,
         identities[0u64..2u64],
         text_pool[0u64..56u64],
         grant
@@ -235,11 +188,18 @@ public machine test_runtime_consent_realized_permissions_and_exit_guard()
 
     // Substituting wrong schema must fail
     let wrong_schema_row: [|consent|::ServiceTerminalAuthorityPermission; 1] = [|consent|::ServiceTerminalAuthorityPermission { service_schema: other_schema, requirement_identity_index: 0u32, permitted: termination }];
-    require_true(|consent|::realized_service_permissions_new(wrong_schema_row[0u64..1u64], identities[0u64..2u64], text_pool[0u64..56u64], @mutable realized) == |consent|::CONSENT_OK);
-    let wrong_schema_res: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement(
-        @realized,
+    require_true(|consent|::realized_service_permissions_new_slice(
+        wrong_schema_row[0u64..1u64],
+        identities[0u64..2u64],
         text_pool[0u64..56u64],
-        binding,
+        @mutable realized_rows[..],
+        @mutable realized_count
+    ) == |consent|::CONSENT_OK);
+    let wrong_schema_res: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement_slice(
+        @realized_rows[..],
+        realized_count,
+        text_pool[0u64..56u64],
+        schema,
         identities[0u64..2u64],
         text_pool[0u64..56u64],
         grant
@@ -248,11 +208,18 @@ public machine test_runtime_consent_realized_permissions_and_exit_guard()
 
     // Substituting empty disposition must fail
     let empty_disp_row: [|consent|::ServiceTerminalAuthorityPermission; 1] = [|consent|::ServiceTerminalAuthorityPermission { service_schema: schema, requirement_identity_index: 0u32, permitted: empty_disposition }];
-    require_true(|consent|::realized_service_permissions_new(empty_disp_row[0u64..1u64], identities[0u64..2u64], text_pool[0u64..56u64], @mutable realized) == |consent|::CONSENT_OK);
-    let empty_disp_res: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement(
-        @realized,
+    require_true(|consent|::realized_service_permissions_new_slice(
+        empty_disp_row[0u64..1u64],
+        identities[0u64..2u64],
         text_pool[0u64..56u64],
-        binding,
+        @mutable realized_rows[..],
+        @mutable realized_count
+    ) == |consent|::CONSENT_OK);
+    let empty_disp_res: |consent|::SuppliedRequirementResult = |consent|::realized_supplied_requirement_slice(
+        @realized_rows[..],
+        realized_count,
+        text_pool[0u64..56u64],
+        schema,
         identities[0u64..2u64],
         text_pool[0u64..56u64],
         grant
@@ -261,7 +228,13 @@ public machine test_runtime_consent_realized_permissions_and_exit_guard()
 
     // Duplicate receiver permissions must be rejected
     let duplicate_rows: [|consent|::ServiceTerminalAuthorityPermission; 2] = [grant, grant];
-    require_true(|consent|::realized_service_permissions_new(duplicate_rows[0u64..2u64], identities[0u64..2u64], text_pool[0u64..56u64], @mutable realized) == |consent|::CONSENT_ERROR_DUPLICATE_RECEIVER_PERMISSION);
+    require_true(|consent|::realized_service_permissions_new_slice(
+        duplicate_rows[0u64..2u64],
+        identities[0u64..2u64],
+        text_pool[0u64..56u64],
+        @mutable realized_rows[..],
+        @mutable realized_count
+    ) == |consent|::CONSENT_ERROR_DUPLICATE_RECEIVER_PERMISSION);
 }
 
 public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
@@ -269,34 +242,8 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
     crashes? Trap {
     // Pool: "ProcessExit" (0..11), "exit_process" (11..23), "Clock" (23..28)
     let pool: [u8; 28] = [
-        80u8,
-        114u8,
-        111u8,
-        99u8,
-        101u8,
-        115u8,
-        115u8,
-        69u8,
-        120u8,
-        105u8,
-        116u8,
-        101u8,
-        120u8,
-        105u8,
-        116u8,
-        95u8,
-        112u8,
-        114u8,
-        111u8,
-        99u8,
-        101u8,
-        115u8,
-        115u8,
-        67u8,
-        108u8,
-        111u8,
-        99u8,
-        107u8
+        80u8, 114u8, 111u8, 99u8, 101u8, 115u8, 115u8, 69u8, 120u8, 105u8, 116u8, 101u8, 120u8, 105u8, 116u8, 95u8, 112u8, 114u8, 111u8, 99u8, 101u8, 115u8,
+        115u8, 67u8, 108u8, 111u8, 99u8, 107u8
     ];
     let pkg_root: |consent|::Digest32 = |consent|::digest32_filled(10u8);
     let pkg_supplier: |consent|::Digest32 = |consent|::digest32_filled(20u8);
@@ -334,19 +281,21 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
         }
     ];
 
-    mutable exit_binding: |consent|::AcceptedSemanticBinding;
-    exit_binding.role = |consent|::BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32;
-    exit_binding.package_identity = pkg_supplier;
-    exit_binding.declaration_path = |consent|::TextSpan { offset: 0u32, length: 11u32 };
-    exit_binding.normalized_schema_digest = schema;
-    exit_binding.provider_plan_digest = plan;
-    exit_binding.permission_count = 1u64;
-    exit_binding.permissions[0u64] = |consent|::ServiceTerminalAuthorityPermission {
+    let exit_perm: |consent|::ServiceTerminalAuthorityPermission = |consent|::ServiceTerminalAuthorityPermission {
         service_schema: schema,
         requirement_identity_index: 0u32,
         permitted: |consent|::TerminalAuthorityDisposition {
             authority_mask: |consent|::TERMINAL_AUTHORITY_PROCESS_TERMINATION
         }
+    };
+    let exit_binding: |consent|::AcceptedSemanticBindingSlice = |consent|::AcceptedSemanticBindingSlice {
+        role: |consent|::BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32,
+        package_identity: pkg_supplier,
+        declaration_path: |consent|::TextSpan { offset: 0u32, length: 11u32 },
+        normalized_schema_digest: schema,
+        provider_plan_digest: plan,
+        permission_start: 0u64,
+        permission_count: 1u64
     };
 
     let exit_decl: |consent|::ReviewedServiceDeclarationResult = |consent|::reviewed_service_declaration(
@@ -397,7 +346,7 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
     let stale_res: |consent|::ReviewedNominalIdentityResult = |consent|::reviewed_nominal_identity(stale_custody);
     require_true(!stale_res.ok && stale_res.diagnostic.refusal_kind == |outcome|::REFUSAL_KIND_DRIVER_RUNTIME_CONSENT_INVALID);
 
-    // End-to-end compare_runtime_consent lock agreement and mismatch refusal
+    // End-to-end compare_runtime_consent_slices lock agreement and mismatch refusal
     let identities: [|consent|::TextSpan; 1] = [|consent|::TextSpan { offset: 11u32, length: 12u32 }];
     let grant_row: |consent|::RootProviderGrantRow = |consent|::RootProviderGrantRow {
         provider_package: pkg_supplier,
@@ -405,51 +354,26 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
         provider_plan_digest: plan
     };
     let grants: [|consent|::RootProviderGrantRow; 1] = [grant_row];
-    let proposal_perms: [|consent|::ServiceTerminalAuthorityPermission; 1] = [exit_binding.permissions[0u64]];
-    let bindings: [|consent|::AcceptedSemanticBinding; 1] = [exit_binding];
+    let proposal_perms: [|consent|::ServiceTerminalAuthorityPermission; 1] = [exit_perm];
+    let bindings: [|consent|::AcceptedSemanticBindingSlice; 1] = [exit_binding];
 
     let req_identity: |consent|::PackageReviewNominalIdentity = |consent|::PackageReviewNominalIdentity {
         owner_kind: |consent|::NOMINAL_OWNER_TOOLCHAIN_SOURCE,
         owner_digest: toolchain_digest,
         path: |consent|::TextSpan { offset: 11u32, length: 12u32 }
     };
-    mutable service_decl: |consent|::RuntimeServiceDeclarationRecord;
-    service_decl.declaration_path = |consent|::TextSpan { offset: 0u32, length: 11u32 };
-    service_decl.package_identity = pkg_supplier;
-    service_decl.is_process_exit_service = true;
-    service_decl.has_service_identity = true;
-    service_decl.service_identity = toolchain_nominal.identity;
-    service_decl.requirement_count = 1u64;
-    service_decl.requirements[0u64] = |consent|::RuntimeServiceRequirementRow {
-        callable_text: |consent|::TextSpan { offset: 11u32, length: 12u32 },
-        requirement_identity: req_identity
-    };
-    let service_decls: [|consent|::RuntimeServiceDeclarationRecord; 1] = [service_decl];
+    let service_reqs: [|consent|::RuntimeServiceRequirementRow; 1] = [|consent|::RuntimeServiceRequirementRow { callable_text: |consent|::TextSpan { offset: 11u32, length: 12u32 }, requirement_identity: req_identity }];
+    let service_decls: [|consent|::RuntimeServiceDeclarationSlice; 1] = [|consent|::RuntimeServiceDeclarationSlice { declaration_path: |consent|::TextSpan { offset: 0u32, length: 11u32 }, package_identity: pkg_supplier, is_process_exit_service: true, has_service_identity: true, service_identity: toolchain_nominal.identity, requirement_start: 0u64, requirement_count: 1u64 }];
+    let assumptions: [|consent|::PackagePolicyComponentAssumption; 1] = [|consent|::PackagePolicyComponentAssumption { component: pkg_supplier, assumption_id: 99u64, bound_rows_hash: 777u64 }];
+    let lock_permissions: [|consent|::RuntimeServicePermission; 1] = [|consent|::RuntimeServicePermission { service_identity: toolchain_nominal.identity, requirement_identity: req_identity, permitted: |consent|::TerminalAuthorityDisposition { authority_mask: |consent|::TERMINAL_AUTHORITY_PROCESS_TERMINATION } }];
+    mutable realized_scratch: [|consent|::RealizedPermissionRow; 4];
+    mutable collected_scratch: [|consent|::RuntimeServicePermission; 4];
 
-    mutable assumptions: |consent|::ComponentAssumptionList;
-    assumptions.row_count = 1u64;
-    assumptions.rows[0u64] = |consent|::PackagePolicyComponentAssumption {
-        component: pkg_supplier,
-        assumption_id: 99u64,
-        bound_rows_hash: 777u64
-    };
-
-    mutable lock: |consent|::TerminalPermissionAcceptance;
-    lock.expected_package = pkg_root;
-    lock.expected_target_profile_id = 7u64;
-    lock.permission_count = 1u64;
-    lock.permissions[0u64] = |consent|::RuntimeServicePermission {
-        service_identity: toolchain_nominal.identity,
-        requirement_identity: req_identity,
-        permitted: |consent|::TerminalAuthorityDisposition {
-            authority_mask: |consent|::TERMINAL_AUTHORITY_PROCESS_TERMINATION
-        }
-    };
-    lock.assumption_count = 1u64;
-    lock.assumptions[0u64] = assumptions.rows[0u64];
-
-    let match_res: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent(
-        @lock,
+    let match_res: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent_slices(
+        pkg_root,
+        7u64,
+        @lock_permissions[..],
+        @assumptions[..],
         pool[0u64..28u64],
         true,
         pkg_root,
@@ -459,18 +383,25 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
         proposal_perms[0u64..1u64],
         identities[0u64..1u64],
         pool[0u64..28u64],
-        @assumptions,
+        @assumptions[..],
         bindings[0u64..1u64],
+        proposal_perms[0u64..1u64],
         identities[0u64..1u64],
         pool[0u64..28u64],
         service_decls[0u64..1u64],
-        pool[0u64..28u64]
+        @service_reqs[..],
+        pool[0u64..28u64],
+        @mutable realized_scratch[..],
+        @mutable collected_scratch[..]
     );
     require_true(match_res.ok && match_res.matched_permission_count == 1u64 && match_res.matched_assumption_count == 1u64);
 
     // Missing product package identity must be refused
-    let missing_pkg_res: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent(
-        @lock,
+    let missing_pkg_res: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent_slices(
+        pkg_root,
+        7u64,
+        @lock_permissions[..],
+        @assumptions[..],
         pool[0u64..28u64],
         false,
         pkg_root,
@@ -480,12 +411,16 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
         proposal_perms[0u64..1u64],
         identities[0u64..1u64],
         pool[0u64..28u64],
-        @assumptions,
+        @assumptions[..],
         bindings[0u64..1u64],
+        proposal_perms[0u64..1u64],
         identities[0u64..1u64],
         pool[0u64..28u64],
         service_decls[0u64..1u64],
-        pool[0u64..28u64]
+        @service_reqs[..],
+        pool[0u64..28u64],
+        @mutable realized_scratch[..],
+        @mutable collected_scratch[..]
     );
     require_true(!missing_pkg_res.ok && missing_pkg_res.diagnostic.message_code == |consent|::CONSENT_ERROR_MISSING_PRODUCT_PACKAGE_IDENTITY);
 }
@@ -694,19 +629,21 @@ public machine test_source_free_runtime_consent_and_verify_entry()
         }
     ];
 
-    mutable exit_binding: |consent|::AcceptedSemanticBinding;
-    exit_binding.role = |consent|::BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32;
-    exit_binding.package_identity = supplier_package;
-    exit_binding.declaration_path = |consent|::TextSpan { offset: 0u32, length: 11u32 };
-    exit_binding.normalized_schema_digest = schema_digest;
-    exit_binding.provider_plan_digest = plan_digest;
-    exit_binding.permission_count = 1u64;
-    exit_binding.permissions[0u64] = |consent|::ServiceTerminalAuthorityPermission {
+    let exit_perm: |consent|::ServiceTerminalAuthorityPermission = |consent|::ServiceTerminalAuthorityPermission {
         service_schema: schema_digest,
         requirement_identity_index: 0u32,
         permitted: |consent|::TerminalAuthorityDisposition {
             authority_mask: |consent|::TERMINAL_AUTHORITY_PROCESS_TERMINATION
         }
+    };
+    let exit_binding: |consent|::AcceptedSemanticBindingSlice = |consent|::AcceptedSemanticBindingSlice {
+        role: |consent|::BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32,
+        package_identity: supplier_package,
+        declaration_path: |consent|::TextSpan { offset: 0u32, length: 11u32 },
+        normalized_schema_digest: schema_digest,
+        provider_plan_digest: plan_digest,
+        permission_start: 0u64,
+        permission_count: 1u64
     };
 
     let matched_exit: |consent|::ReviewedServiceDeclarationResult = |consent|::reviewed_service_declaration_from(
@@ -717,7 +654,7 @@ public machine test_source_free_runtime_consent_and_verify_entry()
     );
     require_true(matched_exit.ok && matched_exit.symbol_id == 101u64);
 
-    mutable clock_binding: |consent|::AcceptedSemanticBinding = exit_binding;
+    mutable clock_binding: |consent|::AcceptedSemanticBindingSlice = exit_binding;
     clock_binding.role = |consent|::BINDING_ROLE_GENERAL;
     clock_binding.declaration_path = |consent|::TextSpan { offset: 23u32, length: 5u32 };
     let matched_clock: |consent|::ReviewedServiceDeclarationResult = |consent|::reviewed_service_declaration_from(
@@ -729,7 +666,7 @@ public machine test_source_free_runtime_consent_and_verify_entry()
     require_true(matched_clock.ok && matched_clock.symbol_id == 202u64);
 
     // Negative twin: wrong package refuses general binding
-    mutable wrong_package_binding: |consent|::AcceptedSemanticBinding = clock_binding;
+    mutable wrong_package_binding: |consent|::AcceptedSemanticBindingSlice = clock_binding;
     wrong_package_binding.package_identity = other_package;
     let wrong_package_match: |consent|::ReviewedServiceDeclarationResult = |consent|::reviewed_service_declaration_from(
         @candidates[..],
@@ -778,52 +715,33 @@ public machine test_source_free_runtime_consent_and_verify_entry()
     );
     require_true(!invalid_owner_result.ok && invalid_owner_result.diagnostic.message_code == |consent|::CONSENT_ERROR_NO_PACKAGE_OR_TOOLCHAIN_CUSTODY);
 
-    // 3. Top-level facade verify_runtime_consent: positive + invalid component assumption twin
+    // 3. Top-level facade verify_runtime_consent_slices: positive + invalid component assumption twin
     let requirement_identity: |consent|::PackageReviewNominalIdentity = |consent|::PackageReviewNominalIdentity {
         owner_kind: |consent|::NOMINAL_OWNER_TOOLCHAIN_SOURCE,
         owner_digest: toolchain_digest,
         path: |consent|::TextSpan { offset: 11u32, length: 12u32 }
     };
-    mutable service_declaration: |consent|::RuntimeServiceDeclarationRecord;
-    service_declaration.declaration_path = |consent|::TextSpan { offset: 0u32, length: 11u32 };
-    service_declaration.package_identity = supplier_package;
-    service_declaration.is_process_exit_service = true;
-    service_declaration.has_service_identity = true;
-    service_declaration.service_identity = toolchain_identity_result.identity;
-    service_declaration.requirement_count = 1u64;
-    service_declaration.requirements[0u64] = |consent|::RuntimeServiceRequirementRow {
-        callable_text: |consent|::TextSpan { offset: 11u32, length: 12u32 },
-        requirement_identity: requirement_identity
-    };
-    let service_declarations: [|consent|::RuntimeServiceDeclarationRecord; 1] = [service_declaration];
+    let service_requirements: [|consent|::RuntimeServiceRequirementRow; 1] = [|consent|::RuntimeServiceRequirementRow { callable_text: |consent|::TextSpan { offset: 11u32, length: 12u32 }, requirement_identity: requirement_identity }];
+    let service_declarations: [|consent|::RuntimeServiceDeclarationSlice; 1] = [|consent|::RuntimeServiceDeclarationSlice { declaration_path: |consent|::TextSpan { offset: 0u32, length: 11u32 }, package_identity: supplier_package, is_process_exit_service: true, has_service_identity: true, service_identity: toolchain_identity_result.identity, requirement_start: 0u64, requirement_count: 1u64 }];
     let identities: [|consent|::TextSpan; 1] = [|consent|::TextSpan { offset: 11u32, length: 12u32 }];
     let grants: [|consent|::RootProviderGrantRow; 1] = [|consent|::RootProviderGrantRow { provider_package: supplier_package, target_profile_id: 7u64, provider_plan_digest: plan_digest }];
-    let proposal_permissions: [|consent|::ServiceTerminalAuthorityPermission; 1] = [exit_binding.permissions[0u64]];
-    let accepted_bindings: [|consent|::AcceptedSemanticBinding; 1] = [exit_binding];
+    let proposal_permissions: [|consent|::ServiceTerminalAuthorityPermission; 1] = [exit_perm];
+    let accepted_bindings: [|consent|::AcceptedSemanticBindingSlice; 1] = [exit_binding];
 
     let valid_component_inputs: [|consent|::ComponentAssumptionInput; 1] = [|consent|::ComponentAssumptionInput { component: supplier_package, assumption_id: 99u64, bound_rows_hash: 777u64, valid: true }];
     let invalid_component_inputs: [|consent|::ComponentAssumptionInput; 1] = [|consent|::ComponentAssumptionInput { component: supplier_package, assumption_id: 99u64, bound_rows_hash: 777u64, valid: false }];
 
-    mutable acceptance_lock: |consent|::TerminalPermissionAcceptance;
-    acceptance_lock.expected_package = root_package;
-    acceptance_lock.expected_target_profile_id = 7u64;
-    acceptance_lock.permission_count = 1u64;
-    acceptance_lock.permissions[0u64] = |consent|::RuntimeServicePermission {
-        service_identity: toolchain_identity_result.identity,
-        requirement_identity: requirement_identity,
-        permitted: |consent|::TerminalAuthorityDisposition {
-            authority_mask: |consent|::TERMINAL_AUTHORITY_PROCESS_TERMINATION
-        }
-    };
-    acceptance_lock.assumption_count = 1u64;
-    acceptance_lock.assumptions[0u64] = |consent|::PackagePolicyComponentAssumption {
-        component: supplier_package,
-        assumption_id: 99u64,
-        bound_rows_hash: 777u64
-    };
+    let lock_permissions: [|consent|::RuntimeServicePermission; 1] = [|consent|::RuntimeServicePermission { service_identity: toolchain_identity_result.identity, requirement_identity: requirement_identity, permitted: |consent|::TerminalAuthorityDisposition { authority_mask: |consent|::TERMINAL_AUTHORITY_PROCESS_TERMINATION } }];
+    let lock_assumptions: [|consent|::PackagePolicyComponentAssumption; 1] = [|consent|::PackagePolicyComponentAssumption { component: supplier_package, assumption_id: 99u64, bound_rows_hash: 777u64 }];
+    mutable collected_assumptions_scratch: [|consent|::PackagePolicyComponentAssumption; 4];
+    mutable realized_scratch: [|consent|::RealizedPermissionRow; 4];
+    mutable collected_permissions_scratch: [|consent|::RuntimeServicePermission; 4];
 
-    let verified_ok: |consent|::ConsentComparisonResult = |facade|::verify_runtime_consent(
-        @acceptance_lock,
+    let verified_ok: |consent|::ConsentComparisonResult = |facade|::verify_runtime_consent_slices(
+        root_package,
+        7u64,
+        @lock_permissions[..],
+        @lock_assumptions[..],
         @text_pool[..],
         true,
         root_package,
@@ -835,15 +753,23 @@ public machine test_source_free_runtime_consent_and_verify_entry()
         @identities[..],
         @text_pool[..],
         @accepted_bindings[..],
+        @proposal_permissions[..],
         @identities[..],
         @text_pool[..],
         @service_declarations[..],
-        @text_pool[..]
+        @service_requirements[..],
+        @text_pool[..],
+        @mutable collected_assumptions_scratch[..],
+        @mutable realized_scratch[..],
+        @mutable collected_permissions_scratch[..]
     );
     require_true(verified_ok.ok && verified_ok.matched_permission_count == 1u64 && verified_ok.matched_assumption_count == 1u64);
 
-    let verified_invalid_assumption: |consent|::ConsentComparisonResult = |facade|::verify_runtime_consent(
-        @acceptance_lock,
+    let verified_invalid_assumption: |consent|::ConsentComparisonResult = |facade|::verify_runtime_consent_slices(
+        root_package,
+        7u64,
+        @lock_permissions[..],
+        @lock_assumptions[..],
         @text_pool[..],
         true,
         root_package,
@@ -855,10 +781,15 @@ public machine test_source_free_runtime_consent_and_verify_entry()
         @identities[..],
         @text_pool[..],
         @accepted_bindings[..],
+        @proposal_permissions[..],
         @identities[..],
         @text_pool[..],
         @service_declarations[..],
-        @text_pool[..]
+        @service_requirements[..],
+        @text_pool[..],
+        @mutable collected_assumptions_scratch[..],
+        @mutable realized_scratch[..],
+        @mutable collected_permissions_scratch[..]
     );
     require_true(!verified_invalid_assumption.ok && verified_invalid_assumption.diagnostic.message_code == |consent|::CONSENT_ERROR_INVALID_COMPONENT_ASSUMPTION);
 }
@@ -1354,57 +1285,31 @@ machine evaluate_sample_runtime_consent(
         }
     };
 
-    mutable binding: |consent|::AcceptedSemanticBinding;
-    binding.role = |consent|::BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32;
-    binding.package_identity = supplier_package;
-    binding.declaration_path = |consent|::TextSpan { offset: 0u32, length: 11u32 };
-    binding.normalized_schema_digest = schema_digest;
-    binding.provider_plan_digest = plan_digest;
-    binding.permission_count = 1u64;
-    binding.permissions[0u64] = permission_row;
-
-    mutable service_declaration: |consent|::RuntimeServiceDeclarationRecord;
-    service_declaration.declaration_path = |consent|::TextSpan { offset: 0u32, length: 11u32 };
-    service_declaration.package_identity = supplier_package;
-    service_declaration.is_process_exit_service = true;
-    service_declaration.has_service_identity = true;
-    service_declaration.service_identity = service_identity;
-    service_declaration.requirement_count = 1u64;
-    service_declaration.requirements[0u64] = |consent|::RuntimeServiceRequirementRow {
-        callable_text: |consent|::TextSpan { offset: 11u32, length: 12u32 },
-        requirement_identity: requirement_identity
+    let binding: |consent|::AcceptedSemanticBindingSlice = |consent|::AcceptedSemanticBindingSlice {
+        role: |consent|::BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32,
+        package_identity: supplier_package,
+        declaration_path: |consent|::TextSpan { offset: 0u32, length: 11u32 },
+        normalized_schema_digest: schema_digest,
+        provider_plan_digest: plan_digest,
+        permission_start: 0u64,
+        permission_count: 1u64
     };
-
-    mutable assumptions: |consent|::ComponentAssumptionList;
-    assumptions.row_count = 1u64;
-    assumptions.rows[0u64] = |consent|::PackagePolicyComponentAssumption {
-        component: supplier_package,
-        assumption_id: 99u64,
-        bound_rows_hash: 777u64
-    };
-
-    mutable acceptance_lock: |consent|::TerminalPermissionAcceptance;
-    acceptance_lock.expected_package = root_package;
-    acceptance_lock.expected_target_profile_id = 7u64;
-    acceptance_lock.permission_count = 1u64;
-    acceptance_lock.permissions[0u64] = |consent|::RuntimeServicePermission {
-        service_identity: service_identity,
-        requirement_identity: requirement_identity,
-        permitted: |consent|::TerminalAuthorityDisposition {
-            authority_mask: |consent|::TERMINAL_AUTHORITY_PROCESS_TERMINATION
-        }
-    };
-    acceptance_lock.assumption_count = 1u64;
-    acceptance_lock.assumptions[0u64] = assumptions.rows[0u64];
-
+    let service_requirements: [|consent|::RuntimeServiceRequirementRow; 1] = [|consent|::RuntimeServiceRequirementRow { callable_text: |consent|::TextSpan { offset: 11u32, length: 12u32 }, requirement_identity: requirement_identity }];
+    let service_declarations: [|consent|::RuntimeServiceDeclarationSlice; 1] = [|consent|::RuntimeServiceDeclarationSlice { declaration_path: |consent|::TextSpan { offset: 0u32, length: 11u32 }, package_identity: supplier_package, is_process_exit_service: true, has_service_identity: true, service_identity: service_identity, requirement_start: 0u64, requirement_count: 1u64 }];
+    let assumptions: [|consent|::PackagePolicyComponentAssumption; 1] = [|consent|::PackagePolicyComponentAssumption { component: supplier_package, assumption_id: 99u64, bound_rows_hash: 777u64 }];
+    let lock_permissions: [|consent|::RuntimeServicePermission; 1] = [|consent|::RuntimeServicePermission { service_identity: service_identity, requirement_identity: requirement_identity, permitted: |consent|::TerminalAuthorityDisposition { authority_mask: |consent|::TERMINAL_AUTHORITY_PROCESS_TERMINATION } }];
     let identities: [|consent|::TextSpan; 1] = [|consent|::TextSpan { offset: 11u32, length: 12u32 }];
     let grants: [|consent|::RootProviderGrantRow; 1] = [|consent|::RootProviderGrantRow { provider_package: supplier_package, target_profile_id: 7u64, provider_plan_digest: plan_digest }];
     let proposal_permissions: [|consent|::ServiceTerminalAuthorityPermission; 1] = [permission_row];
-    let accepted_bindings: [|consent|::AcceptedSemanticBinding; 1] = [binding];
-    let service_declarations: [|consent|::RuntimeServiceDeclarationRecord; 1] = [service_declaration];
+    let accepted_bindings: [|consent|::AcceptedSemanticBindingSlice; 1] = [binding];
+    mutable realized_scratch: [|consent|::RealizedPermissionRow; 4];
+    mutable collected_scratch: [|consent|::RuntimeServicePermission; 4];
 
-    let comparison: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent(
-        @acceptance_lock,
+    let comparison: |consent|::ConsentComparisonResult = |consent|::compare_runtime_consent_slices(
+        root_package,
+        7u64,
+        @lock_permissions[..],
+        @assumptions[..],
         @text_pool[..],
         has_product_package,
         root_package,
@@ -1414,12 +1319,16 @@ machine evaluate_sample_runtime_consent(
         @proposal_permissions[..],
         @identities[..],
         @text_pool[..],
-        @assumptions,
+        @assumptions[..],
         @accepted_bindings[..],
+        @proposal_permissions[..],
         @identities[..],
         @text_pool[..],
         @service_declarations[..],
-        @text_pool[..]
+        @service_requirements[..],
+        @text_pool[..],
+        @mutable realized_scratch[..],
+        @mutable collected_scratch[..]
     );
     |facade|::runtime_consent_from_comparison(comparison)
 }
