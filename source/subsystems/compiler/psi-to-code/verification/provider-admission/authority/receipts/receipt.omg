@@ -278,7 +278,7 @@ public machine validate_leaf(
                 error: REVIEW_ERR_MALFORMED_LEAF,
                 missing_class: |auth|::AUTH_CLASS_NONE
             },
-        _ -> {
+        false -> {
             let bad_checked_boundary: bool8 = leaf.origin.kind == ORIGIN_CHECKED_BOUNDARY && (|mech|::digest32_is_zero(@leaf.origin.context) || leaf.origin.site.kind == |id|::INVOC_SITE_INVOKE_NO_NORMAL
                 || !(leaf.mechanism.kind == |mech|::MECH_KIND_NORMALIZED_FOREIGN && leaf.mechanism.sub_kind == |mech|::FOREIGN_ARG_CHECKED && !|mech|::digest32_is_zero(@leaf.mechanism.contract_digest)));
             transition bad_checked_boundary {
@@ -286,14 +286,14 @@ public machine validate_leaf(
                         error: REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH,
                         missing_class: |auth|::AUTH_CLASS_NONE
                     },
-                _ -> {
+                false -> {
                     let phys_mismatch: bool8 = (leaf.mechanism.kind == |mech|::MECH_KIND_CHECKED_PHYSICAL) != (leaf.origin.kind == ORIGIN_CHECKED_PHYSICAL);
                     transition phys_mismatch {
                         true -> LeafValidationResult {
                                 error: REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH,
                                 missing_class: |auth|::AUTH_CLASS_NONE
                             },
-                        _ -> {
+                        false -> {
                             let intr_mismatch: bool8 = (leaf.origin.kind == ORIGIN_CHECKED_INTRINSIC || leaf.origin.kind == ORIGIN_CHECKED_TERMINATOR)
                                 && leaf.mechanism.kind != |mech|::MECH_KIND_COMPILER_INTRINSIC;
                             transition intr_mismatch {
@@ -301,7 +301,7 @@ public machine validate_leaf(
                                         error: REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH,
                                         missing_class: |auth|::AUTH_CLASS_NONE
                                     },
-                                _ -> {
+                                false -> {
                                     let empty_req: bool8 = (leaf_has_service_schema(leaf) && leaf.custody.declared_requirement_identity == 0u32)
                                         || leaf.custody.requirement_identity == 0u32;
                                     transition empty_req {
@@ -309,28 +309,28 @@ public machine validate_leaf(
                                                 error: REVIEW_ERR_EMPTY_REQUIREMENT,
                                                 missing_class: |auth|::AUTH_CLASS_NONE
                                             },
-                                        _ -> {
+                                        false -> {
                                             transition leaf.custody.kind == CUSTODY_PROGRAM_ROOT && !origin_is_checked_root(leaf.origin) {
                                                 true ->
                                                     LeafValidationResult {
                                                         error: REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH,
                                                         missing_class: |auth|::AUTH_CLASS_NONE
                                                     },
-                                                _ -> {
+                                                false -> {
                                                     transition leaf.custody.kind == CUSTODY_PROGRAM_ROOT && leaf.permitted.some {
                                                         true ->
                                                             LeafValidationResult {
                                                                 error: REVIEW_ERR_ADMISSION_AXIS_INCONSISTENT,
                                                                 missing_class: |auth|::AUTH_CLASS_NONE
                                                             },
-                                                        _ -> {
+                                                        false -> {
                                                             transition leaf.custody.kind == CUSTODY_NATIVE_BINDING && |mech|::digest32_is_zero(@leaf.custody.plan_or_receipt) {
                                                                 true ->
                                                                     LeafValidationResult {
                                                                         error: REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH,
                                                                         missing_class: |auth|::AUTH_CLASS_NONE
                                                                     },
-                                                                _ -> check_permitted(leaf)
+                                                                false -> check_permitted(leaf)
                                                             }
                                                         }
                                                     }
@@ -357,19 +357,19 @@ public machine validate_leaf(
                             error: REVIEW_ERR_UNCLASSIFIED_AUTHORITY,
                             missing_class: |auth|::AUTH_CLASS_NONE
                         },
-                    _ -> {
+                    false -> {
                         let missing: u8 = |auth|::disposition_first_missing(leaf.permitted.disposition, leaf.exercised.disposition);
                         transition missing != |auth|::AUTH_CLASS_NONE {
                             true -> LeafValidationResult {
                                     error: REVIEW_ERR_EXERCISED_AUTHORITY_NOT_PERMITTED,
                                     missing_class: missing
                                 },
-                            _ -> LeafValidationResult { error: REVIEW_ERR_OK, missing_class: |auth|::AUTH_CLASS_NONE }
+                            false -> LeafValidationResult { error: REVIEW_ERR_OK, missing_class: |auth|::AUTH_CLASS_NONE }
                         }
                     }
                 }
             },
-            _ -> LeafValidationResult { error: REVIEW_ERR_OK, missing_class: |auth|::AUTH_CLASS_NONE }
+            false -> LeafValidationResult { error: REVIEW_ERR_OK, missing_class: |auth|::AUTH_CLASS_NONE }
         }
     }
 }
@@ -380,10 +380,10 @@ machine cmp_u8(
 ) -> i8 {
     transition a < b {
         true -> -1i8,
-        _ -> {
+        false -> {
             transition a > b {
                 true -> 1i8,
-                _ -> 0i8
+                false -> 0i8
             }
         }
     }
@@ -395,10 +395,10 @@ machine cmp_u32(
 ) -> i8 {
     transition a < b {
         true -> -1i8,
-        _ -> {
+        false -> {
             transition a > b {
                 true -> 1i8,
-                _ -> 0i8
+                false -> 0i8
             }
         }
     }
@@ -410,10 +410,10 @@ machine cmp_u64(
 ) -> i8 {
     transition a < b {
         true -> -1i8,
-        _ -> {
+        false -> {
             transition a > b {
                 true -> 1i8,
-                _ -> 0i8
+                false -> 0i8
             }
         }
     }
@@ -429,7 +429,7 @@ machine cmp_opt_digest32(
         false -> {
             transition b_some {
                 true -> -1i8,
-                _ -> 0i8
+                false -> 0i8
             }
         },
         _ -> {
@@ -448,14 +448,14 @@ machine cmp_checked_root_site(
     let c0: i8 = cmp_u8(a.kind, b.kind);
     transition c0 != 0i8 {
         true -> c0,
-        _ -> {
+        false -> {
             transition a.kind == ROOT_SITE_NONE {
                 true -> 0i8,
-                _ -> {
+                false -> {
                     let c1: i8 = cmp_u64(a.machine_id, b.machine_id);
                     transition c1 != 0i8 {
                         true -> c1,
-                        _ -> cmp_u64(a.target_id, b.target_id)
+                        false -> cmp_u64(a.target_id, b.target_id)
                     }
                 }
             }
@@ -470,14 +470,14 @@ machine cmp_invocation_site(
     let c0: i8 = cmp_u8(a.kind, b.kind);
     transition c0 != 0i8 {
         true -> c0,
-        _ -> {
+        false -> {
             let c1: i8 = cmp_u64(a.id, b.id);
             transition c1 != 0i8 {
                 true -> c1,
-                _ -> {
+                false -> {
                     transition a.kind == |id|::INVOC_SITE_CLEANUP {
                         true -> cmp_u32(a.action_ordinal, b.action_ordinal),
-                        _ -> 0i8
+                        false -> 0i8
                     }
                 }
             }
@@ -492,18 +492,18 @@ public machine cmp_origin(
     let c0: i8 = cmp_u8(a.kind, b.kind);
     transition c0 != 0i8 {
         true -> c0,
-        _ -> {
+        false -> {
             transition a.kind {
                 0u8 -> 0i8,
                 1u8 -> {
                     let c1: i8 = cmp_u64(a.machine_id, b.machine_id);
                     transition c1 != 0i8 {
                         true -> c1,
-                        _ -> {
+                        false -> {
                             let c2: i8 = cmp_invocation_site(a.site, b.site);
                             transition c2 != 0i8 {
                                 true -> c2,
-                                _ -> |mech|::digest32_cmp(@a.context, @b.context)
+                                false -> |mech|::digest32_cmp(@a.context, @b.context)
                             }
                         }
                     }
@@ -512,21 +512,21 @@ public machine cmp_origin(
                     let c1: i8 = cmp_u64(a.machine_id, b.machine_id);
                     transition c1 != 0i8 {
                         true -> c1,
-                        _ -> cmp_u64(a.operation_id, b.operation_id)
+                        false -> cmp_u64(a.operation_id, b.operation_id)
                     }
                 },
                 3u8 -> {
                     let c1: i8 = cmp_u64(a.machine_id, b.machine_id);
                     transition c1 != 0i8 {
                         true -> c1,
-                        _ -> cmp_u64(a.operation_id, b.operation_id)
+                        false -> cmp_u64(a.operation_id, b.operation_id)
                     }
                 },
                 4u8 -> {
                     let c1: i8 = cmp_u64(a.machine_id, b.machine_id);
                     transition c1 != 0i8 {
                         true -> c1,
-                        _ -> cmp_u64(a.edge_id, b.edge_id)
+                        false -> cmp_u64(a.edge_id, b.edge_id)
                     }
                 },
                 _ -> 0i8
@@ -542,14 +542,14 @@ machine identity_is_nonempty(
 ) -> bool8 {
     transition idx == 0u32 {
         true -> false,
-        _ -> {
+        false -> {
             let slot: u64 = (idx - 1u32) as u64;
             transition slot < id_spans.length {
                 true -> {
                     let sp: IdentitySpan = id_spans[slot];
                     sp.start < sp.end && sp.end <= id_text_pool.length
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -567,7 +567,7 @@ machine cmp_identity_text(
         false -> {
             transition r_some {
                 true -> -1i8,
-                _ -> 0i8
+                false -> 0i8
             }
         },
         _ -> {
@@ -580,13 +580,13 @@ machine cmp_identity_text(
                         true -> {
                             transition rsp.start <= rsp.end && rsp.end <= id_text_pool.length {
                                 true -> |mech|::bytes_cmp(id_text_pool[lsp.start..lsp.end], id_text_pool[rsp.start..rsp.end]),
-                                _ -> 1i8
+                                false -> 1i8
                             }
                         },
-                        _ -> {
+                        false -> {
                             transition rsp.start <= rsp.end && rsp.end <= id_text_pool.length {
                                 true -> -1i8,
-                                _ -> cmp_u32(left_idx, right_idx)
+                                false -> cmp_u32(left_idx, right_idx)
                             }
                         }
                     }
@@ -607,16 +607,16 @@ public machine compare_closure_leaves(
             let c0: i8 = cmp_checked_root_site(origin_checked_root_site(left.origin), origin_checked_root_site(right.origin));
             transition c0 != 0i8 {
                 true -> c0,
-                _ -> {
+                false -> {
                     let c1: i8 = cmp_identity_text(left.custody.requirement_identity, right.custody.requirement_identity, id_spans, id_text_pool);
                     transition c1 != 0i8 {
                         true -> c1,
-                        _ -> |mech|::compare_mechanism_identities(left.mechanism, right.mechanism)
+                        false -> |mech|::compare_mechanism_identities(left.mechanism, right.mechanism)
                     }
                 }
             }
         },
-        _ -> {
+        false -> {
             let c0: i8 = cmp_opt_digest32(
                 leaf_has_service_schema(left),
                 @left.custody.service_schema,
@@ -625,11 +625,11 @@ public machine compare_closure_leaves(
             );
             transition c0 != 0i8 {
                 true -> c0,
-                _ -> {
+                false -> {
                     let c1: i8 = cmp_identity_text(left.custody.requirement_identity, right.custody.requirement_identity, id_spans, id_text_pool);
                     transition c1 != 0i8 {
                         true -> c1,
-                        _ -> {
+                        false -> {
                             let c2: i8 = cmp_opt_digest32(
                                 leaf_has_provider_plan(left),
                                 @left.custody.plan_or_receipt,
@@ -638,7 +638,7 @@ public machine compare_closure_leaves(
                             );
                             transition c2 != 0i8 {
                                 true -> c2,
-                                _ -> {
+                                false -> {
                                     let c3: i8 = cmp_opt_digest32(
                                         leaf_has_native_binding_receipt(left),
                                         @left.custody.plan_or_receipt,
@@ -647,11 +647,11 @@ public machine compare_closure_leaves(
                                     );
                                     transition c3 != 0i8 {
                                         true -> c3,
-                                        _ -> {
+                                        false -> {
                                             let c4: i8 = cmp_origin(left.origin, right.origin);
                                             transition c4 != 0i8 {
                                                 true -> c4,
-                                                _ -> |mech|::compare_mechanism_identities(left.mechanism, right.mechanism)
+                                                false -> |mech|::compare_mechanism_identities(left.mechanism, right.mechanism)
                                             }
                                         }
                                     }
@@ -696,7 +696,7 @@ public machine same_closure_leaf_key_resolved(
                 _ -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -721,7 +721,7 @@ public machine same_closure_leaf_key(
                 _ -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -736,7 +736,7 @@ machine sort_leaves_in_place(
             build_heap(leaves, id_spans, id_text_pool, n, n / 2u64);
             drain_heap(leaves, id_spans, id_text_pool, n)
         },
-        _ -> {}
+        false -> {}
     }
 
     machine leaves_sorted(
@@ -776,10 +776,10 @@ machine sort_leaves_in_place(
                         let right_child: u64 = heap_count - (tail_count - 1u64);
                         match compare_closure_leaves(leaves[left_child], leaves[right_child], id_spans, id_text_pool) < 0i8 {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 match best_child < heap_count && heap_count - best_child < heap_count - root_index && compare_closure_leaves(
                         leaves[root_index],
@@ -793,10 +793,10 @@ machine sort_leaves_in_place(
                         leaves[best_child] = tmp;
                         sift_down(leaves, id_spans, id_text_pool, heap_count, best_child)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -815,7 +815,7 @@ machine sort_leaves_in_place(
                 sift_down(leaves, id_spans, id_text_pool, heap_count, next_root);
                 build_heap(leaves, id_spans, id_text_pool, heap_count, next_root)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -836,7 +836,7 @@ machine sort_leaves_in_place(
                 sift_down(leaves, id_spans, id_text_pool, last, 0u64);
                 drain_heap(leaves, id_spans, id_text_pool, last)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -857,10 +857,10 @@ machine dde_identity_text_checked(
                     |dde|::dde_raw(enc, s);
                     true
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -878,7 +878,7 @@ machine encode_authority_classes(
             |dde|::dde_raw(enc, @tags[0u64..n]);
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -912,7 +912,7 @@ public machine compute_closure_review_identity_checked(
     |mech|::dde_be_u64(enc, leaves.length);
     transition encode_leaves(enc, leaves, id_spans, id_text_pool, 0u64) {
         true -> ClosureReviewIdentityResult { ok: true, identity: |dde|::dde_finish(enc) },
-        _ -> ClosureReviewIdentityResult { ok: false, identity: |mech|::zero_digest32() }
+        false -> ClosureReviewIdentityResult { ok: false, identity: |mech|::zero_digest32() }
     }
 
     machine done() {
@@ -928,7 +928,7 @@ public machine compute_closure_review_identity_checked(
                 |mech|::dde_be_u32(enc, permission_policy.policy.version);
                 |dde|::dde_raw(enc, @permission_policy.policy.commitment[..]);
             },
-            _ -> |dde|::dde_byte(enc, 0u8)
+            false -> |dde|::dde_byte(enc, 0u8)
         }
     }
 
@@ -945,10 +945,10 @@ public machine compute_closure_review_identity_checked(
             true -> {
                 transition encode_one_leaf(enc, leaves[i], id_spans, id_text_pool) {
                     true -> encode_leaves(enc, leaves, id_spans, id_text_pool, i + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -972,7 +972,7 @@ public machine compute_closure_review_identity_checked(
                         |dde|::dde_raw(enc, @custody.plan_or_receipt[..]);
                         true
                     },
-                    _ -> false
+                    false -> false
                 }
             },
             2u8 -> {
@@ -989,7 +989,7 @@ public machine compute_closure_review_identity_checked(
     ) {
         transition custody.kind == CUSTODY_SELECTED_REQUIREMENT {
             true -> |dde|::dde_raw(enc, @custody.plan_or_receipt[..]),
-            _ -> done()
+            false -> done()
         }
     }
 
@@ -999,7 +999,7 @@ public machine compute_closure_review_identity_checked(
     ) {
         transition site.kind == |id|::INVOC_SITE_CLEANUP {
             true -> |mech|::dde_be_u32(enc, site.action_ordinal),
-            _ -> done()
+            false -> done()
         }
     }
 
@@ -1027,7 +1027,7 @@ public machine compute_closure_review_identity_checked(
             1u8 -> {
                 transition origin.site.kind > |id|::INVOC_SITE_CLEANUP {
                     true -> false,
-                    _ -> {
+                    false -> {
                         |dde|::dde_byte(enc, 3u8);
                         |mech|::dde_be_u64(enc, origin.machine_id);
                         |dde|::dde_byte(enc, origin.site.kind);
@@ -1057,7 +1057,7 @@ public machine compute_closure_review_identity_checked(
                 |dde|::dde_byte(enc, 1u8);
                 encode_authority_classes(enc, opt.disposition)
             },
-            _ -> {
+            false -> {
                 |dde|::dde_byte(enc, 0u8);
                 true
             }
@@ -1119,7 +1119,7 @@ public machine review_closure_leaves(
                 missing_class: vr.missing_class,
                 identity: |mech|::zero_digest32()
             },
-        _ -> {
+        false -> {
             sort_leaves_in_place(leaves, id_spans, id_text_pool);
             transition has_duplicate_key(@leaves[..], id_spans, id_text_pool) {
                 true ->
@@ -1128,7 +1128,7 @@ public machine review_closure_leaves(
                         missing_class: |auth|::AUTH_CLASS_NONE,
                         identity: |mech|::zero_digest32()
                     },
-                _ -> {
+                false -> {
                     transition has_axis_mismatch(@leaves[..], permission_policy.some, 0u64) {
                         true ->
                             ReviewReceiptResult {
@@ -1136,7 +1136,7 @@ public machine review_closure_leaves(
                                 missing_class: |auth|::AUTH_CLASS_NONE,
                                 identity: |mech|::zero_digest32()
                             },
-                        _ -> {
+                        false -> {
                             let dig_res: ClosureReviewIdentityResult = compute_closure_review_identity_checked(
                                 enc,
                                 terminal_artifact_identity,
@@ -1155,7 +1155,7 @@ public machine review_closure_leaves(
                                         missing_class: |auth|::AUTH_CLASS_NONE,
                                         identity: |mech|::zero_digest32()
                                     },
-                                _ -> ReviewReceiptResult {
+                                false -> ReviewReceiptResult {
                                         error: REVIEW_ERR_OK,
                                         missing_class: |auth|::AUTH_CLASS_NONE,
                                         identity: dig_res.identity
@@ -1175,7 +1175,7 @@ public machine review_closure_leaves(
     ) -> bool8 {
         transition leaves.length < 2u64 {
             true -> false,
-            _ -> walk(leaves, id_spans, id_text_pool, 0u64)
+            false -> walk(leaves, id_spans, id_text_pool, 0u64)
         }
 
         machine walk(
@@ -1190,10 +1190,10 @@ public machine review_closure_leaves(
                 true -> {
                     transition same_closure_leaf_key_resolved(leaves[i], leaves[i + 1u64], id_spans, id_text_pool) {
                         true -> true,
-                        _ -> walk(leaves, id_spans, id_text_pool, i + 1u64)
+                        false -> walk(leaves, id_spans, id_text_pool, i + 1u64)
                     }
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -1209,10 +1209,10 @@ public machine review_closure_leaves(
             true -> {
                 transition leaves[i].permitted.some != (has_policy == true) {
                     true -> true,
-                    _ -> has_axis_mismatch(leaves, has_policy, i + 1u64)
+                    false -> has_axis_mismatch(leaves, has_policy, i + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -1230,7 +1230,7 @@ public machine review_closure_leaves(
                 let vr: LeafValidationResult = validate_leaf(leaf);
                 transition vr.error != REVIEW_ERR_OK {
                     true -> vr,
-                    _ -> {
+                    false -> {
                         let subj_ok: bool8 = identity_is_nonempty(leaf.custody.requirement_identity, id_spans, id_text_pool);
                         let decl_ok: bool8 = !leaf_has_service_schema(leaf) || identity_is_nonempty(
                             leaf.custody.declared_requirement_identity,
@@ -1242,12 +1242,12 @@ public machine review_closure_leaves(
                                     error: REVIEW_ERR_EMPTY_REQUIREMENT,
                                     missing_class: |auth|::AUTH_CLASS_NONE
                                 },
-                            _ -> validate_all(leaves, id_spans, id_text_pool, i + 1u64)
+                            false -> validate_all(leaves, id_spans, id_text_pool, i + 1u64)
                         }
                     }
                 }
             },
-            _ -> LeafValidationResult { error: REVIEW_ERR_OK, missing_class: |auth|::AUTH_CLASS_NONE }
+            false -> LeafValidationResult { error: REVIEW_ERR_OK, missing_class: |auth|::AUTH_CLASS_NONE }
         }
     }
 }

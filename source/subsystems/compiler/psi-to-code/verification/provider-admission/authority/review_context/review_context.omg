@@ -175,9 +175,9 @@ machine u64_slice_is_sorted(
         true ->
             match item_index > 0 && values[item_index] < values[item_index - 1] {
                 true -> false,
-                _ -> u64_slice_is_sorted(values, item_index + 1, item_count)
+                false -> u64_slice_is_sorted(values, item_index + 1, item_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -278,9 +278,9 @@ machine u64_slice_has_duplicate(
         true ->
             match item_index > 0 && values[item_index] == values[item_index - 1] {
                 true -> true,
-                _ -> u64_slice_has_duplicate(values, item_index + 1, item_count)
+                false -> u64_slice_has_duplicate(values, item_index + 1, item_count)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -295,9 +295,9 @@ machine boundaries_are_sorted(
         true ->
             match row_index > 0 && boundaries[row_index].boundary_id < boundaries[row_index - 1].boundary_id {
                 true -> false,
-                _ -> boundaries_are_sorted(boundaries, row_index + 1, boundary_count)
+                false -> boundaries_are_sorted(boundaries, row_index + 1, boundary_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -398,9 +398,9 @@ machine boundaries_have_duplicate(
         true ->
             match row_index > 0 && boundaries[row_index].boundary_id == boundaries[row_index - 1].boundary_id {
                 true -> true,
-                _ -> boundaries_have_duplicate(boundaries, row_index + 1, boundary_count)
+                false -> boundaries_have_duplicate(boundaries, row_index + 1, boundary_count)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -420,16 +420,16 @@ machine binary_search_boundary(
                 true ->
                     match boundaries[mid_index].boundary_id == boundary_id {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match boundaries[mid_index].boundary_id < boundary_id {
                                 true -> binary_search_boundary(boundaries, mid_index + 1, high_index, boundary_id),
-                                _ -> binary_search_boundary(boundaries, low_index, mid_index, boundary_id)
+                                false -> binary_search_boundary(boundaries, low_index, mid_index, boundary_id)
                             }
                     },
-                _ -> boundaries.length
+                false -> boundaries.length
             }
         },
-        _ -> boundaries.length
+        false -> boundaries.length
     }
 }
 
@@ -444,9 +444,9 @@ machine mechanisms_are_sorted(
         true ->
             match row_index > 0 && mechanisms[row_index].boundary_id < mechanisms[row_index - 1].boundary_id {
                 true -> false,
-                _ -> mechanisms_are_sorted(mechanisms, row_index + 1, mechanism_count)
+                false -> mechanisms_are_sorted(mechanisms, row_index + 1, mechanism_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -547,9 +547,9 @@ machine mechanisms_have_duplicate(
         true ->
             match row_index > 0 && mechanisms[row_index].boundary_id == mechanisms[row_index - 1].boundary_id {
                 true -> true,
-                _ -> mechanisms_have_duplicate(mechanisms, row_index + 1, mechanism_count)
+                false -> mechanisms_have_duplicate(mechanisms, row_index + 1, mechanism_count)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -569,16 +569,16 @@ machine binary_search_mechanism(
                 true ->
                     match mechanisms[mid_index].boundary_id == boundary_id {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match mechanisms[mid_index].boundary_id < boundary_id {
                                 true -> binary_search_mechanism(mechanisms, mid_index + 1, high_index, boundary_id),
-                                _ -> binary_search_mechanism(mechanisms, low_index, mid_index, boundary_id)
+                                false -> binary_search_mechanism(mechanisms, low_index, mid_index, boundary_id)
                             }
                     },
-                _ -> mechanisms.length
+                false -> mechanisms.length
             }
         },
-        _ -> mechanisms.length
+        false -> mechanisms.length
     }
 }
 
@@ -604,16 +604,16 @@ machine scan_boundary_identities_strict(
             let identity: u64 = boundaries[row_index].identity;
             match identity == 0 {
                 true -> ID_SCAN_ABSENT,
-                _ -> {
+                false -> {
                     let next_strict: bool8 = strictly_ascending && (row_index == 0 || identity > previous_identity);
                     scan_boundary_identities_strict(boundaries, row_index + 1, boundary_count, identity, next_strict)
                 }
             }
         },
-        _ ->
+        false ->
             match strictly_ascending {
                 true -> ID_SCAN_STRICT,
-                _ -> ID_SCAN_UNSORTED
+                false -> ID_SCAN_UNSORTED
             }
     }
 }
@@ -630,12 +630,12 @@ machine collect_boundary_identities(
         true ->
             match boundaries[row_index].identity == 0 {
                 true -> false,
-                _ -> {
+                false -> {
                     out_identities[row_index] = boundaries[row_index].identity;
                     collect_boundary_identities(boundaries, row_index + 1, boundary_count, out_identities)
                 }
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -664,7 +664,7 @@ machine fill_mechanism_map(
             };
             fill_mechanism_map(source_mechanisms, row_index + 1, mechanism_count, out_mechanisms)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -685,9 +685,9 @@ machine collect_active_components(
                     out_components[write_index] = source_components[row_index];
                     collect_active_components(source_components, row_index + 1, component_count, out_components, write_index + 1)
                 },
-                _ -> collect_active_components(source_components, row_index + 1, component_count, out_components, write_index)
+                false -> collect_active_components(source_components, row_index + 1, component_count, out_components, write_index)
             },
-        _ -> write_index
+        false -> write_index
     }
 }
 
@@ -702,9 +702,9 @@ machine components_are_sorted(
         true ->
             match row_index > 0 && components[row_index].receiving_boundary < components[row_index - 1].receiving_boundary {
                 true -> false,
-                _ -> components_are_sorted(components, row_index + 1, component_count)
+                false -> components_are_sorted(components, row_index + 1, component_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -810,12 +810,12 @@ machine lower_bound_component(
                 true ->
                     match components[mid_index].receiving_boundary < boundary_id {
                         true -> lower_bound_component(components, mid_index + 1, high_index, boundary_id),
-                        _ -> lower_bound_component(components, low_index, mid_index, boundary_id)
+                        false -> lower_bound_component(components, low_index, mid_index, boundary_id)
                     },
-                _ -> low_index
+                false -> low_index
             }
         },
-        _ -> low_index
+        false -> low_index
     }
 }
 
@@ -840,9 +840,9 @@ machine candidates_are_sorted(
         true ->
             match row_index > 0 && candidates[row_index].requirement_id < candidates[row_index - 1].requirement_id {
                 true -> false,
-                _ -> candidates_are_sorted(candidates, row_index + 1, candidate_count)
+                false -> candidates_are_sorted(candidates, row_index + 1, candidate_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -948,12 +948,12 @@ machine lower_bound_candidate(
                 true ->
                     match candidates[mid_index].requirement_id < requirement_id {
                         true -> lower_bound_candidate(candidates, mid_index + 1, high_index, requirement_id),
-                        _ -> lower_bound_candidate(candidates, low_index, mid_index, requirement_id)
+                        false -> lower_bound_candidate(candidates, low_index, mid_index, requirement_id)
                     },
-                _ -> low_index
+                false -> low_index
             }
         },
-        _ -> low_index
+        false -> low_index
     }
 }
 
@@ -968,9 +968,9 @@ machine all_mechanisms_have_valid_kind(
         true ->
             match mechanisms[row_index].mech_kind > MECH_SYSCALL {
                 true -> false,
-                _ -> all_mechanisms_have_valid_kind(mechanisms, row_index + 1, mechanism_count)
+                false -> all_mechanisms_have_valid_kind(mechanisms, row_index + 1, mechanism_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -993,16 +993,16 @@ machine attach_settlements_loop(
             let settlement: SettlementInputRow = settlements[settlement_index];
             match settlement.exec_kind > EXEC_NATIVE_BINDING || settlement.realization_kind > REAL_COMPONENT {
                 true -> RC_ERR_INVALID_TAG,
-                _ -> {
+                false -> {
                     let native_binding_status: u64 = match settlement.exec_kind == EXEC_NATIVE_BINDING {
                         true -> {
                             let mech_index: u64 = binary_search_mechanism(mechanisms, 0, mechanism_count, settlement.boundary_id);
                             match mech_index >= mechanism_count || mech_index >= mechanisms.length {
                                 true -> RC_ERR_NATIVE_BINDING_NO_MECH,
-                                _ ->
+                                false ->
                                     match mechanisms[mech_index].has_native_binding {
                                         true -> RC_ERR_NATIVE_BINDING_COMPETING,
-                                        _ -> {
+                                        false -> {
                                             mechanisms[mech_index].has_native_binding = true;
                                             mechanisms[mech_index].native_exec_id = settlement.native_exec_id;
                                             mechanisms[mech_index].native_schema_digest = settlement.native_schema_digest;
@@ -1011,16 +1011,16 @@ machine attach_settlements_loop(
                                     }
                             }
                         },
-                        _ -> RC_OK
+                        false -> RC_OK
                     };
                     match native_binding_status != RC_OK {
                         true -> native_binding_status,
-                        _ ->
+                        false ->
                             match settlement.realization_kind == REAL_COMPONENT {
                                 true ->
                                     match !has_component_indexed(components, component_count, settlement.boundary_id) {
                                         true -> RC_ERR_COMPONENT_NO_EXECUTION,
-                                        _ ->
+                                        false ->
                                             attach_settlements_loop(
                                                 settlements,
                                                 settlement_index + 1,
@@ -1031,16 +1031,16 @@ machine attach_settlements_loop(
                                                 mechanism_count
                                             )
                                     },
-                                _ ->
+                                false ->
                                     match settlement.realization_kind == REAL_FOREIGN {
                                         true -> {
                                             let mech_index: u64 = binary_search_mechanism(mechanisms, 0, mechanism_count, settlement.boundary_id);
                                             match mech_index >= mechanism_count || mech_index >= mechanisms.length {
                                                 true -> RC_ERR_FOREIGN_NO_MECH,
-                                                _ ->
+                                                false ->
                                                     match mechanisms[mech_index].has_foreign {
                                                         true -> RC_ERR_FOREIGN_COMPETING,
-                                                        _ -> {
+                                                        false -> {
                                                             mechanisms[mech_index].has_foreign = true;
                                                             mechanisms[mech_index].foreign_binding_id = settlement.foreign_binding_id;
                                                             attach_settlements_loop(
@@ -1056,7 +1056,7 @@ machine attach_settlements_loop(
                                                     }
                                             }
                                         },
-                                        _ ->
+                                        false ->
                                             attach_settlements_loop(
                                                 settlements,
                                                 settlement_index + 1,
@@ -1072,7 +1072,7 @@ machine attach_settlements_loop(
                 }
             }
         },
-        _ -> RC_OK
+        false -> RC_OK
     }
 }
 
@@ -1089,7 +1089,7 @@ machine copy_boundary_rows_loop(
             dest_rows[row_index] = source_rows[row_index];
             copy_boundary_rows_loop(source_rows, dest_rows, row_index + 1, row_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1106,7 +1106,7 @@ machine copy_candidate_rows_loop(
             dest_rows[row_index] = source_rows[row_index];
             copy_candidate_rows_loop(source_rows, dest_rows, row_index + 1, row_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1146,32 +1146,32 @@ public machine build_review_context_into(
             || settlement_count > settlements.length || component_count > components_in.length || component_count > out_components.length || candidate_count > candidates_in.length
             || candidate_count > out_candidates.length {
         true -> header_error(RC_ERR_CAPACITY, target_profile),
-        _ -> {
+        false -> {
             let identity_scan: u64 = scan_boundary_identities_strict(boundaries_in, 0, boundary_count, 0, true);
             match identity_scan == ID_SCAN_ABSENT {
                 true -> header_error(RC_ERR_BOUNDARY_ID_OR_IDENTITY, target_profile),
-                _ -> {
+                false -> {
                     let identity_status: u64 = match identity_scan == ID_SCAN_STRICT {
                         true -> RC_OK,
-                        _ ->
+                        false ->
                             match boundary_count > identity_scratch.length {
                                 true -> RC_ERR_CAPACITY,
-                                _ ->
+                                false ->
                                     match !collect_boundary_identities(boundaries_in, 0, boundary_count, identity_scratch) {
                                         true -> RC_ERR_BOUNDARY_ID_OR_IDENTITY,
-                                        _ -> {
+                                        false -> {
                                             match boundary_count > 1 {
                                                 true -> {
                                                     match u64_slice_is_sorted(@identity_scratch[..], 0, boundary_count) {
                                                         true -> {},
-                                                        _ -> sort_u64_heapsort(identity_scratch, boundary_count)
+                                                        false -> sort_u64_heapsort(identity_scratch, boundary_count)
                                                     };
                                                     match u64_slice_has_duplicate(@identity_scratch[..], 0, boundary_count) {
                                                         true -> RC_ERR_BOUNDARY_ID_OR_IDENTITY,
-                                                        _ -> RC_OK
+                                                        false -> RC_OK
                                                     }
                                                 },
-                                                _ -> RC_OK
+                                                false -> RC_OK
                                             }
                                         }
                                     }
@@ -1179,40 +1179,40 @@ public machine build_review_context_into(
                     };
                     match identity_status != RC_OK {
                         true -> header_error(identity_status, target_profile),
-                        _ -> {
+                        false -> {
                             copy_boundary_rows_loop(boundaries_in, out_boundaries, 0, boundary_count);
                             mutable has_duplicate_boundary: bool8 = false;
                             match boundary_count > 1 {
                                 true -> {
                                     match boundaries_are_sorted(@out_boundaries[..], 0, boundary_count) {
                                         true -> {},
-                                        _ -> sort_boundaries_heapsort(out_boundaries, boundary_count)
+                                        false -> sort_boundaries_heapsort(out_boundaries, boundary_count)
                                     };
                                     has_duplicate_boundary = boundaries_have_duplicate(@out_boundaries[..], 0, boundary_count);
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             match has_duplicate_boundary {
                                 true -> header_error(RC_ERR_BOUNDARY_ID_OR_IDENTITY, target_profile),
-                                _ ->
+                                false ->
                                     match !all_mechanisms_have_valid_kind(mechanisms_in, 0, mechanism_count) {
                                         true -> header_error(RC_ERR_INVALID_TAG, target_profile),
-                                        _ -> {
+                                        false -> {
                                             fill_mechanism_map(mechanisms_in, 0, mechanism_count, out_mechanisms);
                                             mutable has_duplicate_mechanism: bool8 = false;
                                             match mechanism_count > 1 {
                                                 true -> {
                                                     match mechanisms_are_sorted(@out_mechanisms[..], 0, mechanism_count) {
                                                         true -> {},
-                                                        _ -> sort_mechanisms_heapsort(out_mechanisms, mechanism_count)
+                                                        false -> sort_mechanisms_heapsort(out_mechanisms, mechanism_count)
                                                     };
                                                     has_duplicate_mechanism = mechanisms_have_duplicate(@out_mechanisms[..], 0, mechanism_count);
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             match has_duplicate_mechanism {
                                                 true -> header_error(RC_ERR_DUPLICATE_MECHANISM, target_profile),
-                                                _ -> {
+                                                false -> {
                                                     let active_component_count: u64 = collect_active_components(
                                                         components_in,
                                                         0,
@@ -1224,9 +1224,9 @@ public machine build_review_context_into(
                                                         true ->
                                                             match components_are_sorted(@out_components[..], 0, active_component_count) {
                                                                 true -> {},
-                                                                _ -> sort_components_heapsort(out_components, active_component_count)
+                                                                false -> sort_components_heapsort(out_components, active_component_count)
                                                             },
-                                                        _ -> {}
+                                                        false -> {}
                                                     };
                                                     let attach_status: u64 = attach_settlements_loop(
                                                         settlements,
@@ -1244,9 +1244,9 @@ public machine build_review_context_into(
                                                                 true ->
                                                                     match candidates_are_sorted(@out_candidates[..], 0, candidate_count) {
                                                                         true -> {},
-                                                                        _ -> sort_candidates_heapsort(out_candidates, candidate_count)
+                                                                        false -> sort_candidates_heapsort(out_candidates, candidate_count)
                                                                     },
-                                                                _ -> {}
+                                                                false -> {}
                                                             };
                                                             ReviewContextHeader {
                                                                 status: RC_OK,
@@ -1257,7 +1257,7 @@ public machine build_review_context_into(
                                                                 candidate_count: candidate_count
                                                             }
                                                         },
-                                                        _ -> header_error(attach_status, target_profile)
+                                                        false -> header_error(attach_status, target_profile)
                                                     }
                                                 }
                                             }
@@ -1284,7 +1284,7 @@ public machine lookup_boundary_slice(
 ) -> LookupResult {
     transition status != RC_OK || boundary_count > boundaries.length {
         true -> LookupResult { found: false, value: 0, extra: 0 },
-        _ -> {
+        false -> {
             let found_index: u64 = binary_search_boundary(boundaries, 0, boundary_count, boundary_id);
             match found_index < boundary_count {
                 true -> LookupResult {
@@ -1292,7 +1292,7 @@ public machine lookup_boundary_slice(
                         value: boundaries[found_index].identity,
                         extra: boundaries[found_index].param_arity
                     },
-                _ -> LookupResult { found: false, value: 0, extra: 0 }
+                false -> LookupResult { found: false, value: 0, extra: 0 }
             }
         }
     }
@@ -1306,7 +1306,7 @@ public machine lookup_mechanism_slice(
 ) -> LookupResult {
     transition status != RC_OK || mechanism_count > mechanisms.length {
         true -> LookupResult { found: false, value: 0, extra: 0 },
-        _ -> {
+        false -> {
             let found_index: u64 = binary_search_mechanism(mechanisms, 0, mechanism_count, boundary_id);
             match found_index < mechanism_count {
                 true -> LookupResult {
@@ -1314,7 +1314,7 @@ public machine lookup_mechanism_slice(
                         value: mechanisms[found_index].mechanism_id,
                         extra: mechanisms[found_index].mech_kind
                     },
-                _ -> LookupResult { found: false, value: 0, extra: 0 }
+                false -> LookupResult { found: false, value: 0, extra: 0 }
             }
         }
     }
@@ -1328,7 +1328,7 @@ public machine lookup_native_binding_slice(
 ) -> LookupResult {
     transition status != RC_OK || mechanism_count > mechanisms.length {
         true -> LookupResult { found: false, value: 0, extra: 0 },
-        _ -> {
+        false -> {
             let found_index: u64 = binary_search_mechanism(mechanisms, 0, mechanism_count, boundary_id);
             match found_index < mechanism_count && mechanisms[found_index].has_native_binding {
                 true -> LookupResult {
@@ -1336,7 +1336,7 @@ public machine lookup_native_binding_slice(
                         value: mechanisms[found_index].native_exec_id,
                         extra: mechanisms[found_index].native_schema_digest
                     },
-                _ -> LookupResult { found: false, value: 0, extra: 0 }
+                false -> LookupResult { found: false, value: 0, extra: 0 }
             }
         }
     }
@@ -1360,17 +1360,17 @@ machine scan_component_auth_indexed(
         true ->
             match components[row_index].receiving_boundary != boundary_id {
                 true -> matches,
-                _ ->
+                false ->
                     match components[row_index].is_component {
                         true -> {
                             let next_count: u64 = matches.count + 1;
                             let matched_authority: u64 = match matches.count == 0 {
                                 true -> components[row_index].authority_id,
-                                _ -> matches.value
+                                false -> matches.value
                             };
                             match next_count > 1 {
                                 true -> MatchAccumulator { count: next_count, value: matched_authority },
-                                _ ->
+                                false ->
                                     scan_component_auth_indexed(
                                         components,
                                         row_index + 1,
@@ -1380,10 +1380,10 @@ machine scan_component_auth_indexed(
                                     )
                             }
                         },
-                        _ -> scan_component_auth_indexed(components, row_index + 1, component_count, boundary_id, matches)
+                        false -> scan_component_auth_indexed(components, row_index + 1, component_count, boundary_id, matches)
                     }
             },
-        _ -> matches
+        false -> matches
     }
 }
 
@@ -1395,10 +1395,10 @@ public machine component_authority_indexed(
 ) -> StatusValueResult {
     transition status != RC_OK {
         true -> StatusValueResult { status: status, found: false, value: 0 },
-        _ ->
+        false ->
             match component_count > components.length {
                 true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
-                _ -> {
+                false -> {
                     let start_index: u64 = lower_bound_component(components, 0, component_count, boundary_id);
                     let matches: MatchAccumulator = scan_component_auth_indexed(
                         components,
@@ -1413,10 +1413,10 @@ public machine component_authority_indexed(
                                 found: false,
                                 value: 0
                             },
-                        _ ->
+                        false ->
                             match matches.count == 1 {
                                 true -> StatusValueResult { status: RC_OK, found: true, value: matches.value },
-                                _ -> StatusValueResult { status: RC_OK, found: false, value: 0 }
+                                false -> StatusValueResult { status: RC_OK, found: false, value: 0 }
                             }
                     }
                 }
@@ -1439,17 +1439,17 @@ machine scan_adapter_candidates_indexed(
         true ->
             match candidates[row_index].requirement_id != requirement_id {
                 true -> matches,
-                _ ->
+                false ->
                     match candidates[row_index].provider_id == provider_id && candidates[row_index].candidate_identity == realization_identity {
                         true -> {
                             let next_count: u64 = matches.count + 1;
                             let matched_machine: u64 = match matches.count == 0 {
                                 true -> candidates[row_index].machine_id,
-                                _ -> matches.value
+                                false -> matches.value
                             };
                             match next_count > 1 {
                                 true -> MatchAccumulator { count: next_count, value: matched_machine },
-                                _ ->
+                                false ->
                                     scan_adapter_candidates_indexed(
                                         candidates,
                                         row_index + 1,
@@ -1461,7 +1461,7 @@ machine scan_adapter_candidates_indexed(
                                     )
                             }
                         },
-                        _ ->
+                        false ->
                             scan_adapter_candidates_indexed(
                                 candidates,
                                 row_index + 1,
@@ -1473,7 +1473,7 @@ machine scan_adapter_candidates_indexed(
                             )
                     }
             },
-        _ -> matches
+        false -> matches
     }
 }
 
@@ -1487,16 +1487,16 @@ public machine checked_adapter_indexed(
 ) -> StatusValueResult {
     transition status != RC_OK {
         true -> StatusValueResult { status: status, found: false, value: 0 },
-        _ ->
+        false ->
             match spec.plan_target != target_profile {
                 true -> StatusValueResult { status: RC_ERR_TARGET_MISMATCH, found: false, value: 0 },
-                _ ->
+                false ->
                     match spec.binding_kind > BIND_CHECKED_ADAPTER {
                         true -> StatusValueResult { status: RC_ERR_INVALID_TAG, found: false, value: 0 },
-                        _ ->
+                        false ->
                             match spec.binding_kind != BIND_CHECKED_ADAPTER {
                                 true -> StatusValueResult { status: RC_OK, found: false, value: 0 },
-                                _ ->
+                                false ->
                                     match spec.provider_id == 0 || spec.machine_identity == 0 || (spec.has_specialization && spec.specialized_machine_identity == 0)
                                             || spec.machine_package_id != spec.origin_package_id {
                                         true -> StatusValueResult {
@@ -1504,13 +1504,13 @@ public machine checked_adapter_indexed(
                                                 found: false,
                                                 value: 0
                                             },
-                                        _ ->
+                                        false ->
                                             match candidate_count > candidates.length {
                                                 true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
-                                                _ -> {
+                                                false -> {
                                                     let realization_identity: u64 = match spec.has_specialization {
                                                         true -> spec.specialized_machine_identity,
-                                                        _ -> spec.machine_identity
+                                                        false -> spec.machine_identity
                                                     };
                                                     let start_index: u64 = lower_bound_candidate(candidates, 0, candidate_count, requirement_id);
                                                     let matches: MatchAccumulator = scan_adapter_candidates_indexed(
@@ -1524,10 +1524,10 @@ public machine checked_adapter_indexed(
                                                     );
                                                     match matches.count == 0 {
                                                         true -> StatusValueResult { status: RC_ERR_ADAPTER_NOT_INSTALLED, found: false, value: 0 },
-                                                        _ ->
+                                                        false ->
                                                             match matches.count > 1 {
                                                                 true -> StatusValueResult { status: RC_ERR_ADAPTER_DUPLICATE, found: false, value: 0 },
-                                                                _ -> StatusValueResult { status: RC_OK, found: true, value: matches.value }
+                                                                false -> StatusValueResult { status: RC_OK, found: true, value: matches.value }
                                                             }
                                                     }
                                                 }
@@ -1550,27 +1550,27 @@ public machine exact_mechanism_slice(
 ) -> StatusValueResult {
     transition status != RC_OK {
         true -> StatusValueResult { status: status, found: false, value: 0 },
-        _ ->
+        false ->
             match binding_kind > BIND_CHECKED_ADAPTER {
                 true -> StatusValueResult { status: RC_ERR_INVALID_TAG, found: false, value: 0 },
-                _ ->
+                false ->
                     match mechanism_count > mechanisms.length {
                         true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
-                        _ -> {
+                        false -> {
                             let found_index: u64 = binary_search_mechanism(mechanisms, 0, mechanism_count, boundary_id);
                             match found_index >= mechanism_count {
                                 true -> StatusValueResult { status: RC_ERR_NO_ADMITTED_MECHANISM, found: false, value: 0 },
-                                _ -> {
+                                false -> {
                                     let mechanism: MechanismIndexRow = mechanisms[found_index];
                                     match mechanism.mech_kind > MECH_SYSCALL {
                                         true -> StatusValueResult { status: RC_ERR_INVALID_TAG, found: false, value: 0 },
-                                        _ -> {
+                                        false -> {
                                             let role_matches: bool8 = match binding_kind == BIND_COMPILER_INTRINSIC && mechanism.mech_kind == MECH_COMPILER_INTRINSIC {
                                                 true -> true,
-                                                _ ->
+                                                false ->
                                                     match binding_kind == BIND_IMPORT && mechanism.mech_kind == MECH_NORMALIZED_FOREIGN {
                                                         true -> true,
-                                                        _ ->
+                                                        false ->
                                                             (binding_kind == BIND_SYSCALL && mechanism.mech_kind == MECH_SYSCALL && mechanism.syscall_number == syscall_number
                                                                 && mechanism.syscall_target == target_profile)
                                                     }
@@ -1581,7 +1581,7 @@ public machine exact_mechanism_slice(
                                                         found: false,
                                                         value: 0
                                                     },
-                                                _ -> StatusValueResult { status: RC_OK, found: true, value: mechanism.mechanism_id }
+                                                false -> StatusValueResult { status: RC_OK, found: true, value: mechanism.mechanism_id }
                                             }
                                         }
                                     }
@@ -1615,9 +1615,9 @@ machine primitive_lifecycles_are_sorted(
         true ->
             match row_index > 0 && primitive_lifecycle_greater(lifecycles[row_index - 1], lifecycles[row_index]) {
                 true -> false,
-                _ -> primitive_lifecycles_are_sorted(lifecycles, row_index + 1, lifecycle_count)
+                false -> primitive_lifecycles_are_sorted(lifecycles, row_index + 1, lifecycle_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1726,7 +1726,7 @@ machine collect_primitive_lifecycles(
                 true ->
                     match write_index >= out_lifecycles.length {
                         true -> StatusCountResult { status: RC_ERR_CAPACITY, count: 0 },
-                        _ -> {
+                        false -> {
                             out_lifecycles[write_index] = PrimitiveLifecycleIndexRow {
                                 boundary_id: plans[plan_index].boundary_id,
                                 operation: plans[plan_index].operation,
@@ -1735,9 +1735,9 @@ machine collect_primitive_lifecycles(
                             collect_primitive_lifecycles(plans, plan_index + 1, plan_count, out_lifecycles, write_index + 1)
                         }
                     },
-                _ -> collect_primitive_lifecycles(plans, plan_index + 1, plan_count, out_lifecycles, write_index)
+                false -> collect_primitive_lifecycles(plans, plan_index + 1, plan_count, out_lifecycles, write_index)
             },
-        _ -> StatusCountResult { status: RC_OK, count: write_index }
+        false -> StatusCountResult { status: RC_OK, count: write_index }
     }
 }
 
@@ -1757,12 +1757,12 @@ machine lower_bound_primitive_lifecycle(
                 true ->
                     match lifecycles[mid_index].boundary_id < boundary_id {
                         true -> lower_bound_primitive_lifecycle(lifecycles, mid_index + 1, high_index, boundary_id),
-                        _ -> lower_bound_primitive_lifecycle(lifecycles, low_index, mid_index, boundary_id)
+                        false -> lower_bound_primitive_lifecycle(lifecycles, low_index, mid_index, boundary_id)
                     },
-                _ -> low_index
+                false -> low_index
             }
         },
-        _ -> low_index
+        false -> low_index
     }
 }
 
@@ -1773,18 +1773,18 @@ public machine index_primitive_lifecycles_into(
 ) -> StatusCountResult {
     transition plan_count > plans.length {
         true -> StatusCountResult { status: RC_ERR_CAPACITY, count: 0 },
-        _ -> {
+        false -> {
             let collected: StatusCountResult = collect_primitive_lifecycles(plans, 0, plan_count, out_lifecycles, 0);
             match collected.status != RC_OK {
                 true -> collected,
-                _ -> {
+                false -> {
                     match collected.count > 1 {
                         true ->
                             match primitive_lifecycles_are_sorted(@out_lifecycles[..], 0, collected.count) {
                                 true -> {},
-                                _ -> sort_primitive_lifecycles_heapsort(out_lifecycles, collected.count)
+                                false -> sort_primitive_lifecycles_heapsort(out_lifecycles, collected.count)
                             },
-                        _ -> {}
+                        false -> {}
                     };
                     collected
                 }
@@ -1801,7 +1801,7 @@ public machine lookup_primitive_lifecycle_indexed(
 ) -> LookupResult {
     transition status != RC_OK || lifecycle_count > lifecycles.length {
         true -> LookupResult { found: false, value: 0, extra: 0 },
-        _ -> {
+        false -> {
             let found_index: u64 = lower_bound_primitive_lifecycle(lifecycles, 0, lifecycle_count, boundary_id);
             match found_index < lifecycle_count && lifecycles[found_index].boundary_id == boundary_id {
                 true -> LookupResult {
@@ -1809,7 +1809,7 @@ public machine lookup_primitive_lifecycle_indexed(
                         value: lifecycles[found_index].operation,
                         extra: lifecycles[found_index].source_index
                     },
-                _ -> LookupResult { found: false, value: 0, extra: 0 }
+                false -> LookupResult { found: false, value: 0, extra: 0 }
             }
         }
     }

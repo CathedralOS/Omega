@@ -171,7 +171,7 @@ public machine normalized_foreign_terminal_mechanism(
                 locator_digest: locator_digest,
                 contract_commitment: validated_commitment
             },
-        _ -> ForeignMechanismResult {
+        false -> ForeignMechanismResult {
                 status: ERR_PLAN_NOT_CANONICAL,
                 locator_digest: 0,
                 contract_commitment: 0
@@ -197,14 +197,14 @@ machine find_unique_boundary(
                 true ->
                     match matches == 0 {
                         true -> find_unique_boundary(decls, count, boundary, idx + 1, idx, 1),
-                        _ -> count
+                        false -> count
                     },
-                _ -> find_unique_boundary(decls, count, boundary, idx + 1, first_idx, matches)
+                false -> find_unique_boundary(decls, count, boundary, idx + 1, first_idx, matches)
             },
-        _ ->
+        false ->
             match matches == 1 {
                 true -> first_idx,
-                _ -> count
+                false -> count
             }
     }
 }
@@ -226,14 +226,14 @@ machine find_unique_flat_boundary(
                 true ->
                     match matches == 0 {
                         true -> find_unique_flat_boundary(decls, count, boundary, idx + 1, idx, 1),
-                        _ -> count
+                        false -> count
                     },
-                _ -> find_unique_flat_boundary(decls, count, boundary, idx + 1, first_idx, matches)
+                false -> find_unique_flat_boundary(decls, count, boundary, idx + 1, first_idx, matches)
             },
-        _ ->
+        false ->
             match matches == 1 {
                 true -> first_idx,
-                _ -> count
+                false -> count
             }
     }
 }
@@ -255,14 +255,14 @@ machine find_unique_structural_type(
                 true ->
                     match matches == 0 {
                         true -> find_unique_structural_type(types, count, type_id, idx + 1, idx, 1),
-                        _ -> count
+                        false -> count
                     },
-                _ -> find_unique_structural_type(types, count, type_id, idx + 1, first_idx, matches)
+                false -> find_unique_structural_type(types, count, type_id, idx + 1, first_idx, matches)
             },
-        _ ->
+        false ->
             match matches == 1 {
                 true -> first_idx,
-                _ -> count
+                false -> count
             }
     }
 }
@@ -285,9 +285,9 @@ machine accesses_match_span_loop(
         true ->
             match call_accesses[call_start + i] != decl_params[decl_start + i].access {
                 true -> false,
-                _ -> accesses_match_span_loop(call_accesses, call_start, decl_params, decl_start, n, i + 1)
+                false -> accesses_match_span_loop(call_accesses, call_start, decl_params, decl_start, n, i + 1)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -307,7 +307,7 @@ machine stream_check_syscall_calls(
             let c: SyscallCallSite = calls[idx];
             match c.boundary != boundary {
                 true -> stream_check_syscall_calls(calls, call_count, boundary, decl, struct_n, idx + 1, has_call),
-                _ ->
+                false ->
                     match c.scalar_arg_count != decl.scalar_count || c.structural_arg_count != decl.structural_count || !accesses_match_span_loop(
                             @c.structural_accesses[..],
                             0,
@@ -317,14 +317,14 @@ machine stream_check_syscall_calls(
                             0
                         ) {
                         true -> ERR_CALL_CONTRACT_MISMATCH,
-                        _ -> stream_check_syscall_calls(calls, call_count, boundary, decl, struct_n, idx + 1, true)
+                        false -> stream_check_syscall_calls(calls, call_count, boundary, decl, struct_n, idx + 1, true)
                     }
             }
         },
-        _ ->
+        false ->
             match has_call {
                 true -> EM_OK,
-                _ -> ERR_NO_CALL_OCCURRENCE
+                false -> ERR_NO_CALL_OCCURRENCE
             }
     }
 }
@@ -349,13 +349,13 @@ machine stream_check_flat_syscall_calls(
             let c: FlatSyscallCallSite = calls[idx];
             match c.boundary != boundary {
                 true -> stream_check_flat_syscall_calls(calls, call_count, call_accesses, boundary, decl, structurals, idx + 1, has_call),
-                _ ->
+                false ->
                     match c.scalar_arg_count != decl.scalar_count || c.structural_arg_count != decl.structural_count {
                         true -> ERR_CALL_CONTRACT_MISMATCH,
-                        _ ->
+                        false ->
                             match c.structural_access_start > call_accesses.length || decl.structural_count > call_accesses.length - c.structural_access_start {
                                 true -> ERR_CAPACITY,
-                                _ ->
+                                false ->
                                     match !accesses_match_span_loop(
                                             call_accesses,
                                             c.structural_access_start,
@@ -365,16 +365,16 @@ machine stream_check_flat_syscall_calls(
                                             0
                                         ) {
                                         true -> ERR_CALL_CONTRACT_MISMATCH,
-                                        _ -> stream_check_flat_syscall_calls(calls, call_count, call_accesses, boundary, decl, structurals, idx + 1, true)
+                                        false -> stream_check_flat_syscall_calls(calls, call_count, call_accesses, boundary, decl, structurals, idx + 1, true)
                                     }
                             }
                     }
             }
         },
-        _ ->
+        false ->
             match has_call {
                 true -> EM_OK,
-                _ -> ERR_NO_CALL_OCCURRENCE
+                false -> ERR_NO_CALL_OCCURRENCE
             }
     }
 }
@@ -396,14 +396,14 @@ machine count_param_lanes_span(
             let lane: u64 = order[order_start + idx];
             match lane == LANE_SCALAR {
                 true -> count_param_lanes_span(order, order_start, order_len, idx + 1, scalars + 1, structurals, exp_scalars, exp_structurals),
-                _ ->
+                false ->
                     match lane == LANE_STRUCTURAL {
                         true -> count_param_lanes_span(order, order_start, order_len, idx + 1, scalars, structurals + 1, exp_scalars, exp_structurals),
-                        _ -> false
+                        false -> false
                     }
             }
         },
-        _ -> {
+        false -> {
             scalars == exp_scalars && structurals == exp_structurals
         }
     }
@@ -428,7 +428,7 @@ machine encode_scalars_span_loop(
                         syscall_number: 0,
                         contract_commitment: 0
                     },
-                _ ->
+                false ->
                     match s.kind == SCALAR_INT_UNBOUNDED {
                         true -> SyscallMechanismResult {
                                 status: ERR_UNBOUNDED_INT_UNSUPPORTED,
@@ -436,7 +436,7 @@ machine encode_scalars_span_loop(
                                 syscall_number: 0,
                                 contract_commitment: 0
                             },
-                        _ ->
+                        false ->
                             match s.kind == 0 || s.kind > SCALAR_CALLABLE {
                                 true -> SyscallMechanismResult {
                                         status: ERR_UNKNOWN_SCALAR_KIND,
@@ -444,12 +444,12 @@ machine encode_scalars_span_loop(
                                         syscall_number: 0,
                                         contract_commitment: 0
                                     },
-                                _ -> encode_scalars_span_loop(scalars, scalar_start, n, idx + 1, acc ^ s.kind ^ s.signed ^ s.bits)
+                                false -> encode_scalars_span_loop(scalars, scalar_start, n, idx + 1, acc ^ s.kind ^ s.signed ^ s.bits)
                             }
                     }
             }
         },
-        _ -> SyscallMechanismResult {
+        false -> SyscallMechanismResult {
                 status: EM_OK,
                 target: 0,
                 syscall_number: 0,
@@ -479,7 +479,7 @@ machine encode_structurals_span_loop(
                         syscall_number: 0,
                         contract_commitment: 0
                     },
-                _ ->
+                false ->
                     match p.position != idx {
                         true -> SyscallMechanismResult {
                                 status: ERR_NONCANONICAL_PARAM_POS,
@@ -487,7 +487,7 @@ machine encode_structurals_span_loop(
                                 syscall_number: 0,
                                 contract_commitment: 0
                             },
-                        _ -> {
+                        false -> {
                             let c_idx: u64 = find_unique_structural_type(types, type_count, p.structural_type, 0, type_count, 0);
                             match c_idx < type_count && c_idx < types.length {
                                 true -> {
@@ -500,7 +500,7 @@ machine encode_structurals_span_loop(
                                                 syscall_number: 0,
                                                 contract_commitment: 0
                                             },
-                                        _ ->
+                                        false ->
                                             encode_structurals_span_loop(
                                                 params,
                                                 param_start,
@@ -512,7 +512,8 @@ machine encode_structurals_span_loop(
                                             )
                                     }
                                 },
-                                _ -> SyscallMechanismResult {
+                                false ->
+                                    SyscallMechanismResult {
                                         status: ERR_STRUCTURAL_CARRIER_NOT_UNIQUE,
                                         target: 0,
                                         syscall_number: 0,
@@ -523,7 +524,7 @@ machine encode_structurals_span_loop(
                     }
             }
         },
-        _ -> SyscallMechanismResult {
+        false -> SyscallMechanismResult {
                 status: EM_OK,
                 target: 0,
                 syscall_number: 0,
@@ -551,25 +552,25 @@ public machine conservative_syscall_terminal_mechanism(
             fail.status = ERR_PLAN_PSI_MISMATCH;
             fail
         },
-        _ ->
+        false ->
             match target != TARGET_LINUX_X64 && target != TARGET_LINUX_ARM64 && target != TARGET_LINUX_RISCV64 {
                 true -> {
                     fail.status = ERR_UNSUPPORTED_TARGET;
                     fail
                 },
-                _ ->
+                false ->
                     match syscall_number > U32_MAX {
                         true -> {
                             fail.status = ERR_SYSCALL_NUMBER_RANGE;
                             fail
                         },
-                        _ ->
+                        false ->
                             match decl_count > decls.length || call_count > calls.length || type_count > types.length {
                                 true -> {
                                     fail.status = ERR_CAPACITY;
                                     fail
                                 },
-                                _ -> {
+                                false -> {
                                     let d_idx: u64 = find_unique_boundary(decls, decl_count, boundary, 0, decl_count, 0);
                                     match d_idx < decl_count && d_idx < decls.length {
                                         true -> {
@@ -579,13 +580,13 @@ public machine conservative_syscall_terminal_mechanism(
                                                     fail.status = ERR_EMPTY_BOUNDARY_IDENTITY;
                                                     fail
                                                 },
-                                                _ ->
+                                                false ->
                                                     match decl.requires_count != 0 {
                                                         true -> {
                                                             fail.status = ERR_STRUCTURAL_REQS_UNSUPPORTED;
                                                             fail
                                                         },
-                                                        _ ->
+                                                        false ->
                                                             match decl.structural_count <= MAX_PARAMS && decl.scalar_count <= MAX_PARAMS && decl.order_len <= MAX_PARAMS {
                                                                 false -> {
                                                                     fail.status = ERR_CAPACITY;
@@ -609,7 +610,7 @@ public machine conservative_syscall_terminal_mechanism(
                                                                             fail.status = call_rc;
                                                                             fail
                                                                         },
-                                                                        _ ->
+                                                                        false ->
                                                                             match !count_param_lanes_span(
                                                                                     @decl.parameter_order[..],
                                                                                     0,
@@ -624,7 +625,7 @@ public machine conservative_syscall_terminal_mechanism(
                                                                                     fail.status = ERR_INVALID_PARAM_ORDER;
                                                                                     fail
                                                                                 },
-                                                                                _ -> {
+                                                                                false -> {
                                                                                     let sr: SyscallMechanismResult = encode_scalars_span_loop(
                                                                                         @decl.scalars[..],
                                                                                         0,
@@ -634,7 +635,7 @@ public machine conservative_syscall_terminal_mechanism(
                                                                                     );
                                                                                     match sr.status != EM_OK {
                                                                                         true -> sr,
-                                                                                        _ -> {
+                                                                                        false -> {
                                                                                             let tr: SyscallMechanismResult = encode_structurals_span_loop(
                                                                                                 @decl.structurals[..],
                                                                                                 0,
@@ -646,7 +647,7 @@ public machine conservative_syscall_terminal_mechanism(
                                                                                             );
                                                                                             match tr.status != EM_OK {
                                                                                                 true -> tr,
-                                                                                                _ ->
+                                                                                                false ->
                                                                                                     SyscallMechanismResult {
                                                                                                         status: EM_OK,
                                                                                                         target: target,
@@ -664,7 +665,7 @@ public machine conservative_syscall_terminal_mechanism(
                                                     }
                                             }
                                         },
-                                        _ -> {
+                                        false -> {
                                             fail.status = ERR_BOUNDARY_DECL_NOT_UNIQUE;
                                             fail
                                         }
@@ -699,25 +700,25 @@ public machine conservative_syscall_terminal_mechanism_csr(
             fail.status = ERR_PLAN_PSI_MISMATCH;
             fail
         },
-        _ ->
+        false ->
             match target != TARGET_LINUX_X64 && target != TARGET_LINUX_ARM64 && target != TARGET_LINUX_RISCV64 {
                 true -> {
                     fail.status = ERR_UNSUPPORTED_TARGET;
                     fail
                 },
-                _ ->
+                false ->
                     match syscall_number > U32_MAX {
                         true -> {
                             fail.status = ERR_SYSCALL_NUMBER_RANGE;
                             fail
                         },
-                        _ ->
+                        false ->
                             match decl_count > decls.length || call_count > calls.length || type_count > types.length {
                                 true -> {
                                     fail.status = ERR_CAPACITY;
                                     fail
                                 },
-                                _ -> {
+                                false -> {
                                     let d_idx: u64 = find_unique_flat_boundary(decls, decl_count, boundary, 0, decl_count, 0);
                                     match d_idx < decl_count && d_idx < decls.length {
                                         true -> {
@@ -727,13 +728,13 @@ public machine conservative_syscall_terminal_mechanism_csr(
                                                     fail.status = ERR_EMPTY_BOUNDARY_IDENTITY;
                                                     fail
                                                 },
-                                                _ ->
+                                                false ->
                                                     match decl.requires_count != 0 {
                                                         true -> {
                                                             fail.status = ERR_STRUCTURAL_REQS_UNSUPPORTED;
                                                             fail
                                                         },
-                                                        _ ->
+                                                        false ->
                                                             match decl.order_start <= parameter_orders.length && decl.order_len <= parameter_orders.length - decl.order_start
                                                                     && decl.scalar_start <= scalars.length && decl.scalar_count <= scalars.length - decl.scalar_start
                                                                     && decl.structural_start <= structurals.length && decl.structural_count <= structurals.length - decl.structural_start {
@@ -757,7 +758,7 @@ public machine conservative_syscall_terminal_mechanism_csr(
                                                                             fail.status = call_rc;
                                                                             fail
                                                                         },
-                                                                        _ ->
+                                                                        false ->
                                                                             match !count_param_lanes_span(
                                                                                     parameter_orders,
                                                                                     decl.order_start,
@@ -772,7 +773,7 @@ public machine conservative_syscall_terminal_mechanism_csr(
                                                                                     fail.status = ERR_INVALID_PARAM_ORDER;
                                                                                     fail
                                                                                 },
-                                                                                _ -> {
+                                                                                false -> {
                                                                                     let sr: SyscallMechanismResult = encode_scalars_span_loop(
                                                                                         scalars,
                                                                                         decl.scalar_start,
@@ -782,7 +783,7 @@ public machine conservative_syscall_terminal_mechanism_csr(
                                                                                     );
                                                                                     match sr.status != EM_OK {
                                                                                         true -> sr,
-                                                                                        _ -> {
+                                                                                        false -> {
                                                                                             let tr: SyscallMechanismResult = encode_structurals_span_loop(
                                                                                                 structurals,
                                                                                                 decl.structural_start,
@@ -794,7 +795,7 @@ public machine conservative_syscall_terminal_mechanism_csr(
                                                                                             );
                                                                                             match tr.status != EM_OK {
                                                                                                 true -> tr,
-                                                                                                _ ->
+                                                                                                false ->
                                                                                                     SyscallMechanismResult {
                                                                                                         status: EM_OK,
                                                                                                         target: target,
@@ -812,7 +813,7 @@ public machine conservative_syscall_terminal_mechanism_csr(
                                                     }
                                             }
                                         },
-                                        _ -> {
+                                        false -> {
                                             fail.status = ERR_BOUNDARY_DECL_NOT_UNIQUE;
                                             fail
                                         }
@@ -844,10 +845,10 @@ machine verify_posix_pairs_loop(
                         status: ERR_POSIX_CONTRACT_REFUSED,
                         checked_contract_digest: 0
                     },
-                _ -> verify_posix_pairs_loop(pairs, n, idx + 1, acc ^ p.machine_id ^ p.block_id ^ p.selected_site)
+                false -> verify_posix_pairs_loop(pairs, n, idx + 1, acc ^ p.machine_id ^ p.block_id ^ p.selected_site)
             }
         },
-        _ -> PosixCheckResult { status: EM_OK, checked_contract_digest: acc }
+        false -> PosixCheckResult { status: EM_OK, checked_contract_digest: acc }
     }
 }
 
@@ -870,7 +871,7 @@ public machine verify_posix_checked_mechanism(
                 status: ERR_POSIX_CONTRACT_REFUSED,
                 checked_contract_digest: 0
             },
-        _ -> verify_posix_pairs_loop(pairs, pair_count, 0, manifest_id ^ entry_id ^ boundary_id)
+        false -> verify_posix_pairs_loop(pairs, pair_count, 0, manifest_id ^ entry_id ^ boundary_id)
     }
 }
 
@@ -890,18 +891,18 @@ machine classify_posix_leaves_loop(
             // Short-circuit AdmittedPlan before contract lookup.
             match leaf.arg_contract_kind != FOREIGN_ARG_ADMITTED_PLAN || leaf.has_contract != 1 || leaf.supplied_classified != 0 {
                 true -> classify_posix_leaves_loop(leaves, n, idx + 1, checked_digest, checked_ok, upgraded_count),
-                _ ->
+                false ->
                     match checked_ok == 1 {
                         true -> {
                             leaves[idx].arg_contract_kind = FOREIGN_ARG_CHECKED;
                             leaves[idx].checked_contract_digest = checked_digest;
                             classify_posix_leaves_loop(leaves, n, idx + 1, checked_digest, checked_ok, upgraded_count + 1)
                         },
-                        _ -> classify_posix_leaves_loop(leaves, n, idx + 1, checked_digest, checked_ok, upgraded_count)
+                        false -> classify_posix_leaves_loop(leaves, n, idx + 1, checked_digest, checked_ok, upgraded_count)
                     }
             }
         },
-        _ -> upgraded_count
+        false -> upgraded_count
     }
 }
 
@@ -913,6 +914,6 @@ public machine classify_checked_posix_calls(
 ) -> u64 {
     transition leaf_count > leaves.length {
         true -> 0,
-        _ -> classify_posix_leaves_loop(leaves, leaf_count, 0, checked_digest, checked_ok, 0)
+        false -> classify_posix_leaves_loop(leaves, leaf_count, 0, checked_digest, checked_ok, 0)
     }
 }

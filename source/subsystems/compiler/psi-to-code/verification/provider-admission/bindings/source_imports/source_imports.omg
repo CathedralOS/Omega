@@ -179,7 +179,7 @@ machine cb_site_lt(
 ) -> bool8 {
     transition a.machine_id < b.machine_id {
         true -> true,
-        _ -> (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
+        false -> (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
     }
 }
 
@@ -197,13 +197,13 @@ public machine require_exact_native_declaration_abi(
 ) -> u64 {
     transition !row.has_calling_signature {
         true -> SI_OK,
-        _ ->
+        false ->
             match row.calling_signature != abi_id {
                 true -> SI_ERR_DECL_ABI_SIGNATURE_MISMATCH,
-                _ ->
+                false ->
                     match row.declared_requirement_id != abi_requirement_id {
                         true -> SI_ERR_DECL_ABI_METHOD_MISMATCH,
-                        _ -> SI_OK
+                        false -> SI_OK
                     }
             }
     }
@@ -226,7 +226,7 @@ machine copy_bounds_loop(
             dst[i] = src[i];
             copy_bounds_loop(src, dst, i + 1, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -241,9 +241,9 @@ machine bounds_is_sorted(
         true ->
             match i > 0 && arr[i].boundary_id < arr[i - 1].boundary_id {
                 true -> false,
-                _ -> bounds_is_sorted(arr, i + 1, n)
+                false -> bounds_is_sorted(arr, i + 1, n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -258,9 +258,9 @@ machine bounds_is_strictly_sorted(
         true ->
             match i > 0 && arr[i].boundary_id <= arr[i - 1].boundary_id {
                 true -> false,
-                _ -> bounds_is_strictly_sorted(arr, i + 1, n)
+                false -> bounds_is_strictly_sorted(arr, i + 1, n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -361,9 +361,9 @@ machine bounds_all_have_identity(
         true ->
             match !arr[i].has_identity {
                 true -> false,
-                _ -> bounds_all_have_identity(arr, i + 1, n)
+                false -> bounds_all_have_identity(arr, i + 1, n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -378,9 +378,9 @@ machine bounds_has_dup(
         true ->
             match i > 0 && arr[i].boundary_id == arr[i - 1].boundary_id {
                 true -> true,
-                _ -> bounds_has_dup(arr, i + 1, n)
+                false -> bounds_has_dup(arr, i + 1, n)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -400,16 +400,16 @@ machine bsearch_bound(
                 true ->
                     match arr[mid].boundary_id == bid {
                         true -> mid,
-                        _ ->
+                        false ->
                             match arr[mid].boundary_id < bid {
                                 true -> bsearch_bound(arr, mid + 1, hi, bid),
-                                _ -> bsearch_bound(arr, lo, mid, bid)
+                                false -> bsearch_bound(arr, lo, mid, bid)
                             }
                     },
-                _ -> arr.length
+                false -> arr.length
             }
         },
-        _ -> arr.length
+        false -> arr.length
     }
 }
 
@@ -435,7 +435,7 @@ machine fill_cb_sites_loop(
             };
             fill_cb_sites_loop(cbs, sites, i + 1, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -450,9 +450,9 @@ machine cb_sites_is_sorted(
         true ->
             match i > 0 && cb_site_lt(arr[i], arr[i - 1]) {
                 true -> false,
-                _ -> cb_sites_is_sorted(arr, i + 1, n)
+                false -> cb_sites_is_sorted(arr, i + 1, n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -555,12 +555,12 @@ machine dedup_cb_sites_loop(
         true ->
             match write > 0 && cb_site_eq(arr[read], arr[write - 1]) {
                 true -> dedup_cb_sites_loop(arr, read + 1, write, n),
-                _ -> {
+                false -> {
                     arr[write] = arr[read];
                     dedup_cb_sites_loop(arr, read + 1, write + 1, n)
                 }
             },
-        _ -> write
+        false -> write
     }
 }
 
@@ -580,16 +580,16 @@ machine bsearch_cb_site(
                 true ->
                     match cb_site_eq(arr[mid], target) {
                         true -> mid,
-                        _ ->
+                        false ->
                             match cb_site_lt(arr[mid], target) {
                                 true -> bsearch_cb_site(arr, mid + 1, hi, target),
-                                _ -> bsearch_cb_site(arr, lo, mid, target)
+                                false -> bsearch_cb_site(arr, lo, mid, target)
                             }
                     },
-                _ -> arr.length
+                false -> arr.length
             }
         },
-        _ -> arr.length
+        false -> arr.length
     }
 }
 
@@ -613,12 +613,12 @@ machine bsearch_demanded_pos(
                 true ->
                     match arr[mid].boundary_id < bid {
                         true -> bsearch_demanded_pos(arr, mid + 1, hi, bid),
-                        _ -> bsearch_demanded_pos(arr, lo, mid, bid)
+                        false -> bsearch_demanded_pos(arr, lo, mid, bid)
                     },
-                _ -> lo
+                false -> lo
             }
         },
-        _ -> lo
+        false -> lo
     }
 }
 
@@ -633,9 +633,9 @@ machine demanded_is_strictly_sorted(
         true ->
             match i > 0u64 && arr[i].boundary_id <= arr[i - 1u64].boundary_id {
                 true -> false,
-                _ -> demanded_is_strictly_sorted(arr, i + 1u64, n)
+                false -> demanded_is_strictly_sorted(arr, i + 1u64, n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -656,10 +656,10 @@ machine sift_down_demanded(
                     let right_child: u64 = heap_size - (tail_count - 1u64);
                     match arr[right_child].boundary_id > arr[left_child].boundary_id {
                         true -> right_child,
-                        _ -> left_child
+                        false -> left_child
                     }
                 },
-                _ -> left_child
+                false -> left_child
             };
             transition heap_size - largest_child < heap_size - root_index && arr[largest_child].boundary_id > arr[root_index].boundary_id {
                 true -> {
@@ -668,10 +668,10 @@ machine sift_down_demanded(
                     arr[largest_child] = saved_root;
                     sift_down_demanded(arr, largest_child, heap_size)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -688,7 +688,7 @@ machine build_demanded_heap(
             sift_down_demanded(arr, root_index, heap_size);
             build_demanded_heap(arr, heap_size, root_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -707,7 +707,7 @@ machine drain_demanded_heap(
             sift_down_demanded(arr, 0u64, last_index);
             drain_demanded_heap(arr, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -725,13 +725,13 @@ machine dedup_demanded_loop(
             let cur: DemandedRow = arr[read];
             match write > 0u64 && arr[write - 1u64].boundary_id == cur.boundary_id {
                 true -> dedup_demanded_loop(arr, read + 1u64, write, n),
-                _ -> {
+                false -> {
                     arr[write] = cur;
                     dedup_demanded_loop(arr, read + 1u64, write + 1u64, n)
                 }
             }
         },
-        _ -> write
+        false -> write
     }
 }
 
@@ -743,10 +743,10 @@ machine sort_and_dedup_demanded(
     ensures result <= n {
     match n <= 1u64 {
         true -> n,
-        _ ->
+        false ->
             match demanded_is_strictly_sorted(@arr[..], 1u64, n) {
                 true -> n,
-                _ -> {
+                false -> {
                     build_demanded_heap(arr, n, n / 2u64);
                     drain_demanded_heap(arr, n);
                     dedup_demanded_loop(arr, 0u64, 0u64, n)
@@ -767,17 +767,17 @@ machine push_demanded_buffered(
     fresh.requirement_id = req_id;
     transition n > arr.length {
         true -> false,
-        _ ->
+        false ->
             match n > 0u64 && arr[n - 1u64].boundary_id == bid {
                 true -> true,
-                _ ->
+                false ->
                     match n < arr.length {
                         true -> {
                             arr[n] = fresh;
                             $len = n + 1u64;
                             true
                         },
-                        _ -> {
+                        false -> {
                             let compacted: u64 = sort_and_dedup_demanded(arr, n);
                             let pos: u64 = bsearch_demanded_pos(@arr[..], 0u64, compacted, bid);
                             match pos < compacted && pos < arr.length && arr[pos].boundary_id == bid {
@@ -785,14 +785,14 @@ machine push_demanded_buffered(
                                     $len = compacted;
                                     true
                                 },
-                                _ ->
+                                false ->
                                     match compacted < arr.length {
                                         true -> {
                                             arr[compacted] = fresh;
                                             $len = compacted + 1u64;
                                             true
                                         },
-                                        _ -> false
+                                        false -> false
                                     }
                             }
                         }
@@ -816,9 +816,9 @@ machine exp_is_sorted(
         true ->
             match i > 0 && arr[i].expected_req < arr[i - 1].expected_req {
                 true -> false,
-                _ -> exp_is_sorted(arr, i + 1, n)
+                false -> exp_is_sorted(arr, i + 1, n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -924,12 +924,12 @@ machine partition_point_exp_lt(
                 true ->
                     match arr[mid].expected_req < req {
                         true -> partition_point_exp_lt(arr, mid + 1, hi, req),
-                        _ -> partition_point_exp_lt(arr, lo, mid, req)
+                        false -> partition_point_exp_lt(arr, lo, mid, req)
                     },
-                _ -> lo
+                false -> lo
             }
         },
-        _ -> lo
+        false -> lo
     }
 }
 
@@ -949,12 +949,12 @@ machine partition_point_exp_eq(
                 true ->
                     match arr[mid].expected_req == req {
                         true -> partition_point_exp_eq(arr, mid + 1, hi, req),
-                        _ -> partition_point_exp_eq(arr, lo, mid, req)
+                        false -> partition_point_exp_eq(arr, lo, mid, req)
                     },
-                _ -> lo
+                false -> lo
             }
         },
-        _ -> lo
+        false -> lo
     }
 }
 
@@ -973,9 +973,9 @@ machine validate_plan_ops_kinds(
         true ->
             match ops[i].kind > OP_EXTERNAL_COMPLETION {
                 true -> false,
-                _ -> validate_plan_ops_kinds(ops, i + 1, ops_n)
+                false -> validate_plan_ops_kinds(ops, i + 1, ops_n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -990,9 +990,9 @@ machine validate_plan_rows_kinds(
         true ->
             match rows[i].binding_kind > BIND_SYSCALL {
                 true -> false,
-                _ -> validate_plan_rows_kinds(rows, i + 1, plan_n)
+                false -> validate_plan_rows_kinds(rows, i + 1, plan_n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1014,17 +1014,17 @@ machine scan_plan_ops_loop(
             let op: PlanOp = ops[i];
             match op.kind == OP_OTHER {
                 true -> scan_plan_ops_loop(ops, i + 1, ops_n, bounds, bounds_n, demanded, demanded_len, cb_sites, cb_sites_n),
-                _ ->
+                false ->
                     match op.kind != OP_BOUNDARY_CALL && op.kind != OP_EXTERNAL_COMPLETION {
                         true -> SI_ERR_INVALID_INPUT,
-                        _ -> {
+                        false -> {
                             let b_idx: u64 = bsearch_bound(bounds, 0, bounds_n, op.boundary_id);
                             match b_idx >= bounds_n || b_idx >= bounds.length {
                                 true -> SI_ERR_ABSENT_BOUNDARY,
-                                _ ->
+                                false ->
                                     match !push_demanded_buffered(demanded, demanded_len, op.boundary_id, bounds[b_idx].requirement_id) {
                                         true -> SI_ERR_CAPACITY,
-                                        _ -> {
+                                        false -> {
                                             match cb_sites_n > 0 && op.kind == OP_BOUNDARY_CALL {
                                                 true -> {
                                                     let needle: CallbackSiteEntry = CallbackSiteEntry {
@@ -1042,19 +1042,19 @@ machine scan_plan_ops_loop(
                                                                     cb_sites[c_idx].boundary_id = op.boundary_id;
                                                                     cb_sites[c_idx].seen_count = 1;
                                                                 },
-                                                                _ ->
+                                                                false ->
                                                                     match prev_c < 1073741824u64 {
                                                                         true -> {
                                                                             cb_sites[c_idx].seen_count = prev_c + 1;
                                                                         },
-                                                                        _ -> {}
+                                                                        false -> {}
                                                                     }
                                                             };
                                                         },
-                                                        _ -> {}
+                                                        false -> {}
                                                     };
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             scan_plan_ops_loop(ops, i + 1, ops_n, bounds, bounds_n, demanded, demanded_len, cb_sites, cb_sites_n)
                                         }
@@ -1064,7 +1064,7 @@ machine scan_plan_ops_loop(
                     }
             }
         },
-        _ -> SI_OK
+        false -> SI_OK
     }
 }
 
@@ -1079,9 +1079,9 @@ machine targets_is_strictly_sorted(
         true ->
             match i > 0 && targets[i].source_requirement_id <= targets[i - 1].source_requirement_id {
                 true -> false,
-                _ -> targets_is_strictly_sorted(targets, i + 1, n)
+                false -> targets_is_strictly_sorted(targets, i + 1, n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1139,9 +1139,9 @@ machine find_target_for_req(
         true ->
             match targets[i].source_requirement_id == req_id {
                 true -> i,
-                _ -> find_target_for_req(targets, i + 1, n, req_id)
+                false -> find_target_for_req(targets, i + 1, n, req_id)
             },
-        _ -> n
+        false -> n
     }
 }
 
@@ -1177,13 +1177,13 @@ machine build_expected_reqs_loop(
                             $exp_len = cur + 1;
                             build_expected_reqs_loop(demanded, i + 1, demanded_n, targets, targets_n, targets_sorted, exp, exp_len)
                         },
-                        _ -> SI_ERR_CAPACITY
+                        false -> SI_ERR_CAPACITY
                     }
                 },
-                _ -> build_expected_reqs_loop(demanded, i + 1, demanded_n, targets, targets_n, targets_sorted, exp, exp_len)
+                false -> build_expected_reqs_loop(demanded, i + 1, demanded_n, targets, targets_n, targets_sorted, exp, exp_len)
             }
         },
-        _ -> SI_OK
+        false -> SI_OK
     }
 }
 
@@ -1209,7 +1209,7 @@ machine apply_plan_row_range(
                         true -> {
                             demanded[d_idx].selected_count = prev_sc + 1;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     match plan_row.binding_kind == BIND_IMPORT || plan_row.binding_kind == BIND_SYSCALL {
                         true -> {
@@ -1218,14 +1218,14 @@ machine apply_plan_row_range(
                             demanded[d_idx].selected_plan_fp = plan_row.plan_fingerprint;
                             $has_ext = true;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     apply_plan_row_range(exp, j + 1, end, plan_row_idx, plan_row, demanded, has_ext)
                 },
-                _ -> apply_plan_row_range(exp, j + 1, end, plan_row_idx, plan_row, demanded, has_ext)
+                false -> apply_plan_row_range(exp, j + 1, end, plan_row_idx, plan_row, demanded, has_ext)
             }
         },
-        _ -> SI_OK
+        false -> SI_OK
     }
 }
 
@@ -1249,17 +1249,17 @@ machine join_plan_rows_loop(
                     let end: u64 = partition_point_exp_eq(exp, start, exp_n, row.requirement_id);
                     match start <= end && end <= exp_n && end <= exp.length {
                         true -> apply_plan_row_range(exp, start, end, i, row, demanded, has_ext),
-                        _ -> SI_OK
+                        false -> SI_OK
                     }
                 },
-                _ -> SI_OK
+                false -> SI_OK
             };
             match step_st != SI_OK {
                 true -> step_st,
-                _ -> join_plan_rows_loop(plan_rows, i + 1, plan_n, exp, exp_n, demanded, has_ext)
+                false -> join_plan_rows_loop(plan_rows, i + 1, plan_n, exp, exp_n, demanded, has_ext)
             }
         },
-        _ -> SI_OK
+        false -> SI_OK
     }
 }
 
@@ -1285,14 +1285,14 @@ machine apply_external_range(
                         true -> {
                             demanded[d_idx].external_count = prev_ec + 1;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     apply_external_range(exp, j + 1, end, ext_idx, demanded)
                 },
-                _ -> apply_external_range(exp, j + 1, end, ext_idx, demanded)
+                false -> apply_external_range(exp, j + 1, end, ext_idx, demanded)
             }
         },
-        _ -> SI_OK
+        false -> SI_OK
     }
 }
 
@@ -1315,17 +1315,17 @@ machine join_externals_loop(
                     let end: u64 = partition_point_exp_eq(exp, start, exp_n, ext.requirement_id);
                     match start <= end && end <= exp_n && end <= exp.length {
                         true -> apply_external_range(exp, start, end, i, demanded),
-                        _ -> SI_OK
+                        false -> SI_OK
                     }
                 },
-                _ -> SI_OK
+                false -> SI_OK
             };
             match step_st != SI_OK {
                 true -> step_st,
-                _ -> join_externals_loop(exts, i + 1, ext_n, exp, exp_n, demanded)
+                false -> join_externals_loop(exts, i + 1, ext_n, exp, exp_n, demanded)
             }
         },
-        _ -> SI_OK
+        false -> SI_OK
     }
 }
 
@@ -1348,14 +1348,14 @@ machine join_native_bindings_loop(
                         true -> {
                             demanded[pos].native_binding_count = prev_nb + 1;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     join_native_bindings_loop(nbs, i + 1, nb_n, demanded, demanded_n)
                 },
-                _ -> join_native_bindings_loop(nbs, i + 1, nb_n, demanded, demanded_n)
+                false -> join_native_bindings_loop(nbs, i + 1, nb_n, demanded, demanded_n)
             }
         },
-        _ -> SI_OK
+        false -> SI_OK
     }
 }
 
@@ -1383,13 +1383,13 @@ machine find_installed_calling_by_abi(
                 true -> {
                     let first: u64 = match acc.count == 0 {
                         true -> i,
-                        _ -> acc.first_idx
+                        false -> acc.first_idx
                     };
                     find_installed_calling_by_abi(rows, i + 1, n, abi_id, CallingSearch { count: acc.count + 1, first_idx: first })
                 },
-                _ -> find_installed_calling_by_abi(rows, i + 1, n, abi_id, acc)
+                false -> find_installed_calling_by_abi(rows, i + 1, n, abi_id, acc)
             },
-        _ -> acc
+        false -> acc
     }
 }
 
@@ -1409,14 +1409,14 @@ machine authenticate_callback(
         true ->
             match drow.selected_row_idx >= plan_n {
                 true -> SI_ERR_CALLBACK_NO_UNIQUE_REGISTRAR,
-                _ -> {
+                false -> {
                     let prow: SelectedPlanRow = plan_rows[drow.selected_row_idx];
                     match prow.schema_method_matches == 0 {
                         true -> SI_ERR_CALLBACK_PROVIDER_METHOD_MISSING,
-                        _ ->
+                        false ->
                             match prow.schema_method_matches > 1 {
                                 true -> SI_ERR_CALLBACK_PROVIDER_METHOD_AMBIGUOUS,
-                                _ -> {
+                                false -> {
                                     let t_idx: u64 = find_target_for_req(targets, 0, targets_n, bound.requirement_id);
                                     let req_matches: bool8 = t_idx < targets_n && targets[t_idx].expected_requirement_id == prow.requirement_id
                                         && (!targets[t_idx].has_expected_fingerprint || targets[t_idx].expected_fingerprint == prow.plan_fingerprint);
@@ -1425,10 +1425,10 @@ machine authenticate_callback(
                                             || (prow.has_calling_signature && prow.calling_signature != cb.app_abi_id) || !req_matches || !calling_matches
                                             || cb.registrar_application_commitment != cb.app_commitment || cb.registrar_boundary_entry_plan != cb.app_plan_id {
                                         true -> SI_ERR_CALLBACK_REGISTRAR_CONTRACT_CHANGED,
-                                        _ ->
+                                        false ->
                                             match cb.expected_geometry_commitment != prow.schema_calling_commitment || !cb.geometry_matches {
                                                 true -> SI_ERR_CALLBACK_GEOMETRY_MISMATCH,
-                                                _ -> SI_OK
+                                                false -> SI_OK
                                             }
                                     }
                                 }
@@ -1436,12 +1436,12 @@ machine authenticate_callback(
                     }
                 }
             },
-        _ ->
+        false ->
             match drow.selected_count == 0 && drow.native_binding_count == 1 {
                 true ->
                     match !bound.has_abi {
                         true -> SI_ERR_ABI_MISSING,
-                        _ -> {
+                        false -> {
                             let found: CallingSearch = find_installed_calling_by_abi(
                                 installed_calling,
                                 0,
@@ -1451,24 +1451,24 @@ machine authenticate_callback(
                             );
                             match found.count != 1 || found.first_idx >= ic_n {
                                 true -> SI_ERR_CALLBACK_NO_CALLING_APP,
-                                _ -> {
+                                false -> {
                                     let inst: InstalledCallingRow = installed_calling[found.first_idx];
                                     match cb.app_abi_id != inst.abi_id || cb.app_requirement_id != inst.requirement_id || cb.app_report_fingerprint != inst.report_fingerprint
                                             || cb.app_commitment != inst.commitment || cb.registrar_application_commitment != inst.commitment
                                             || cb.registrar_boundary_entry_plan != inst.boundary_entry_plan_id || !inst.callback_context_closed
                                             || cb.registrar_context_hash != inst.callback_context_hash {
                                         true -> SI_ERR_CALLBACK_NATIVE_CONTRACT_CHANGED,
-                                        _ ->
+                                        false ->
                                             match cb.expected_geometry_commitment != inst.commitment || !cb.geometry_matches {
                                                 true -> SI_ERR_CALLBACK_GEOMETRY_MISMATCH,
-                                                _ -> SI_OK
+                                                false -> SI_OK
                                             }
                                     }
                                 }
                             }
                         }
                     },
-                _ -> SI_ERR_CALLBACK_NO_UNIQUE_REGISTRAR
+                false -> SI_ERR_CALLBACK_NO_UNIQUE_REGISTRAR
             }
     }
 }
@@ -1511,16 +1511,16 @@ machine attach_callbacks_loop(
             let s_idx: u64 = bsearch_cb_site(cb_sites, 0, cb_sites_n, needle);
             match s_idx >= cb_sites_n || s_idx >= cb_sites.length || cb_sites[s_idx].seen_count != 1 {
                 true -> SI_ERR_CALLBACK_SITE_COUNT,
-                _ -> {
+                false -> {
                     let bid: u64 = cb_sites[s_idx].boundary_id;
                     let b_idx: u64 = bsearch_bound(bounds, 0, bounds_n, bid);
                     match b_idx >= bounds_n || b_idx >= bounds.length {
                         true -> SI_ERR_ABSENT_BOUNDARY,
-                        _ -> {
+                        false -> {
                             let d_pos: u64 = bsearch_demanded_pos(demanded, 0, demanded_n, bid);
                             match d_pos >= demanded_n || d_pos >= demanded.length || demanded[d_pos].boundary_id != bid {
                                 true -> SI_ERR_CALLBACK_NO_REGISTRAR,
-                                _ -> {
+                                false -> {
                                     let auth_st: u64 = authenticate_callback(
                                         plan_rows,
                                         plan_n,
@@ -1534,7 +1534,7 @@ machine attach_callbacks_loop(
                                     );
                                     match auth_st != SI_OK {
                                         true -> auth_st,
-                                        _ -> {
+                                        false -> {
                                             let cur_c: u64 = demanded[d_pos].cb_count;
                                             match cur_c == 0 {
                                                 true -> {
@@ -1543,18 +1543,18 @@ machine attach_callbacks_loop(
                                                     demanded[d_pos].cb_unanimous = true;
                                                     demanded[d_pos].cb_count = 1;
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     match cb.registrar_boundary_entry_plan != demanded[d_pos].cb_plan_id || cb.registrar_context_hash != demanded[d_pos].cb_context_hash {
                                                         true -> {
                                                             demanded[d_pos].cb_unanimous = false;
                                                         },
-                                                        _ -> {}
+                                                        false -> {}
                                                     };
                                                     match cur_c < 1073741824u64 {
                                                         true -> {
                                                             demanded[d_pos].cb_count = cur_c + 1;
                                                         },
-                                                        _ -> {}
+                                                        false -> {}
                                                     };
                                                 }
                                             };
@@ -1584,7 +1584,7 @@ machine attach_callbacks_loop(
                 }
             }
         },
-        _ -> SI_OK
+        false -> SI_OK
     }
 }
 
@@ -1604,9 +1604,9 @@ machine u64_slice_contains(
         true ->
             match arr[i] == val {
                 true -> true,
-                _ -> u64_slice_contains(arr, i + 1, n, val)
+                false -> u64_slice_contains(arr, i + 1, n, val)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1618,17 +1618,17 @@ machine record_darwin_clock_row(
     let dc_n: u64 = $out_darwin_clock_count;
     transition dc_n > out_darwin_clock_rows.length {
         true -> SI_ERR_CAPACITY,
-        _ ->
+        false ->
             match u64_slice_contains(@out_darwin_clock_rows[..], 0, dc_n, row_id) {
                 true -> SI_OK,
-                _ ->
+                false ->
                     match dc_n < out_darwin_clock_rows.length {
                         true -> {
                             out_darwin_clock_rows[dc_n] = row_id;
                             $out_darwin_clock_count = dc_n + 1;
                             SI_OK
                         },
-                        _ -> SI_ERR_CAPACITY
+                        false -> SI_ERR_CAPACITY
                     }
             }
     }
@@ -1671,25 +1671,25 @@ machine derive_demanded_loop(
                         out_darwin_clock_rows,
                         out_darwin_clock_count
                     ),
-                _ -> {
+                false -> {
                     let b_idx: u64 = bsearch_bound(bounds, 0, bounds_n, drow.boundary_id);
                     match b_idx >= bounds_n || b_idx >= bounds.length || !bounds[b_idx].has_abi {
                         true -> SI_ERR_ABI_MISSING,
-                        _ -> {
+                        false -> {
                             let binfo: BoundaryInfo = bounds[b_idx];
                             let prow: SelectedPlanRow = plan_rows[drow.selected_row_idx];
                             let abi_st: u64 = require_exact_native_declaration_abi(@prow, binfo.abi_id, binfo.abi_requirement_id);
                             match abi_st != SI_OK {
                                 true -> abi_st,
-                                _ ->
+                                false ->
                                     match drow.selected_count > 1 {
                                         true -> SI_ERR_MULTIPLE_SELECTED_ROWS,
-                                        _ ->
+                                        false ->
                                             match prow.binding_kind == BIND_SYSCALL {
                                                 true ->
                                                     match !prow.syscall_ok {
                                                         true -> SI_ERR_SYSCALL_CONTRACT_INVALID,
-                                                        _ -> {
+                                                        false -> {
                                                             let m_n: u64 = $out_mechanism_count;
                                                             match m_n < out_mechanisms.length {
                                                                 false -> SI_ERR_CAPACITY,
@@ -1706,11 +1706,11 @@ machine derive_demanded_loop(
                                                                                 out_darwin_clock_count,
                                                                                 prow.darwin_clock_row_id
                                                                             ),
-                                                                        _ -> SI_OK
+                                                                        false -> SI_OK
                                                                     };
                                                                     match dc_st != SI_OK {
                                                                         true -> dc_st,
-                                                                        _ ->
+                                                                        false ->
                                                                             derive_demanded_loop(
                                                                                 plan_rows,
                                                                                 plan_n,
@@ -1731,17 +1731,17 @@ machine derive_demanded_loop(
                                                             }
                                                         }
                                                     },
-                                                _ ->
+                                                false ->
                                                     match prow.binding_kind == BIND_IMPORT {
                                                         true ->
                                                             match !drow.has_external || drow.external_count != 1 || drow.external_idx >= ext_n {
                                                                 true -> SI_ERR_EXTERNAL_COUNT_NOT_ONE,
-                                                                _ -> {
+                                                                false -> {
                                                                     let ext_plan: u64 = externals[drow.external_idx].boundary_entry_plan_id;
                                                                     let cbs_ok: bool8 = drow.cb_count == 0 || (drow.cb_unanimous && drow.cb_plan_id == ext_plan);
                                                                     match !cbs_ok {
                                                                         true -> SI_ERR_IMPORT_CALLBACK_MISMATCH,
-                                                                        _ -> {
+                                                                        false -> {
                                                                             let m_n: u64 = $out_mechanism_count;
                                                                             match m_n < out_mechanisms.length {
                                                                                 false -> SI_ERR_CAPACITY,
@@ -1758,11 +1758,11 @@ machine derive_demanded_loop(
                                                                                                 out_darwin_clock_count,
                                                                                                 prow.darwin_clock_row_id
                                                                                             ),
-                                                                                        _ -> SI_OK
+                                                                                        false -> SI_OK
                                                                                     };
                                                                                     match dc_st != SI_OK {
                                                                                         true -> dc_st,
-                                                                                        _ ->
+                                                                                        false ->
                                                                                             derive_demanded_loop(
                                                                                                 plan_rows,
                                                                                                 plan_n,
@@ -1785,7 +1785,7 @@ machine derive_demanded_loop(
                                                                     }
                                                                 }
                                                             },
-                                                        _ ->
+                                                        false ->
                                                             derive_demanded_loop(
                                                                 plan_rows,
                                                                 plan_n,
@@ -1810,7 +1810,7 @@ machine derive_demanded_loop(
                 }
             }
         },
-        _ -> SI_OK
+        false -> SI_OK
     }
 }
 
@@ -1852,11 +1852,11 @@ machine derive_source_evaluated_mechanisms_with_sorted_bounds(
         true -> {
             match cb_sites_is_sorted(@cb_sites_scratch[..], 1, cb_n) {
                 true -> {},
-                _ -> sort_cb_sites_heapsort(cb_sites_scratch, cb_n)
+                false -> sort_cb_sites_heapsort(cb_sites_scratch, cb_n)
             };
             dedup_cb_sites_loop(cb_sites_scratch, 0, 0, cb_n)
         },
-        _ -> cb_n
+        false -> cb_n
     };
     mutable demanded_len: u64 = 0;
     let scan_st: u64 = scan_plan_ops_loop(ops, 0, ops_n, sorted_bounds, bounds_n, demanded_scratch, @mutable demanded_len, cb_sites_scratch, cb_sites_n_ok);
@@ -1865,21 +1865,21 @@ machine derive_source_evaluated_mechanisms_with_sorted_bounds(
             header.status = scan_st;
             header
         },
-        _ -> {
+        false -> {
             let raw_demanded_n: u64 = demanded_len;
             match raw_demanded_n > demanded_scratch.length {
                 true -> {
                     header.status = SI_ERR_CAPACITY;
                     header
                 },
-                _ -> {
+                false -> {
                     let demanded_n: u64 = sort_and_dedup_demanded(demanded_scratch, raw_demanded_n);
                     match demanded_n == 0 && cb_n == 0 {
                         true -> {
                             header.status = SI_OK;
                             header
                         },
-                        _ -> {
+                        false -> {
                             mutable exp_len: u64 = 0;
                             let targets_sorted: bool8 = targets_is_strictly_sorted(targets, 0, targets_n);
                             let exp_st: u64 = build_expected_reqs_loop(
@@ -1898,13 +1898,13 @@ machine derive_source_evaluated_mechanisms_with_sorted_bounds(
                                     header.status = SI_ERR_CAPACITY;
                                     header
                                 },
-                                _ -> {
+                                false -> {
                                     mutable join_st: u64 = SI_OK;
                                     match exp_n > 0 {
                                         true -> {
                                             match exp_n > 1 && !exp_is_sorted(@exp_scratch[..], 1, exp_n) {
                                                 true -> sort_exp_heapsort(exp_scratch, exp_n),
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             mutable has_ext: bool8 = false;
                                             join_st = join_plan_rows_loop(plan_rows, 0, plan_n, @exp_scratch[..], exp_n, demanded_scratch, @mutable has_ext);
@@ -1912,23 +1912,23 @@ machine derive_source_evaluated_mechanisms_with_sorted_bounds(
                                                 true -> {
                                                     join_st = join_externals_loop(externals, 0, ext_n, @exp_scratch[..], exp_n, demanded_scratch);
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     match join_st == SI_OK && demanded_n > 0 {
                                         true -> {
                                             join_st = join_native_bindings_loop(native_bindings, 0, nb_n, demanded_scratch, demanded_n);
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     match join_st != SI_OK {
                                         true -> {
                                             header.status = join_st;
                                             header
                                         },
-                                        _ -> {
+                                        false -> {
                                             let cb_st: u64 = attach_callbacks_loop(
                                                 callbacks,
                                                 0,
@@ -1951,7 +1951,7 @@ machine derive_source_evaluated_mechanisms_with_sorted_bounds(
                                                     header.status = cb_st;
                                                     header
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     mutable mech_count: u64 = 0;
                                                     mutable dc_count: u64 = 0;
                                                     let derive_st: u64 = derive_demanded_loop(
@@ -1976,7 +1976,7 @@ machine derive_source_evaluated_mechanisms_with_sorted_bounds(
                                                             header.status = derive_st;
                                                             header
                                                         },
-                                                        _ -> {
+                                                        false -> {
                                                             header.mechanism_count = mech_count;
                                                             header.darwin_clock_count = dc_count;
                                                             header.status = SI_OK;
@@ -2029,7 +2029,7 @@ public machine derive_source_evaluated_mechanisms_into(
             header.status = SI_ERR_CAPACITY;
             header
         },
-        _ -> {
+        false -> {
             let bounds_n: u64 = boundary_count;
             let ops_n: u64 = op_count;
             let targets_n: u64 = target_count;
@@ -2043,13 +2043,13 @@ public machine derive_source_evaluated_mechanisms_into(
                     header.status = SI_ERR_INVALID_INPUT;
                     header
                 },
-                _ ->
+                false ->
                     match !bounds_all_have_identity(boundaries, 0, bounds_n) {
                         true -> {
                             header.status = SI_ERR_BOUNDARY_NO_IDENTITY;
                             header
                         },
-                        _ ->
+                        false ->
                             // Zero-copy fast path mirroring Rust `BoundaryIdentityIndex::Direct`:
                             // when `boundaries` is already strictly ascending, skip copying, sorting, and duplicate scanning.
                             match bounds_is_strictly_sorted(boundaries, 0, bounds_n) {
@@ -2084,18 +2084,18 @@ public machine derive_source_evaluated_mechanisms_into(
                                         true -> {
                                             match bounds_is_sorted(@bounds_scratch[..], 1, bounds_n) {
                                                 true -> {},
-                                                _ -> sort_bounds_heapsort(bounds_scratch, bounds_n)
+                                                false -> sort_bounds_heapsort(bounds_scratch, bounds_n)
                                             };
                                             bounds_dup = bounds_has_dup(@bounds_scratch[..], 1, bounds_n);
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     match bounds_dup {
                                         true -> {
                                             header.status = SI_ERR_DUPLICATE_BOUNDARY;
                                             header
                                         },
-                                        _ ->
+                                        false ->
                                             derive_source_evaluated_mechanisms_with_sorted_bounds(
                                                 @bounds_scratch[..],
                                                 bounds_n,

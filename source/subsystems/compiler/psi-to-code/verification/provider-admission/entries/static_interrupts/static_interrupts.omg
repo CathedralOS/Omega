@@ -204,7 +204,7 @@ machine operation_site_less_than(
 ) -> bool8 {
     transition left_site.machine_id < right_site.machine_id {
         true -> true,
-        _ -> (left_site.machine_id == right_site.machine_id && left_site.operation_id < right_site.operation_id)
+        false -> (left_site.machine_id == right_site.machine_id && left_site.operation_id < right_site.operation_id)
     }
 }
 
@@ -221,14 +221,15 @@ machine callback_key_less_than(
 ) -> bool8 {
     transition left_callback.machine_id < right_callback.machine_id {
         true -> true,
-        _ ->
+        false ->
             match left_callback.machine_id == right_callback.machine_id {
                 true ->
                     match left_callback.operation_id < right_callback.operation_id {
                         true -> true,
-                        _ -> (left_callback.operation_id == right_callback.operation_id && left_callback.application_index < right_callback.application_index)
+                        false ->
+                            (left_callback.operation_id == right_callback.operation_id && left_callback.application_index < right_callback.application_index)
                     },
-                _ -> false
+                false -> false
             }
     }
 }
@@ -246,14 +247,14 @@ machine helper_association_less_than(
 ) -> bool8 {
     transition left_helper.machine_id < right_helper.machine_id {
         true -> true,
-        _ ->
+        false ->
             match left_helper.machine_id == right_helper.machine_id {
                 true ->
                     match left_helper.operation_id < right_helper.operation_id {
                         true -> true,
-                        _ -> (left_helper.operation_id == right_helper.operation_id && left_helper.kind < right_helper.kind)
+                        false -> (left_helper.operation_id == right_helper.operation_id && left_helper.kind < right_helper.kind)
                     },
-                _ -> false
+                false -> false
             }
     }
 }
@@ -264,7 +265,7 @@ machine execution_record_less_than(
 ) -> bool8 {
     transition left_execution.boundary_id < right_execution.boundary_id {
         true -> true,
-        _ -> (left_execution.boundary_id == right_execution.boundary_id && left_execution.operation_kind < right_execution.operation_kind)
+        false -> (left_execution.boundary_id == right_execution.boundary_id && left_execution.operation_kind < right_execution.operation_kind)
     }
 }
 
@@ -283,16 +284,16 @@ machine binary_search_operation_site(
                 true ->
                     match operation_site_equals(items[mid_index], target) {
                         true -> true,
-                        _ ->
+                        false ->
                             match operation_site_less_than(items[mid_index], target) {
                                 true -> binary_search_operation_site(items, mid_index + 1, high_index, target),
-                                _ -> binary_search_operation_site(items, low_index, mid_index, target)
+                                false -> binary_search_operation_site(items, low_index, mid_index, target)
                             }
                     },
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -307,9 +308,9 @@ machine operation_sites_are_sorted(
         true ->
             match item_index > 0 && operation_site_less_than(items[item_index], items[item_index - 1]) {
                 true -> false,
-                _ -> operation_sites_are_sorted(items, item_index + 1, item_count)
+                false -> operation_sites_are_sorted(items, item_index + 1, item_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -326,12 +327,12 @@ machine deduplicate_operation_sites(
         true ->
             match write_index > 0 && operation_site_equals(items[read_index], items[write_index - 1]) {
                 true -> deduplicate_operation_sites(items, read_index + 1, write_index, item_count),
-                _ -> {
+                false -> {
                     items[write_index] = items[read_index];
                     deduplicate_operation_sites(items, read_index + 1, write_index + 1, item_count)
                 }
             },
-        _ -> write_index
+        false -> write_index
     }
 }
 
@@ -356,13 +357,13 @@ machine operations_are_sorted(
                     };
                     match operation_site_less_than(left_item, previous_item) {
                         true -> false,
-                        _ -> operations_are_sorted(items, item_index + 1, item_count)
+                        false -> operations_are_sorted(items, item_index + 1, item_count)
                     }
                 },
-                _ -> operations_are_sorted(items, item_index + 1, item_count)
+                false -> operations_are_sorted(items, item_index + 1, item_count)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -377,9 +378,9 @@ machine operations_have_duplicate_site(
         true ->
             match item_index > 0 && items[item_index].machine_id == items[item_index - 1].machine_id && items[item_index].operation_id == items[item_index - 1].operation_id {
                 true -> true,
-                _ -> operations_have_duplicate_site(items, item_index + 1, item_count)
+                false -> operations_have_duplicate_site(items, item_index + 1, item_count)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -403,17 +404,17 @@ machine binary_search_operation(
                     };
                     match operation_site_equals(mid_site, target) {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match operation_site_less_than(mid_site, target) {
                                 true -> binary_search_operation(items, mid_index + 1, high_index, target),
-                                _ -> binary_search_operation(items, low_index, mid_index, target)
+                                false -> binary_search_operation(items, low_index, mid_index, target)
                             }
                     }
                 },
-                _ -> items.length
+                false -> items.length
             }
         },
-        _ -> items.length
+        false -> items.length
     }
 }
 
@@ -438,12 +439,12 @@ machine registrations_are_sorted(
                     };
                     match operation_site_less_than(current_item, previous_item) {
                         true -> false,
-                        _ -> registrations_are_sorted(items, item_index + 1, item_count)
+                        false -> registrations_are_sorted(items, item_index + 1, item_count)
                     }
                 },
-                _ -> registrations_are_sorted(items, item_index + 1, item_count)
+                false -> registrations_are_sorted(items, item_index + 1, item_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -458,9 +459,9 @@ machine registrations_have_duplicate_site(
         true ->
             match item_index > 0 && items[item_index].machine_id == items[item_index - 1].machine_id && items[item_index].operation_id == items[item_index - 1].operation_id {
                 true -> true,
-                _ -> registrations_have_duplicate_site(items, item_index + 1, item_count)
+                false -> registrations_have_duplicate_site(items, item_index + 1, item_count)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -484,17 +485,17 @@ machine binary_search_registration(
                     };
                     match operation_site_equals(mid_site, target) {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match operation_site_less_than(mid_site, target) {
                                 true -> binary_search_registration(items, mid_index + 1, high_index, target),
-                                _ -> binary_search_registration(items, low_index, mid_index, target)
+                                false -> binary_search_registration(items, low_index, mid_index, target)
                             }
                     }
                 },
-                _ -> items.length
+                false -> items.length
             }
         },
-        _ -> items.length
+        false -> items.length
     }
 }
 
@@ -509,9 +510,9 @@ machine callbacks_are_sorted(
         true ->
             match item_index > 0 && callback_key_less_than(items[item_index], items[item_index - 1]) {
                 true -> false,
-                _ -> callbacks_are_sorted(items, item_index + 1, item_count)
+                false -> callbacks_are_sorted(items, item_index + 1, item_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -526,9 +527,9 @@ machine callbacks_have_duplicate_key(
         true ->
             match item_index > 0 && callback_key_equals(items[item_index], items[item_index - 1]) {
                 true -> true,
-                _ -> callbacks_have_duplicate_key(items, item_index + 1, item_count)
+                false -> callbacks_have_duplicate_key(items, item_index + 1, item_count)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -548,16 +549,16 @@ machine binary_search_callback(
                 true ->
                     match callback_key_equals(items[mid_index], target) {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match callback_key_less_than(items[mid_index], target) {
                                 true -> binary_search_callback(items, mid_index + 1, high_index, target),
-                                _ -> binary_search_callback(items, low_index, mid_index, target)
+                                false -> binary_search_callback(items, low_index, mid_index, target)
                             }
                     },
-                _ -> items.length
+                false -> items.length
             }
         },
-        _ -> items.length
+        false -> items.length
     }
 }
 
@@ -581,9 +582,9 @@ machine has_non_install_static_interrupt_boundary(
         true ->
             match is_helper(boundaries[item_index]) {
                 true -> true,
-                _ -> has_non_install_static_interrupt_boundary(boundaries, item_index + 1, item_count)
+                false -> has_non_install_static_interrupt_boundary(boundaries, item_index + 1, item_count)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -603,7 +604,7 @@ machine fill_covered_loop(
             };
             fill_covered_loop(helpers, covered, item_index + 1, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -618,9 +619,9 @@ machine all_helpers_valid_static_interrupt_op(
         true ->
             match helpers[item_index].kind == |arch|::STATIC_INT_INSTALL || helpers[item_index].kind > |arch|::STATIC_INT_ARRIVAL_FRAME {
                 true -> false,
-                _ -> all_helpers_valid_static_interrupt_op(helpers, item_index + 1, item_count)
+                false -> all_helpers_valid_static_interrupt_op(helpers, item_index + 1, item_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -638,9 +639,9 @@ machine find_selected_registrar(
         true ->
             match registrars[item_index].present && registrars[item_index].boundary_id == boundary_id && registrars[item_index].application_id == app_id {
                 true -> item_index,
-                _ -> find_selected_registrar(registrars, item_index + 1, item_count, boundary_id, app_id)
+                false -> find_selected_registrar(registrars, item_index + 1, item_count, boundary_id, app_id)
             },
-        _ -> registrars.length
+        false -> registrars.length
     }
 }
 
@@ -664,7 +665,7 @@ machine find_matching_binders(
                 true -> {
                     let next_first: u64 = match accumulated_search.count == 0 {
                         true -> item_index,
-                        _ -> accumulated_search.first_idx
+                        false -> accumulated_search.first_idx
                     };
                     let next_search: BinderSearch = BinderSearch { count: accumulated_search.count + 1, first_idx: next_first };
                     find_matching_binders(
@@ -678,7 +679,7 @@ machine find_matching_binders(
                         next_search
                     )
                 },
-                _ ->
+                false ->
                     find_matching_binders(
                         binders,
                         item_index + 1,
@@ -691,7 +692,7 @@ machine find_matching_binders(
                     )
             }
         },
-        _ -> accumulated_search
+        false -> accumulated_search
     }
 }
 
@@ -715,17 +716,17 @@ machine binary_search_scope(
                     };
                     match operation_site_equals(mid_site, target) {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match operation_site_less_than(mid_site, target) {
                                 true -> binary_search_scope(items, mid_index + 1, high_index, target),
-                                _ -> binary_search_scope(items, low_index, mid_index, target)
+                                false -> binary_search_scope(items, low_index, mid_index, target)
                             }
                     }
                 },
-                _ -> items.length
+                false -> items.length
             }
         },
-        _ -> items.length
+        false -> items.length
     }
 }
 
@@ -741,9 +742,9 @@ machine helpers_has_conflict(
             match item_index > 0 && items[item_index].machine_id == items[item_index - 1].machine_id && items[item_index].operation_id == items[item_index - 1].operation_id
                     && items[item_index].kind != items[item_index - 1].kind {
                 true -> true,
-                _ -> helpers_has_conflict(items, item_index + 1, item_count)
+                false -> helpers_has_conflict(items, item_index + 1, item_count)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -761,12 +762,12 @@ machine deduplicate_helpers(
             match write_index > 0 && items[read_index].machine_id == items[write_index - 1].machine_id && items[read_index].operation_id == items[write_index - 1].operation_id
                     && items[read_index].kind == items[write_index - 1].kind {
                 true -> deduplicate_helpers(items, read_index + 1, write_index, item_count),
-                _ -> {
+                false -> {
                     items[write_index] = items[read_index];
                     deduplicate_helpers(items, read_index + 1, write_index + 1, item_count)
                 }
             },
-        _ -> write_index
+        false -> write_index
     }
 }
 
@@ -790,17 +791,17 @@ machine binary_search_helper(
                     };
                     match operation_site_equals(mid_site, target) {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match operation_site_less_than(mid_site, target) {
                                 true -> binary_search_helper(items, mid_index + 1, high_index, target),
-                                _ -> binary_search_helper(items, low_index, mid_index, target)
+                                false -> binary_search_helper(items, low_index, mid_index, target)
                             }
                     }
                 },
-                _ -> items.length
+                false -> items.length
             }
         },
-        _ -> items.length
+        false -> items.length
     }
 }
 
@@ -815,9 +816,9 @@ machine boundaries_have_any_static_interrupt(
         true ->
             match |bm|::static_interrupt_operation(items[item_index].execution) in |bm|::InterruptOperation::Present {
                 true -> true,
-                _ -> boundaries_have_any_static_interrupt(items, item_index + 1, item_count)
+                false -> boundaries_have_any_static_interrupt(items, item_index + 1, item_count)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -837,16 +838,16 @@ machine binary_search_boundary(
                 true ->
                     match items[mid_index].boundary_id == boundary_id {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match items[mid_index].boundary_id < boundary_id {
                                 true -> binary_search_boundary(items, mid_index + 1, high_index, boundary_id),
-                                _ -> binary_search_boundary(items, low_index, mid_index, boundary_id)
+                                false -> binary_search_boundary(items, low_index, mid_index, boundary_id)
                             }
                     },
-                _ -> items.length
+                false -> items.length
             }
         },
-        _ -> items.length
+        false -> items.length
     }
 }
 
@@ -861,9 +862,9 @@ machine executions_are_sorted(
         true ->
             match item_index > 0 && execution_record_less_than(items[item_index], items[item_index - 1]) {
                 true -> false,
-                _ -> executions_are_sorted(items, item_index + 1, item_count)
+                false -> executions_are_sorted(items, item_index + 1, item_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -878,9 +879,9 @@ machine executions_have_conflict(
         true ->
             match item_index > 0 && items[item_index].boundary_id == items[item_index - 1].boundary_id && items[item_index].operation_kind != items[item_index - 1].operation_kind {
                 true -> true,
-                _ -> executions_have_conflict(items, item_index + 1, item_count)
+                false -> executions_have_conflict(items, item_index + 1, item_count)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -897,12 +898,12 @@ machine deduplicate_executions(
         true ->
             match write_index > 0 && items[read_index].boundary_id == items[write_index - 1].boundary_id && items[read_index].operation_kind == items[write_index - 1].operation_kind {
                 true -> deduplicate_executions(items, read_index + 1, write_index, item_count),
-                _ -> {
+                false -> {
                     items[write_index] = items[read_index];
                     deduplicate_executions(items, read_index + 1, write_index + 1, item_count)
                 }
             },
-        _ -> write_index
+        false -> write_index
     }
 }
 
@@ -942,9 +943,9 @@ machine boundaries_strictly_sorted(
         true ->
             match item_index > 0 && items[item_index - 1].boundary_id >= items[item_index].boundary_id {
                 true -> false,
-                _ -> boundaries_strictly_sorted(items, item_index + 1, item_count)
+                false -> boundaries_strictly_sorted(items, item_index + 1, item_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -964,9 +965,9 @@ machine scopes_strictly_sorted(
                     items[item_index].operation_id
                 ) {
                 true -> false,
-                _ -> scopes_strictly_sorted(items, item_index + 1, item_count)
+                false -> scopes_strictly_sorted(items, item_index + 1, item_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -986,9 +987,9 @@ machine helpers_strictly_sorted_sites(
                     items[item_index].operation_id
                 ) {
                 true -> false,
-                _ -> helpers_strictly_sorted_sites(items, item_index + 1, item_count)
+                false -> helpers_strictly_sorted_sites(items, item_index + 1, item_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1008,7 +1009,7 @@ machine fill_boundary_indices(
             };
             fill_boundary_indices(bounds, boundary_indices, boundary_index + 1, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1031,10 +1032,10 @@ machine sift_down_key_indices(
                             let right_child_index: u64 = heap_end - (tail_count - 1u64);
                             match items[left_child_index].key < items[right_child_index].key {
                                 true -> right_child_index,
-                                _ -> left_child_index
+                                false -> left_child_index
                             }
                         },
-                        _ -> left_child_index
+                        false -> left_child_index
                     };
                     match largest_child < heap_end && heap_end - largest_child < heap_end - root_index && items[root_index].key < items[largest_child].key {
                         true -> {
@@ -1043,13 +1044,13 @@ machine sift_down_key_indices(
                             items[largest_child] = saved_item;
                             sift_down_key_indices(items, largest_child, heap_end)
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1066,7 +1067,7 @@ machine heapify_key_indices(
             sift_down_key_indices(items, root_index, item_count);
             heapify_key_indices(items, root_index, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1085,7 +1086,7 @@ machine drain_key_indices(
             sift_down_key_indices(items, 0, last_index);
             drain_key_indices(items, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1099,7 +1100,7 @@ machine heapsort_key_indices(
             heapify_key_indices(items, item_count / 2, item_count);
             drain_key_indices(items, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1114,9 +1115,9 @@ machine key_indices_have_duplicate(
         true ->
             match item_index > 0 && items[item_index].key == items[item_index - 1].key {
                 true -> true,
-                _ -> key_indices_have_duplicate(items, item_index + 1, item_count)
+                false -> key_indices_have_duplicate(items, item_index + 1, item_count)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1136,16 +1137,16 @@ machine binary_search_key_index(
                 true ->
                     match items[mid_index].key == target {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match items[mid_index].key < target {
                                 true -> binary_search_key_index(items, mid_index + 1, high_index, target),
-                                _ -> binary_search_key_index(items, low_index, mid_index, target)
+                                false -> binary_search_key_index(items, low_index, mid_index, target)
                             }
                     },
-                _ -> items.length
+                false -> items.length
             }
         },
-        _ -> items.length
+        false -> items.length
     }
 }
 
@@ -1159,17 +1160,17 @@ machine lookup_boundary_row(
     ensures result <= bounds.length {
     match bounds_direct {
         true -> binary_search_boundary(bounds, 0, bounds.length, target),
-        _ -> {
+        false -> {
             let position_index: u64 = binary_search_key_index(boundary_indices, 0, bounds.length, target);
             match position_index < bounds.length {
                 true -> {
                     let row: u64 = boundary_indices[position_index].row_index;
                     match row < bounds.length {
                         true -> row,
-                        _ -> bounds.length
+                        false -> bounds.length
                     }
                 },
-                _ -> bounds.length
+                false -> bounds.length
             }
         }
     }
@@ -1188,7 +1189,7 @@ machine copy_operation_sites(
             destination[item_index] = source_items[item_index];
             copy_operation_sites(source_items, destination, item_index + 1, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1211,10 +1212,10 @@ machine sift_down_operation_sites(
                             let right_child_index: u64 = heap_end - (tail_count - 1u64);
                             match operation_site_less_than(items[left_child_index], items[right_child_index]) {
                                 true -> right_child_index,
-                                _ -> left_child_index
+                                false -> left_child_index
                             }
                         },
-                        _ -> left_child_index
+                        false -> left_child_index
                     };
                     match largest_child < heap_end && heap_end - largest_child < heap_end - root_index && operation_site_less_than(
                             items[root_index],
@@ -1226,13 +1227,13 @@ machine sift_down_operation_sites(
                             items[largest_child] = saved_item;
                             sift_down_operation_sites(items, largest_child, heap_end)
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1249,7 +1250,7 @@ machine heapify_operation_sites(
             sift_down_operation_sites(items, root_index, item_count);
             heapify_operation_sites(items, root_index, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1268,7 +1269,7 @@ machine drain_operation_sites(
             sift_down_operation_sites(items, 0, last_index);
             drain_operation_sites(items, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1282,7 +1283,7 @@ machine heapsort_operation_sites(
             heapify_operation_sites(items, item_count / 2, item_count);
             drain_operation_sites(items, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1303,7 +1304,7 @@ machine fill_scope_indices(
             };
             fill_scope_indices(scopes, scope_indices, scope_index + 1, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1331,10 +1332,10 @@ machine sift_down_site_indices(
                                     items[right_child_index].operation_id
                                 ) {
                                 true -> right_child_index,
-                                _ -> left_child_index
+                                false -> left_child_index
                             }
                         },
-                        _ -> left_child_index
+                        false -> left_child_index
                     };
                     match largest_child < heap_end && heap_end - largest_child < heap_end - root_index && site_less_than(
                             items[root_index].machine_id,
@@ -1348,13 +1349,13 @@ machine sift_down_site_indices(
                             items[largest_child] = saved_item;
                             sift_down_site_indices(items, largest_child, heap_end)
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1371,7 +1372,7 @@ machine heapify_site_indices(
             sift_down_site_indices(items, root_index, item_count);
             heapify_site_indices(items, root_index, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1390,7 +1391,7 @@ machine drain_site_indices(
             sift_down_site_indices(items, 0, last_index);
             drain_site_indices(items, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1404,7 +1405,7 @@ machine heapsort_site_indices(
             heapify_site_indices(items, item_count / 2, item_count);
             drain_site_indices(items, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1419,9 +1420,9 @@ machine site_indices_have_duplicate(
         true ->
             match item_index > 0 && items[item_index].machine_id == items[item_index - 1].machine_id && items[item_index].operation_id == items[item_index - 1].operation_id {
                 true -> true,
-                _ -> site_indices_have_duplicate(items, item_index + 1, item_count)
+                false -> site_indices_have_duplicate(items, item_index + 1, item_count)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1445,17 +1446,17 @@ machine binary_search_site_index(
                     };
                     match operation_site_equals(mid_site, target) {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match operation_site_less_than(mid_site, target) {
                                 true -> binary_search_site_index(items, mid_index + 1, high_index, target),
-                                _ -> binary_search_site_index(items, low_index, mid_index, target)
+                                false -> binary_search_site_index(items, low_index, mid_index, target)
                             }
                     }
                 },
-                _ -> items.length
+                false -> items.length
             }
         },
-        _ -> items.length
+        false -> items.length
     }
 }
 
@@ -1472,7 +1473,7 @@ machine copy_helpers(
             destination[item_index] = source_items[item_index];
             copy_helpers(source_items, destination, item_index + 1, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1495,10 +1496,10 @@ machine sift_down_helpers(
                             let right_child_index: u64 = heap_end - (tail_count - 1u64);
                             match helper_association_less_than(items[left_child_index], items[right_child_index]) {
                                 true -> right_child_index,
-                                _ -> left_child_index
+                                false -> left_child_index
                             }
                         },
-                        _ -> left_child_index
+                        false -> left_child_index
                     };
                     match largest_child < heap_end && heap_end - largest_child < heap_end - root_index && helper_association_less_than(
                             items[root_index],
@@ -1510,13 +1511,13 @@ machine sift_down_helpers(
                             items[largest_child] = saved_item;
                             sift_down_helpers(items, largest_child, heap_end)
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1533,7 +1534,7 @@ machine heapify_helpers(
             sift_down_helpers(items, root_index, item_count);
             heapify_helpers(items, root_index, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1552,7 +1553,7 @@ machine drain_helpers(
             sift_down_helpers(items, 0, last_index);
             drain_helpers(items, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1566,7 +1567,7 @@ machine heapsort_helpers(
             heapify_helpers(items, item_count / 2, item_count);
             drain_helpers(items, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1589,10 +1590,10 @@ machine sift_down_executions(
                             let right_child_index: u64 = heap_end - (tail_count - 1u64);
                             match execution_record_less_than(items[left_child_index], items[right_child_index]) {
                                 true -> right_child_index,
-                                _ -> left_child_index
+                                false -> left_child_index
                             }
                         },
-                        _ -> left_child_index
+                        false -> left_child_index
                     };
                     match largest_child < heap_end && heap_end - largest_child < heap_end - root_index && execution_record_less_than(
                             items[root_index],
@@ -1604,13 +1605,13 @@ machine sift_down_executions(
                             items[largest_child] = saved_item;
                             sift_down_executions(items, largest_child, heap_end)
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1627,7 +1628,7 @@ machine heapify_executions(
             sift_down_executions(items, root_index, item_count);
             heapify_executions(items, root_index, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1646,7 +1647,7 @@ machine drain_executions(
             sift_down_executions(items, 0, last_index);
             drain_executions(items, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1660,7 +1661,7 @@ machine heapsort_executions(
             heapify_executions(items, item_count / 2, item_count);
             drain_executions(items, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1729,37 +1730,37 @@ machine require_helper_associations(
     let reached_count: u64 = reached.length;
     transition !all_helpers_valid_static_interrupt_op(helpers, 0, helper_count) {
         true -> SI_ERR_INVALID_KIND,
-        _ -> {
+        false -> {
             let bounds_direct: bool8 = boundaries_strictly_sorted(boundaries, 0, boundary_count);
             let bounds_status: u32 = match bounds_direct {
                 true -> SI_OK,
-                _ ->
+                false ->
                     match boundary_index_scratch.length < boundary_count {
                         true -> SI_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             fill_boundary_indices(boundaries, boundary_index_scratch, 0, boundary_count);
                             heapsort_key_indices(boundary_index_scratch, boundary_count);
                             match key_indices_have_duplicate(boundary_index_scratch, 0, boundary_count) {
                                 true -> SI_ERR_DUPLICATE_BOUNDARY,
-                                _ -> SI_OK
+                                false -> SI_OK
                             }
                         }
                     }
             };
             match bounds_status != SI_OK {
                 true -> bounds_status,
-                _ ->
+                false ->
                     match reached_count == 0 || !has_non_install_static_interrupt_boundary(boundaries, 0, boundary_count) {
                         true -> SI_OK,
-                        _ -> {
+                        false -> {
                             let helpers_direct: bool8 = helpers_strictly_sorted_sites(helpers, 0, helper_count);
                             mutable covered_len: u64 = 0;
                             let covered_ok: bool8 = match helpers_direct {
                                 true -> true,
-                                _ ->
+                                false ->
                                     match covered_scratch.length < helper_count {
                                         true -> false,
-                                        _ -> {
+                                        false -> {
                                             fill_covered_loop(helpers, covered_scratch, 0, helper_count);
                                             heapsort_operation_sites(covered_scratch, helper_count);
                                             covered_len = deduplicate_operation_sites(covered_scratch, 0, 0, helper_count);
@@ -1770,7 +1771,7 @@ machine require_helper_associations(
                             let final_covered_count: u64 = covered_len;
                             match !covered_ok || final_covered_count > covered_scratch.length || (!bounds_direct && boundary_count > boundary_index_scratch.length) {
                                 true -> SI_ERR_CAPACITY,
-                                _ ->
+                                false ->
                                     check_reached_helpers(
                                         operations,
                                         0,
@@ -1890,10 +1891,13 @@ machine check_scope(
             }
         }
     };
-    transition {
-        row >= scopes.length -> SI_ERR_NO_ADMITTED_SCOPE,
-        scopes[row].boundary_id != boundary_id -> SI_ERR_SCOPE_BOUNDARY_CHANGED,
-        _ -> SI_OK
+    match row >= scopes.length {
+        true -> SI_ERR_NO_ADMITTED_SCOPE,
+        false ->
+            match scopes[row].boundary_id != boundary_id {
+                true -> SI_ERR_SCOPE_BOUNDARY_CHANGED,
+                false -> SI_OK
+            }
     }
 }
 
@@ -1903,10 +1907,13 @@ machine check_helper(
     helpers: @[AdmittedHelperRow]
 ) -> u32 {
     let row: u64 = binary_search_helper(helpers, 0, helpers.length, site);
-    transition {
-        row >= helpers.length -> SI_ERR_NO_ADMITTED_HELPER,
-        helpers[row].kind != code -> SI_ERR_HELPER_KIND_CHANGED,
-        _ -> SI_OK
+    match row >= helpers.length {
+        true -> SI_ERR_NO_ADMITTED_HELPER,
+        false ->
+            match helpers[row].kind != code {
+                true -> SI_ERR_HELPER_KIND_CHANGED,
+                false -> SI_OK
+            }
     }
 }
 
@@ -1925,14 +1932,14 @@ machine classify_executions(
             let boundary_row: u64 = lookup_boundary_row(boundaries, bounds_direct, boundary_indices, executions[item_index].boundary_id);
             match boundary_row >= boundaries.length || !boundaries[boundary_row].policy_allowed {
                 true -> SI_ERR_POLICY_REFUSED,
-                _ ->
+                false ->
                     match !boundaries[boundary_row].in_catalog {
                         true -> SI_ERR_CATALOG_ABSENT,
-                        _ -> classify_executions(executions, item_index + 1, item_count, boundaries, bounds_direct, boundary_indices)
+                        false -> classify_executions(executions, item_index + 1, item_count, boundaries, bounds_direct, boundary_indices)
                     }
             }
         },
-        _ -> SI_OK
+        false -> SI_OK
     }
 }
 
@@ -1954,7 +1961,7 @@ public machine settle_static_interrupts(
             out.status = SI_ERR_COHORT_PSI_MISMATCH;
             out
         },
-        _ -> {
+        false -> {
             let scope_count: u64 = scopes.length;
             let helper_count: u64 = helpers.length;
             let boundary_count: u64 = boundaries.length;
@@ -1963,19 +1970,19 @@ public machine settle_static_interrupts(
                     out.status = SI_ERR_INVALID_KIND;
                     out
                 },
-                _ -> {
+                false -> {
                     let scopes_direct: bool8 = scopes_strictly_sorted(scopes, 0, scope_count);
                     let scopes_status: u32 = match scopes_direct {
                         true -> SI_OK,
-                        _ ->
+                        false ->
                             match scope_index_scratch.length < scope_count {
                                 true -> SI_ERR_CAPACITY,
-                                _ -> {
+                                false -> {
                                     fill_scope_indices(scopes, scope_index_scratch, 0, scope_count);
                                     heapsort_site_indices(scope_index_scratch, scope_count);
                                     match site_indices_have_duplicate(scope_index_scratch, 0, scope_count) {
                                         true -> SI_ERR_DUPLICATE_SCOPE,
-                                        _ -> SI_OK
+                                        false -> SI_OK
                                     }
                                 }
                             }
@@ -1985,20 +1992,20 @@ public machine settle_static_interrupts(
                             out.status = scopes_status;
                             out
                         },
-                        _ -> {
+                        false -> {
                             let helpers_direct: bool8 = helpers_strictly_sorted_sites(helpers, 0, helper_count);
                             mutable helpers_sorted_n: u64 = 0;
                             let helpers_status: u32 = match helpers_direct {
                                 true -> SI_OK,
-                                _ ->
+                                false ->
                                     match helper_scratch.length < helper_count {
                                         true -> SI_ERR_CAPACITY,
-                                        _ -> {
+                                        false -> {
                                             copy_helpers(helpers, helper_scratch, 0, helper_count);
                                             heapsort_helpers(helper_scratch, helper_count);
                                             match helpers_has_conflict(helper_scratch, 0, helper_count) {
                                                 true -> SI_ERR_CONFLICTING_HELPER_KIND,
-                                                _ -> {
+                                                false -> {
                                                     helpers_sorted_n = deduplicate_helpers(helper_scratch, 0, 0, helper_count);
                                                     SI_OK
                                                 }
@@ -2011,19 +2018,19 @@ public machine settle_static_interrupts(
                                     out.status = helpers_status;
                                     out
                                 },
-                                _ -> {
+                                false -> {
                                     let bounds_direct: bool8 = boundaries_strictly_sorted(boundaries, 0, boundary_count);
                                     let bounds_status: u32 = match bounds_direct {
                                         true -> SI_OK,
-                                        _ ->
+                                        false ->
                                             match boundary_index_scratch.length < boundary_count {
                                                 true -> SI_ERR_CAPACITY,
-                                                _ -> {
+                                                false -> {
                                                     fill_boundary_indices(boundaries, boundary_index_scratch, 0, boundary_count);
                                                     heapsort_key_indices(boundary_index_scratch, boundary_count);
                                                     match key_indices_have_duplicate(boundary_index_scratch, 0, boundary_count) {
                                                         true -> SI_ERR_DUPLICATE_BOUNDARY,
-                                                        _ -> SI_OK
+                                                        false -> SI_OK
                                                     }
                                                 }
                                             }
@@ -2033,13 +2040,13 @@ public machine settle_static_interrupts(
                                             out.status = bounds_status;
                                             out
                                         },
-                                        _ ->
+                                        false ->
                                             match !boundaries_have_any_static_interrupt(boundaries, 0, boundary_count) {
                                                 true -> {
                                                     out.status = SI_OK;
                                                     out
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     let final_helper_count: u64 = helpers_sorted_n;
                                                     match final_helper_count > helper_scratch.length || (!scopes_direct && scope_count > scope_index_scratch.length)
                                                             || (!bounds_direct && boundary_count > boundary_index_scratch.length) {
@@ -2047,7 +2054,7 @@ public machine settle_static_interrupts(
                                                             out.status = SI_ERR_CAPACITY;
                                                             out
                                                         },
-                                                        _ -> {
+                                                        false -> {
                                                             mutable execs_len: u64 = 0;
                                                             let collect_status: u32 = collect_settle_executions(
                                                                 plan_ops,
@@ -2070,21 +2077,21 @@ public machine settle_static_interrupts(
                                                                     out.status = collect_status;
                                                                     out
                                                                 },
-                                                                _ -> {
+                                                                false -> {
                                                                     let raw_execution_count: u64 = execs_len;
                                                                     match raw_execution_count > executions_out.length {
                                                                         true -> {
                                                                             out.status = SI_ERR_CAPACITY;
                                                                             out
                                                                         },
-                                                                        _ -> {
+                                                                        false -> {
                                                                             mutable settled_len: u64 = raw_execution_count;
                                                                             mutable execs_conflict: bool8 = false;
                                                                             match raw_execution_count > 1 {
                                                                                 true -> {
                                                                                     match executions_are_sorted(executions_out, 1, raw_execution_count) {
                                                                                         true -> {},
-                                                                                        _ -> heapsort_executions(executions_out, raw_execution_count)
+                                                                                        false -> heapsort_executions(executions_out, raw_execution_count)
                                                                                     };
                                                                                     execs_conflict = executions_have_conflict(
                                                                                         executions_out,
@@ -2098,7 +2105,7 @@ public machine settle_static_interrupts(
                                                                                         raw_execution_count
                                                                                     );
                                                                                 },
-                                                                                _ -> {}
+                                                                                false -> {}
                                                                             };
                                                                             let final_settled: u64 = settled_len;
                                                                             match execs_conflict {
@@ -2106,13 +2113,13 @@ public machine settle_static_interrupts(
                                                                                     out.status = SI_ERR_CONFLICTING_EXECUTION_KIND;
                                                                                     out
                                                                                 },
-                                                                                _ ->
+                                                                                false ->
                                                                                     match final_settled > executions_out.length {
                                                                                         true -> {
                                                                                             out.status = SI_ERR_CAPACITY;
                                                                                             out
                                                                                         },
-                                                                                        _ -> {
+                                                                                        false -> {
                                                                                             let cls_status: u32 = classify_executions(
                                                                                                 executions_out,
                                                                                                 0,
@@ -2126,7 +2133,7 @@ public machine settle_static_interrupts(
                                                                                                 true -> {
                                                                                                     out.settlement_count = final_settled;
                                                                                                 },
-                                                                                                _ -> {}
+                                                                                                false -> {}
                                                                                             };
                                                                                             out
                                                                                         }
@@ -2209,7 +2216,7 @@ machine fill_operation_indices(
             };
             fill_operation_indices(operations, dest_indices, row_index + 1u64, row_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2230,7 +2237,7 @@ machine fill_registration_indices(
             };
             fill_registration_indices(registrations, dest_indices, row_index + 1u64, row_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2252,7 +2259,7 @@ machine fill_callback_indices(
             };
             fill_callback_indices(callbacks, dest_indices, row_index + 1u64, row_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2275,10 +2282,10 @@ machine sift_down_callback_indices(
                             let right_child: u64 = heap_end - (tail_count - 1u64);
                             match callback_index_less_than(entries[left_child], entries[right_child]) {
                                 true -> right_child,
-                                _ -> left_child
+                                false -> left_child
                             }
                         },
-                        _ -> left_child
+                        false -> left_child
                     };
                     match largest_child < heap_end && heap_end - largest_child < heap_end - root_index && callback_index_less_than(
                             entries[root_index],
@@ -2290,13 +2297,13 @@ machine sift_down_callback_indices(
                             entries[largest_child] = saved_root;
                             sift_down_callback_indices(entries, largest_child, heap_end)
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2313,7 +2320,7 @@ machine heapify_callback_indices(
             sift_down_callback_indices(entries, root_index, entry_count);
             heapify_callback_indices(entries, root_index, entry_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2332,7 +2339,7 @@ machine drain_callback_indices(
             sift_down_callback_indices(entries, 0u64, last_index);
             drain_callback_indices(entries, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2346,7 +2353,7 @@ machine heapsort_callback_indices(
             heapify_callback_indices(entries, entry_count / 2u64, entry_count);
             drain_callback_indices(entries, entry_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2362,9 +2369,9 @@ machine callback_indices_have_duplicate(
             match entry_index > 0u64 && entries[entry_index].machine_id == entries[entry_index - 1u64].machine_id && entries[entry_index].operation_id == entries[entry_index - 1u64].operation_id
                     && entries[entry_index].application_index == entries[entry_index - 1u64].application_index {
                 true -> true,
-                _ -> callback_indices_have_duplicate(entries, entry_index + 1u64, entry_count)
+                false -> callback_indices_have_duplicate(entries, entry_index + 1u64, entry_count)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -2387,18 +2394,18 @@ machine binary_search_callback_index(
                     let mid_entry: SiCallbackIndex = entries[mid_index];
                     match callback_index_key_equals(mid_entry, target_machine, target_operation, target_application) {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match callback_index_key_less_than(mid_entry, target_machine, target_operation, target_application) {
                                 true ->
                                     binary_search_callback_index(entries, mid_index + 1u64, high_index, target_machine, target_operation, target_application),
-                                _ -> binary_search_callback_index(entries, low_index, mid_index, target_machine, target_operation, target_application)
+                                false -> binary_search_callback_index(entries, low_index, mid_index, target_machine, target_operation, target_application)
                             }
                     }
                 },
-                _ -> entries.length
+                false -> entries.length
             }
         },
-        _ -> entries.length
+        false -> entries.length
     }
 }
 
@@ -2412,17 +2419,17 @@ machine lookup_operation_row(
     ensures result <= operations.length {
     match operations_direct {
         true -> binary_search_operation(operations, 0u64, operations.length, target_site),
-        _ -> {
+        false -> {
             let position: u64 = binary_search_site_index(op_indices, 0u64, operations.length, target_site);
             match position < operations.length {
                 true -> {
                     let row_index: u64 = op_indices[position].row_index;
                     match row_index < operations.length {
                         true -> row_index,
-                        _ -> operations.length
+                        false -> operations.length
                     }
                 },
-                _ -> operations.length
+                false -> operations.length
             }
         }
     }
@@ -2438,17 +2445,17 @@ machine lookup_registration_row(
     ensures result <= registrations.length {
     match registrations_direct {
         true -> binary_search_registration(registrations, 0u64, registrations.length, target_site),
-        _ -> {
+        false -> {
             let position: u64 = binary_search_site_index(reg_indices, 0u64, registrations.length, target_site);
             match position < registrations.length {
                 true -> {
                     let row_index: u64 = reg_indices[position].row_index;
                     match row_index < registrations.length {
                         true -> row_index,
-                        _ -> registrations.length
+                        false -> registrations.length
                     }
                 },
-                _ -> registrations.length
+                false -> registrations.length
             }
         }
     }
@@ -2472,17 +2479,17 @@ machine lookup_callback_row(
             callback_needle.application_index = target_application;
             binary_search_callback(callbacks, 0u64, callbacks.length, callback_needle)
         },
-        _ -> {
+        false -> {
             let position: u64 = binary_search_callback_index(cb_indices, 0u64, callbacks.length, target_machine, target_operation, target_application);
             match position < callbacks.length {
                 true -> {
                     let row_index: u64 = cb_indices[position].row_index;
                     match row_index < callbacks.length {
                         true -> row_index,
-                        _ -> callbacks.length
+                        false -> callbacks.length
                     }
                 },
-                _ -> callbacks.length
+                false -> callbacks.length
             }
         }
     }
@@ -2510,10 +2517,10 @@ machine any_registration_reached(
             };
             match site_is_reached(reached, site) {
                 true -> true,
-                _ -> any_registration_reached(registrations, registration_index + 1u64, reached)
+                false -> any_registration_reached(registrations, registration_index + 1u64, reached)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -2625,11 +2632,13 @@ machine check_materialization(
                 matches.count != 1 || matches.first_idx >= binders.length -> SI_ERR_BINDER_NOT_UNIQUE,
                 _ -> {
                     let binder: RegistrarBinder = binders[matches.first_idx];
-                    transition {
-                        binder.binder_id != materialization.binder_id || binder.requirement_id != materialization.requirement_id || binder.invokes_synchronously != materialization.registrar_invokes_callback ->
-                            SI_ERR_BINDER_CONTRACT_CHANGED,
-                        registrar.expected_geometry_hash != materialization.destination_geometry_hash -> SI_ERR_GEOMETRY_CHANGED,
-                        _ -> SI_OK
+                    match binder.binder_id != materialization.binder_id || binder.requirement_id != materialization.requirement_id || binder.invokes_synchronously != materialization.registrar_invokes_callback {
+                        true -> SI_ERR_BINDER_CONTRACT_CHANGED,
+                        false ->
+                            match registrar.expected_geometry_hash != materialization.destination_geometry_hash {
+                                true -> SI_ERR_GEOMETRY_CHANGED,
+                                false -> SI_OK
+                            }
                     }
                 }
             }
@@ -2718,7 +2727,7 @@ machine verify_proposals_loop(
                 }
             }
         },
-        _ -> SI_OK
+        false -> SI_OK
     }
 }
 
@@ -2917,17 +2926,17 @@ machine admit_reached(
                 true ->
                     match operation_count > 1u64 && operations_have_duplicate_site(operations, 1u64, operation_count) {
                         true -> SI_ERR_DUPLICATE_OPERATION,
-                        _ -> SI_OK
+                        false -> SI_OK
                     },
-                _ ->
+                false ->
                     match operation_index_scratch.length < operation_count {
                         true -> SI_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             fill_operation_indices(operations, operation_index_scratch, 0u64, operation_count);
                             heapsort_site_indices(operation_index_scratch, operation_count);
                             match site_indices_have_duplicate(@operation_index_scratch[..], 0u64, operation_count) {
                                 true -> SI_ERR_DUPLICATE_OPERATION,
-                                _ -> SI_OK
+                                false -> SI_OK
                             }
                         }
                     }
@@ -2941,17 +2950,17 @@ machine admit_reached(
                         true ->
                             match registration_count > 1u64 && registrations_have_duplicate_site(registrations, 1u64, registration_count) {
                                 true -> SI_ERR_DUPLICATE_REGISTRATION,
-                                _ -> SI_OK
+                                false -> SI_OK
                             },
-                        _ ->
+                        false ->
                             match registration_index_scratch.length < registration_count {
                                 true -> SI_ERR_CAPACITY,
-                                _ -> {
+                                false -> {
                                     fill_registration_indices(registrations, registration_index_scratch, 0u64, registration_count);
                                     heapsort_site_indices(registration_index_scratch, registration_count);
                                     match site_indices_have_duplicate(@registration_index_scratch[..], 0u64, registration_count) {
                                         true -> SI_ERR_DUPLICATE_REGISTRATION,
-                                        _ -> SI_OK
+                                        false -> SI_OK
                                     }
                                 }
                             }
@@ -2965,17 +2974,17 @@ machine admit_reached(
                                 true ->
                                     match callback_count > 1u64 && callbacks_have_duplicate_key(callbacks, 1u64, callback_count) {
                                         true -> SI_ERR_DUPLICATE_CALLBACK,
-                                        _ -> SI_OK
+                                        false -> SI_OK
                                     },
-                                _ ->
+                                false ->
                                     match callback_index_scratch.length < callback_count {
                                         true -> SI_ERR_CAPACITY,
-                                        _ -> {
+                                        false -> {
                                             fill_callback_indices(callbacks, callback_index_scratch, 0u64, callback_count);
                                             heapsort_callback_indices(callback_index_scratch, callback_count);
                                             match callback_indices_have_duplicate(@callback_index_scratch[..], 0u64, callback_count) {
                                                 true -> SI_ERR_DUPLICATE_CALLBACK,
-                                                _ -> SI_OK
+                                                false -> SI_OK
                                             }
                                         }
                                     }

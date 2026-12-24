@@ -144,10 +144,10 @@ public machine digest32_is_zero(
             true -> {
                 transition d[i] != 0u8 {
                     true -> false,
-                    _ -> walk(d, i + 1u64)
+                    false -> walk(d, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -169,15 +169,15 @@ public machine digest32_cmp(
             true -> {
                 transition a[i] < b[i] {
                     true -> -1i8,
-                    _ -> {
+                    false -> {
                         transition a[i] > b[i] {
                             true -> 1i8,
-                            _ -> walk(a, b, i + 1u64)
+                            false -> walk(a, b, i + 1u64)
                         }
                     }
                 }
             },
-            _ -> 0i8
+            false -> 0i8
         }
     }
 }
@@ -206,21 +206,21 @@ public machine bytes_cmp(
             true -> {
                 transition a[i] < b[i] {
                     true -> -1i8,
-                    _ -> {
+                    false -> {
                         transition a[i] > b[i] {
                             true -> 1i8,
-                            _ -> walk(a, b, i + 1u64)
+                            false -> walk(a, b, i + 1u64)
                         }
                     }
                 }
             },
-            _ -> {
+            false -> {
                 transition a.length < b.length {
                     true -> -1i8,
-                    _ -> {
+                    false -> {
                         transition a.length > b.length {
                             true -> 1i8,
-                            _ -> 0i8
+                            false -> 0i8
                         }
                     }
                 }
@@ -243,7 +243,7 @@ machine copy_bytes_at(
             dst[pos + i] = src[i];
             copy_bytes_at(dst, pos, src, i + 1u64)
         },
-        _ -> {
+        false -> {
             pos + src.length
         }
     }
@@ -464,7 +464,7 @@ public machine encode_terminal_mechanism_identity_into(
                     let end: u64 = copy_bytes_at(out, 1u64, intrinsic_bytes, 0u64);
                     EncodedMechanismSlice { ok: true, len: end }
                 },
-                _ -> EncodedMechanismSlice { ok: false, len: 0u64 }
+                false -> EncodedMechanismSlice { ok: false, len: 0u64 }
             }
         },
         1u8 -> {
@@ -472,7 +472,7 @@ public machine encode_terminal_mechanism_identity_into(
             let sub_ok: bool8 = mech.sub_kind == FOREIGN_ARG_ADMITTED_PLAN || mech.sub_kind == FOREIGN_ARG_CHECKED;
             let extra: u64 = match mech.sub_kind == FOREIGN_ARG_CHECKED {
                 true -> 33u64,
-                _ -> 0u64
+                false -> 0u64
             };
             let fixed_bytes: u64 = 69u64 + extra;
             transition sub_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 && out.length >= fixed_bytes && target_id.length <= out.length - fixed_bytes {
@@ -488,10 +488,10 @@ public machine encode_terminal_mechanism_identity_into(
                             let p5: u64 = copy_bytes_at(out, p4 + 1u64, @mech.contract_digest[..], 0u64);
                             EncodedMechanismSlice { ok: true, len: p5 }
                         },
-                        _ -> EncodedMechanismSlice { ok: true, len: p4 }
+                        false -> EncodedMechanismSlice { ok: true, len: p4 }
                     }
                 },
-                _ -> EncodedMechanismSlice { ok: false, len: 0u64 }
+                false -> EncodedMechanismSlice { ok: false, len: 0u64 }
             }
         },
         2u8 -> {
@@ -506,7 +506,7 @@ public machine encode_terminal_mechanism_identity_into(
                     let p3: u64 = put_be_u16(out, p2 + 1u64, mech.port);
                     EncodedMechanismSlice { ok: true, len: p3 }
                 },
-                _ -> EncodedMechanismSlice { ok: false, len: 0u64 }
+                false -> EncodedMechanismSlice { ok: false, len: 0u64 }
             }
         },
         3u8 -> {
@@ -520,7 +520,7 @@ public machine encode_terminal_mechanism_identity_into(
                     let p4: u64 = copy_bytes_at(out, p3, @mech.contract_digest[..], 0u64);
                     EncodedMechanismSlice { ok: true, len: p4 }
                 },
-                _ -> EncodedMechanismSlice { ok: false, len: 0u64 }
+                false -> EncodedMechanismSlice { ok: false, len: 0u64 }
             }
         },
         4u8 -> {
@@ -533,7 +533,7 @@ public machine encode_terminal_mechanism_identity_into(
                     let p2: u64 = copy_bytes_at(out, p1, target_id, 0u64);
                     let auth_tag: u8 = match mech.sub_kind == TABLE_AUTH_BUILD {
                         true -> 1u8,
-                        _ -> 0u8
+                        false -> 0u8
                     };
                     out[p2] = auth_tag;
                     let p3: u64 = copy_bytes_at(out, p2 + 1u64, @mech.primary_digest[..], 0u64);
@@ -542,12 +542,12 @@ public machine encode_terminal_mechanism_identity_into(
                     let p6: u64 = put_be_u32(out, p5, mech.table_operand);
                     let disp_byte: u8 = match mech.dispatch_only {
                         true -> 1u8,
-                        _ -> 0u8
+                        false -> 0u8
                     };
                     out[p6] = disp_byte;
                     EncodedMechanismSlice { ok: true, len: p6 + 1u64 }
                 },
-                _ -> EncodedMechanismSlice { ok: false, len: 0u64 }
+                false -> EncodedMechanismSlice { ok: false, len: 0u64 }
             }
         },
         _ -> EncodedMechanismSlice { ok: false, len: 0u64 }
@@ -569,10 +569,10 @@ public machine encode_terminal_mechanism_identity(
                     let res: EncodedMechanismSlice = encode_terminal_mechanism_identity_into(header, @mech.intrinsic_bytes[0u64..ilen], @mutable out[..]);
                     EncodedMechanismBytes { ok: res.ok, len: res.len, bytes: out }
                 },
-                _ -> EncodedMechanismBytes { ok: false, len: 0u64, bytes: out }
+                false -> EncodedMechanismBytes { ok: false, len: 0u64, bytes: out }
             }
         },
-        _ -> {
+        false -> {
             let res: EncodedMechanismSlice = encode_terminal_mechanism_identity_into(header, @mech.intrinsic_bytes[0u64..0u64], @mutable out[..]);
             EncodedMechanismBytes { ok: res.ok, len: res.len, bytes: out }
         }
@@ -585,10 +585,10 @@ machine cmp_u8_local(
 ) -> i8 {
     transition a < b {
         true -> -1i8,
-        _ -> {
+        false -> {
             transition a > b {
                 true -> 1i8,
-                _ -> 0i8
+                false -> 0i8
             }
         }
     }
@@ -600,10 +600,10 @@ machine cmp_u32_local(
 ) -> i8 {
     transition a < b {
         true -> -1i8,
-        _ -> {
+        false -> {
             transition a > b {
                 true -> 1i8,
-                _ -> 0i8
+                false -> 0i8
             }
         }
     }
@@ -616,15 +616,15 @@ machine compare_invalid_mechanism_headers(
     let c0: i8 = cmp_u8_local(a.kind, b.kind);
     transition c0 != 0i8 {
         true -> c0,
-        _ -> {
+        false -> {
             let c1: i8 = cmp_u8_local(a.sub_kind, b.sub_kind);
             transition c1 != 0i8 {
                 true -> c1,
-                _ -> {
+                false -> {
                     let c2: i8 = cmp_u8_local(a.target_profile, b.target_profile);
                     transition c2 != 0i8 {
                         true -> c2,
-                        _ -> cmp_u32_local(a.number_or_offset, b.number_or_offset)
+                        false -> cmp_u32_local(a.number_or_offset, b.number_or_offset)
                     }
                 }
             }
@@ -646,13 +646,13 @@ public machine compare_mechanism_identities_slices(
     let re: EncodedMechanismSlice = encode_terminal_mechanism_identity_into(right, right_intrinsic, right_buf);
     transition le.ok && re.ok {
         true -> bytes_cmp(@left_buf[0u64..le.len], @right_buf[0u64..re.len]),
-        _ -> {
+        false -> {
             transition !le.ok && !re.ok {
                 true -> compare_invalid_mechanism_headers(left, right),
-                _ -> {
+                false -> {
                     transition !le.ok {
                         true -> -1i8,
-                        _ -> 1i8
+                        false -> 1i8
                     }
                 }
             }
@@ -670,13 +670,13 @@ public machine compare_mechanism_identities(
     let r_ok: bool8 = re.ok && re.len <= MAX_MECHANISM_IDENTITY_BYTES;
     transition l_ok && r_ok {
         true -> bytes_cmp(@le.bytes[0u64..le.len], @re.bytes[0u64..re.len]),
-        _ -> {
+        false -> {
             transition !l_ok && !r_ok {
                 true -> compare_invalid_mechanism_headers(mechanism_header_from_identity(left), mechanism_header_from_identity(right)),
-                _ -> {
+                false -> {
                     transition !l_ok {
                         true -> -1i8,
-                        _ -> 1i8
+                        false -> 1i8
                     }
                 }
             }
@@ -702,7 +702,7 @@ public machine encode_mechanism_to_digest_slices(
                     |dde|::dde_raw(enc, intrinsic_bytes);
                     true
                 },
-                _ -> false
+                false -> false
             }
         },
         1u8 -> {
@@ -710,7 +710,7 @@ public machine encode_mechanism_to_digest_slices(
             let sub_ok: bool8 = mech.sub_kind == FOREIGN_ARG_ADMITTED_PLAN || mech.sub_kind == FOREIGN_ARG_CHECKED;
             let extra: u64 = match mech.sub_kind == FOREIGN_ARG_CHECKED {
                 true -> 33u64,
-                _ -> 0u64
+                false -> 0u64
             };
             transition sub_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 {
                 true -> {
@@ -729,10 +729,10 @@ public machine encode_mechanism_to_digest_slices(
                             |dde|::dde_raw(enc, @mech.contract_digest[..]);
                             true
                         },
-                        _ -> true
+                        false -> true
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
         2u8 -> {
@@ -750,7 +750,7 @@ public machine encode_mechanism_to_digest_slices(
                     dde_be_u16(enc, mech.port);
                     true
                 },
-                _ -> false
+                false -> false
             }
         },
         3u8 -> {
@@ -767,7 +767,7 @@ public machine encode_mechanism_to_digest_slices(
                     |dde|::dde_raw(enc, @mech.contract_digest[..]);
                     true
                 },
-                _ -> false
+                false -> false
             }
         },
         4u8 -> {
@@ -777,8 +777,8 @@ public machine encode_mechanism_to_digest_slices(
                 true -> {
                     let wire_len: u64 = 79u64 + target_id.length;
                     let tag: [u8; 1] = [4u8];
-                    let auth_tag: [u8; 1] = [match mech.sub_kind == TABLE_AUTH_BUILD { true -> 1u8, _ -> 0u8 }];
-                    let disp_byte: [u8; 1] = [match mech.dispatch_only { true -> 1u8, _ -> 0u8 }];
+                    let auth_tag: [u8; 1] = [match mech.sub_kind == TABLE_AUTH_BUILD { true -> 1u8, false -> 0u8 }];
+                    let disp_byte: [u8; 1] = [match mech.dispatch_only { true -> 1u8, false -> 0u8 }];
                     dde_be_u64(enc, wire_len);
                     |dde|::dde_raw(enc, @tag[..]);
                     dde_be_u32(enc, target_id.length as u32);
@@ -791,7 +791,7 @@ public machine encode_mechanism_to_digest_slices(
                     |dde|::dde_raw(enc, @disp_byte[..]);
                     true
                 },
-                _ -> false
+                false -> false
             }
         },
         _ -> false
@@ -808,9 +808,9 @@ public machine encode_mechanism_to_digest_checked(
         true -> {
             transition ilen <= MAX_INTRINSIC_IDENTITY_BYTES {
                 true -> encode_mechanism_to_digest_slices(enc, header, @mech.intrinsic_bytes[0u64..ilen]),
-                _ -> false
+                false -> false
             }
         },
-        _ -> encode_mechanism_to_digest_slices(enc, header, @mech.intrinsic_bytes[0u64..0u64])
+        false -> encode_mechanism_to_digest_slices(enc, header, @mech.intrinsic_bytes[0u64..0u64])
     }
 }
