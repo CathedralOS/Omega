@@ -37,9 +37,9 @@ fn has_width_power_endpoint(integer: IntegerType) -> bool {
 /// Returns true if `term` refers to a parameter-width or wide fixed integer
 /// type, or `2^N`/`2^(N-1)` for a width parameter `N` (`width`). Shifting any
 /// other value by a variable count is an ordinary shift, not a width bound.
-pub(in crate::proofs::prove) fn mentions_parameter_width(
+pub(in crate::proofs::prove) fn mentions_parameter_width<W: Fn(ValueId) -> bool>(
     term: &IntegerMathTerm,
-    width: &dyn Fn(ValueId) -> bool,
+    width: &W,
 ) -> bool {
     match term {
         IntegerMathTerm::MathValue { source_type, .. } => has_width_power_endpoint(*source_type),
@@ -105,10 +105,10 @@ fn width_exponent(count: &IntegerMathTerm) -> Option<ValueId> {
 /// Returns true if `left <= right` matches what this module proves: one side
 /// is a value, literal, sum, or difference, the other is a bound, and a
 /// parameter width appears.
-pub(in crate::proofs::prove) fn covered(
+pub(in crate::proofs::prove) fn covered<W: Fn(ValueId) -> bool>(
     left: &IntegerMathTerm,
     right: &IntegerMathTerm,
-    width: &dyn Fn(ValueId) -> bool,
+    width: &W,
 ) -> bool {
     (mentions_parameter_width(left, width) || mentions_parameter_width(right, width))
         && (expression(left).is_some() || expression(right).is_some())

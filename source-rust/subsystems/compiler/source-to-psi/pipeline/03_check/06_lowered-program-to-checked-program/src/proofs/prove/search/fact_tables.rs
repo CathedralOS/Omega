@@ -1645,15 +1645,12 @@ mod csr_tests {
 
     struct RangeValues(u64, usize);
 
-    impl ProofValues for RangeValues {
-        fn count(&self) -> usize {
-            self.1
-        }
-        fn identity(&self, position: usize) -> Option<ValueId> {
-            (position < self.1).then(|| ValueId::new(self.0 + position as u64).unwrap())
-        }
-        fn scalar_type(&self, _: ValueId) -> Option<ScalarType> {
-            None
+    impl<'a> From<&'a RangeValues> for ProofValues<'a> {
+        fn from(range: &'a RangeValues) -> Self {
+            Self::Range {
+                start: range.0,
+                count: range.1,
+            }
         }
     }
 

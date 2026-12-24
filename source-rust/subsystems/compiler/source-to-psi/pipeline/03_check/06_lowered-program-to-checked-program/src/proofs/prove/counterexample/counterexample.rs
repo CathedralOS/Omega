@@ -245,11 +245,11 @@ impl EquationRuleGraph {
         Some(if rule.rhs_is_left { left } else { right })
     }
 
-    fn propagate_determined(
+    fn propagate_determined<F: Fn(ValueId) -> bool>(
         &self,
         prover: &Prover<'_>,
         determined: &mut ValueRows<bool>,
-        is_unreached: &dyn Fn(ValueId) -> bool,
+        is_unreached: &F,
         allowed_override: Option<ValueId>,
     ) {
         if self.rules.is_empty() {
@@ -344,11 +344,11 @@ impl EquationRuleGraph {
         }
     }
 
-    pub(super) fn propagate_values(
+    pub(super) fn propagate_values<F: Fn(ValueId) -> Option<ScalarTerm>>(
         &self,
         prover: &Prover<'_>,
         values: &mut ValueRows<Option<ScalarTerm>>,
-        extremal: &dyn Fn(ValueId) -> Option<ScalarTerm>,
+        extremal: &F,
     ) {
         if self.rules.is_empty() {
             return;
@@ -554,8 +554,8 @@ impl Prover<'_> {
             return false;
         }
         let prep = self.prepare_assignment();
-        let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
-            (guided::eval_scalar_prop_fast(goal, &assigned) == Some(false)).then_some(())
+        let falsifies = |assigned: &AssignedScalarLookup<'_, '_>| {
+            (guided::eval_scalar_prop_fast(goal, assigned) == Some(false)).then_some(())
         };
         if [false, true].into_iter().any(|upper| {
             self.observe_scalar_assignment_with_prep(
@@ -663,10 +663,10 @@ impl Prover<'_> {
             return false;
         }
         let prep = self.prepare_assignment();
-        let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
+        let falsifies = |assigned: &AssignedScalarLookup<'_, '_>| {
             goals
                 .iter()
-                .any(|goal| guided::eval_scalar_prop_fast(goal, &assigned) == Some(false))
+                .any(|goal| guided::eval_scalar_prop_fast(goal, assigned) == Some(false))
                 .then_some(())
         };
         if [false, true].into_iter().any(|upper| {
@@ -825,8 +825,8 @@ impl Prover<'_> {
                 bounds.push(seed);
             }
         }
-        let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
-            (guided::eval_scalar_prop_fast(goal, &assigned) == Some(false)).then_some(())
+        let falsifies = |assigned: &AssignedScalarLookup<'_, '_>| {
+            (guided::eval_scalar_prop_fast(goal, assigned) == Some(false)).then_some(())
         };
         if [false, true].into_iter().any(|upper| {
             self.observe_scalar_assignment_with_prep(
@@ -925,8 +925,8 @@ impl Prover<'_> {
         };
         let mut seed_bounds: Option<Vec<Seed>> = None;
         let mut shared_prep: Option<AssignmentPrep> = None;
-        let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
-            (guided::eval_scalar_prop_fast(goal, &assigned) == Some(false)).then_some(())
+        let falsifies = |assigned: &AssignedScalarLookup<'_, '_>| {
+            (guided::eval_scalar_prop_fast(goal, assigned) == Some(false)).then_some(())
         };
         for call in call_witnesses {
             if !mentioned.get(call.result).copied().unwrap_or(false) {
@@ -1042,8 +1042,10 @@ impl Prover<'_> {
         );
         let seeds = self.integer_seeds();
         let prep = self.prepare_assignment();
-        let observe = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
-            assigned(id)?.integer_value().map(|(_, n)| n)
+        let observe = |assigned: &AssignedScalarLookup<'_, '_>| {
+            guided::ScalarLookup::get_owned(assigned, id)?
+                .integer_value()
+                .map(|(_, n)| n)
         };
         // A low value for the subject can require high values for its peers.
         let mut models = [false, true].map(|upper| {
@@ -1187,7 +1189,7 @@ impl Prover<'_> {
         upper: bool,
         seeds: &[Seed],
         forced: &[(ValueId, ScalarTerm)],
-        observe: impl FnOnce(&dyn Fn(ValueId) -> Option<ScalarTerm>) -> Option<T>,
+        observe: impl FnOnce(&AssignedScalarLookup<'_, '_>) -> Option<T>,
     ) -> Option<T> {
         let prep = self.prepare_assignment();
         self.observe_scalar_assignment_with_prep(
@@ -1207,41 +1209,10 @@ impl Prover<'_> {
         seeds: &[Seed],
         seed_choice: impl Fn(usize) -> usize,
         forced: &[(ValueId, ScalarTerm)],
-        observe: impl FnOnce(&dyn Fn(ValueId) -> Option<ScalarTerm>) -> Option<T>,
+        observe: impl FnOnce(&AssignedScalarLookup<'_, '_>) -> Option<T>,
     ) -> Option<T> {
-        let extremal = |id: ValueId| {
-            if prep.is_defined.get(id) == Some(&true) {
-                return None;
-            }
-            let ty = self.values.scalar_type(id)?;
-            match ty {
-                ScalarType::BooleanBits(_) => Some(ScalarTerm::Boolean(upper)),
-                ScalarType::Integer(integer) if integer.bits().is_some() => {
-                    // The failed proof may already have tightened an input through
-                    // another input, such as x <= limit. Try that endpoint and
-                    // validate the whole assignment against the original premises.
-                    let direction = if upper {
-                        Direction::Upper
-                    } else {
-                        Direction::Lower
-                    };
-                    if let Some(Slot::Done(Some(bound))) = self
-                        .bounds
-                        .as_ref()
-                        .and_then(|bounds| bounds.get(id))
-                        .map(|slots| &slots[direction.index()])
-                    {
-                        return bound.literal.scalar(integer);
-                    }
-                    Interval::carrier_endpoint(integer, upper)?.scalar(integer)
-                }
-                ScalarType::Integer(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
-            }
-        };
+        let extremal = |id: ValueId| self.extremal_assignment_value(prep, upper, id);
         let mut values = prep.base_values.clone();
-        let assigned = |values: &ValueRows<Option<ScalarTerm>>, id: ValueId| {
-            values.get(id)?.clone().or_else(|| extremal(id))
-        };
         for (index, seed) in seeds.iter().enumerate() {
             let choice = seed_choice(index);
             let chosen = seed.endpoints[choice]
@@ -1294,17 +1265,83 @@ impl Prover<'_> {
             .propagate_values(self, &mut values, &extremal);
         // Expose the observation only if this one assignment satisfies every
         // original premise and axiom. An unknown result leaves the proof search open.
-        let fast_lookup = guided::RowsFallbackLookup {
+        let fast_lookup = AssignedScalarLookup {
+            prover: self,
+            prep,
             rows: &values,
-            fallback: &extremal,
+            upper,
         };
-        let holds = |p: &Proposition| guided::eval_scalar_prop_fast(p, &fast_lookup);
-        let lookup = |id: ValueId| assigned(&values, id);
-        let observation = observe(&lookup)?;
+        let observation = observe(&fast_lookup)?;
         self.assumptions
             .iter()
             .chain(self.axioms)
-            .all(|p| holds(p) == Some(true))
+            .all(|p| guided::eval_scalar_prop_fast(p, &fast_lookup) == Some(true))
             .then_some(observation)
+    }
+
+    fn extremal_assignment_value(
+        &self,
+        prep: &AssignmentPrep,
+        upper: bool,
+        id: ValueId,
+    ) -> Option<ScalarTerm> {
+        if prep.is_defined.get(id) == Some(&true) {
+            return None;
+        }
+        let ty = self.values.scalar_type(id)?;
+        match ty {
+            ScalarType::BooleanBits(_) => Some(ScalarTerm::Boolean(upper)),
+            ScalarType::Integer(integer) if integer.bits().is_some() => {
+                // The failed proof may already have tightened an input through
+                // another input, such as x <= limit. Try that endpoint and
+                // validate the whole assignment against the original premises.
+                let direction = if upper {
+                    Direction::Upper
+                } else {
+                    Direction::Lower
+                };
+                if let Some(Slot::Done(Some(bound))) = self
+                    .bounds
+                    .as_ref()
+                    .and_then(|bounds| bounds.get(id))
+                    .map(|slots| &slots[direction.index()])
+                {
+                    return bound.literal.scalar(integer);
+                }
+                Interval::carrier_endpoint(integer, upper)?.scalar(integer)
+            }
+            ScalarType::Integer(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
+        }
+    }
+}
+
+struct AssignedScalarLookup<'p, 'a> {
+    prover: &'p Prover<'a>,
+    prep: &'p AssignmentPrep,
+    rows: &'p ValueRows<Option<ScalarTerm>>,
+    upper: bool,
+}
+
+impl guided::ScalarLookup for AssignedScalarLookup<'_, '_> {
+    #[inline]
+    fn get_owned(&self, id: ValueId) -> Option<ScalarTerm> {
+        match self.rows.get(id)? {
+            Some(term) => Some(term.clone()),
+            None => self
+                .prover
+                .extremal_assignment_value(self.prep, self.upper, id),
+        }
+    }
+
+    #[inline]
+    fn is_assigned(&self, id: ValueId) -> bool {
+        match self.rows.get(id) {
+            Some(Some(_)) => true,
+            Some(None) => self
+                .prover
+                .extremal_assignment_value(self.prep, self.upper, id)
+                .is_some(),
+            None => false,
+        }
     }
 }

@@ -55,10 +55,11 @@ impl ValueFamily {
     /// Every value `propositions` name. A proposition whose visit is
     /// incomplete adds what it exposed; any value it hides still gets a
     /// row in the overflow the first time a query writes it.
-    pub(crate) fn of<'a>(
-        values: &dyn ProofValues,
+    pub(crate) fn of<'v, 'a>(
+        values: impl Into<ProofValues<'v>>,
         propositions: impl IntoIterator<Item = &'a Proposition>,
     ) -> Self {
+        let values = values.into();
         let namespace = match values.identity(0) {
             Some(first) => first.get()..first.get().saturating_add(values.count() as u64),
             None => 0..0,
@@ -368,15 +369,12 @@ mod tests {
 
     struct Namespace(std::ops::RangeInclusive<u64>);
 
-    impl ProofValues for Namespace {
-        fn count(&self) -> usize {
-            self.0.clone().count()
-        }
-        fn identity(&self, position: usize) -> Option<ValueId> {
-            ValueId::new(self.0.start() + position as u64).filter(|id| self.0.contains(&id.get()))
-        }
-        fn scalar_type(&self, _: ValueId) -> Option<semantic_vocabulary::ScalarType> {
-            None
+    impl<'a> From<&'a Namespace> for ProofValues<'a> {
+        fn from(namespace: &'a Namespace) -> Self {
+            Self::Range {
+                start: *namespace.0.start(),
+                count: namespace.0.clone().count(),
+            }
         }
     }
 

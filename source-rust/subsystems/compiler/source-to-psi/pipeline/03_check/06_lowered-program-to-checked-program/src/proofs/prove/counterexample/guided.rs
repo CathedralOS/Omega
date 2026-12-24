@@ -41,7 +41,7 @@ use constraints::{
     solve_join_arithmetic, width_mask_u128,
 };
 use eval::{RowsAnyFallbackLookup, eval_prop_fast};
-pub(super) use eval::{RowsFallbackLookup, eval_scalar_fast, eval_scalar_prop_fast};
+pub(super) use eval::{RowsFallbackLookup, ScalarLookup, eval_scalar_fast, eval_scalar_prop_fast};
 use search::{
     arm_compatible_with_intervals, for_each_conjunctive_disjunction, scalar_type_extremal,
 };
