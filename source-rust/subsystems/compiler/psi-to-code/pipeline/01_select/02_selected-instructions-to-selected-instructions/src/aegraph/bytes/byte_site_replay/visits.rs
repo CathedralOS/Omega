@@ -1,6 +1,6 @@
 // Reconciles visit-time call and contract rosters (`DAGVISIT*`) against the
 // operand census in `byte_site_replay`, binding each call to its instruction.
-use std::fmt::Write;
+use std::{fmt::Write, sync::Arc};
 
 #[derive(Default)]
 pub(super) struct Visits {
@@ -34,12 +34,12 @@ struct Call {
     block: u32,
     operations: Vec<u64>,
     instruction: u32,
-    opcode: String,
-    reads: String,
-    writes: String,
+    opcode: Arc<str>,
+    reads: Arc<str>,
+    writes: Arc<str>,
     operands: Vec<(usize, u32)>,
-    declarations: String,
-    references: String,
+    declarations: Arc<str>,
+    references: Arc<str>,
     input_views: Vec<InputView>,
 }
 
@@ -101,20 +101,20 @@ struct InputView {
 }
 
 struct StackCall {
-    target: String,
+    target: Arc<str>,
     position: usize,
-    site: String,
-    arguments: String,
+    site: Arc<str>,
+    arguments: Arc<str>,
     expected: usize,
     pointers: usize,
 }
 
 struct Contract {
-    site: String,
+    site: Arc<str>,
     instruction: u32,
-    target: String,
-    arguments: String,
-    placements: String,
+    target: Arc<str>,
+    arguments: Arc<str>,
+    placements: Arc<str>,
 }
 
 #[derive(Default)]
@@ -583,20 +583,20 @@ impl Call {
             block,
             operations,
             instruction,
-            opcode,
-            reads,
-            writes,
+            opcode: Arc::from(opcode),
+            reads: Arc::from(reads),
+            writes: Arc::from(writes),
             operands,
             input_views,
-            references,
-            declarations: declarations.replace(' ', ""),
+            references: Arc::from(references),
+            declarations: Arc::from(declarations.replace(' ', "")),
         }
     }
 
     fn check(&self, opcode: &str, reads: &str, writes: &str, registers: &[&str]) {
-        assert_eq!(opcode, self.opcode, "wrong call opcode");
-        assert_eq!(reads, self.reads, "wrong call inputs");
-        assert_eq!(writes, self.writes, "wrong call outputs");
+        assert_eq!(opcode, self.opcode.as_ref(), "wrong call opcode");
+        assert_eq!(reads, self.reads.as_ref(), "wrong call inputs");
+        assert_eq!(writes, self.writes.as_ref(), "wrong call outputs");
         let mut expected = String::from("[");
         for (position, &(register, class)) in self.operands.iter().enumerate() {
             let mut fields = registers[register].split('~');
@@ -612,7 +612,11 @@ impl Call {
             write!(expected, "Some(VirtualRegister{{id:VirtualRegisterId({register}),scalar_type:{scalar},class:RegisterClassId({class}),origin:{origin},definition_site:{definition},entry_fixed_view:{fixed}}})").unwrap();
         }
         expected.push(']');
-        assert_eq!(self.declarations, expected, "wrong call declarations");
+        assert_eq!(
+            self.declarations.as_ref(),
+            expected,
+            "wrong call declarations"
+        );
     }
 }
 
@@ -721,11 +725,11 @@ impl Visits {
                 let parts = fields.collect::<Vec<_>>();
                 assert_eq!(parts.len(), 8);
                 visit.contracts.push(Contract {
-                    site: parts[0].to_owned(),
+                    site: Arc::from(parts[0]),
                     instruction: second,
-                    target: selected_target(parts[3]),
-                    arguments: parts[4].to_owned(),
-                    placements: parts[5].to_owned(),
+                    target: Arc::from(selected_target(parts[3])),
+                    arguments: Arc::from(parts[4]),
+                    placements: Arc::from(parts[5]),
                 });
             }
             "DAGVISIT1" => {
@@ -753,7 +757,7 @@ impl Visits {
                     let callee = &visit.contracts[contract].target;
                     assert_eq!(
                         target(&call.opcode),
-                        Some(callee.as_str()),
+                        Some(callee.as_ref()),
                         "wrong call target"
                     );
                 }
@@ -846,7 +850,8 @@ impl Visits {
                 assert!(fields.next().is_none());
                 if let Some(call) = call {
                     assert_eq!(
-                        call.references, references,
+                        call.references.as_ref(),
+                        references,
                         "wrong call values or obligations"
                     );
                     call.check(opcode, reads, writes, &registers);
@@ -1151,11 +1156,11 @@ mod tests {
             arguments.push(format!("Scalar {{ placement: {stack} }}"));
             placements.push(stack);
             let contract = super::Contract {
-                site: "Operation(OperationId(7))".to_owned(),
+                site: super::Arc::from("Operation(OperationId(7))"),
                 instruction: call.instruction,
-                target: "Machine(MachineId(2))".to_owned(),
-                arguments: format!("[{}]", arguments.join(", ")),
-                placements: format!("[{}]", placements.join(", ")),
+                target: super::Arc::from("Machine(MachineId(2))"),
+                arguments: super::Arc::from(format!("[{}]", arguments.join(", "))),
+                placements: super::Arc::from(format!("[{}]", placements.join(", "))),
             };
             let mut counts = super::RegisterInputs::default();
             let mut scalars = Vec::new();
@@ -1197,11 +1202,11 @@ mod tests {
             counts.check(
                 call,
                 &super::Contract {
-                    site: "Operation(OperationId(7))".to_owned(),
+                    site: super::Arc::from("Operation(OperationId(7))"),
                     instruction: call.instruction,
-                    target: "Machine(MachineId(2))".to_owned(),
-                    arguments: format!("[Scalar {{ placement: {placement} }}]"),
-                    placements: format!("[{placement}]"),
+                    target: super::Arc::from("Machine(MachineId(2))"),
+                    arguments: super::Arc::from(format!("[Scalar {{ placement: {placement} }}]")),
+                    placements: super::Arc::from(format!("[{placement}]")),
                 },
                 &[],
                 0,

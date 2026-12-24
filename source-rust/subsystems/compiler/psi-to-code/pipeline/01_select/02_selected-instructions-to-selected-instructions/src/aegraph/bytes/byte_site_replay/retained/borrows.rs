@@ -10,6 +10,7 @@ pub(in crate::aegraph::byte_site_replay) use interval::check as check_copy_inter
 use semantic_vocabulary::{
     CallableInvocationSite, InvocationSite, MachineId, OperationId, PlaceId, StructuralPlaceKind,
 };
+use std::sync::Arc;
 use terminal_psi::{OperationKind, TerminalMachine, TerminalModule};
 
 #[derive(Default)]
@@ -19,10 +20,10 @@ struct Call {
     owner: usize, // Input stage serial
     caller: MachineId,
     operation: OperationId,
-    target: String,
-    arguments: String, // Full structural+scalar argument list from `DAGCONTRACT1`
+    target: Arc<str>,
+    arguments: Arc<str>, // Full structural+scalar argument list from `DAGCONTRACT1`
     places: Vec<Pointer>, // Outgoing stack pointer transports in reverse ABI order
-    signature: String, // Caller's `DAGABI1` placement list
+    signature: Arc<str>, // Caller's `DAGABI1` placement list
 }
 
 impl Borrows {
@@ -118,7 +119,7 @@ impl Borrows {
                 .expect("missing direct pointer call");
             assert_eq!(reached.selected_machines, [call.callee]);
             assert_eq!(
-                record.target,
+                record.target.as_ref(),
                 format!("Machine({:?})", call.callee),
                 "wrong pointer callee"
             );

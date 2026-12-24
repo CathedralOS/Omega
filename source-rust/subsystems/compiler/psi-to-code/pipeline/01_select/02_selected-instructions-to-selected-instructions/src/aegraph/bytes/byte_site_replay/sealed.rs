@@ -2,6 +2,7 @@
 // `DAGSEALED1` execution bytes independently of the selector.
 use psi_declaration_encoding::invocations::decode_callable_invocations;
 use semantic_vocabulary::MachineId;
+use std::sync::Arc;
 use terminal_psi::execution::callable_reach::{
     ReachableCallableInvocation, ReachableCallableInvocations, ReachedCallableTarget,
 };
@@ -22,7 +23,7 @@ struct Input {
     target: usize,                              // Index into `super::TARGETS`.
     header: Option<Header>,                     // Parsed `DAGEXEC1` header; set once before chunks.
     fingerprint: Option<[u8; 32]>, // Encoded Psi fingerprint extracted from the sealed header.
-    bodies: Option<String>,        // Raw `DAGBODY1` body-protection flags.
+    bodies: Option<Arc<str>>,      // Raw `DAGBODY1` body-protection flags.
     entry: Option<MachineId>,      // Main entry machine ID decoded from the sealed bytes.
     protected: Vec<u64>, // Sorted deduplicated root and non-declaration target machine IDs.
     decoded: bool,       // True once all `DAGSEALED1` chunks have been unpacked.
@@ -36,13 +37,13 @@ struct Input {
 }
 
 struct Header {
-    entries: usize,   // Number of independent entry roots beyond `entry`.
-    length: usize,    // Exact expected byte length of the sealed payload.
-    identity: String, // Debug-formatted digest over the full sealed byte slice.
+    entries: usize,     // Number of independent entry roots beyond `entry`.
+    length: usize,      // Exact expected byte length of the sealed payload.
+    identity: Arc<str>, // Debug-formatted digest over the full sealed byte slice.
 }
 
 struct Scope {
-    name: String,                              // `"main"` or the numeric entry machine ID.
+    name: Arc<str>,                            // `"main"` or the numeric entry machine ID.
     invocations: ReachableCallableInvocations, // Ground-truth invocations decoded from `DAGSEALED1`.
     started: bool,                             // True after `DAGREACH1` opens this scope.
     next: usize, // Next expected `DAGINVOKE1` index within `invocations`.
@@ -52,7 +53,7 @@ fn number(bytes: &mut &[u8]) -> u64 {
     u64::from_le_bytes(bytes.split_off(..8).unwrap().try_into().unwrap())
 }
 
-fn summary(bytes: &mut &[u8], root: MachineId, name: String) -> Scope {
+fn summary(bytes: &mut &[u8], root: MachineId, name: Arc<str>) -> Scope {
     let length = usize::try_from(number(bytes)).unwrap();
     let encoded = bytes.split_off(..length).unwrap();
     let invocations = decode_callable_invocations(encoded).expect("invalid invocation encoding");
@@ -95,7 +96,7 @@ fn unpack(header: &Header, mut bytes: &[u8]) -> (MachineId, Vec<Scope>) {
     digest.raw(bytes);
     assert_eq!(
         format!("{:?}", digest.finish()),
-        header.identity,
+        header.identity.as_ref(),
         "wrong execution digest"
     );
     bytes = bytes.strip_prefix(DOMAIN).expect("wrong execution domain");
@@ -104,7 +105,7 @@ fn unpack(header: &Header, mut bytes: &[u8]) -> (MachineId, Vec<Scope>) {
     // independently authenticated here.
     bytes = &bytes[32 + 2 + 32 + 4 + 32 + 40..];
     let entry = MachineId::new(number(&mut bytes)).unwrap();
-    let main = summary(&mut bytes, entry, "main".to_owned());
+    let main = summary(&mut bytes, entry, Arc::from("main"));
     let count = number(&mut bytes);
     assert_eq!(count, header.entries as u64);
     assert_eq!(
@@ -118,7 +119,7 @@ fn unpack(header: &Header, mut bytes: &[u8]) -> (MachineId, Vec<Scope>) {
             continue;
         }
         assert_eq!(number(&mut bytes), root.get(), "wrong entry order");
-        scopes.push(summary(&mut bytes, root, root.get().to_string()));
+        scopes.push(summary(&mut bytes, root, Arc::from(root.get().to_string())));
     }
     assert!(bytes.is_empty(), "trailing execution bytes");
     scopes.reverse();
@@ -191,7 +192,7 @@ impl Input {
             "DAGBODY1" => {
                 assert!(
                     self.bodies
-                        .replace(fields.by_ref().collect::<Vec<_>>().join(" "))
+                        .replace(Arc::from(fields.by_ref().collect::<Vec<_>>().join(" ")))
                         .is_none(),
                     "duplicate body protections"
                 );
@@ -204,7 +205,7 @@ impl Input {
                     .parse()
                     .expect("unavailable execution evidence");
                 let length = fields.next().unwrap().parse().unwrap();
-                let identity = columns.next().unwrap().to_owned();
+                let identity = Arc::from(columns.next().unwrap());
                 let target = columns.next().unwrap();
                 assert!(
                     target::NativeTarget::hosted_targets()
@@ -271,7 +272,11 @@ impl Input {
                     .scopes
                     .last_mut()
                     .expect("unexpected invocation projection");
-                assert_eq!(fields.next().unwrap(), scope.name, "wrong entry scope");
+                assert_eq!(
+                    fields.next().unwrap(),
+                    scope.name.as_ref(),
+                    "wrong entry scope"
+                );
                 let rows = &scope.invocations.invocations;
                 if tag == "DAGREACH1" {
                     assert!(!scope.started, "duplicate reachability header");
@@ -310,7 +315,7 @@ impl Input {
                 }
                 if scope.next == rows.len() {
                     let scope = self.scopes.pop().unwrap();
-                    if scope.name == "main" {
+                    if scope.name.as_ref() == "main" {
                         self.main = Some(scope.invocations);
                     }
                 }
