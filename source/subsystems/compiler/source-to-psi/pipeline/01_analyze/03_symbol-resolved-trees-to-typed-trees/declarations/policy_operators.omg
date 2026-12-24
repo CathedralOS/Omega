@@ -220,8 +220,7 @@ public machine select(
     slot: u64,
     typed: @mutable |side|::TypedSyntaxSideTable
 ) -> u32 {
-    transition expression.policy != |numeric|::ARITH_EXACT || (typed.symbol_dirty & |side|::COLD_POLICY_OPERATORS) == 0u32 || slot >= typed.call_targets.length
-            || slot >= typed.inferred_calls.length {
+    transition expression.policy != |numeric|::ARITH_EXACT || slot >= typed.call_targets.length || slot >= typed.inferred_calls.length {
         true -> 0,
         false -> {
             let left_type: |side|::RuntimeType = |side|::runtime_type(@typed.pool, left);
