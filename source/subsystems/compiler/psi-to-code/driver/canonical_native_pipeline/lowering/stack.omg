@@ -125,7 +125,7 @@ public data ModuleWorkspace {
     plan: |ir|::AbstractOperationProgram;
     parameters: [|scalar|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];
     operations: [|scalar|::ScalarOperation; |canonical_publish|::CANONICAL_MAX_OPS];
-    arguments: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
+    arguments: [u64; |ir|::BACKEND_MAX_ARGS];
 }
 
 machine inspect(

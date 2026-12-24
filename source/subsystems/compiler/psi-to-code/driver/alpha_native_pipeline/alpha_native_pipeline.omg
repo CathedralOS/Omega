@@ -51,9 +51,9 @@ const ALPHA_CALL_PATCH_CAPACITY: u64 = 4096u64;
 public data AlphaNativeWorkspace {
     parameters: [|scalar_body|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];
     operations: [|scalar_body|::ScalarOperation; |canonical_publish|::CANONICAL_MAX_OPS];
-    arguments: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
+    arguments: [u64; |abstract_ir|::BACKEND_MAX_ARGS];
     input_program: |abstract_ir|::AdmittedNativeInputProgram;
-    abstract_program: |abstract_ir|::AbstractOperationProgram;
+    abstract_batch: |abstract_ir|::AbstractBatchProgram;
     selected_program: |selected_ir|::SelectedInstructionProgram;
     bound_program: |bound_ir|::BoundFramedMachineProgram;
     alpha_symbols: [|alpha|::AlphaPackageSymbol; ALPHA_FUNCTION_TABLE_CAPACITY];
@@ -89,15 +89,150 @@ machine failed_alpha(
     }
 }
 
+data AlphaBatchUsage [copy] {
+    ops: u64;
+    bindings: u64;
+    args: u64;
+    overflow: bool8;
+}
+
+machine add_bounded(
+    current: u64,
+    delta: u64,
+    ceiling: u64
+) -> u64
+    requires ceiling <= 1048576u64 {
+    match delta <= ceiling && current <= ceiling - delta {
+        true -> current + delta,
+        false -> ceiling + 1u64
+    }
+}
+
 machine batch_end(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
     first: u64,
     total: u64
 ) -> u64
     requires first <= total
     ensures result <= total {
-    transition total - first <= 16u64 {
-        true -> total,
-        false -> first + 16u64
+    pack_next(input, first, first, total, 0u64, 0u64, 0u64, 0u64, 0u64)
+
+    machine pack_next(
+        src: @|abstract_ir|::AdmittedNativeInputProgram,
+        start: u64,
+        cursor: u64,
+        limit: u64,
+        used_blocks: u64,
+        used_ops: u64,
+        used_bindings: u64,
+        used_args: u64,
+        fn_count: u64
+    ) -> u64
+        requires start <= cursor && cursor <= limit
+        ensures result <= limit
+        terminates by limit - cursor {
+        let max_fns: u64 = 16u64;
+        let max_blocks: u64 = |abstract_ir|::MAX_BATCH_BLOCKS;
+        let max_ops: u64 = |abstract_ir|::MAX_BATCH_OPERATIONS;
+        let max_bindings: u64 = |abstract_ir|::MAX_BATCH_BINDINGS;
+        let max_args: u64 = |abstract_ir|::MAX_BATCH_ARGUMENTS;
+        transition cursor < limit && fn_count < max_fns && cursor < src.functions.length {
+            false -> cursor,
+            true -> {
+                let fn_blocks: u64 = src.functions[cursor].blocks_len;
+                let fn_start: u64 = src.functions[cursor].blocks_start;
+                let usage: AlphaBatchUsage = count_fn_usage(src, fn_start, fn_blocks, 0u64, AlphaBatchUsage { .. });
+                let fits_blocks: bool8 = fn_blocks <= max_blocks && used_blocks <= max_blocks - fn_blocks;
+                let fits_ops: bool8 = !usage.overflow && usage.ops <= max_ops && used_ops <= max_ops - usage.ops;
+                let fits_bindings: bool8 = !usage.overflow && usage.bindings <= max_bindings && used_bindings <= max_bindings - usage.bindings;
+                let fits_args: bool8 = !usage.overflow && usage.args <= max_args && used_args <= max_args - usage.args;
+                transition fits_blocks && fits_ops && fits_bindings && fits_args {
+                    true ->
+                        pack_next(
+                            src,
+                            start,
+                            cursor + 1u64,
+                            limit,
+                            used_blocks + fn_blocks,
+                            used_ops + usage.ops,
+                            used_bindings + usage.bindings,
+                            used_args + usage.args,
+                            fn_count + 1u64
+                        ),
+                    false ->
+                        match fn_count > 0u64 {
+                            true -> cursor,
+                            false -> cursor + 1u64
+                        }
+                }
+            }
+        }
+    }
+
+    machine count_block_args(
+        src: @|abstract_ir|::AdmittedNativeInputProgram,
+        op_base: u64,
+        op_len: u64,
+        offset: u64,
+        acc: u64
+    ) -> u64
+        requires offset <= op_len
+        terminates by op_len - offset {
+        let max_args: u64 = |abstract_ir|::MAX_BATCH_ARGUMENTS;
+        transition offset < op_len && op_base < src.operations.length && offset < src.operations.length - op_base {
+            false -> acc,
+            true -> {
+                let next_acc: u64 = add_bounded(acc, src.operations[op_base + offset].arguments.count as u64, max_args);
+                transition next_acc > max_args {
+                    true -> next_acc,
+                    false -> count_block_args(src, op_base, op_len, offset + 1u64, next_acc)
+                }
+            }
+        }
+    }
+
+    machine count_fn_usage(
+        src: @|abstract_ir|::AdmittedNativeInputProgram,
+        block_base: u64,
+        block_len: u64,
+        offset: u64,
+        acc: AlphaBatchUsage
+    ) -> AlphaBatchUsage
+        requires offset <= block_len
+        terminates by block_len - offset {
+        let max_ops: u64 = |abstract_ir|::MAX_BATCH_OPERATIONS;
+        let max_bindings: u64 = |abstract_ir|::MAX_BATCH_BINDINGS;
+        let max_args: u64 = |abstract_ir|::MAX_BATCH_ARGUMENTS;
+        transition acc.overflow || offset >= block_len || block_base >= src.blocks.length || offset >= src.blocks.length - block_base {
+            true -> acc,
+            false -> {
+                let blk: @|abstract_ir|::AdmittedBlockInput = @src.blocks[block_base + offset];
+                let op_base: u64 = blk.operations_start as u64;
+                let op_len: u64 = blk.operations_len as u64;
+                let next_ops: u64 = add_bounded(acc.ops, op_len, max_ops);
+                let taken: u64 = blk.scalar_edges.taken.count as u64;
+                let other: u64 = blk.scalar_edges.other.count as u64;
+                let next_bindings: u64 = add_bounded(add_bounded(acc.bindings, taken, max_bindings), other, max_bindings);
+                let returned_args: u64 = add_bounded(acc.args, blk.returned_fields.count as u64, max_args);
+                let next_args: u64 = match returned_args > max_args {
+                    true -> returned_args,
+                    false -> count_block_args(src, op_base, op_len, 0u64, returned_args)
+                };
+                let overflow: bool8 = next_ops > max_ops || next_bindings > max_bindings || next_args > max_args;
+                count_fn_usage(
+                    src,
+                    block_base,
+                    block_len,
+                    offset + 1u64,
+                    AlphaBatchUsage {
+                        ops: next_ops,
+                        bindings: next_bindings,
+                        args: next_args,
+                        overflow: overflow
+                    }
+                )
+            }
+        }
     }
 }
 
@@ -158,36 +293,47 @@ machine compile_alpha_batches(
 ) -> AlphaNativeResult
     requires first <= limit && limit <= total
     terminates by remaining {
-    let select_status: u32 = |stage01_select|::select_range_with_workspace(
-        @workspace.abstract_program,
-        selections,
-        @mutable workspace.selected_program,
-        first,
-        limit,
-        @mutable workspace.selection
-    );
-    transition select_status != |selected_ir|::SELECT_OK || !workspace.selected_program.admitted {
-        true -> failed_alpha(STAGE_SELECT, select_status, workspace.selected_program.refusal_site),
+    workspace.abstract_batch.admitted = false;
+    let admit_status: u32 = |stage00_admit|::admit_batch(@workspace.input_program, first, limit, @mutable workspace.abstract_batch);
+    transition admit_status != |abstract_ir|::ADMIT_OK {
+        true -> failed_alpha(STAGE_ADMIT, admit_status, workspace.abstract_batch.refusal_site),
         false -> {
-            let alloc_status: u32 = |stage03_allocate|::allocate_with_state(
-                @workspace.selected_program,
-                |frame_proto|::ABI_ALPHA,
-                @mutable workspace.bound_program,
-                @mutable workspace.allocation
+            let callee_count: u64 = match workspace.input_program.function_count <= workspace.input_program.functions.length {
+                true -> workspace.input_program.function_count,
+                false -> workspace.input_program.functions.length
+            };
+            let select_status: u32 = |stage01_select|::select_batch_with_workspace(
+                @workspace.abstract_batch,
+                @workspace.input_program.functions[..callee_count],
+                @workspace.input_program.scalar_types,
+                selections,
+                @mutable workspace.selected_program,
+                @mutable workspace.selection
             );
-            transition alloc_status != |bound_ir|::ALLOC_OK || !workspace.bound_program.admitted {
-                true -> failed_alpha(STAGE_ALLOCATE, alloc_status, workspace.bound_program.refusal_site),
+            transition select_status != |selected_ir|::SELECT_OK || !workspace.selected_program.admitted {
+                true -> failed_alpha(STAGE_SELECT, select_status, workspace.selected_program.refusal_site),
                 false -> {
-                    let emitted: AlphaNativeResult = emit_alpha_batch(workspace, image_output, first, total);
-                    transition {
-                        emitted.status_code == EMIT_BATCH_PENDING && limit < total -> {
-                            let next: u64 = batch_end(limit, total);
-                            transition next > limit && remaining > 0u64 {
-                                true -> compile_alpha_batches(workspace, selections, image_output, limit, next, total, remaining - 1u64),
-                                false -> failed_alpha(STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, limit)
+                    let alloc_status: u32 = |stage03_allocate|::allocate_with_state(
+                        @workspace.selected_program,
+                        |frame_proto|::ABI_ALPHA,
+                        @mutable workspace.bound_program,
+                        @mutable workspace.allocation
+                    );
+                    transition alloc_status != |bound_ir|::ALLOC_OK || !workspace.bound_program.admitted {
+                        true -> failed_alpha(STAGE_ALLOCATE, alloc_status, workspace.bound_program.refusal_site),
+                        false -> {
+                            let emitted: AlphaNativeResult = emit_alpha_batch(workspace, image_output, first, total);
+                            transition {
+                                emitted.status_code == EMIT_BATCH_PENDING && limit < total -> {
+                                    let next: u64 = batch_end(@workspace.input_program, limit, total);
+                                    transition next > limit && remaining > 0u64 {
+                                        true -> compile_alpha_batches(workspace, selections, image_output, limit, next, total, remaining - 1u64),
+                                        false -> failed_alpha(STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, limit)
+                                    }
+                                },
+                                _ -> emitted
                             }
-                        },
-                        _ -> emitted
+                        }
                     }
                 }
             }
@@ -216,14 +362,14 @@ public machine compile_psiart_v4_to_alpha(
     transition lowered.ok {
         false -> failed_alpha(STAGE_DECODE, lowered.error_code, lowered.error_site),
         true -> {
-            workspace.abstract_program.admitted = false;
+            workspace.abstract_batch.admitted = false;
             workspace.selected_program.admitted = false;
-            let admit_status: u32 = |stage00_admit|::admit_native_inputs_to_abstract_operations(@workspace.input_program, @mutable workspace.abstract_program);
-            transition admit_status != |abstract_ir|::ADMIT_OK {
-                true -> failed_alpha(STAGE_ADMIT, admit_status, workspace.abstract_program.refusal_site),
+            let valid_status: u32 = |stage00_admit|::validate_input_for_batches(@workspace.input_program, @mutable workspace.abstract_batch);
+            transition valid_status != |abstract_ir|::ADMIT_OK {
+                true -> failed_alpha(STAGE_ADMIT, valid_status, workspace.abstract_batch.refusal_site),
                 false -> {
                     let total: u64 = workspace.input_program.function_count;
-                    let limit: u64 = batch_end(0u64, total);
+                    let limit: u64 = batch_end(@workspace.input_program, 0u64, total);
                     let selections: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
                     compile_alpha_batches(workspace, selections, image_output, 0u64, limit, total, total)
                 }
