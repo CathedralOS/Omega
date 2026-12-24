@@ -89,10 +89,10 @@ pub(super) fn alternatives(
             .ok_or(Invalid("missing shift class"))?;
         if source != register
             || !choices.iter().any(|choice| {
-                choice.name == expected
+                choice.name.as_ref() == expected.as_str()
                     && graph.classes.get(choice.children[0]).is_some_and(|class| {
                         class.iter().any(|input| {
-                            input.name == "input~0"
+                            input.name.as_ref() == "input~0"
                                 && input.bytes == Some(0)
                                 && input.children.is_empty()
                         })

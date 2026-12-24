@@ -240,11 +240,11 @@ fn isolated_zeros(
     if leaves.ne(sources.iter().map(u32::to_string))
         || pick != Some("1")
         || class.len() != sources.len() + 1
-        || class[0].name != "Const(0)~1"
+        || class[0].name.as_ref() != "Const(0)~1"
         || class[0].bytes != Some(if copy == 3 { 5 } else { 4 })
         || class[1..]
             .iter()
-            .any(|choice| choice.name != "input~0" || choice.bytes != Some(0))
+            .any(|choice| choice.name.as_ref() != "input~0" || choice.bytes != Some(0))
         || class.iter().any(|choice| !choice.children.is_empty())
         || graph
             .classes

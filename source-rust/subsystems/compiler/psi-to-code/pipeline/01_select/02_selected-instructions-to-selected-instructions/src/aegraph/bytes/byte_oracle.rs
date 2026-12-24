@@ -3,7 +3,7 @@
 
 #[derive(Debug, Clone, PartialEq, Eq, Ord, PartialOrd)]
 pub(super) struct Choice {
-    pub(super) name: String, // Trace label (`opcode~latency`), ignored by cost search.
+    pub(super) name: std::sync::Arc<str>, // Trace label (`opcode~latency`), ignored by cost search.
     pub(super) bytes: Option<u32>, // None blocks an exact certificate even on losing branches.
     pub(super) children: Vec<usize>, // Child class indices in 0..graph.classes.len().
 }
@@ -281,7 +281,7 @@ mod tests {
 
     fn choice(bytes: u32, children: &[usize]) -> Choice {
         Choice {
-            name: "fixture".to_owned(),
+            name: std::sync::Arc::from("fixture"),
             bytes: Some(bytes),
             children: children.to_vec(),
         }
@@ -318,7 +318,7 @@ mod tests {
             classes: vec![
                 vec![choice(0, &[])],
                 vec![Choice {
-                    name: "unpriced".to_owned(),
+                    name: std::sync::Arc::from("unpriced"),
                     bytes: None,
                     children: vec![],
                 }],

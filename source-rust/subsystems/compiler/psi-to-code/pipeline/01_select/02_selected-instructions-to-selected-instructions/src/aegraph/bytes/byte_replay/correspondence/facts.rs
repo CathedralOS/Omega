@@ -8,9 +8,9 @@ use super::{
 
 #[derive(PartialEq)]
 pub(super) struct Fact {
-    evidence: String, // Obligation ID plus 32-byte `AcceptedObligationFactIdentity` digest.
-    operation: &'static str, // Canonical binary name (`Add(_,_)`, `Sub(_,_)`, or `Mul(_,_)`).
-    arguments: Vec<Value>, // Always length 2 (immediates are appended as `Value::literal`).
+    evidence: std::sync::Arc<str>, // Obligation ID plus 32-byte `AcceptedObligationFactIdentity` digest.
+    operation: &'static str,       // Canonical binary name (`Add(_,_)`, `Sub(_,_)`, or `Mul(_,_)`).
+    arguments: Vec<Value>,         // Always length 2 (immediates are appended as `Value::literal`).
 }
 
 pub(super) fn decode(name: &str, mut arguments: Vec<Value>) -> Check<Fact> {

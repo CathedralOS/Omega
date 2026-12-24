@@ -210,7 +210,7 @@ fn verify_graph(
             Term::Scalar(value) => (format!("Const({value})~1"), if x86 { 5 } else { 4 }),
             Term::Input(_, vector) => ((if vector { "vector~0" } else { "input~0" }).into(), 0),
         };
-        if form.name != name
+        if form.name.as_ref() != name.as_str()
             || form.bytes != Some(cost)
             || !matches!(terms[index], Term::Lanes(..)) && !form.children.is_empty()
         {

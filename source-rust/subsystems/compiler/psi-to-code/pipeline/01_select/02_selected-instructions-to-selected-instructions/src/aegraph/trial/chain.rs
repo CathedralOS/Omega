@@ -35,7 +35,7 @@ pub(super) fn matches(input: &[SelectedInstruction], output: &[SelectedInstructi
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Chains(Vec<(u64, usize, usize, String)>); // Sorted `(machine, block, start, key)` tuples, capped at 2 regions per first `LIMIT` machines.
+pub(super) struct Chains(Vec<(u64, usize, usize, Arc<str>)>); // Sorted `(machine, block, start, key)` tuples, capped at 2 regions per first `LIMIT` machines.
 
 impl Chains {
     pub(super) fn consider(&mut self, key: &str) {
@@ -50,20 +50,18 @@ impl Chains {
         if block == 0 {
             return;
         }
-        if self
-            .0
-            .iter()
-            .any(|row| row.0 == machine && row.1 == block && row.2 == start && row.3 == key)
-        {
+        if self.0.iter().any(|row| {
+            row.0 == machine && row.1 == block && row.2 == start && row.3.as_ref() == key
+        }) {
             return;
         }
         if self.0.len() == LIMIT * 2 {
             let cutoff = &self.0[LIMIT * 2 - 1];
-            if (machine, block, start, key) >= (cutoff.0, cutoff.1, cutoff.2, cutoff.3.as_str()) {
+            if (machine, block, start, key) >= (cutoff.0, cutoff.1, cutoff.2, cutoff.3.as_ref()) {
                 return;
             }
         }
-        self.0.push((machine, block, start, key.to_owned()));
+        self.0.push((machine, block, start, Arc::from(key)));
         self.0.sort_unstable();
         // Retain the first two distinct regions for each of the first
         // LIMIT machines. Later arrivals can only tighten either cutoff.
@@ -85,7 +83,7 @@ impl Chains {
     pub(super) fn keys(&self) -> Vec<String> {
         self.0
             .chunk_by(|left, right| left.0 == right.0)
-            .map(|regions| regions[0].3.clone())
+            .map(|regions| regions[0].3.as_ref().to_owned())
             .collect()
     }
 
@@ -100,7 +98,7 @@ impl Chains {
                 .chunk_by(|left, right| left.0 == right.0)
                 .filter_map(|regions| regions.get(1))
                 .take(spare)
-                .map(|row| row.3.clone()),
+                .map(|row| row.3.as_ref().to_owned()),
         );
         keys
     }
@@ -117,7 +115,7 @@ impl GraphComparison {
             return None;
         }
         let mut trial = Trial::parse(&format!("observe,{}", keys.join(",")))?;
-        trial.mode = "chain".into();
+        trial.mode = "chain";
         trial.comparison = Some(Mutex::new(
             keys.iter().map(|_| Observation::default()).collect(),
         ));
@@ -193,8 +191,8 @@ mod tests {
                     let comparison =
                         GraphComparison::begin_chains(std::slice::from_ref(&key)).unwrap();
                     let decision = super::super::Decision {
-                        key: key.clone(),
-                        mode: "chain".into(),
+                        key: Arc::from(key.as_str()),
+                        mode: "chain",
                         width: 2,
                     };
                     assert!(decision.inspect(target.architecture, &input, &output, false));

@@ -161,7 +161,7 @@ fn verify_copies(
             let [leaf] = choices.as_slice() else {
                 return Err(Invalid("extra packed form"));
             };
-            if leaf.name != "vector~0"
+            if leaf.name.as_ref() != "vector~0"
                 || !leaf.children.is_empty()
                 || picks.get(index) != Some(&"0")
             {
@@ -232,7 +232,7 @@ pub(in super::super) fn verify(
             let [form] = class.as_slice() else {
                 return Err(Invalid("packed zero alternatives"));
             };
-            if form.name != "VecZero~1"
+            if form.name.as_ref() != "VecZero~1"
                 || !form.children.is_empty()
                 || form.bytes != Some(4)
                 || vector.replace(index).is_some()
