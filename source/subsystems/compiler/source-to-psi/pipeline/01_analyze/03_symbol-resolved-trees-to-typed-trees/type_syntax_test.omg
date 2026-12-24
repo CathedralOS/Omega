@@ -7275,3 +7275,243 @@ public machine test_policy_integer_operator_local_binding_twins()
     require_ok(!|tside|::runtime_types_compatible(@typed.pool, wrapping_u64, |tside|::TYPE_U64));
     require_ok(!|tside|::runtime_types_compatible(@typed.pool, |tside|::TYPE_U64, wrapping_u64));
 }
+
+public machine test_measure_projection_accepts_generic_carrier_and_unsigned_value_params()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+
+    let embed_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_FUNCTION,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "embed"),
+        true,
+        0u32,
+        0u64,
+        5u64
+    );
+    let measure_trait: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_TRAIT,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "Measure"),
+        true,
+        0u32,
+        0u64,
+        7u64
+    );
+    let interval_data: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "IntervalSet"),
+        true,
+        0u32,
+        0u64,
+        11u64
+    );
+    let nat_data: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "Nat"),
+        true,
+        0u32,
+        0u64,
+        3u64
+    );
+    let region_data: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "Region"),
+        true,
+        0u32,
+        0u64,
+        6u64
+    );
+    let proj_machine: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "Backed::measure"),
+        true,
+        0u32,
+        0u64,
+        15u64
+    );
+    let space_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_GENERIC_PARAM,
+        proj_machine,
+        |rside|::intern_name(@mutable resolved.names, "AddressSpace"),
+        false,
+        0u32,
+        0u64,
+        12u64
+    );
+    let base_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_GENERIC_PARAM,
+        proj_machine,
+        |rside|::intern_name(@mutable resolved.names, "base"),
+        false,
+        0u32,
+        0u64,
+        4u64
+    );
+    let signed_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_GENERIC_PARAM,
+        proj_machine,
+        |rside|::intern_name(@mutable resolved.names, "delta"),
+        false,
+        0u32,
+        0u64,
+        5u64
+    );
+    let local_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_LOCAL,
+        proj_machine,
+        |rside|::intern_name(@mutable resolved.names, "tmp"),
+        false,
+        0u32,
+        0u64,
+        3u64
+    );
+
+    typed.projection.content = measure_trait;
+    typed.projection.interval = interval_data;
+    typed.projection.natural = nat_data;
+    typed.projection.machine_symbol = proj_machine;
+    typed.projection.embed = embed_sym;
+
+    // Build signature: machine(@Region<AddressSpace>) -> IntervalSet<AddressSpace>
+    let space_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, space_sym, 0u32, 0u32);
+    let region_base_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, region_data, 0u32, 0u32);
+    let interval_base_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, interval_data, 0u32, 0u32);
+    let nat_base_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, nat_data, 0u32, 0u32);
+    |type_declarations|::set_sym_type(@mutable typed, space_sym, space_ty);
+    |type_declarations|::set_sym_type(@mutable typed, region_data, region_base_ty);
+    |type_declarations|::set_sym_type(@mutable typed, interval_data, interval_base_ty);
+    |type_declarations|::set_sym_type(@mutable typed, nat_data, nat_base_ty);
+    match region_data > 0u32 && (region_data as u64) <= typed.data_parameters.length && interval_data > 0u32 && (interval_data as u64) <= typed.data_parameters.length {
+        true -> {
+            typed.data_parameters[(region_data - 1u32) as u64] = |tside|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+            typed.data_parameters[(interval_data - 1u32) as u64] = |tside|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let reg_args_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, space_ty);
+    let reg_inst: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, region_data, reg_args_start, 1u32);
+    let ref_reg: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, reg_inst, |tside|::REF_ACCESS_SHARED, 0u32);
+    let iv_args_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, space_ty);
+    let iv_inst: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, interval_data, iv_args_start, 1u32);
+    let sig_args_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, ref_reg);
+    let sig_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, sig_args_start, 1u32, iv_inst);
+    |type_declarations|::set_sym_type(@mutable typed, proj_machine, sig_ty);
+
+    // TypeRef 0: AddressSpace, TypeRef 1: Region<AddressSpace>, TypeRef 2: IntervalSet<AddressSpace>, TypeRef 3: Measure<Region<AddressSpace>, IntervalSet<AddressSpace>>
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        }
+    };
+    tables.type_references.arguments[0] = make_handle(0u64);
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        },
+        lifetime_arguments: |rel|::PageHandleSpan { .. },
+        arguments: make_span(0u64, 1u64)
+    };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        },
+        lifetime_arguments: |rel|::PageHandleSpan { .. },
+        arguments: make_span(0u64, 1u64)
+    };
+    tables.type_references.arguments[1] = make_handle(1u64);
+    tables.type_references.arguments[2] = make_handle(2u64);
+    tables.type_references.argument_count = 3u64;
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        },
+        lifetime_arguments: |rel|::PageHandleSpan { .. },
+        arguments: make_span(1u64, 2u64)
+    };
+    tables.type_references.count = 4u64;
+    resolved.type_syms[0] = space_sym;
+    resolved.type_syms[1] = region_data;
+    resolved.type_syms[2] = interval_data;
+    resolved.type_syms[3] = measure_trait;
+
+    mutable clauses: |machines|::ClausePage;
+    clauses.realizations[0] = |machines|::SatisfiesClause { trait_reference: make_handle(3u64), .. };
+    clauses.realization_count = 1u32;
+    let decl_machine: |machines|::Machine = |machines|::Machine {
+        satisfies_clause: make_handle(0u64),
+        parameters: make_span(0u64, 1u64),
+        statements: make_span(0u64, 1u64),
+        ..
+    };
+
+    // Positive twin 1: `subject` recognizes `Measure<Region<AddressSpace>, IntervalSet<AddressSpace>>::project`.
+    require_ok(|embeddings|::subject(@tables, @resolved, @clauses, decl_machine, proj_machine, @mutable typed) == region_data);
+
+    // Positive twin 2: `embed(base)` on unsigned generic value parameter (`address`) returns `TY_KIND_MATHEMATICAL_INTEGER`.
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: make_span(0u64, 1u64),
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            |ids|::ident_missing(),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
+    tables.expressions.count = 2u64;
+    tables.expressions.expression_handles[0] = make_handle(0u64);
+    tables.expressions.handle_count = 1u32;
+    resolved.expr_syms[0] = base_sym;
+    resolved.expr_syms[1] = embed_sym;
+    typed.expr_types[0] = |tside|::TYPE_ADDRESS;
+    let call_node: |exprs|::TableCallExpression = |exprs|::TableCallExpression { arguments: make_span(0u64, 1u64), .. };
+    let ok_ty: u32 = |embeddings|::embedding(@tables, @resolved, call_node, 1u64, 0u64, 5u64, 0u32, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && |tside|::type_kind(@typed.pool, ok_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER);
+
+    // Negative twin A: signed generic value parameter (`i64`) inside a Measure projection is refused.
+    typed.refusal = |tside|::TypeRefusal { .. };
+    resolved.expr_syms[0] = signed_sym;
+    typed.expr_types[0] = |tside|::TYPE_I64;
+    let bad_signed: u32 = |embeddings|::embedding(@tables, @resolved, call_node, 1u64, 0u64, 5u64, 0u32, @mutable typed);
+    require_ok(bad_signed == 0u32 && typed.refusal.kind == |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
+
+    // Negative twin B: ordinary local (`KIND_LOCAL`) of unsigned `u64` inside a Measure projection is refused.
+    typed.refusal = |tside|::TypeRefusal { .. };
+    resolved.expr_syms[0] = local_sym;
+    typed.expr_types[0] = |tside|::TYPE_U64;
+    let bad_local: u32 = |embeddings|::embedding(@tables, @resolved, call_node, 1u64, 0u64, 5u64, 0u32, @mutable typed);
+    require_ok(bad_local == 0u32 && typed.refusal.kind == |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
+}

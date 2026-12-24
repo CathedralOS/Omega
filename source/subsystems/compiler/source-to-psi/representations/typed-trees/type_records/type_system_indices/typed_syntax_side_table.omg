@@ -284,6 +284,7 @@ public data PolicyOperator [copy] {
 public data ProjectionSymbols [copy] {
     content: u32;
     interval: u32;
+    quantity: u32;
     natural: u32;
     machine_symbol: u32;
     embed: u32;
