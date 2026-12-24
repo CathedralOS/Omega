@@ -9,14 +9,6 @@ public data ScopedDemandsHeader [copy] {
     len: u64;
 }
 
-public data ScopedDemandsResult [copy] {
-    ok: bool8;
-    terminal_psi_lo: u64;
-    terminal_psi_hi: u64;
-    len: u64;
-    rows: [|app|::BoundaryApplicationDemand; 16];
-}
-
 machine demand_sift_down(
     rows: @mutable [|app|::BoundaryApplicationDemand],
     heap_count: u64,
@@ -153,36 +145,8 @@ public machine build_scoped_demands_into(
     }
 }
 
-// Mirrors `TerminalBoundaryApplicationDemands::new`: sorts by `terminal_operation` and rejects duplicates.
-public machine build_scoped_demands(
-    terminal_psi_lo: u64,
-    terminal_psi_hi: u64,
-    input: @[|app|::BoundaryApplicationDemand],
-    length: u64
-) -> ScopedDemandsResult
-    requires length <= input.length
-    requires length <= 16u64 {
-    mutable rows: [|app|::BoundaryApplicationDemand; 16];
-    let header: ScopedDemandsHeader = build_scoped_demands_into(terminal_psi_lo, terminal_psi_hi, input, length, @mutable rows[..]);
-    ScopedDemandsResult {
-        ok: header.ok,
-        terminal_psi_lo: header.terminal_psi_lo,
-        terminal_psi_hi: header.terminal_psi_hi,
-        len: header.len,
-        rows: rows
-    }
-}
-
 public machine validate_header_for_terminal(
     demands: ScopedDemandsHeader,
-    terminal_psi_lo: u64,
-    terminal_psi_hi: u64
-) -> bool8 {
-    demands.ok && demands.terminal_psi_lo == terminal_psi_lo && demands.terminal_psi_hi == terminal_psi_hi
-}
-
-public machine validate_for_terminal(
-    demands: ScopedDemandsResult,
     terminal_psi_lo: u64,
     terminal_psi_hi: u64
 ) -> bool8 {

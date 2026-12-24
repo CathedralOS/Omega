@@ -13,17 +13,6 @@ use contracts/external_providers.omg as pc_ext;
 use contracts/numeric_intrinsics.omg as pc_ni;
 use providers.omg as pc_prov;
 
-public machine provider_contracts_build_scoped_demands(
-    terminal_operation: u64,
-    terminal_declaration: u64,
-    raw: @[|pc_apps|::BoundaryApplicationDemand],
-    raw_len: u64
-) -> |pc_demands|::ScopedDemandsResult
-    requires raw_len <= raw.length
-    requires raw_len <= 16u64 {
-    |pc_demands|::build_scoped_demands(terminal_operation, terminal_declaration, raw, raw_len)
-}
-
 public machine provider_contracts_build_scoped_demands_into(
     terminal_operation: u64,
     terminal_declaration: u64,

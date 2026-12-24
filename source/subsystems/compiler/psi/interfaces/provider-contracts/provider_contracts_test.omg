@@ -66,27 +66,30 @@ public machine exact_application_and_scoped_demands_test()
     };
 
     mutable raw: [|app|::BoundaryApplicationDemand; 3];
+    mutable scoped_rows: [|app|::BoundaryApplicationDemand; 3];
     raw[0u64] = d2;
     raw[1u64] = d1;
-    let scoped: |demands|::ScopedDemandsResult = |demands|::build_scoped_demands(1u64, 1u64, @raw[..], 2u64);
+    let scoped: |demands|::ScopedDemandsHeader = |demands|::build_scoped_demands_into(1u64, 1u64, @raw[..], 2u64, @mutable scoped_rows[..]);
 
+    mutable dup_rows: [|app|::BoundaryApplicationDemand; 3];
     raw[0u64] = d1;
     raw[1u64] = d2;
     raw[2u64] = d1;
-    let dup: |demands|::ScopedDemandsResult = |demands|::build_scoped_demands(1u64, 1u64, @raw[..], 3u64);
+    let dup: |demands|::ScopedDemandsHeader = |demands|::build_scoped_demands_into(1u64, 1u64, @raw[..], 3u64, @mutable dup_rows[..]);
 
-    require_true(bad_empty && bad_offset && good_exact && |app|::operator_requirement_valid(req) && scoped.ok && scoped.len == 2u64 && scoped.rows[0u64].terminal_operation == 1u64
-        && scoped.rows[1u64].terminal_operation == 2u64 && |demands|::validate_for_terminal(scoped, 1u64, 1u64) && !|demands|::validate_for_terminal(
+    require_true(bad_empty && bad_offset && good_exact && |app|::operator_requirement_valid(req) && scoped.ok && scoped.len == 2u64 && scoped_rows[0u64].terminal_operation == 1u64
+        && scoped_rows[1u64].terminal_operation == 2u64 && |demands|::validate_header_for_terminal(scoped, 1u64, 1u64) && !|demands|::validate_header_for_terminal(
         scoped,
         2u64,
         2u64
-    ) && !dup.ok && |app|::demands_catalog_strictly_ordered(@scoped.rows[..], 2u64));
+    ) && !dup.ok && |app|::demands_catalog_strictly_ordered(@scoped_rows[..], 2u64));
 
-    // Already strictly-ordered fast path in build_scoped_demands + contiguous/sparse lookups.
-    let presorted: |demands|::ScopedDemandsResult = |demands|::build_scoped_demands(3u64, 4u64, @scoped.rows[..], 2u64);
-    require_true(presorted.ok && presorted.len == 2u64 && presorted.rows[0u64].terminal_operation == 1u64 && presorted.rows[1u64].terminal_operation == 2u64);
-    require_true(|app|::find_demand_by_operation(@presorted.rows[..], 2u64, 1u64) == 0u64 && |app|::find_demand_by_operation(@presorted.rows[..], 2u64, 2u64) == 1u64
-        && |app|::find_demand_by_operation(@presorted.rows[..], 2u64, 5u64) == 2u64);
+    // Already strictly-ordered fast path in build_scoped_demands_into + contiguous/sparse lookups.
+    mutable presorted_rows: [|app|::BoundaryApplicationDemand; 2];
+    let presorted: |demands|::ScopedDemandsHeader = |demands|::build_scoped_demands_into(3u64, 4u64, @scoped_rows[..], 2u64, @mutable presorted_rows[..]);
+    require_true(presorted.ok && presorted.len == 2u64 && presorted_rows[0u64].terminal_operation == 1u64 && presorted_rows[1u64].terminal_operation == 2u64);
+    require_true(|app|::find_demand_by_operation(@presorted_rows[..], 2u64, 1u64) == 0u64 && |app|::find_demand_by_operation(@presorted_rows[..], 2u64, 2u64) == 1u64
+        && |app|::find_demand_by_operation(@presorted_rows[..], 2u64, 5u64) == 2u64);
     let d10: |app|::BoundaryApplicationDemand = |app|::BoundaryApplicationDemand {
         terminal_operation: 10u64,
         requirement: req,
@@ -408,7 +411,8 @@ public machine test_wired_all_provider_contracts_entrypoints()
         args_len: 0u64
     };
     let raw: [|app|::BoundaryApplicationDemand; 1] = [d1];
-    let scoped: |demands|::ScopedDemandsResult = |pc_ep|::provider_contracts_build_scoped_demands(1u64, 1u64, @raw[..], 1u64);
+    mutable out_one: [|app|::BoundaryApplicationDemand; 1];
+    let scoped: |demands|::ScopedDemandsHeader = |pc_ep|::provider_contracts_build_scoped_demands_into(1u64, 1u64, @raw[..], 1u64, @mutable out_one[..]);
     require_true(scoped.ok && scoped.len == 1u64);
 
     // 2. conformances

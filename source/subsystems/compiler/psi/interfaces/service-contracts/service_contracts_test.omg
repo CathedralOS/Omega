@@ -53,14 +53,45 @@ public machine schema_join_and_services_test()
         is_existing: false
     };
 
-    let ok_coalesce: |sch|::JoinSchemasResult = |sch|::join_service_schemas(@existing[..], 1u64, @incoming[..], 2u64);
-    let bad_dup_existing: |sch|::JoinSchemasResult = |sch|::join_service_schemas(@existing[..], 2u64, @incoming[..], 0u64);
+    mutable scratch: [|sch|::ServiceSchemaRow; 4];
+    mutable out_ok: [|sch|::ServiceSchemaRow; 4];
+    let ok_coalesce: |sch|::JoinSchemasSliceResult = |sch|::join_service_schemas_slice(
+        @existing[..],
+        1u64,
+        @incoming[..],
+        2u64,
+        @mutable scratch[..],
+        @mutable out_ok[..]
+    );
+    mutable out_tmp: [|sch|::ServiceSchemaRow; 4];
+    let bad_dup_existing: |sch|::JoinSchemasSliceResult = |sch|::join_service_schemas_slice(
+        @existing[..],
+        2u64,
+        @incoming[..],
+        0u64,
+        @mutable scratch[..],
+        @mutable out_tmp[..]
+    );
 
     incoming[0u64].surface_digest = 999u64;
-    let bad_conflict: |sch|::JoinSchemasResult = |sch|::join_service_schemas(@existing[..], 1u64, @incoming[..], 1u64);
+    let bad_conflict: |sch|::JoinSchemasSliceResult = |sch|::join_service_schemas_slice(
+        @existing[..],
+        1u64,
+        @incoming[..],
+        1u64,
+        @mutable scratch[..],
+        @mutable out_tmp[..]
+    );
 
     incoming[0u64].declaration = 0u32;
-    let bad_absent: |sch|::JoinSchemasResult = |sch|::join_service_schemas(@existing[..], 0u64, @incoming[..], 1u64);
+    let bad_absent: |sch|::JoinSchemasSliceResult = |sch|::join_service_schemas_slice(
+        @existing[..],
+        0u64,
+        @incoming[..],
+        1u64,
+        @mutable scratch[..],
+        @mutable out_tmp[..]
+    );
 
     mutable svcs: [|svc|::ServiceDeclaration; 3];
     svcs[0u64] = |svc|::ServiceDeclaration {
@@ -82,13 +113,13 @@ public machine schema_join_and_services_test()
         parents_len: 0u64
     };
 
-    require_true(ok_coalesce.ok && ok_coalesce.len == 2u64 && ok_coalesce.rows[0u64].declaration == 10u32 && ok_coalesce.rows[1u64].declaration == 30u32
-        && !bad_dup_existing.ok && !bad_conflict.ok && !bad_absent.ok && |svc|::find_service(@svcs[..], 3u64, 1u64) == 0u64 && |svc|::find_service(
+    require_true(ok_coalesce.ok && ok_coalesce.len == 2u64 && out_ok[0u64].declaration == 10u32 && out_ok[1u64].declaration == 30u32 && !bad_dup_existing.ok
+        && !bad_conflict.ok && !bad_absent.ok && |svc|::find_service(@svcs[..], 3u64, 1u64) == 0u64 && |svc|::find_service(@svcs[..], 3u64, 2u64) == |svc|::NOT_FOUND
+        && |svc|::service_has_unique_declaration(@svcs[..], 3u64, 1u64) && !|svc|::service_has_unique_declaration(@svcs[..], 3u64, 2u64) && !|svc|::service_has_unique_declaration(
         @svcs[..],
         3u64,
-        2u64
-    ) == |svc|::NOT_FOUND && |svc|::service_has_unique_declaration(@svcs[..], 3u64, 1u64) && !|svc|::service_has_unique_declaration(@svcs[..], 3u64, 2u64)
-        && !|svc|::service_has_unique_declaration(@svcs[..], 3u64, 99u64));
+        99u64
+    ));
 }
 
 public machine non_observation_walk_test()
@@ -188,21 +219,61 @@ public machine non_observation_walk_test()
     mutable p_live_arr: [|nonobs|::BoundaryParam; 1];
     p_live_arr[0u64] = |nonobs|::BoundaryParam { structural_type: 5u64, access: |nonobs|::ACCESS_SHARED };
 
-    require_true(!|nonobs|::requires_checked_non_observation(@p_direct_wo[..], 0u64, @types[..], 5u64, @cases[..], @fields[..]) && |nonobs|::requires_checked_non_observation(
+    mutable pending: [u64; 16];
+    mutable visited_dense: [bool8; 16];
+    mutable visited_sparse: [u64; 16];
+
+    require_true(!|nonobs|::requires_checked_non_observation_slice(
+        @p_direct_wo[..],
+        0u64,
+        @types[..],
+        5u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ) && |nonobs|::requires_checked_non_observation_slice(
         @p_direct_wo[..],
         1u64,
         @types[..],
         5u64,
         @cases[..],
-        @fields[..]
-    ) && !|nonobs|::requires_checked_non_observation(@p_erased[..], 1u64, @types[..], 5u64, @cases[..], @fields[..]) && !|nonobs|::requires_checked_non_observation(
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ) && !|nonobs|::requires_checked_non_observation_slice(
+        @p_erased[..],
+        1u64,
+        @types[..],
+        5u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ) && !|nonobs|::requires_checked_non_observation_slice(
         @p_empty_arr[..],
         1u64,
         @types[..],
         5u64,
         @cases[..],
-        @fields[..]
-    ) && |nonobs|::requires_checked_non_observation(@p_live_arr[..], 1u64, @types[..], 5u64, @cases[..], @fields[..]));
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ) && |nonobs|::requires_checked_non_observation_slice(
+        @p_live_arr[..],
+        1u64,
+        @types[..],
+        5u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ));
 
     // Exercise sparse visited set (IDs >= 64) with a cycle through head, interior, and tail IDs.
     mutable sparse_types: [|nonobs|::TypeSummary; 4];
@@ -262,19 +333,42 @@ public machine non_observation_walk_test()
     p_sparse_cycle[0u64] = |nonobs|::BoundaryParam { structural_type: 200u64, access: |nonobs|::ACCESS_SHARED };
     mutable p_sparse_wo: [|nonobs|::BoundaryParam; 1];
     p_sparse_wo[0u64] = |nonobs|::BoundaryParam { structural_type: 250u64, access: |nonobs|::ACCESS_SHARED };
-    require_true(!|nonobs|::requires_checked_non_observation(@p_sparse_cycle[..], 1u64, @sparse_types[..], 4u64, @cases[..], @fields[..]) && |nonobs|::requires_checked_non_observation(
+    require_true(!|nonobs|::requires_checked_non_observation_slice(
+        @p_sparse_cycle[..],
+        1u64,
+        @sparse_types[..],
+        4u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ) && |nonobs|::requires_checked_non_observation_slice(
         @p_sparse_wo[..],
         1u64,
         @sparse_types[..],
         4u64,
         @cases[..],
-        @fields[..]
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
     ));
 
     // Malformed inputs (unknown access, unknown shape, OOB field range, duplicate type ID) fail closed to true.
     mutable p_bad_access: [|nonobs|::BoundaryParam; 1];
     p_bad_access[0u64] = |nonobs|::BoundaryParam { structural_type: 1u64, access: 9u8 };
-    require_true(|nonobs|::requires_checked_non_observation(@p_bad_access[..], 1u64, @types[..], 5u64, @cases[..], @fields[..]));
+    require_true(|nonobs|::requires_checked_non_observation_slice(
+        @p_bad_access[..],
+        1u64,
+        @types[..],
+        5u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ));
 
     mutable bad_types: [|nonobs|::TypeSummary; 4];
     bad_types[0u64] = types[0u64];
@@ -293,9 +387,39 @@ public machine non_observation_walk_test()
     p_bad_range[0u64] = |nonobs|::BoundaryParam { structural_type: 11u64, access: |nonobs|::ACCESS_SHARED };
     mutable p_dup_type: [|nonobs|::BoundaryParam; 1];
     p_dup_type[0u64] = |nonobs|::BoundaryParam { structural_type: 12u64, access: |nonobs|::ACCESS_SHARED };
-    require_true(|nonobs|::requires_checked_non_observation(@p_bad_shape[..], 1u64, @bad_types[..], 4u64, @cases[..], @fields[..]));
-    require_true(|nonobs|::requires_checked_non_observation(@p_bad_range[..], 1u64, @bad_types[..], 4u64, @cases[..], @fields[..]));
-    require_true(|nonobs|::requires_checked_non_observation(@p_dup_type[..], 1u64, @bad_types[..], 4u64, @cases[..], @fields[..]));
+    require_true(|nonobs|::requires_checked_non_observation_slice(
+        @p_bad_shape[..],
+        1u64,
+        @bad_types[..],
+        4u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ));
+    require_true(|nonobs|::requires_checked_non_observation_slice(
+        @p_bad_range[..],
+        1u64,
+        @bad_types[..],
+        4u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ));
+    require_true(|nonobs|::requires_checked_non_observation_slice(
+        @p_dup_type[..],
+        1u64,
+        @bad_types[..],
+        4u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ));
 }
 
 public machine reach_parameter_slot_test()
@@ -366,8 +490,17 @@ public machine test_wired_service_contracts_entrypoints()
     require_true(!|sce|::sc_service_has_unique_declaration(@empty_svcs[..], 0u64, 1u64));
     require_true(!|sce|::sc_write_only_bytes(0u8, false, 0u8));
     let empty_rows: [|sch|::ServiceSchemaRow; 0] = [];
-    let join_res: |sch|::JoinSchemasResult = |sce|::sc_join_service_schemas(@empty_rows[..], 0u64, @empty_rows[..], 0u64);
-    require_true(join_res.len == 0u64);
+    mutable empty_scratch: [|sch|::ServiceSchemaRow; 0] = [];
+    mutable empty_out: [|sch|::ServiceSchemaRow; 0] = [];
+    let join_res: |sch|::JoinSchemasSliceResult = |sce|::sc_join_service_schemas_slice(
+        @empty_rows[..],
+        0u64,
+        @empty_rows[..],
+        0u64,
+        @mutable empty_scratch[..],
+        @mutable empty_out[..]
+    );
+    require_true(join_res.ok && join_res.len == 0u64);
     let slot_res: |reach|::ReachParameterSlot = |sce|::sc_resolve_reach_parameter_slot(false, 0u64, 2u64, 1u64);
     require_true(slot_res.valid);
     let arg_z: |reach|::ClosedReachArg = zero_value::<|reach|::ClosedReachArg>();
@@ -494,12 +627,11 @@ public machine test_service_contracts_unbounded_slices()
     ));
     types_dense[78u64].access = |nonobs|::ACCESS_SHARED;
 
-    // 80-node sparse chain (IDs 1000..1079 >= visited_dense.length): legacy 64-sparse cap fails closed to true, slice API returns false!
+    // 80-node sparse chain (IDs 1000..1079 >= visited_dense.length): slice API returns false when sized and fails closed when undersized!
     mutable types_sparse: [|nonobs|::TypeSummary; 80];
     fill_ref_chain_80(@mutable types_sparse[..], 0u64, 1000u64);
     mutable p_sparse: [|nonobs|::BoundaryParam; 1];
     p_sparse[0u64] = |nonobs|::BoundaryParam { structural_type: 1000u64, access: |nonobs|::ACCESS_SHARED };
-    require_true(|nonobs|::requires_checked_non_observation(@p_sparse[..], 1u64, @types_sparse[..], 80u64, @cases[..], @fields[..]));
     require_true(!|sce|::sc_requires_checked_non_observation_slice(
         @p_sparse[..],
         1u64,
@@ -709,19 +841,72 @@ public machine non_observation_target_sum_test()
         cases_len: 0u64
     };
 
+    mutable pending: [u64; 16];
+    mutable visited_dense: [bool8; 16];
+    mutable visited_sparse: [u64; 16];
     mutable params: [|nonobs|::BoundaryParam; 1];
     params[0u64] = |nonobs|::BoundaryParam { structural_type: 3u64, access: |nonobs|::ACCESS_OWNED };
-    require_true(|nonobs|::requires_checked_non_observation(@params[..], 1u64, @types[..], 7u64, @cases[..], @fields[..]));
+    require_true(|nonobs|::requires_checked_non_observation_slice(
+        @params[..],
+        1u64,
+        @types[..],
+        7u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ));
 
     params[0u64].structural_type = 4u64;
-    require_true(|nonobs|::requires_checked_non_observation(@params[..], 1u64, @types[..], 7u64, @cases[..], @fields[..]));
+    require_true(|nonobs|::requires_checked_non_observation_slice(
+        @params[..],
+        1u64,
+        @types[..],
+        7u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ));
 
     params[0u64].structural_type = 5u64;
-    require_true(!|nonobs|::requires_checked_non_observation(@params[..], 1u64, @types[..], 7u64, @cases[..], @fields[..]));
+    require_true(!|nonobs|::requires_checked_non_observation_slice(
+        @params[..],
+        1u64,
+        @types[..],
+        7u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ));
 
     params[0u64].structural_type = 6u64;
-    require_true(!|nonobs|::requires_checked_non_observation(@params[..], 1u64, @types[..], 7u64, @cases[..], @fields[..]));
+    require_true(!|nonobs|::requires_checked_non_observation_slice(
+        @params[..],
+        1u64,
+        @types[..],
+        7u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ));
 
     params[0u64].structural_type = 7u64;
-    require_true(|nonobs|::requires_checked_non_observation(@params[..], 1u64, @types[..], 7u64, @cases[..], @fields[..]));
+    require_true(|nonobs|::requires_checked_non_observation_slice(
+        @params[..],
+        1u64,
+        @types[..],
+        7u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ));
 }
