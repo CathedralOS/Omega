@@ -92,7 +92,7 @@ public machine demands_push_text(
             d.pool_len = res.next_pool_len;
             TextPushResult { ok: true, span: res.span }
         },
-        _ -> TextPushResult { ok: false, span: |oa|::TextSpan { start: 0u32, len: 0u32 } }
+        false -> TextPushResult { ok: false, span: |oa|::TextSpan { start: 0u32, len: 0u32 } }
     }
 }
 
@@ -107,7 +107,7 @@ public machine demands_push_arg(
             d.arg_count = n + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -123,7 +123,7 @@ public machine demands_push_row(
             d.count = n + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -144,7 +144,7 @@ machine hash_pool_span(
     let l: u64 = span.len as u64;
     match s <= pool.length && l <= pool.length - s {
         true -> |dde|::dde_bytes(enc, @pool[s..s + l]),
-        _ -> |dde|::dde_bytes(enc, @pool[0u64..0u64])
+        false -> |dde|::dde_bytes(enc, @pool[0u64..0u64])
     }
 }
 
@@ -156,14 +156,14 @@ machine encode_application_slices(
 ) {
     match demand.application_kind == APP_EMPTY {
         true -> |dde|::dde_byte(enc, 0u8),
-        _ -> {
+        false -> {
             |dde|::dde_byte(enc, 1u8);
             let a_start: u64 = demand.args_start as u64;
             let a_len: u64 = demand.args_len as u64;
             |dde|::dde_u64(enc, a_len);
             match a_start <= args.length && a_len <= args.length - a_start {
                 true -> encode_args(enc, args, pool, a_start, a_len, 0u64),
-                _ -> {}
+                false -> {}
             }
         }
     }
@@ -188,7 +188,7 @@ machine encode_application_slices(
                         |dde|::dde_raw(enc, @ord_bytes[..]);
                         hash_u32_le_bytes(enc, arg.type_or_carrier_identity);
                     },
-                    _ -> {
+                    false -> {
                         |dde|::dde_byte(enc, 1u8);
                         |dde|::dde_raw(enc, @ord_bytes[..]);
                         hash_u32_le_bytes(enc, arg.type_or_carrier_identity);
@@ -198,7 +198,7 @@ machine encode_application_slices(
                 };
                 encode_args(enc, args, pool, base, len, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -233,7 +233,7 @@ machine encode_realization(
             let ilen: u64 = r.intrinsic_len as u64;
             match ilen <= |real|::INTRINSIC_MAX_BYTES {
                 true -> |dde|::dde_raw(enc, @r.intrinsic_bytes[0u64..ilen]),
-                _ -> |dde|::dde_raw(enc, @r.intrinsic_bytes[..])
+                false -> |dde|::dde_raw(enc, @r.intrinsic_bytes[..])
             }
         }
     }
@@ -260,7 +260,7 @@ public machine coverage_identity_slices(
             |dde|::dde_byte(enc, 0u8);
             |dde|::dde_raw(enc, @companion.selected_plan_digest[..]);
         },
-        _ -> |dde|::dde_byte(enc, 1u8)
+        false -> |dde|::dde_byte(enc, 1u8)
     };
     encode_realization(enc, @companion.realization);
     |dde|::dde_finish(enc)
@@ -302,11 +302,11 @@ machine args_valid_slices(
             let arg: BoundaryApplicationArgument = args[base + i];
             let ok: bool8 = match arg.kind == ARG_TYPE {
                 true -> true,
-                _ -> arg.kind == ARG_CONST && span_valid_pool_len(arg.value_type, pool_len) && span_valid_pool_len(arg.value_encoding, pool_len)
+                false -> arg.kind == ARG_CONST && span_valid_pool_len(arg.value_type, pool_len) && span_valid_pool_len(arg.value_encoding, pool_len)
             };
             match ok {
                 true -> args_valid_slices(args, pool_len, base, len, i + 1u64),
-                _ -> false
+                false -> false
             }
         }
     }
@@ -329,7 +329,7 @@ machine coverage_rows_valid_slices(
             let op_ok: bool8 = demand.terminal_operation == demand_ops[idx];
             let demand_ok: bool8 = op_ok && span_valid_pool_len(demand.overload, pool_len) && match demand.application_kind == APP_EMPTY {
                 true -> true,
-                _ -> {
+                false -> {
                     let a_start: u64 = demand.args_start as u64;
                     let a_len: u64 = demand.args_len as u64;
                     demand.application_kind == APP_EXACT && a_start <= args.length && a_len <= args.length - a_start && args_valid_slices(
@@ -344,7 +344,7 @@ machine coverage_rows_valid_slices(
             let real_ok: bool8 = |real|::companion_is_valid(@real_rows[idx]);
             match demand_ok && real_ok {
                 true -> coverage_rows_valid_slices(demand_rows, demand_ops, args, pool_len, real_rows, idx + 1u64),
-                _ -> false
+                false -> false
             }
         }
     }
@@ -366,14 +366,14 @@ public machine coverage_build_references_slices(
     let dc: u64 = demand_rows.length;
     match dc != demand_ops.length || pool_len > pool.length {
         true -> COV_ERR_INVALID_DATA,
-        _ ->
+        false ->
             match dc > out_refs.length {
                 true -> COV_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     let vst: u8 = |real|::realizations_validate_for_demands_slices(reals_terminal, real_rows, @terminal, demand_ops);
                     match vst != |real|::REAL_OK {
                         true -> COV_ERR_DEMAND_MISMATCH,
-                        _ ->
+                        false ->
                             match dc == real_rows.length && coverage_rows_valid_slices(demand_rows, demand_ops, args, pool_len, real_rows, 0u64) {
                                 false -> COV_ERR_INVALID_DATA,
                                 true -> {
@@ -408,7 +408,7 @@ public machine coverage_build_references_slices(
                 };
                 fill_refs(terminal, demand_rows, args, pool, real_rows, out_refs, enc, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -446,7 +446,7 @@ public machine coverage_build_references(
                             cov.ref_count = dc;
                             COV_OK
                         },
-                        _ -> st
+                        false -> st
                     }
                 }
             }
@@ -469,24 +469,24 @@ public machine coverage_validate_for_terminal_slices(
 ) -> u8 {
     match !|real|::psi_identity_eq(demand_terminal, @terminal) {
         true -> COV_ERR_TERMINAL_MISMATCH,
-        _ -> {
+        false -> {
             let dc: u64 = demand_rows.length;
             match dc != demand_ops.length || pool_len > pool.length {
                 true -> COV_ERR_INVALID_DATA,
-                _ -> {
+                false -> {
                     let vst: u8 = |real|::realizations_validate_for_demands_slices(reals_terminal, real_rows, demand_terminal, demand_ops);
                     match vst != |real|::REAL_OK {
                         true -> COV_ERR_DEMAND_MISMATCH,
-                        _ ->
+                        false ->
                             match dc == real_rows.length && coverage_rows_valid_slices(demand_rows, demand_ops, args, pool_len, real_rows, 0u64) {
                                 false -> COV_ERR_INVALID_DATA,
                                 true ->
                                     match refs.length != dc {
                                         true -> COV_ERR_REPLAY_MISMATCH,
-                                        _ ->
+                                        false ->
                                             match check_refs(terminal, demand_rows, args, @pool[0u64..pool_len], real_rows, refs, enc, 0u64) {
                                                 true -> COV_OK,
-                                                _ -> COV_ERR_REPLAY_MISMATCH
+                                                false -> COV_ERR_REPLAY_MISMATCH
                                             }
                                     }
                             }
@@ -514,16 +514,16 @@ public machine coverage_validate_for_terminal_slices(
                 let expected_op: u64 = demand_rows[i].terminal_operation;
                 match !|real|::psi_identity_eq(@actual.terminal, @terminal) || actual.terminal_operation != expected_op {
                     true -> false,
-                    _ -> {
+                    false -> {
                         let expected_cov: [u8; 32] = coverage_identity_slices(enc, terminal, @demand_rows[i], args, pool, @real_rows[i]);
                         match |real|::digest32_eq(@actual.coverage, @expected_cov) {
                             true -> check_refs(terminal, demand_rows, args, pool, real_rows, refs, enc, i + 1u64),
-                            _ -> false
+                            false -> false
                         }
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -536,7 +536,7 @@ public machine coverage_validate_for_terminal(
 ) -> u8 {
     match !|real|::psi_identity_eq(@cov.demands.terminal_psi, @terminal) {
         true -> COV_ERR_TERMINAL_MISMATCH,
-        _ -> {
+        false -> {
             let dc: u64 = cov.demands.count;
             let ac: u64 = cov.demands.arg_count;
             let pl: u64 = cov.demands.pool_len;

@@ -62,7 +62,7 @@ public machine opaque_apps_push_text_slice(
                 next_pool_len: pool_len + bytes.length
             }
         },
-        _ -> OpaqueTextPushResult {
+        false -> OpaqueTextPushResult {
                 ok: false,
                 span: TextSpan { start: 0u32, len: 0u32 },
                 next_pool_len: pool_len
@@ -82,7 +82,7 @@ public machine opaque_apps_push_text_slice(
                 pool[base + i] = bytes[i];
                 copy_bytes(pool, base, bytes, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -97,7 +97,7 @@ public machine opaque_apps_push_text(
             a.pool_len = res.next_pool_len;
             res.span
         },
-        _ -> TextSpan { start: 0u32, len: 0u32 }
+        false -> TextSpan { start: 0u32, len: 0u32 }
     }
 }
 
@@ -123,7 +123,7 @@ machine cmp_text(
     let lb: u64 = b.len as u64;
     match sa <= pool_len && la <= pool_len - sa && sb <= pool_len && lb <= pool_len - sb {
         true -> scan(pool, pool_len, sa, la, sb, lb, 0u64),
-        _ -> 2i8
+        false -> 2i8
     }
 
     machine scan(
@@ -143,20 +143,20 @@ machine cmp_text(
                 let bb: u8 = pool[sb + i];
                 match ba < bb {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match ba > bb {
                             true -> 1i8,
-                            _ -> scan(pool, pool_len, sa, la, sb, lb, i + 1u64)
+                            false -> scan(pool, pool_len, sa, la, sb, lb, i + 1u64)
                         }
                 }
             },
-            _ ->
+            false ->
                 match la < lb {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match la > lb {
                             true -> 1i8,
-                            _ -> 0i8
+                            false -> 0i8
                         }
                 }
         }
@@ -180,13 +180,13 @@ machine cmp_digest32(
             true ->
                 match a[i] < b[i] {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match a[i] > b[i] {
                             true -> 1i8,
-                            _ -> scan(a, b, i + 1u64)
+                            false -> scan(a, b, i + 1u64)
                         }
                 },
-            _ -> 0i8
+            false -> 0i8
         }
     }
 }
@@ -201,7 +201,7 @@ machine cmp_abi(
     let c0: i8 = cmp_text(pool, pool_len, a.abi_requirement, b.abi_requirement);
     match c0 != 0i8 {
         true -> c0,
-        _ -> cmp_text(pool, pool_len, a.abi_declaring_app, b.abi_declaring_app)
+        false -> cmp_text(pool, pool_len, a.abi_declaring_app, b.abi_declaring_app)
     }
 }
 
@@ -215,25 +215,25 @@ machine cmp_row(
     let ca: i8 = cmp_abi(pool, pool_len, a, b);
     match ca != 0i8 {
         true -> ca,
-        _ ->
+        false ->
             match a.requirement_identity < b.requirement_identity {
                 true -> -1i8,
-                _ ->
+                false ->
                     match a.requirement_identity > b.requirement_identity {
                         true -> 1i8,
-                        _ ->
+                        false ->
                             match a.shape_root < b.shape_root {
                                 true -> -1i8,
-                                _ ->
+                                false ->
                                     match a.shape_root > b.shape_root {
                                         true -> 1i8,
-                                        _ ->
+                                        false ->
                                             match a.application_report_fingerprint < b.application_report_fingerprint {
                                                 true -> -1i8,
-                                                _ ->
+                                                false ->
                                                     match a.application_report_fingerprint > b.application_report_fingerprint {
                                                         true -> 1i8,
-                                                        _ -> cmp_digest32(@a.selected_application_commitment, @b.selected_application_commitment)
+                                                        false -> cmp_digest32(@a.selected_application_commitment, @b.selected_application_commitment)
                                                     }
                                             }
                                     }
@@ -264,14 +264,14 @@ public machine opaque_apps_canonicalize_slices(
                     let vst: u8 = validate_rows(pool_len, input, 0u64);
                     match vst != OPAQUE_OK {
                         true -> OpaqueCanonicalizeResult { status: vst, count: 0u64 },
-                        _ -> {
+                        false -> {
                             copy_rows(out_rows, input, 0u64);
                             let n: u64 = input.length;
                             match n > 1u64 {
                                 true -> {
                                     match rows_non_decreasing(pool, pool_len, @out_rows[..], n, 1u64) {
                                         true -> {},
-                                        _ -> {
+                                        false -> {
                                             heap_build_rows(pool, pool_len, out_rows, n, n / 2u64);
                                             heap_extract_rows(pool, pool_len, out_rows, n);
                                         }
@@ -280,10 +280,10 @@ public machine opaque_apps_canonicalize_slices(
                                     let conflict_status: u8 = check_edge_conflicts(pool, pool_len, @out_rows[..], dedup_n, scratch_roots, 0u64);
                                     match conflict_status != OPAQUE_OK {
                                         true -> OpaqueCanonicalizeResult { status: conflict_status, count: 0u64 },
-                                        _ -> OpaqueCanonicalizeResult { status: OPAQUE_OK, count: dedup_n }
+                                        false -> OpaqueCanonicalizeResult { status: OPAQUE_OK, count: dedup_n }
                                     }
                                 },
-                                _ -> OpaqueCanonicalizeResult { status: OPAQUE_OK, count: n }
+                                false -> OpaqueCanonicalizeResult { status: OPAQUE_OK, count: n }
                             }
                         }
                     }
@@ -306,7 +306,7 @@ public machine opaque_apps_canonicalize_slices(
                     true -> validate_rows(pool_len, input, i + 1u64)
                 }
             },
-            _ -> OPAQUE_OK
+            false -> OPAQUE_OK
         }
     }
 
@@ -322,7 +322,7 @@ public machine opaque_apps_canonicalize_slices(
                 out_rows[i] = input[i];
                 copy_rows(out_rows, input, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -339,9 +339,9 @@ public machine opaque_apps_canonicalize_slices(
             true ->
                 match cmp_row(pool, pool_len, rows[i - 1u64], rows[i]) <= 0i8 {
                     true -> rows_non_decreasing(pool, pool_len, rows, n, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -364,10 +364,10 @@ public machine opaque_apps_canonicalize_slices(
                         let right: u64 = heap_len - (rem_after_left - 1u64);
                         match cmp_row(pool, pool_len, rows[left], rows[right]) < 0i8 {
                             true -> right,
-                            _ -> left
+                            false -> left
                         }
                     },
-                    _ -> left
+                    false -> left
                 };
                 match best > root && heap_len - best < heap_len - root && cmp_row(pool, pool_len, rows[root], rows[best]) < 0i8 {
                     true -> {
@@ -376,10 +376,10 @@ public machine opaque_apps_canonicalize_slices(
                         rows[best] = tmp;
                         sift_down_rows(pool, pool_len, rows, best, heap_len)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -398,7 +398,7 @@ public machine opaque_apps_canonicalize_slices(
                 sift_down_rows(pool, pool_len, rows, parent, n);
                 heap_build_rows(pool, pool_len, rows, n, parent)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -419,7 +419,7 @@ public machine opaque_apps_canonicalize_slices(
                 sift_down_rows(pool, pool_len, rows, 0u64, last);
                 heap_extract_rows(pool, pool_len, rows, last)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -442,10 +442,10 @@ public machine opaque_apps_canonicalize_slices(
                         rows[w] = cur;
                         dedup_rows(pool, pool_len, rows, n, i + 1u64, w + 1u64)
                     },
-                    _ -> dedup_rows(pool, pool_len, rows, n, i + 1u64, w)
+                    false -> dedup_rows(pool, pool_len, rows, n, i + 1u64, w)
                 }
             },
-            _ -> w
+            false -> w
         }
     }
 
@@ -464,9 +464,9 @@ public machine opaque_apps_canonicalize_slices(
             true ->
                 match cmp_abi(pool, pool_len, rows[chunk_start], rows[idx]) == 0i8 {
                     true -> find_abi_chunk_end(pool, pool_len, rows, n, chunk_start, idx + 1u64),
-                    _ -> idx
+                    false -> idx
                 },
-            _ -> n
+            false -> n
         }
     }
 
@@ -481,9 +481,9 @@ public machine opaque_apps_canonicalize_slices(
             true ->
                 match scan_root(rows, chunk_end, rows[i].shape_root, i + 1u64) {
                     true -> true,
-                    _ -> chunk_has_dup_root_small(rows, chunk_end, i + 1u64)
+                    false -> chunk_has_dup_root_small(rows, chunk_end, i + 1u64)
                 },
-            _ -> false
+            false -> false
         }
 
         machine scan_root(
@@ -498,9 +498,9 @@ public machine opaque_apps_canonicalize_slices(
                 true ->
                     match rows[j].shape_root == target {
                         true -> true,
-                        _ -> scan_root(rows, chunk_end, target, j + 1u64)
+                        false -> scan_root(rows, chunk_end, target, j + 1u64)
                     },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -519,7 +519,7 @@ public machine opaque_apps_canonicalize_slices(
                 scratch[i] = rows[chunk_start + i].shape_root;
                 copy_chunk_roots(rows, chunk_start, chunk_len, scratch, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -534,9 +534,9 @@ public machine opaque_apps_canonicalize_slices(
             true ->
                 match buf[i - 1u64] <= buf[i] {
                     true -> u16_non_decreasing(buf, n, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -557,10 +557,10 @@ public machine opaque_apps_canonicalize_slices(
                         let right: u64 = heap_len - (rem_after_left - 1u64);
                         match buf[left] < buf[right] {
                             true -> right,
-                            _ -> left
+                            false -> left
                         }
                     },
-                    _ -> left
+                    false -> left
                 };
                 match best > root && heap_len - best < heap_len - root && buf[root] < buf[best] {
                     true -> {
@@ -569,10 +569,10 @@ public machine opaque_apps_canonicalize_slices(
                         buf[best] = tmp;
                         sift_down_u16(buf, best, heap_len)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -589,7 +589,7 @@ public machine opaque_apps_canonicalize_slices(
                 sift_down_u16(buf, parent, n);
                 heap_build_u16(buf, n, parent)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -608,7 +608,7 @@ public machine opaque_apps_canonicalize_slices(
                 sift_down_u16(buf, 0u64, last);
                 heap_extract_u16(buf, last)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -623,9 +623,9 @@ public machine opaque_apps_canonicalize_slices(
             true ->
                 match buf[i - 1u64] == buf[i] {
                     true -> true,
-                    _ -> has_adjacent_dup_u16(buf, n, i + 1u64)
+                    false -> has_adjacent_dup_u16(buf, n, i + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -648,28 +648,28 @@ public machine opaque_apps_canonicalize_slices(
                         let chunk_len: u64 = chunk_end - chunk_start;
                         match chunk_len <= 1u64 {
                             true -> check_edge_conflicts(pool, pool_len, rows, n, scratch_roots, chunk_end),
-                            _ ->
+                            false ->
                                 match chunk_len <= 32u64 {
                                     true ->
                                         match chunk_has_dup_root_small(rows, chunk_end, chunk_start) {
                                             true -> OPAQUE_ERR_CONFLICT,
-                                            _ -> check_edge_conflicts(pool, pool_len, rows, n, scratch_roots, chunk_end)
+                                            false -> check_edge_conflicts(pool, pool_len, rows, n, scratch_roots, chunk_end)
                                         },
-                                    _ ->
+                                    false ->
                                         match chunk_len <= scratch_roots.length && chunk_len <= rows.length - chunk_start {
                                             false -> OPAQUE_ERR_CAPACITY,
                                             true -> {
                                                 copy_chunk_roots(rows, chunk_start, chunk_len, scratch_roots, 0u64);
                                                 match u16_non_decreasing(@scratch_roots[..], chunk_len, 1u64) {
                                                     true -> {},
-                                                    _ -> {
+                                                    false -> {
                                                         heap_build_u16(scratch_roots, chunk_len, chunk_len / 2u64);
                                                         heap_extract_u16(scratch_roots, chunk_len);
                                                     }
                                                 };
                                                 match has_adjacent_dup_u16(@scratch_roots[..], chunk_len, 1u64) {
                                                     true -> OPAQUE_ERR_CONFLICT,
-                                                    _ -> check_edge_conflicts(pool, pool_len, rows, n, scratch_roots, chunk_end)
+                                                    false -> check_edge_conflicts(pool, pool_len, rows, n, scratch_roots, chunk_end)
                                                 }
                                             }
                                         }
@@ -678,7 +678,7 @@ public machine opaque_apps_canonicalize_slices(
                     }
                 }
             },
-            _ -> OPAQUE_OK
+            false -> OPAQUE_OK
         }
     }
 }
@@ -697,6 +697,6 @@ public machine opaque_apps_canonicalize(
             a.count = res.count;
             OPAQUE_OK
         },
-        _ -> res.status
+        false -> res.status
     }
 }

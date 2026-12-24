@@ -66,10 +66,10 @@ machine digest32_eq_loop(
     terminates by 32u64 - i {
     match i < 32u64 {
         false -> true,
-        _ ->
+        true ->
             match a[i] == b[i] {
                 true -> digest32_eq_loop(a, b, i + 1u64),
-                _ -> false
+                false -> false
             }
     }
 }
@@ -85,14 +85,14 @@ machine find_field_by_id(
     terminates by fields.length - i {
     match i < fields.length {
         false -> |sch|::OptIndex { found: seen, index: found_idx },
-        _ ->
+        true ->
             match !fields[i].erased && fields[i].id == target_id {
                 true ->
                     match seen {
                         true -> |sch|::OptIndex { found: false, index: 0u64 },
-                        _ -> find_field_by_id(fields, target_id, i + 1u64, true, i)
+                        false -> find_field_by_id(fields, target_id, i + 1u64, true, i)
                     },
-                _ -> find_field_by_id(fields, target_id, i + 1u64, seen, found_idx)
+                false -> find_field_by_id(fields, target_id, i + 1u64, seen, found_idx)
             }
     }
 }
@@ -106,11 +106,11 @@ public machine validate_resident_owner_fields(
 ) -> bool8 {
     match (owner.shape_kind == |sch|::SHAPE_RECORD || owner.shape_kind == |sch|::SHAPE_MIXED) && base_field_id != length_field_id {
         false -> false,
-        _ -> {
+        true -> {
             let r: |sch|::PoolRange = owner.members_range;
             match r.start <= r.end && r.end <= fields.length {
                 false -> false,
-                _ -> {
+                true -> {
                     let slice: @[|sch|::StructuralFieldDesc] = @fields[r.start..r.end];
                     let b_idx: |sch|::OptIndex = find_field_by_id(slice, base_field_id, 0u64, false, 0u64);
                     let l_idx: |sch|::OptIndex = find_field_by_id(slice, length_field_id, 0u64, false, 0u64);
@@ -118,7 +118,7 @@ public machine validate_resident_owner_fields(
                         true ->
                             slice[b_idx.index].kind == |sch|::FIELD_SCALAR && slice[b_idx.index].access_or_scalar == |sch|::SCALAR_U64 && slice[l_idx.index].kind == |sch|::FIELD_SCALAR
                                 && slice[l_idx.index].access_or_scalar == |sch|::SCALAR_U64,
-                        _ -> false
+                        false -> false
                     }
                 }
             }
@@ -136,23 +136,23 @@ public machine validate_backing(
 ) -> u8 {
     match |ar|::backing_source_type(backing) != source || |ar|::backing_schema(backing) != plan.key.schema || |ar|::backing_carrier(backing) != plan.carrier {
         true -> BACKING_ERR_SOURCE_SCHEMA_OR_CARRIER,
-        _ ->
+        false ->
             match !digest32_eq(@backing.placement_commitment, @plan.placement_commitment) {
                 true -> BACKING_ERR_PLACEMENT_MISMATCH,
-                _ ->
+                false ->
                     match backing.kind {
                         0u8 -> BACKING_OK, // BACKING_ORDINARY_RAM
                         1u8 -> { // BACKING_RESIDENT
                             let oidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, backing.owner);
                             match oidx.found && oidx.index < decls.length {
                                 false -> BACKING_ERR_OWNER_MISSING,
-                                _ ->
+                                true ->
                                     match !validate_resident_owner_fields(decls[oidx.index], fields, backing.base_field, backing.length_field) {
                                         true -> BACKING_ERR_OWNER_FIELDS_INVALID,
-                                        _ ->
+                                        false ->
                                             match resident_extra.granted_role == resident_extra.resident_role {
                                                 true -> BACKING_ERR_ALIASED_ROLES,
-                                                _ -> BACKING_OK
+                                                false -> BACKING_OK
                                             }
                                     }
                             }
@@ -161,10 +161,10 @@ public machine validate_backing(
                             let oidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, backing.owner);
                             match oidx.found && oidx.index < decls.length {
                                 false -> BACKING_ERR_OWNER_MISSING,
-                                _ ->
+                                true ->
                                     match !validate_resident_owner_fields(decls[oidx.index], fields, backing.base_field, backing.length_field) {
                                         true -> BACKING_ERR_OWNER_FIELDS_INVALID,
-                                        _ -> BACKING_OK
+                                        false -> BACKING_OK
                                     }
                             }
                         },
@@ -185,14 +185,14 @@ machine find_lifecycle_by_boundary(
     terminates by plans.length - i {
     match i < plans.length {
         false -> |sch|::OptIndex { found: seen, index: found_idx },
-        _ ->
+        true ->
             match plans[i].boundary_id == boundary_id {
                 true ->
                     match seen {
                         true -> |sch|::OptIndex { found: false, index: 0u64 },
-                        _ -> find_lifecycle_by_boundary(plans, boundary_id, i + 1u64, true, i)
+                        false -> find_lifecycle_by_boundary(plans, boundary_id, i + 1u64, true, i)
                     },
-                _ -> find_lifecycle_by_boundary(plans, boundary_id, i + 1u64, seen, found_idx)
+                false -> find_lifecycle_by_boundary(plans, boundary_id, i + 1u64, seen, found_idx)
             }
     }
 }
@@ -208,14 +208,14 @@ machine find_view_plan_by_carrier(
     terminates by views.length - i {
     match i < views.length {
         false -> |sch|::OptIndex { found: seen, index: found_idx },
-        _ ->
+        true ->
             match views[i].carrier == carrier {
                 true ->
                     match seen {
                         true -> |sch|::OptIndex { found: false, index: 0u64 },
-                        _ -> find_view_plan_by_carrier(views, carrier, i + 1u64, true, i)
+                        false -> find_view_plan_by_carrier(views, carrier, i + 1u64, true, i)
                     },
-                _ -> find_view_plan_by_carrier(views, carrier, i + 1u64, seen, found_idx)
+                false -> find_view_plan_by_carrier(views, carrier, i + 1u64, seen, found_idx)
             }
     }
 }

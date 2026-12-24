@@ -70,9 +70,9 @@ machine bytes_eq(
             true ->
                 match a[i] == b[i] {
                     true -> eq_loop(a, b, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -101,12 +101,12 @@ public machine can_declare_image_residence_symbol(
                     true ->
                         match bytes_eq(@pool[s.start..s.start + 28u64], target) {
                             true -> false,
-                            _ -> scan(rows, pool, target, i + 1u64)
+                            false -> scan(rows, pool, target, i + 1u64)
                         },
-                    _ -> scan(rows, pool, target, i + 1u64)
+                    false -> scan(rows, pool, target, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

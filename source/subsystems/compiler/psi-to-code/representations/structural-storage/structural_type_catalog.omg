@@ -153,7 +153,7 @@ public machine catalog_push_decl(
             c.decl_count = n + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -168,7 +168,7 @@ public machine catalog_push_referent(
             c.referent_count = n + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -183,7 +183,7 @@ public machine catalog_push_access_view(
             c.access_view_count = n + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -198,7 +198,7 @@ public machine catalog_push_access_view_input(
             c.access_view_input_count = n + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -213,7 +213,7 @@ public machine catalog_push_owned_sequence_bound(
             c.layout_facts.owned_sequence_count = n + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -228,9 +228,9 @@ machine witnesses_strictly_ascending_step(
         true ->
             match arr[i - 1u64] < arr[i] {
                 true -> witnesses_strictly_ascending_step(arr, n, i + 1u64),
-                _ -> false
+                false -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -241,7 +241,7 @@ machine witnesses_strictly_ascending(
     requires n <= arr.length {
     match n <= 1u64 {
         true -> true,
-        _ -> witnesses_strictly_ascending_step(arr, n, 1u64)
+        false -> witnesses_strictly_ascending_step(arr, n, 1u64)
     }
 }
 
@@ -262,10 +262,10 @@ machine sift_down_u64(
                     let right: u64 = heap_len - (rem_after_left - 1u64);
                     match arr[right] > arr[left] {
                         true -> right,
-                        _ -> left
+                        false -> left
                     }
                 },
-                _ -> left
+                false -> left
             };
             transition largest > root && heap_len - largest < heap_len - root && arr[largest] > arr[root] {
                 true -> {
@@ -274,10 +274,10 @@ machine sift_down_u64(
                     arr[largest] = tmp;
                     sift_down_u64(arr, largest, heap_len)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -294,7 +294,7 @@ machine build_u64_heap(
             sift_down_u64(arr, parent, n);
             build_u64_heap(arr, n, parent)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -313,7 +313,7 @@ machine drain_u64_heap(
             sift_down_u64(arr, 0u64, last);
             drain_u64_heap(arr, last)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -331,13 +331,13 @@ machine dedup_sorted_u64_loop(
             let v: u64 = arr[read];
             match write > 0u64 && arr[write - 1u64] == v {
                 true -> dedup_sorted_u64_loop(arr, n, read + 1u64, write),
-                _ -> {
+                false -> {
                     arr[write] = v;
                     dedup_sorted_u64_loop(arr, n, read + 1u64, write + 1u64)
                 }
             }
         },
-        _ -> write
+        false -> write
     }
 }
 
@@ -351,10 +351,10 @@ public machine sort_and_dedup_package_witnesses_slice(
     ensures result <= count {
     match count <= 1u64 {
         true -> count,
-        _ ->
+        false ->
             match witnesses_strictly_ascending(@witnesses[..], count) {
                 true -> count,
-                _ -> {
+                false -> {
                     build_u64_heap(witnesses, count, count / 2u64);
                     drain_u64_heap(witnesses, count);
                     dedup_sorted_u64_loop(witnesses, count, 0u64, 0u64)
@@ -380,7 +380,7 @@ public machine catalog_insert_package_witness(
                             c.layout_facts.package_witness_count = 1u64;
                             true
                         },
-                        _ -> {
+                        false -> {
                             let last: u64 = c.layout_facts.package_witnesses[n - 1u64];
                             match witness_id > last {
                                 true ->
@@ -390,16 +390,16 @@ public machine catalog_insert_package_witness(
                                             c.layout_facts.package_witness_count = n + 1u64;
                                             true
                                         },
-                                        _ -> false
+                                        false -> false
                                     },
-                                _ ->
+                                false ->
                                     match witness_id == last {
                                         true -> true,
-                                        _ -> {
+                                        false -> {
                                             let pos: u64 = lower_bound(@c.layout_facts.package_witnesses[..], n, witness_id);
                                             match pos < n && c.layout_facts.package_witnesses[pos] == witness_id {
                                                 true -> true,
-                                                _ ->
+                                                false ->
                                                     match n < CATALOG_MAX_WITNESSES {
                                                         true -> {
                                                             shift_right(@mutable c.layout_facts, n, pos);
@@ -407,7 +407,7 @@ public machine catalog_insert_package_witness(
                                                             c.layout_facts.package_witness_count = n + 1u64;
                                                             true
                                                         },
-                                                        _ -> false
+                                                        false -> false
                                                     }
                                             }
                                         }
@@ -416,7 +416,7 @@ public machine catalog_insert_package_witness(
                         }
                     }
             },
-        _ -> false
+        false -> false
     }
 
     machine shift_right(
@@ -431,7 +431,7 @@ public machine catalog_insert_package_witness(
                 lf.package_witnesses[idx] = lf.package_witnesses[idx - 1u64];
                 shift_right(lf, idx - 1u64, pos)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -447,7 +447,7 @@ public machine catalog_push_execution_owner(
             c.layout_facts.execution_owner_count = n + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -461,7 +461,7 @@ public machine catalog_set_quotients_canonical(
             c.quotient_canonical_len = 0u64;
             true
         },
-        _ ->
+        false ->
             match canonical.length <= CATALOG_MAX_CANONICAL_BYTES {
                 true -> {
                     copy_q(c, canonical, 0u64);
@@ -469,7 +469,7 @@ public machine catalog_set_quotients_canonical(
                     c.has_quotients = true;
                     true
                 },
-                _ -> false
+                false -> false
             }
     }
 
@@ -485,7 +485,7 @@ public machine catalog_set_quotients_canonical(
                 c.quotient_canonical[i] = src[i];
                 copy_q(c, src, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -500,7 +500,7 @@ public machine catalog_set_access_lifecycles_canonical(
             c.access_lifecycle_canonical_len = 0u64;
             true
         },
-        _ ->
+        false ->
             match canonical.length <= CATALOG_MAX_CANONICAL_BYTES {
                 true -> {
                     copy_l(c, canonical, 0u64);
@@ -508,7 +508,7 @@ public machine catalog_set_access_lifecycles_canonical(
                     c.has_access_lifecycles = true;
                     true
                 },
-                _ -> false
+                false -> false
             }
     }
 
@@ -524,7 +524,7 @@ public machine catalog_set_access_lifecycles_canonical(
                 c.access_lifecycle_canonical[i] = src[i];
                 copy_l(c, src, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -557,13 +557,13 @@ machine lower_bound(
                         let mid: u64 = lo + half;
                         match arr[mid] < target {
                             true -> search(arr, mid + 1u64, span_m1 - half, n, target),
-                            _ -> search(arr, lo, half, n, target)
+                            false -> search(arr, lo, half, n, target)
                         }
                     },
-                    _ -> lo
+                    false -> lo
                 }
             },
-            _ -> lo
+            false -> lo
         }
     }
 }
@@ -590,7 +590,7 @@ public machine is_package_witness(
     let n: u64 = lf.package_witness_count;
     match n <= CATALOG_MAX_WITNESSES {
         true -> is_package_witness_slice(@lf.package_witnesses[0u64..n], id),
-        _ -> false
+        false -> false
     }
 }
 
@@ -616,11 +616,11 @@ public machine owned_sequence_bound_slice(
                     true ->
                         match seen {
                             true -> OwnedSequenceBoundResult { found: false, bound: 0u64 },
-                            _ -> scan(rows, id, i + 1u64, true, rows[i].bound)
+                            false -> scan(rows, id, i + 1u64, true, rows[i].bound)
                         },
-                    _ -> scan(rows, id, i + 1u64, seen, found_bound)
+                    false -> scan(rows, id, i + 1u64, seen, found_bound)
                 },
-            _ -> OwnedSequenceBoundResult { found: seen, bound: found_bound }
+            false -> OwnedSequenceBoundResult { found: seen, bound: found_bound }
         }
     }
 }
@@ -632,7 +632,7 @@ public machine owned_sequence_bound(
     let n: u64 = lf.owned_sequence_count;
     match n <= CATALOG_MAX_OWNED_SEQS {
         true -> owned_sequence_bound_slice(@lf.owned_sequences[0u64..n], id),
-        _ -> OwnedSequenceBoundResult { found: false, bound: 0u64 }
+        false -> OwnedSequenceBoundResult { found: false, bound: 0u64 }
     }
 }
 
@@ -658,11 +658,11 @@ public machine unique_structural_type(
                     true ->
                         match seen {
                             true -> UniqueIndexResult { found: false, index: 0u64 },
-                            _ -> scan(decls, id, i + 1u64, true, i)
+                            false -> scan(decls, id, i + 1u64, true, i)
                         },
-                    _ -> scan(decls, id, i + 1u64, seen, found_idx)
+                    false -> scan(decls, id, i + 1u64, seen, found_idx)
                 },
-            _ -> UniqueIndexResult { found: seen, index: found_idx }
+            false -> UniqueIndexResult { found: seen, index: found_idx }
         }
     }
 }
@@ -684,9 +684,9 @@ machine digest32_eq(
             true ->
                 match a[i] == b[i] {
                     true -> scan(a, b, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -716,11 +716,11 @@ machine unique_access_input_slice(
                     true ->
                         match seen {
                             true -> UniqueIndexResult { found: false, index: 0u64 },
-                            _ -> scan(rows, machine_id, runtime_position, i + 1u64, true, i)
+                            false -> scan(rows, machine_id, runtime_position, i + 1u64, true, i)
                         },
-                    _ -> scan(rows, machine_id, runtime_position, i + 1u64, seen, found_idx)
+                    false -> scan(rows, machine_id, runtime_position, i + 1u64, seen, found_idx)
                 },
-            _ -> UniqueIndexResult { found: seen, index: found_idx }
+            false -> UniqueIndexResult { found: seen, index: found_idx }
         }
     }
 }
@@ -748,11 +748,11 @@ machine unique_access_plan_slice(
                     true ->
                         match seen {
                             true -> UniqueIndexResult { found: false, index: 0u64 },
-                            _ -> scan(rows, carrier_id, i + 1u64, true, i)
+                            false -> scan(rows, carrier_id, i + 1u64, true, i)
                         },
-                    _ -> scan(rows, carrier_id, i + 1u64, seen, found_idx)
+                    false -> scan(rows, carrier_id, i + 1u64, seen, found_idx)
                 },
-            _ -> UniqueIndexResult { found: seen, index: found_idx }
+            false -> UniqueIndexResult { found: seen, index: found_idx }
         }
     }
 }
@@ -769,24 +769,24 @@ public machine access_parameter_demand_slices(
     let none: AccessParameterDemandResult = AccessParameterDemandResult { found: false, input_index: 0u64, plan_index: 0u64 };
     match parameter.access < ACCESS_SHARED_BORROW || parameter.access > ACCESS_WRITE_ONLY_BORROW || access_view_inputs.length == 0u64 || access_views.length == 0u64 {
         true -> none,
-        _ -> {
+        false -> {
             let inp_res: UniqueIndexResult = unique_access_input_slice(access_view_inputs, machine_id, runtime_position);
             match !inp_res.found {
                 true -> none,
-                _ -> {
+                false -> {
                     let decl_res: UniqueIndexResult = unique_structural_type(declarations, parameter.structural_type);
                     match !decl_res.found || decl_res.index >= declarations.length {
                         true -> none,
-                        _ -> {
+                        false -> {
                             let inp: TerminalAccessViewInput = access_view_inputs[inp_res.index];
                             let carrier: StructuralTypeDeclaration = declarations[decl_res.index];
                             match carrier.identity != inp.carrier_identity || parameter.access != inp.access {
                                 true -> none,
-                                _ -> {
+                                false -> {
                                     let plan_res: UniqueIndexResult = unique_access_plan_slice(access_views, carrier.id);
                                     match !plan_res.found {
                                         true -> none,
-                                        _ -> {
+                                        false -> {
                                             let plan: TerminalAccessViewPlan = access_views[plan_res.index];
                                             match plan.view_identity != inp.view_identity || plan.policy_identity != inp.policy_identity || plan.policy_plan_machine_identity != inp.policy_plan_machine_identity
                                                     || plan.schema_identity != inp.schema_identity || !digest32_eq(
@@ -794,7 +794,7 @@ public machine access_parameter_demand_slices(
                                                     @inp.placement_commitment
                                                 ) {
                                                 true -> none,
-                                                _ -> AccessParameterDemandResult {
+                                                false -> AccessParameterDemandResult {
                                                         found: true,
                                                         input_index: inp_res.index,
                                                         plan_index: plan_res.index
@@ -829,7 +829,7 @@ public machine access_parameter_demand(
                 runtime_position,
                 parameter
             ),
-        _ -> none
+        false -> none
     }
 }
 
@@ -841,7 +841,7 @@ public machine catalog_eq_declarations_slices(
 ) -> bool8 {
     match has_extra_catalog_state || declarations.length != other.length {
         true -> false,
-        _ -> eq_decls(declarations, other, 0u64)
+        false -> eq_decls(declarations, other, 0u64)
     }
 
     machine eq_decls(
@@ -855,9 +855,9 @@ public machine catalog_eq_declarations_slices(
             true ->
                 match left[i].id == right[i].id && left[i].identity == right[i].identity {
                     true -> eq_decls(left, right, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -871,6 +871,6 @@ public machine catalog_eq_declarations_only(
         || c.access_view_input_count != 0u64;
     match c.decl_count > CATALOG_MAX_DECLS {
         true -> false,
-        _ -> catalog_eq_declarations_slices(@c.declarations[0u64..c.decl_count], other, has_extra)
+        false -> catalog_eq_declarations_slices(@c.declarations[0u64..c.decl_count], other, has_extra)
     }
 }

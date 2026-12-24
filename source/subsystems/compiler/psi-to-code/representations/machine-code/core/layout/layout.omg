@@ -194,10 +194,10 @@ public machine resolved_layout_function(
 
             match functions[idx].machine == machine {
                 true -> OptIndex { found: true, index: idx },
-                _ -> walk(functions, machine, 0u64)
+                false -> walk(functions, machine, 0u64)
             }
         },
-        _ -> walk(functions, machine, 0u64)
+        false -> walk(functions, machine, 0u64)
     }
 
     machine walk(
@@ -211,9 +211,9 @@ public machine resolved_layout_function(
             true ->
                 match functions[i].machine == machine {
                     true -> OptIndex { found: true, index: i },
-                    _ -> walk(functions, machine, i + 1u64)
+                    false -> walk(functions, machine, i + 1u64)
                 },
-            _ -> OptIndex { found: false, index: 0u64 }
+            false -> OptIndex { found: false, index: 0u64 }
         }
     }
 }
@@ -237,15 +237,15 @@ public machine count_layout_blocks(
                 let r: SliceRange = rows[i].blocks;
                 let n: u64 = match r.start <= r.end && r.end <= pool_len {
                     true -> r.end - r.start,
-                    _ -> 0u64
+                    false -> 0u64
                 };
                 let next_acc: u64 = match acc <= U64_MAX - n {
                     true -> acc + n,
-                    _ -> U64_MAX
+                    false -> U64_MAX
                 };
                 walk(rows, pool_len, i + 1u64, next_acc)
             },
-            _ -> acc
+            false -> acc
         }
     }
 }
@@ -261,12 +261,12 @@ public machine validate_optimized_layout_receipts(
     let selected: |rp|::SelectedLayoutRules = |rp|::select_layout_rules(phase, phase_opts, phase_opts_len, arch);
     match selected.status != |rp|::LAYOUT_CAT_OK {
         true -> RECEIPT_ERR_CATALOG,
-        _ -> {
+        false -> {
             let exec_relax: bool8 = r.relaxation_kind != RELAX_RUN_NONE;
             match !r.selections_match_phase || selected.thread_direct_branches != r.has_threading || selected.relax_conditional_branches != exec_relax
                     || selected.elide_fallthrough_jumps != r.has_elision {
                 true -> RECEIPT_ERR_SELECTION_MISMATCH,
-                _ -> {
+                false -> {
                     let base_ok: bool8 = work_budget_eq(r.budget, r.facts_budget) && r.baseline.machine_handle == r.context_plan_handle && r.baseline.pre_layout_handle == r.encoding_handle
                         && resolved_layout_roots_eq(r.program_layout_roots, r.baseline) && r.program_layout_target_id == r.context_target_id && (!r.has_threading
                         || work_usage_within(r.threading_usage, r.budget)) && (!r.has_elision || work_usage_within(r.elision_usage, r.budget));
@@ -274,6 +274,7 @@ public machine validate_optimized_layout_receipts(
                         false -> RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH,
                         true ->
                             match r.relaxation_kind {
+                                0u8 -> RECEIPT_OK,
                                 1u8 -> {
                                     let rec: X86BranchRelaxationRecordHeader = r.relaxation_record;
                                     let rec_ok: bool8 = resolved_layout_roots_eq(rec.roots, r.baseline) && rec.target_id == r.context_target_id
@@ -283,15 +284,15 @@ public machine validate_optimized_layout_receipts(
                                     ) && (r.has_elision || rec.layout_handle == r.program_layout_handle);
                                     match rec_ok {
                                         true -> RECEIPT_OK,
-                                        _ -> RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH
+                                        false -> RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH
                                     }
                                 },
                                 2u8 ->
                                     match r.has_elision && work_usage_within(r.relaxation_usage, r.budget) {
                                         true -> RECEIPT_OK,
-                                        _ -> RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH
+                                        false -> RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH
                                     },
-                                _ -> RECEIPT_OK
+                                _ -> RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH
                             }
                     }
                 }

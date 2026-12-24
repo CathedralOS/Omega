@@ -36,23 +36,23 @@ public machine validate_physical_contract(
 ) -> u8 {
     match spec.slot_physical_requirement_len == 0 {
         true -> PHYS_NO_ARRIVAL_REQUIREMENT,
-        _ ->
+        false ->
             match !|tp|::profile_is_valid(spec.owner_profile) || !spec.slot_recognized || spec.slot_physical_package == 0u8 || spec.slot_physical_package != spec.digest_package {
                 true -> PHYS_SLOT_DRIFTED,
-                _ ->
+                false ->
                     match spec.slot_physical_cc != spec.expected_cc {
                         true -> PHYS_CALLING_CONVENTION_MISMATCH,
-                        _ -> {
+                        false -> {
                             let result_empty: bool8 = spec.result_type_identity_len == 0;
                             match spec.requirement_identity_len == 0 || param_type_identities.length != spec.expected_param_count || has_empty_span(
                                     param_type_identities,
                                     0
                                 ) || result_empty == spec.expects_result || spec.calling_plan_report_fingerprint == 0 {
                                 true -> PHYS_INCOMPLETE_IDENTITY,
-                                _ ->
+                                false ->
                                     match spec.plan_policy != spec.expected_policy || spec.plan_param_count != spec.expected_param_count || spec.plan_has_result != spec.expects_result {
                                         true -> PHYS_PLAN_MISMATCH,
-                                        _ -> PHYS_OK
+                                        false -> PHYS_OK
                                     }
                             }
                         }
@@ -70,9 +70,9 @@ public machine validate_physical_contract(
             true ->
                 match spans[i].len == 0 {
                     true -> true,
-                    _ -> has_empty_span(spans, i + 1)
+                    false -> has_empty_span(spans, i + 1)
                 },
-            _ -> false
+            false -> false
         }
     }
 }

@@ -60,9 +60,9 @@ public machine digest32_eq(
             true ->
                 match a[i] == b[i] {
                     true -> walk(a, b, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -97,11 +97,11 @@ public machine import_program_find_unique_body(
                     true ->
                         match found_one {
                             true -> |lay|::OptIndex { found: false, index: 0u64 },
-                            _ -> scan(imports, identity_digest, i + 1u64, true, i)
+                            false -> scan(imports, identity_digest, i + 1u64, true, i)
                         },
-                    _ -> scan(imports, identity_digest, i + 1u64, found_one, found_idx)
+                    false -> scan(imports, identity_digest, i + 1u64, found_one, found_idx)
                 },
-            _ -> |lay|::OptIndex { found: found_one, index: found_idx }
+            false -> |lay|::OptIndex { found: found_one, index: found_idx }
         }
     }
 }
@@ -123,9 +123,9 @@ machine find_first_identity(
             true ->
                 match digest32_eq(@imports[i].identity_digest, identity_digest) {
                     true -> |lay|::OptIndex { found: true, index: i },
-                    _ -> walk(imports, identity_digest, i + 1u64)
+                    false -> walk(imports, identity_digest, i + 1u64)
                 },
-            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+            false -> |lay|::OptIndex { found: false, index: 0u64 }
         }
     }
 }
@@ -151,7 +151,7 @@ public machine import_program_join(
                 has_resolver: has_res_a,
                 resolver_digest: res_a
             },
-        _ ->
+        false ->
             match has_res_a && has_res_b && !digest32_eq(@res_a, @res_b) {
                 true -> ImportJoinResult {
                         status: JOIN_ERR_RESOLVER_MISMATCH,
@@ -159,11 +159,11 @@ public machine import_program_join(
                         has_resolver: has_res_a,
                         resolver_digest: res_a
                     },
-                _ -> {
+                false -> {
                     let final_has_res: bool8 = has_res_a || has_res_b;
                     let final_res: [u8; 32] = match has_res_a {
                         true -> res_a,
-                        _ -> res_b
+                        false -> res_b
                     };
                     match validate_and_count(@imports_a[0u64..len_a], imports_b, 0u64, 0u64) {
                         conflict_or_count -> {
@@ -182,7 +182,7 @@ public machine import_program_join(
                                                 has_resolver: has_res_a,
                                                 resolver_digest: res_a
                                             },
-                                        _ -> {
+                                        false -> {
                                             let final_len: u64 = append_unique(imports_a, len_a, imports_b, 0u64);
                                             ImportJoinResult {
                                                 status: JOIN_OK,
@@ -216,22 +216,22 @@ public machine import_program_join(
                     true ->
                         match import_row_eq(@existing[hit.index], @incoming[i]) {
                             true -> validate_and_count(existing, incoming, i + 1u64, new_count),
-                            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+                            false -> |lay|::OptIndex { found: false, index: 0u64 }
                         },
-                    _ -> {
+                    false -> {
                         let dup_in_prefix: |lay|::OptIndex = find_first_identity(@incoming[0u64..i], @incoming[i].identity_digest);
                         match dup_in_prefix.found && dup_in_prefix.index < i {
                             true ->
                                 match import_row_eq(@incoming[dup_in_prefix.index], @incoming[i]) {
                                     true -> validate_and_count(existing, incoming, i + 1u64, new_count),
-                                    _ -> |lay|::OptIndex { found: false, index: 0u64 }
+                                    false -> |lay|::OptIndex { found: false, index: 0u64 }
                                 },
-                            _ -> validate_and_count(existing, incoming, i + 1u64, new_count + 1u64)
+                            false -> validate_and_count(existing, incoming, i + 1u64, new_count + 1u64)
                         }
                     }
                 }
             },
-            _ -> |lay|::OptIndex { found: true, index: new_count }
+            false -> |lay|::OptIndex { found: true, index: new_count }
         }
     }
 
@@ -249,17 +249,17 @@ public machine import_program_join(
                 let hit: |lay|::OptIndex = find_first_identity(@dst[0u64..cur_len], @incoming[i].identity_digest);
                 match hit.found {
                     true -> append_unique(dst, cur_len, incoming, i + 1u64),
-                    _ ->
+                    false ->
                         match cur_len < dst.length {
                             true -> {
                                 dst[cur_len] = incoming[i];
                                 append_unique(dst, cur_len + 1u64, incoming, i + 1u64)
                             },
-                            _ -> cur_len
+                            false -> cur_len
                         }
                 }
             },
-            _ -> cur_len
+            false -> cur_len
         }
     }
 }

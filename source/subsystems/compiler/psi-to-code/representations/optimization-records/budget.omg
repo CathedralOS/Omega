@@ -46,7 +46,7 @@ public machine budget_new(
                     iterations: 0u64
                 }
             },
-        _ ->
+        false ->
             BudgetResult {
                 valid: true,
                 budget: OptimizationWorkBudget {
@@ -82,14 +82,14 @@ machine saturating_mul_u64(
     let b_hi: u64 = b >> 32u64;
     transition a_hi > 0u64 && b_hi > 0u64 {
         true -> U64_MAX,
-        _ -> {
+        false -> {
             let mid: u64 = match a_hi == 0u64 {
                 true -> a_lo * b_hi,
                 false -> a_hi * b_lo
             };
             transition mid > mask32 {
                 true -> U64_MAX,
-                _ -> {
+                false -> {
                     let lo_prod: u64 = a_lo * b_lo;
                     let mid_shifted: u64 = mid << 32u64;
                     transition lo_prod <= U64_MAX - mid_shifted {
@@ -181,7 +181,7 @@ machine encode_work_counters(
                     buf[offset + idx] = ((value >> shift) & 255u64) as u8;
                     step(buf, offset, value, idx + 1u64)
                 },
-                _ -> {}
+                false -> {}
             }
         }
     }

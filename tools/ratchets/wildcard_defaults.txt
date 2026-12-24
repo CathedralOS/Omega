@@ -55,10 +55,6 @@
 3 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/layout_and_identity/evidence.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/physical_hashing_and_projection/physical_hashing_and_projection.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/publication/publication_and_identities.omg
-1 source/subsystems/compiler/psi-to-code/representations/object-file/relocation_free_object.omg
-1 source/subsystems/compiler/psi-to-code/representations/operation-evidence/value_ranges.omg
-8 source/subsystems/compiler/psi-to-code/representations/post-allocation-machine/adapters.omg
-1 source/subsystems/compiler/psi-to-code/representations/program-entry-contracts/entry_signature.omg
 1 source/subsystems/compiler/psi-to-code/representations/selected-instructions/operations/atomic.omg
 2 source/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/calling/fixed_activation.omg
 3 source/subsystems/compiler/psi-to-code/targets/calling-conventions/plans/call_plan_evaluation.omg

@@ -53,10 +53,10 @@ public machine branch_size(
 ) -> |cb|::OptU64 {
     match arch == |tp|::ARCH_X86_64 {
         true -> |cb|::OptU64 { some: true, value: 6u64 },
-        _ ->
+        false ->
             match arch == |tp|::ARCH_AARCH64 {
                 true -> |cb|::OptU64 { some: true, value: 4u64 },
-                _ -> |cb|::OptU64 { some: false, value: 0u64 }
+                false -> |cb|::OptU64 { some: false, value: 0u64 }
             }
     }
 }
@@ -70,7 +70,7 @@ public machine declared_size_matches(
 ) -> bool8 {
     match is_exact {
         true -> actual == (min_or_exact as u64),
-        _ -> actual >= (min_or_exact as u64) && (!has_max || actual <= (max_bytes as u64))
+        false -> actual >= (min_or_exact as u64) && (!has_max || actual <= (max_bytes as u64))
     }
 }
 
@@ -83,17 +83,17 @@ public machine byte_displacement(
             let diff: u64 = target -base;
             match diff <= 9223372036854775807u64 {
                 true -> OptI64 { some: true, value: diff as i64 },
-                _ -> OptI64 { some: false, value: 0i64 }
+                false -> OptI64 { some: false, value: 0i64 }
             }
         },
-        _ -> {
+        false -> {
             let diff: u64 = base - target;
             match diff == 9223372036854775808u64 {
                 true -> OptI64 { some: true, value: -9223372036854775807i64 - 1i64 },
-                _ ->
+                false ->
                     match diff <= 9223372036854775807u64 {
                         true -> OptI64 { some: true, value: -(diff as i64) },
-                        _ -> OptI64 { some: false, value: 0i64 }
+                        false -> OptI64 { some: false, value: 0i64 }
                     }
             }
         }
@@ -126,7 +126,7 @@ public machine resolve_trampolines_and_elide_into(
             let has_forward: bool8 = init_states(out_exits, next_indices, exit_block_indices, blocks, 0u64, block_count, false);
             match has_forward {
                 true -> resolve_all(out_exits, @next_indices[..], exit_block_indices, path_scratch, 0u64, block_count),
-                _ -> {}
+                false -> {}
             };
             elide_backward(out_exits, @exit_block_indices[..], blocks, block_count);
             true
@@ -151,11 +151,11 @@ public machine resolve_trampolines_and_elide_into(
                 let is_trampoline: bool8 = block.zero_body && block.has_deferred_jump && block.jump_target_idx < block_count && block.jump_target_idx != block_index;
                 next_indices[block_index] = match is_trampoline {
                     true -> block.jump_target_idx,
-                    _ -> TRAMP_NONE
+                    false -> TRAMP_NONE
                 };
                 exit_block_indices[block_index] = match is_trampoline {
                     true -> TRAMP_NONE,
-                    _ -> block_index
+                    false -> block_index
                 };
                 exits[block_index] = match is_trampoline {
                     true -> TrampolineExit {
@@ -164,7 +164,7 @@ public machine resolve_trampolines_and_elide_into(
                             target_offset: block.offset,
                             elided_jump: false
                         },
-                    _ -> TrampolineExit {
+                    false -> TrampolineExit {
                             state: STATE_END,
                             target_block_id: block.block_id,
                             target_offset: block.offset,
@@ -173,7 +173,7 @@ public machine resolve_trampolines_and_elide_into(
                 };
                 init_states(exits, next_indices, exit_block_indices, blocks, block_index + 1u64, block_count, has_forward || is_trampoline)
             },
-            _ -> has_forward
+            false -> has_forward
         }
     }
 
@@ -220,7 +220,7 @@ public machine resolve_trampolines_and_elide_into(
                                     remaining_steps - 1u64
                                 )
                             },
-                            _ ->
+                            false ->
                                 TrampolineWalkRes {
                                     exit_val: TrampolineExit {
                                         state: STATE_CYCLE,
@@ -233,7 +233,7 @@ public machine resolve_trampolines_and_elide_into(
                                 }
                         }
                     },
-                    _ ->
+                    false ->
                         match current_exit.state == STATE_VISITING {
                             true ->
                                 TrampolineWalkRes {
@@ -246,7 +246,7 @@ public machine resolve_trampolines_and_elide_into(
                                     exit_block_idx: TRAMP_NONE,
                                     path_len: path_length
                                 },
-                            _ -> TrampolineWalkRes {
+                            false -> TrampolineWalkRes {
                                     exit_val: current_exit,
                                     exit_block_idx: exit_block_indices[current_index],
                                     path_len: path_length
@@ -254,7 +254,7 @@ public machine resolve_trampolines_and_elide_into(
                         }
                 }
             },
-            _ ->
+            false ->
                 TrampolineWalkRes {
                     exit_val: TrampolineExit {
                         state: STATE_CYCLE,
@@ -287,11 +287,11 @@ public machine resolve_trampolines_and_elide_into(
                         exits[node_index] = resolved_exit;
                         exit_block_indices[node_index] = resolved_block_index;
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 apply_path(exits, exit_block_indices, path_scratch, path_index + 1u64, path_length, resolved_exit, resolved_block_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -325,11 +325,11 @@ public machine resolve_trampolines_and_elide_into(
                         );
                         apply_path(exits, exit_block_indices, @path_scratch[..], 0u64, walked.path_len, walked.exit_val, walked.exit_block_idx);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 resolve_all(exits, next_indices, exit_block_indices, path_scratch, start_index + 1u64, block_count)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -369,7 +369,7 @@ public machine resolve_trampolines_and_elide_into(
                             let resolved_hit: bool8 = resolved_exit.state == STATE_END && resolved_index > block_index && resolved_index < at_end_limit;
                             resolved_hit || (successor_index > block_index && successor_index < at_end_limit)
                         },
-                        _ -> false
+                        false -> false
                     };
                     let current_exit: TrampolineExit = exits[block_index];
                     exits[block_index] = TrampolineExit {
@@ -380,11 +380,11 @@ public machine resolve_trampolines_and_elide_into(
                     };
                     let next_limit: u64 = match elided && block.zero_body {
                         true -> at_end_limit,
-                        _ -> block_index + 1u64
+                        false -> block_index + 1u64
                     };
                     step(exits, exit_block_indices, blocks, next_limit, remaining_blocks - 1u64)
                 },
-                _ -> {}
+                false -> {}
             }
         }
     }
@@ -396,7 +396,7 @@ public machine resolve_trampolines_and_elide(
 ) -> bool8 {
     match blocks.length > MAX_BLOCKS {
         true -> false,
-        _ -> {
+        false -> {
             out.count = blocks.length;
             mutable next_indices: [u64; 32];
             mutable exit_block_indices: [u64; 32];
@@ -484,7 +484,7 @@ public machine insert_block_offset_into(
                 entries[position] = entries[position - 1u64];
                 shift_right(entries, slot_index, position - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

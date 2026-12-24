@@ -47,7 +47,7 @@ machine fields_are_sorted(
     requires i <= entries.length {
     match entries.length <= 1u64 {
         true -> true,
-        _ -> check_loop(entries, i)
+        false -> check_loop(entries, i)
     }
 
     machine check_loop(
@@ -61,9 +61,9 @@ machine fields_are_sorted(
             true ->
                 match entries[idx].field_id <= entries[idx + 1u64].field_id {
                     true -> check_loop(entries, idx + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -79,7 +79,7 @@ machine sort_fields_insertion(
             sift_down(entries, i);
             sort_fields_insertion(entries, i + 1u64)
         },
-        _ -> done()
+        false -> done()
     }
 
     machine sift_down(
@@ -97,9 +97,9 @@ machine sort_fields_insertion(
                         entries[j] = tmp;
                         sift_down(entries, j - 1u64)
                     },
-                    _ -> done()
+                    false -> done()
                 },
-            _ -> done()
+            false -> done()
         }
     }
 
@@ -114,7 +114,7 @@ machine fields_strictly_increasing(
     requires i <= entries.length {
     match entries.length <= 1u64 {
         true -> true,
-        _ -> scan_loop(entries, i)
+        false -> scan_loop(entries, i)
     }
 
     machine scan_loop(
@@ -128,9 +128,9 @@ machine fields_strictly_increasing(
             true ->
                 match entries[idx].field_id < entries[idx + 1u64].field_id {
                     true -> scan_loop(entries, idx + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -142,10 +142,10 @@ public machine instantiated_fields_canonicalize(
 ) -> bool8 {
     match entries.length <= 1u64 {
         true -> true,
-        _ -> {
+        false -> {
             match fields_are_sorted(entries, 0u64) {
                 true -> {},
-                _ -> sort_fields_insertion(entries, 1u64)
+                false -> sort_fields_insertion(entries, 1u64)
             };
             fields_strictly_increasing(entries, 0u64)
         }
@@ -181,7 +181,7 @@ public machine instantiated_fields_get(
                         let key: u64 = entries[mid].field_id;
                         match key == target {
                             true -> OptInstantiatedField { some: true, entry: entries[mid] },
-                            _ ->
+                            false ->
                                 match key < target {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
@@ -195,13 +195,13 @@ public machine instantiated_fields_get(
                                                 }
                                         }
                                     },
-                                    _ -> search(entries, target, low_index, half_span)
+                                    false -> search(entries, target, low_index, half_span)
                                 }
                         }
                     }
                 }
             },
-            _ -> OptInstantiatedField {
+            false -> OptInstantiatedField {
                     some: false,
                     entry: InstantiatedFieldEntry { field_id: 0u64, field_type_kind: 0u8, field_type_ref: 0u64 }
                 }

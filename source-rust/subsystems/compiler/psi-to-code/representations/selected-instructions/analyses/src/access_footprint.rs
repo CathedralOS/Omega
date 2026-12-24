@@ -1029,7 +1029,7 @@ fn find_induction_step(
                 return Some(InductionStep::Constant(delta));
             }
             // Loop-invariant symbolic stride register (defined outside the loop).
-            let is_loop_invariant = !loop_defined.get(other.0 as usize).copied().unwrap_or(true);
+            let is_loop_invariant = matches!(loop_defined.get(other.0 as usize), Some(false));
             is_loop_invariant.then_some(InductionStep::Symbolic(other))
         }
         _ => None,

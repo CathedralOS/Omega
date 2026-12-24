@@ -110,10 +110,10 @@ impl FragmentInstructionOrigin {
     pub fn control(
         &self,
     ) -> Result<&FunctionFragmentControlProvenance, ResolvedFragmentEmissionError> {
-        match self.metadata.as_deref() {
-            Some(meta) => meta.control.as_ref().map_err(Clone::clone),
-            None => Ok(&DEFAULT_CONTROL),
-        }
+        let Some(meta) = self.metadata.as_deref() else {
+            return Ok(&DEFAULT_CONTROL);
+        };
+        meta.control.as_ref().map_err(Clone::clone)
     }
 
     pub fn callee(&self) -> Option<MachineId> {
@@ -131,10 +131,10 @@ impl FragmentInstructionOrigin {
     }
 
     pub fn import_free(&self) -> Result<bool, ResolvedFragmentEmissionError> {
-        match self.metadata.as_deref() {
-            Some(meta) => meta.import_free.clone(),
-            None => Ok(false),
-        }
+        let Some(meta) = self.metadata.as_deref() else {
+            return Ok(false);
+        };
+        meta.import_free.clone()
     }
 
     pub fn provenance_clone(&self) -> SelectedInstructionProvenance {

@@ -234,7 +234,7 @@ public machine derive_physical_stack_demand(
             let graph: GraphShape = inspect_graph(functions, internal_calls.length, foreign_calls.length, 0u64, 0u64);
             transition graph.status != ERR_OK {
                 true -> make_error(graph.status, graph.machine_id, 0u64, 0u64, program_target, requested),
-                _ -> {
+                false -> {
                     let root: u64 = find_function_index(functions, entry);
                     transition root < n {
                         false -> make_error(ERR_ENTRY_MISSING, entry, 0u64, 0u64, program_target, requested),
@@ -264,7 +264,7 @@ public machine derive_physical_stack_demand(
                                 false -> {
                                     transition root_fn.local.kind == |ps|::LOCAL_UNACCOUNTED {
                                         true -> make_error(ERR_UNACCOUNTED, entry, 0u64, 0u64, program_target, requested),
-                                        _ -> make_error(ERR_CONFLICTING_EVIDENCE, entry_machine(requested), 0u64, 0u64, program_target, requested)
+                                        false -> make_error(ERR_CONFLICTING_EVIDENCE, entry_machine(requested), 0u64, 0u64, program_target, requested)
                                     }
                                 }
                             }
@@ -335,7 +335,7 @@ public machine derive_physical_stack_demand(
                 nodes[idx] = VisitNode { state: VISIT_UNVISITED, peak: 0u64, peak_callee: NO_CALLEE };
                 init_nodes(nodes, limit, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -358,7 +358,7 @@ machine find_function_index(
         terminates by span {
         transition span == 0u64 {
             true -> fns.length,
-            _ -> {
+            false -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
                 transition half <= span_m1 && half < fns.length - lo {
@@ -371,7 +371,7 @@ machine find_function_index(
                             _ -> bsearch(fns, target, lo, half)
                         }
                     },
-                    _ -> fns.length
+                    false -> fns.length
                 }
             }
         }
@@ -424,10 +424,10 @@ machine run_composition(
     );
     transition outcome.status != ERR_OK {
         true -> make_error(outcome.status, outcome.error_machine, outcome.error_target, outcome.error_owner, program_target, requested),
-        _ -> {
+        false -> {
             transition outcome.target_mismatch {
                 true -> make_error(ERR_CONFLICTING_EVIDENCE, entry_machine(requested), 0u64, 0u64, program_target, requested),
-                _ -> {
+                false -> {
                     let path_len: u64 = build_peak_path(root, functions, nodes, peak_path_out, 0u64);
                     let contrib_count: u64 = collect_contributing(functions, nodes, contributing_out, 0u64, 0u64);
                     StackDemandResult {
@@ -491,7 +491,7 @@ machine run_composition(
                         out[written] = fns[idx].machine_id;
                         collect_contributing(fns, nodes, out, idx + 1u64, written + 1u64)
                     },
-                    _ -> collect_contributing(fns, nodes, out, idx + 1u64, written)
+                    false -> collect_contributing(fns, nodes, out, idx + 1u64, written)
                 }
             }
         }
@@ -531,7 +531,7 @@ machine dfs_step(
                 has_hosted_instruction: has_hosted_inst,
                 target_mismatch: target_mismatch
             },
-        _ -> {
+        false -> {
             let top_idx: u64 = depth - 1u64;
             let frame: DfsFrame = stack[top_idx];
             transition frame.func_idx < functions.length {
@@ -741,7 +741,7 @@ machine dfs_step(
                                 }
                             }
                         },
-                        _ -> {
+                        false -> {
                             // All internal calls processed; evaluate foreign calls and finish node.
                             let fsum: ForeignSummary = eval_foreign_calls(
                                 func,
@@ -771,7 +771,7 @@ machine dfs_step(
                                         has_hosted_instruction: fsum.has_hosted_instruction,
                                         target_mismatch: fsum.target_mismatch
                                     },
-                                _ -> {
+                                false -> {
                                     nodes[frame.func_idx] = VisitNode {
                                         state: VISIT_DONE,
                                         peak: fsum.peak,
@@ -790,7 +790,7 @@ machine dfs_step(
                                                 has_hosted_instruction: fsum.has_hosted_instruction,
                                                 target_mismatch: fsum.target_mismatch
                                             },
-                                        _ ->
+                                        false ->
                                             dfs_step(
                                                 top_idx,
                                                 rem_unvisited,
@@ -882,7 +882,7 @@ machine eval_foreign_calls(
                                         has_hosted_instruction: has_hosted_inst,
                                         target_mismatch: target_mismatch
                                     },
-                                _ -> {
+                                false -> {
                                     let next_hosted: bool8 = has_hosted || call.extent_kind == |ps|::FOREIGN_HOSTED;
                                     let next_imports: bool8 = has_imports || call.extent_kind == |ps|::FOREIGN_COMPILER_IMPORT;
                                     let next_mismatch: bool8 = target_mismatch || (call.extent_kind == |ps|::FOREIGN_COMPILER_IMPORT && call.compiler_import_target != program_target);
@@ -938,7 +938,7 @@ machine eval_foreign_calls(
                                         has_hosted_instruction: has_hosted_inst,
                                         target_mismatch: target_mismatch
                                     },
-                                _ -> {
+                                false -> {
                                     let foreign_bytes: u64 = call.extent_bytes;
                                     let cb: CallbackSummary = eval_callbacks(
                                         call,
@@ -966,7 +966,7 @@ machine eval_foreign_calls(
                                                 has_hosted_instruction: has_hosted_inst,
                                                 target_mismatch: target_mismatch
                                             },
-                                        _ -> {
+                                        false -> {
                                             transition foreign_bytes <= U64_MAX - live {
                                                 false ->
                                                     ForeignSummary {
@@ -1132,7 +1132,7 @@ machine eval_callbacks(
         terminates by span {
         transition span == 0u64 {
             true -> demands.length,
-            _ -> {
+            false -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
                 transition half <= span_m1 && half < demands.length - lo {
@@ -1145,7 +1145,7 @@ machine eval_callbacks(
                             _ -> find_private_demand(demands, target, lo, half)
                         }
                     },
-                    _ -> demands.length
+                    false -> demands.length
                 }
             }
         }

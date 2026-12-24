@@ -153,7 +153,7 @@ public machine bound_private_entry_is_valid(
 ) -> bool8 {
     let bridge_ok: bool8 = match entry.callable.has_bridge {
         true -> entry.callable.bridge.origin_valid,
-        _ -> true
+        false -> true
     };
     |iss|::origin_is_valid(entry.origin) && |iss|::origin_is_valid(entry.callable.origin) && |fi|::identity_is_valid(entry.identity) && |pr_be|::valid_context(entry.callable.context)
         && bridge_ok

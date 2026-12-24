@@ -113,7 +113,7 @@ machine virtual_register_home_slice_eq(
 ) -> bool8 {
     match a.length == b.length {
         true -> walk(a, b, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine walk(
@@ -128,9 +128,9 @@ machine virtual_register_home_slice_eq(
             true ->
                 match virtual_register_home_eq(@a[i], @b[i]) {
                     true -> walk(a, b, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -143,7 +143,7 @@ machine function_register_homes_eq(
 ) -> bool8 {
     match a.machine == b.machine && |rv|::range_valid(a.assignments, homes_a.length) && |rv|::range_valid(b.assignments, homes_b.length) {
         true -> virtual_register_home_slice_eq(@homes_a[a.assignments.start..a.assignments.end], @homes_b[b.assignments.start..b.assignments.end]),
-        _ -> false
+        false -> false
     }
 }
 
@@ -155,7 +155,7 @@ machine function_register_homes_slice_eq(
 ) -> bool8 {
     match a.length == b.length {
         true -> walk(a, b, homes_a, homes_b, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine walk(
@@ -172,9 +172,9 @@ machine function_register_homes_slice_eq(
             true ->
                 match function_register_homes_eq(@a[i], @b[i], homes_a, homes_b) {
                     true -> walk(a, b, homes_a, homes_b, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -194,7 +194,7 @@ public machine register_home_plan_eq(
         true ->
             function_register_homes_slice_eq(@funcs_a[a.functions.start..a.functions.end], @funcs_b[b.functions.start..b.functions.end], homes_a, homes_b)
                 && a.selected_handle == b.selected_handle,
-        _ -> false
+        false -> false
     }
 }
 
@@ -210,10 +210,10 @@ public machine register_home_plan_function(
             let local: |rec|::OptIndex = |rec|::lookup_function_homes(@functions[plan.functions.start..plan.functions.end], machine);
             match local.found && local.index < slice_len {
                 true -> |rec|::OptIndex { found: true, index: plan.functions.start + local.index },
-                _ -> |rec|::OptIndex { found: false, index: 0u64 }
+                false -> |rec|::OptIndex { found: false, index: 0u64 }
             }
         },
-        _ -> |rec|::OptIndex { found: false, index: 0u64 }
+        false -> |rec|::OptIndex { found: false, index: 0u64 }
     }
 }
 
@@ -238,7 +238,7 @@ public machine count_modified_callee_saved_units(
 ) -> u64 {
     match |rv|::range_valid(plan.functions, functions.length) {
         true -> walk(@functions[plan.functions.start..plan.functions.end], units_pool_len, 0u64, 0u64),
-        _ -> 0u64
+        false -> 0u64
     }
 
     machine walk(
@@ -254,15 +254,15 @@ public machine count_modified_callee_saved_units(
                 let r: |rv|::SliceRange = rows[i].modified_units;
                 let n: u64 = match |rv|::range_valid(r, units_pool_len) {
                     true -> r.end - r.start,
-                    _ -> 0u64
+                    false -> 0u64
                 };
                 let next_acc: u64 = match acc <= 18446744073709551615u64 - n {
                     true -> acc + n,
-                    _ -> 18446744073709551615u64
+                    false -> 18446744073709551615u64
                 };
                 walk(rows, units_pool_len, i + 1u64, next_acc)
             },
-            _ -> acc
+            false -> acc
         }
     }
 }

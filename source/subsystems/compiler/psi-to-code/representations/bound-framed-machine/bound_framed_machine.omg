@@ -73,7 +73,7 @@ public machine bound_function_body_is_valid(
     let base_ok: bool8 = |iss|::origin_is_valid(body.origin) && body.program.frame_origin_valid && body.program.import_origin_valid && body.fixed_activation_count == fixed_activations.length;
     transition !base_ok {
         true -> false,
-        _ -> check_activations(fixed_activations, 0u64)
+        false -> check_activations(fixed_activations, 0u64)
     }
 
     machine check_activations(
@@ -86,10 +86,10 @@ public machine bound_function_body_is_valid(
             true -> {
                 transition !|ent|::bound_fixed_activation_is_valid(items[i]) {
                     true -> false,
-                    _ -> check_activations(items, i + 1u64)
+                    false -> check_activations(items, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

@@ -180,45 +180,15 @@ machine saturating_u64_to_u32(
 ) -> u32 {
     match value <= 4294967295u64 {
         true -> value as u32,
-        _ -> 4294967295u32
+        false -> 4294967295u32
     }
 }
 
 machine zero_digest(
 ) -> [u8; 32] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ]
 }
 
@@ -237,9 +207,9 @@ machine digest_is_zero(
             true ->
                 match bytes[byte_index] != 0u8 {
                     true -> false,
-                    _ -> scan_zero(bytes, byte_index + 1u64)
+                    false -> scan_zero(bytes, byte_index + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -250,7 +220,7 @@ public machine digests_equal(
 ) -> bool8 {
     match left.length == right.length {
         true -> cmp_eq(left, right, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine cmp_eq(
@@ -264,9 +234,9 @@ public machine digests_equal(
             true ->
                 match lhs[byte_index] == rhs[byte_index] {
                     true -> cmp_eq(lhs, rhs, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -278,18 +248,18 @@ machine compare_bytes(
 ) -> i8 {
     let min_len: u64 = match left.length <= right.length {
         true -> left.length,
-        _ -> right.length
+        false -> right.length
     };
     let diff: i8 = cmp_loop(left, right, min_len, 0u64);
     match diff != 0i8 {
         true -> diff,
-        _ ->
+        false ->
             match left.length < right.length {
                 true -> -1i8,
-                _ ->
+                false ->
                     match left.length > right.length {
                         true -> 1i8,
-                        _ -> 0i8
+                        false -> 0i8
                     }
             }
     }
@@ -306,13 +276,13 @@ machine compare_bytes(
             true ->
                 match lhs[byte_index] < rhs[byte_index] {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match lhs[byte_index] > rhs[byte_index] {
                             true -> 1i8,
-                            _ -> cmp_loop(lhs, rhs, limit, byte_index + 1u64)
+                            false -> cmp_loop(lhs, rhs, limit, byte_index + 1u64)
                         }
                 },
-            _ -> 0i8
+            false -> 0i8
         }
     }
 }
@@ -323,10 +293,10 @@ machine compare_u8(
 ) -> i8 {
     match left < right {
         true -> -1i8,
-        _ ->
+        false ->
             match left > right {
                 true -> 1i8,
-                _ -> 0i8
+                false -> 0i8
             }
     }
 }
@@ -337,10 +307,10 @@ machine compare_u32(
 ) -> i8 {
     match left < right {
         true -> -1i8,
-        _ ->
+        false ->
             match left > right {
                 true -> 1i8,
-                _ -> 0i8
+                false -> 0i8
             }
     }
 }
@@ -351,10 +321,10 @@ machine compare_u64(
 ) -> i8 {
     match left < right {
         true -> -1i8,
-        _ ->
+        false ->
             match left > right {
                 true -> 1i8,
-                _ -> 0i8
+                false -> 0i8
             }
     }
 }
@@ -365,10 +335,10 @@ machine compare_i128(
 ) -> i8 {
     match |vr|::i128_lt(left, right) {
         true -> -1i8,
-        _ ->
+        false ->
             match |vr|::i128_gt(left, right) {
                 true -> 1i8,
-                _ -> 0i8
+                false -> 0i8
             }
     }
 }
@@ -457,7 +427,7 @@ public machine compare_clause_origin(
     let kind_cmp: i8 = compare_u8(left.kind, right.kind);
     match kind_cmp != 0i8 {
         true -> kind_cmp,
-        _ ->
+        false ->
             match left.kind {
                 0u8 -> compare_u32(left.clause_index, right.clause_index),
                 1u8 -> compare_u32(left.clause_index, right.clause_index),
@@ -465,7 +435,7 @@ public machine compare_clause_origin(
                     let idx_cmp: i8 = compare_u32(left.clause_index, right.clause_index);
                     match idx_cmp != 0i8 {
                         true -> idx_cmp,
-                        _ -> compare_u64(left.obligation_id, right.obligation_id)
+                        false -> compare_u64(left.obligation_id, right.obligation_id)
                     }
                 },
                 _ -> 0i8
@@ -527,7 +497,7 @@ public machine compare_sealed_owner(
     let kind_cmp: i8 = compare_u8(left.kind, right.kind);
     match kind_cmp != 0i8 {
         true -> kind_cmp,
-        _ -> compare_u64(left.site_id, right.site_id)
+        false -> compare_u64(left.site_id, right.site_id)
     }
 }
 
@@ -563,7 +533,7 @@ public machine compare_physical_carrier(
     let kind_cmp: i8 = compare_u8(left.kind, right.kind);
     match kind_cmp != 0i8 {
         true -> kind_cmp,
-        _ -> compare_u32(left.handle, right.handle)
+        false -> compare_u32(left.handle, right.handle)
     }
 }
 
@@ -698,17 +668,17 @@ public machine entry_range_provenance_has_canonical_identity(
 ) -> bool8 {
     match digest_is_zero(@row.clause_digest[..]) || |vr|::i128_gt(row.proved_range.min, row.proved_range.max) {
         true -> false,
-        _ -> {
-            let invalid_clause_index: bool8 = match row.clause_origin.kind {
-                0u8 -> row.clause_origin.clause_index == |ft|::UNASSIGNED_CARRIER_ID,
-                1u8 -> row.clause_origin.clause_index == |ft|::UNASSIGNED_CARRIER_ID,
-                2u8 -> row.clause_origin.clause_index == |ft|::UNASSIGNED_CARRIER_ID,
-                3u8 -> false,
-                _ -> true
+        false -> {
+            let valid_clause_index: bool8 = match row.clause_origin.kind {
+                0u8 -> row.clause_origin.clause_index != |ft|::UNASSIGNED_CARRIER_ID,
+                1u8 -> row.clause_origin.clause_index != |ft|::UNASSIGNED_CARRIER_ID,
+                2u8 -> row.clause_origin.clause_index != |ft|::UNASSIGNED_CARRIER_ID,
+                3u8 -> true,
+                _ -> false
             };
-            match invalid_clause_index {
-                true -> false,
-                _ -> {
+            match valid_clause_index {
+                false -> false,
+                true -> {
                     let declared_ok: bool8 = match row.clause_origin.kind == CLAUSE_ORIGIN_DECLARED_CARRIER_TYPE {
                         true -> {
                             let expected_clause: [u8; 32] = declared_carrier_clause_digest(
@@ -720,7 +690,7 @@ public machine entry_range_provenance_has_canonical_identity(
                             );
                             digests_equal(@row.clause_digest[..], @expected_clause[..])
                         },
-                        _ -> true
+                        false -> true
                     };
                     match declared_ok {
                         false -> false,
@@ -748,7 +718,7 @@ public machine entry_range_provenance_supporting_evidence(
 ) -> |ft|::SupportingEvidenceKind {
     match row.clause_origin.kind == CLAUSE_ORIGIN_DECLARED_CARRIER_TYPE {
         true -> |ft|::evidence_sealed_obligation(row.provenance_identity),
-        _ -> |ft|::evidence_contract_clause(row.clause_origin.clause_index)
+        false -> |ft|::evidence_contract_clause(row.clause_origin.clause_index)
     }
 }
 
@@ -785,15 +755,15 @@ public machine entry_order_provenance_new(
 ) -> EntryContractOrderProvenance {
     let canonical_left: u64 = match left_value_id <= right_value_id {
         true -> left_value_id,
-        _ -> right_value_id
+        false -> right_value_id
     };
     let canonical_right: u64 = match left_value_id <= right_value_id {
         true -> right_value_id,
-        _ -> left_value_id
+        false -> left_value_id
     };
     let canonical_order: |vr|::ValueOrder = match left_value_id <= right_value_id {
         true -> proved_order,
-        _ -> |vr|::value_order_reversed(proved_order)
+        false -> |vr|::value_order_reversed(proved_order)
     };
     let identity: [u8; 32] = compute_entry_order_provenance_identity(
         encoder,
@@ -823,16 +793,16 @@ public machine entry_order_provenance_has_canonical_identity(
 ) -> bool8 {
     match row.left_value_id >= row.right_value_id || digest_is_zero(@row.clause_digest[..]) || row.proved_order.bits == 0u8 || row.proved_order.bits > |vr|::VALUE_ORDER_ANY {
         true -> false,
-        _ -> {
-            let invalid_origin: bool8 = match row.clause_origin.kind {
-                0u8 -> row.clause_origin.clause_index == |ft|::UNASSIGNED_CARRIER_ID,
-                1u8 -> row.clause_origin.clause_index == |ft|::UNASSIGNED_CARRIER_ID,
-                2u8 -> row.clause_origin.clause_index == |ft|::UNASSIGNED_CARRIER_ID,
-                _ -> true
+        false -> {
+            let valid_origin: bool8 = match row.clause_origin.kind {
+                0u8 -> row.clause_origin.clause_index != |ft|::UNASSIGNED_CARRIER_ID,
+                1u8 -> row.clause_origin.clause_index != |ft|::UNASSIGNED_CARRIER_ID,
+                2u8 -> row.clause_origin.clause_index != |ft|::UNASSIGNED_CARRIER_ID,
+                _ -> false
             };
-            match invalid_origin {
-                true -> false,
-                _ -> {
+            match valid_origin {
+                false -> false,
+                true -> {
                     let expected_id: [u8; 32] = compute_entry_order_provenance_identity(
                         encoder,
                         row.machine_id,
@@ -855,7 +825,7 @@ public machine entry_order_provenance_supporting_evidence(
 ) -> |ft|::SupportingEvidenceKind {
     match row.clause_origin.kind == CLAUSE_ORIGIN_DECLARED_CARRIER_TYPE {
         true -> |ft|::evidence_sealed_obligation(row.provenance_identity),
-        _ -> |ft|::evidence_contract_clause(row.clause_origin.clause_index)
+        false -> |ft|::evidence_contract_clause(row.clause_origin.clause_index)
     }
 }
 
@@ -870,21 +840,21 @@ public machine compare_subject(
     let kind_cmp: i8 = compare_u8(left.kind, right.kind);
     match kind_cmp != 0i8 {
         true -> kind_cmp,
-        _ ->
+        false ->
             match left.kind {
                 0u8 -> compare_u64(left.primary, right.primary),
                 1u8 -> {
                     let p_cmp: i8 = compare_u64(left.primary, right.primary);
                     match p_cmp != 0i8 {
                         true -> p_cmp,
-                        _ -> compare_u64(left.secondary, right.secondary)
+                        false -> compare_u64(left.secondary, right.secondary)
                     }
                 },
                 2u8 -> {
                     let p_cmp: i8 = compare_u64(left.primary, right.primary);
                     match p_cmp != 0i8 {
                         true -> p_cmp,
-                        _ -> compare_u64(left.secondary, right.secondary)
+                        false -> compare_u64(left.secondary, right.secondary)
                     }
                 },
                 3u8 -> compare_u64(left.primary, right.primary),
@@ -893,7 +863,7 @@ public machine compare_subject(
                     let o_cmp: i8 = compare_u32(left.offset, right.offset);
                     match o_cmp != 0i8 {
                         true -> o_cmp,
-                        _ -> compare_u32(left.count, right.count)
+                        false -> compare_u32(left.count, right.count)
                     }
                 },
                 _ -> 0i8
@@ -908,10 +878,10 @@ public machine compare_scope(
     let kind_cmp: i8 = compare_u8(left.kind, right.kind);
     match kind_cmp != 0i8 {
         true -> kind_cmp,
-        _ ->
+        false ->
             match left.kind == |ft|::SCOPE_MACHINE_ENTRY {
                 true -> 0i8,
-                _ -> compare_u64(left.site, right.site)
+                false -> compare_u64(left.site, right.site)
             }
     }
 }
@@ -923,27 +893,27 @@ public machine compare_disposition(
     let kind_cmp: i8 = compare_u8(left.kind, right.kind);
     match kind_cmp != 0i8 {
         true -> kind_cmp,
-        _ ->
+        false ->
             match left.kind {
                 1u8 -> {
                     let subj_cmp: i8 = compare_subject(left.new_subject, right.new_subject);
                     match subj_cmp != 0i8 {
                         true -> subj_cmp,
-                        _ -> compare_u8(left.proof_rule, right.proof_rule)
+                        false -> compare_u8(left.proof_rule, right.proof_rule)
                     }
                 },
                 2u8 -> {
                     let r_cmp: i8 = compare_u8(left.reason, right.reason);
                     match r_cmp != 0i8 {
                         true -> r_cmp,
-                        _ -> compare_u64(left.site, right.site)
+                        false -> compare_u64(left.site, right.site)
                     }
                 },
                 3u8 -> {
                     let r_cmp: i8 = compare_u8(left.reason, right.reason);
                     match r_cmp != 0i8 {
                         true -> r_cmp,
-                        _ -> compare_u64(left.site, right.site)
+                        false -> compare_u64(left.site, right.site)
                     }
                 },
                 4u8 -> compare_u32(left.physical_carrier, right.physical_carrier),
@@ -966,31 +936,31 @@ public machine compare_entry_range_provenance(
     let m_cmp: i8 = compare_u64(left.machine_id, right.machine_id);
     match m_cmp != 0i8 {
         true -> m_cmp,
-        _ -> {
+        false -> {
             let v_cmp: i8 = compare_u64(left.value_id, right.value_id);
             match v_cmp != 0i8 {
                 true -> v_cmp,
-                _ -> {
+                false -> {
                     let c_cmp: i8 = compare_u64(left.contract_id, right.contract_id);
                     match c_cmp != 0i8 {
                         true -> c_cmp,
-                        _ -> {
+                        false -> {
                             let o_cmp: i8 = compare_clause_origin(left.clause_origin, right.clause_origin);
                             match o_cmp != 0i8 {
                                 true -> o_cmp,
-                                _ -> {
+                                false -> {
                                     let d_cmp: i8 = compare_bytes(@left.clause_digest[..], @right.clause_digest[..]);
                                     match d_cmp != 0i8 {
                                         true -> d_cmp,
-                                        _ -> {
+                                        false -> {
                                             let lo_cmp: i8 = compare_i128(left.proved_range.min, right.proved_range.min);
                                             match lo_cmp != 0i8 {
                                                 true -> lo_cmp,
-                                                _ -> {
+                                                false -> {
                                                     let hi_cmp: i8 = compare_i128(left.proved_range.max, right.proved_range.max);
                                                     match hi_cmp != 0i8 {
                                                         true -> hi_cmp,
-                                                        _ -> compare_bytes(@left.provenance_identity[..], @right.provenance_identity[..])
+                                                        false -> compare_bytes(@left.provenance_identity[..], @right.provenance_identity[..])
                                                     }
                                                 }
                                             }
@@ -1013,31 +983,31 @@ public machine compare_entry_order_provenance(
     let m_cmp: i8 = compare_u64(left.machine_id, right.machine_id);
     match m_cmp != 0i8 {
         true -> m_cmp,
-        _ -> {
+        false -> {
             let lv_cmp: i8 = compare_u64(left.left_value_id, right.left_value_id);
             match lv_cmp != 0i8 {
                 true -> lv_cmp,
-                _ -> {
+                false -> {
                     let rv_cmp: i8 = compare_u64(left.right_value_id, right.right_value_id);
                     match rv_cmp != 0i8 {
                         true -> rv_cmp,
-                        _ -> {
+                        false -> {
                             let c_cmp: i8 = compare_u64(left.contract_id, right.contract_id);
                             match c_cmp != 0i8 {
                                 true -> c_cmp,
-                                _ -> {
+                                false -> {
                                     let o_cmp: i8 = compare_clause_origin(left.clause_origin, right.clause_origin);
                                     match o_cmp != 0i8 {
                                         true -> o_cmp,
-                                        _ -> {
+                                        false -> {
                                             let d_cmp: i8 = compare_bytes(@left.clause_digest[..], @right.clause_digest[..]);
                                             match d_cmp != 0i8 {
                                                 true -> d_cmp,
-                                                _ -> {
+                                                false -> {
                                                     let ord_cmp: i8 = compare_u8(left.proved_order.bits, right.proved_order.bits);
                                                     match ord_cmp != 0i8 {
                                                         true -> ord_cmp,
-                                                        _ -> compare_bytes(@left.provenance_identity[..], @right.provenance_identity[..])
+                                                        false -> compare_bytes(@left.provenance_identity[..], @right.provenance_identity[..])
                                                     }
                                                 }
                                             }
@@ -1060,27 +1030,27 @@ public machine compare_sealed_site_fact(
     let m_cmp: i8 = compare_u64(left.machine_id, right.machine_id);
     match m_cmp != 0i8 {
         true -> m_cmp,
-        _ -> {
+        false -> {
             let o_cmp: i8 = compare_sealed_owner(left.owner, right.owner);
             match o_cmp != 0i8 {
                 true -> o_cmp,
-                _ -> {
+                false -> {
                     let ob_cmp: i8 = compare_u64(left.obligation_id, right.obligation_id);
                     match ob_cmp != 0i8 {
                         true -> ob_cmp,
-                        _ -> {
+                        false -> {
                             let d_cmp: i8 = compare_bytes(@left.accepted_fact[..], @right.accepted_fact[..]);
                             match d_cmp != 0i8 {
                                 true -> d_cmp,
-                                _ -> {
+                                false -> {
                                     let f_cmp: i8 = compare_u8(left.fact_family, right.fact_family);
                                     match f_cmp != 0i8 {
                                         true -> f_cmp,
-                                        _ -> {
+                                        false -> {
                                             let s_cmp: i8 = compare_subject(left.subject, right.subject);
                                             match s_cmp != 0i8 {
                                                 true -> s_cmp,
-                                                _ -> compare_scope(left.validity_scope, right.validity_scope)
+                                                false -> compare_scope(left.validity_scope, right.validity_scope)
                                             }
                                         }
                                     }
@@ -1101,23 +1071,23 @@ public machine compare_sealed_index_order(
     let m_cmp: i8 = compare_u64(left.machine_id, right.machine_id);
     match m_cmp != 0i8 {
         true -> m_cmp,
-        _ -> {
+        false -> {
             let op_cmp: i8 = compare_u64(left.operation_id, right.operation_id);
             match op_cmp != 0i8 {
                 true -> op_cmp,
-                _ -> {
+                false -> {
                     let ob_cmp: i8 = compare_u64(left.obligation_id, right.obligation_id);
                     match ob_cmp != 0i8 {
                         true -> ob_cmp,
-                        _ -> {
+                        false -> {
                             let d_cmp: i8 = compare_bytes(@left.accepted_fact[..], @right.accepted_fact[..]);
                             match d_cmp != 0i8 {
                                 true -> d_cmp,
-                                _ -> {
+                                false -> {
                                     let idx_cmp: i8 = compare_u64(left.index_value_id, right.index_value_id);
                                     match idx_cmp != 0i8 {
                                         true -> idx_cmp,
-                                        _ -> compare_u64(left.length_value_id, right.length_value_id)
+                                        false -> compare_u64(left.length_value_id, right.length_value_id)
                                     }
                                 }
                             }
@@ -1156,19 +1126,19 @@ public machine compare_retained_proof(
     let ob_cmp: i8 = compare_u64(left.obligation_id, right.obligation_id);
     match ob_cmp != 0i8 {
         true -> ob_cmp,
-        _ -> {
+        false -> {
             let d_cmp: i8 = compare_bytes(@left.accepted_fact[..], @right.accepted_fact[..]);
             match d_cmp != 0i8 {
                 true -> d_cmp,
-                _ -> {
+                false -> {
                     let op_cmp: i8 = compare_optional_operation(left.has_operation, left.operation_id, right.has_operation, right.operation_id);
                     match op_cmp != 0i8 {
                         true -> op_cmp,
-                        _ -> {
+                        false -> {
                             let si_cmp: i8 = compare_u32(left.subject_index, right.subject_index);
                             match si_cmp != 0i8 {
                                 true -> si_cmp,
-                                _ -> compare_disposition(left.disposition, right.disposition)
+                                false -> compare_disposition(left.disposition, right.disposition)
                             }
                         }
                     }
@@ -1185,7 +1155,7 @@ machine compare_pending_batch_key(
     let m_cmp: i8 = compare_u64(left.machine_id, right.machine_id);
     match m_cmp != 0i8 {
         true -> m_cmp,
-        _ -> compare_physical_carrier(left.carrier, right.carrier)
+        false -> compare_physical_carrier(left.carrier, right.carrier)
     }
 }
 
@@ -1201,9 +1171,9 @@ public machine sort_and_dedup_entry_range_provenance(
         true ->
             match count <= rows.length {
                 true -> count,
-                _ -> rows.length
+                false -> rows.length
             },
-        _ -> {
+        false -> {
             build_heap(rows, count, count / 2u64);
             drain_heap(rows, count);
             dedup_loop(rows, count, 1u64, 1u64)
@@ -1228,10 +1198,10 @@ public machine sort_and_dedup_entry_range_provenance(
                         let right_child: u64 = heap_len - (rem_after_left - 1u64);
                         match compare_entry_range_provenance(arr[right_child], arr[left_child]) > 0i8 {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 match best_child > root && heap_len - best_child < heap_len - root && compare_entry_range_provenance(arr[best_child], arr[root]) > 0i8 {
                     false -> {},
@@ -1258,7 +1228,7 @@ public machine sort_and_dedup_entry_range_provenance(
                 sift_down(arr, next_pos - 1u64, heap_len);
                 build_heap(arr, heap_len, next_pos - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1277,7 +1247,7 @@ public machine sort_and_dedup_entry_range_provenance(
                 sift_down(arr, 0u64, last);
                 drain_heap(arr, last)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1296,9 +1266,9 @@ public machine sort_and_dedup_entry_range_provenance(
                         arr[write_index] = arr[read_index];
                         dedup_loop(arr, total, read_index + 1u64, write_index + 1u64)
                     },
-                    _ -> dedup_loop(arr, total, read_index + 1u64, write_index)
+                    false -> dedup_loop(arr, total, read_index + 1u64, write_index)
                 },
-            _ -> write_index
+            false -> write_index
         }
     }
 }
@@ -1311,9 +1281,9 @@ public machine sort_and_dedup_entry_order_provenance(
         true ->
             match count <= rows.length {
                 true -> count,
-                _ -> rows.length
+                false -> rows.length
             },
-        _ -> {
+        false -> {
             build_heap(rows, count, count / 2u64);
             drain_heap(rows, count);
             dedup_loop(rows, count, 1u64, 1u64)
@@ -1338,10 +1308,10 @@ public machine sort_and_dedup_entry_order_provenance(
                         let right_child: u64 = heap_len - (rem_after_left - 1u64);
                         match compare_entry_order_provenance(arr[right_child], arr[left_child]) > 0i8 {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 match best_child > root && heap_len - best_child < heap_len - root && compare_entry_order_provenance(arr[best_child], arr[root]) > 0i8 {
                     false -> {},
@@ -1368,7 +1338,7 @@ public machine sort_and_dedup_entry_order_provenance(
                 sift_down(arr, next_pos - 1u64, heap_len);
                 build_heap(arr, heap_len, next_pos - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1387,7 +1357,7 @@ public machine sort_and_dedup_entry_order_provenance(
                 sift_down(arr, 0u64, last);
                 drain_heap(arr, last)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1406,9 +1376,9 @@ public machine sort_and_dedup_entry_order_provenance(
                         arr[write_index] = arr[read_index];
                         dedup_loop(arr, total, read_index + 1u64, write_index + 1u64)
                     },
-                    _ -> dedup_loop(arr, total, read_index + 1u64, write_index)
+                    false -> dedup_loop(arr, total, read_index + 1u64, write_index)
                 },
-            _ -> write_index
+            false -> write_index
         }
     }
 }
@@ -1421,9 +1391,9 @@ public machine sort_and_dedup_sealed_site_facts(
         true ->
             match count <= facts.length {
                 true -> count,
-                _ -> facts.length
+                false -> facts.length
             },
-        _ -> {
+        false -> {
             build_heap(facts, count, count / 2u64);
             drain_heap(facts, count);
             dedup_loop(facts, count, 1u64, 1u64)
@@ -1448,10 +1418,10 @@ public machine sort_and_dedup_sealed_site_facts(
                         let right_child: u64 = heap_len - (rem_after_left - 1u64);
                         match compare_sealed_site_fact(arr[right_child], arr[left_child]) > 0i8 {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 match best_child > root && heap_len - best_child < heap_len - root && compare_sealed_site_fact(arr[best_child], arr[root]) > 0i8 {
                     false -> {},
@@ -1478,7 +1448,7 @@ public machine sort_and_dedup_sealed_site_facts(
                 sift_down(arr, next_pos - 1u64, heap_len);
                 build_heap(arr, heap_len, next_pos - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1497,7 +1467,7 @@ public machine sort_and_dedup_sealed_site_facts(
                 sift_down(arr, 0u64, last);
                 drain_heap(arr, last)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1516,9 +1486,9 @@ public machine sort_and_dedup_sealed_site_facts(
                         arr[write_index] = arr[read_index];
                         dedup_loop(arr, total, read_index + 1u64, write_index + 1u64)
                     },
-                    _ -> dedup_loop(arr, total, read_index + 1u64, write_index)
+                    false -> dedup_loop(arr, total, read_index + 1u64, write_index)
                 },
-            _ -> write_index
+            false -> write_index
         }
     }
 }
@@ -1532,7 +1502,7 @@ public machine sort_sealed_index_orders(
             build_heap(orders, count, count / 2u64);
             drain_heap(orders, count);
         },
-        _ -> {}
+        false -> {}
     }
 
     machine sift_down(
@@ -1553,10 +1523,10 @@ public machine sort_sealed_index_orders(
                         let right_child: u64 = heap_len - (rem_after_left - 1u64);
                         match compare_sealed_index_order(arr[right_child], arr[left_child]) > 0i8 {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 match best_child > root && heap_len - best_child < heap_len - root && compare_sealed_index_order(arr[best_child], arr[root]) > 0i8 {
                     false -> {},
@@ -1583,7 +1553,7 @@ public machine sort_sealed_index_orders(
                 sift_down(arr, next_pos - 1u64, heap_len);
                 build_heap(arr, heap_len, next_pos - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1602,7 +1572,7 @@ public machine sort_sealed_index_orders(
                 sift_down(arr, 0u64, last);
                 drain_heap(arr, last)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1615,9 +1585,9 @@ public machine sort_and_dedup_subjects(
         true ->
             match count <= subjects.length {
                 true -> count,
-                _ -> subjects.length
+                false -> subjects.length
             },
-        _ -> {
+        false -> {
             build_heap(subjects, count, count / 2u64);
             drain_heap(subjects, count);
             dedup_loop(subjects, count, 1u64, 1u64)
@@ -1642,10 +1612,10 @@ public machine sort_and_dedup_subjects(
                         let right_child: u64 = heap_len - (rem_after_left - 1u64);
                         match compare_subject(arr[right_child], arr[left_child]) > 0i8 {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 match best_child > root && heap_len - best_child < heap_len - root && compare_subject(arr[best_child], arr[root]) > 0i8 {
                     false -> {},
@@ -1672,7 +1642,7 @@ public machine sort_and_dedup_subjects(
                 sift_down(arr, next_pos - 1u64, heap_len);
                 build_heap(arr, heap_len, next_pos - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1691,7 +1661,7 @@ public machine sort_and_dedup_subjects(
                 sift_down(arr, 0u64, last);
                 drain_heap(arr, last)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1710,9 +1680,9 @@ public machine sort_and_dedup_subjects(
                         arr[write_index] = arr[read_index];
                         dedup_loop(arr, total, read_index + 1u64, write_index + 1u64)
                     },
-                    _ -> dedup_loop(arr, total, read_index + 1u64, write_index)
+                    false -> dedup_loop(arr, total, read_index + 1u64, write_index)
                 },
-            _ -> write_index
+            false -> write_index
         }
     }
 }
@@ -1725,9 +1695,9 @@ public machine sort_and_dedup_retained_proofs(
         true ->
             match count <= proofs.length {
                 true -> count,
-                _ -> proofs.length
+                false -> proofs.length
             },
-        _ -> {
+        false -> {
             build_heap(proofs, count, count / 2u64);
             drain_heap(proofs, count);
             dedup_loop(proofs, count, 1u64, 1u64)
@@ -1752,10 +1722,10 @@ public machine sort_and_dedup_retained_proofs(
                         let right_child: u64 = heap_len - (rem_after_left - 1u64);
                         match compare_retained_proof(arr[right_child], arr[left_child]) > 0i8 {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 match best_child > root && heap_len - best_child < heap_len - root && compare_retained_proof(arr[best_child], arr[root]) > 0i8 {
                     false -> {},
@@ -1782,7 +1752,7 @@ public machine sort_and_dedup_retained_proofs(
                 sift_down(arr, next_pos - 1u64, heap_len);
                 build_heap(arr, heap_len, next_pos - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1801,7 +1771,7 @@ public machine sort_and_dedup_retained_proofs(
                 sift_down(arr, 0u64, last);
                 drain_heap(arr, last)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1820,9 +1790,9 @@ public machine sort_and_dedup_retained_proofs(
                         arr[write_index] = arr[read_index];
                         dedup_loop(arr, total, read_index + 1u64, write_index + 1u64)
                     },
-                    _ -> dedup_loop(arr, total, read_index + 1u64, write_index)
+                    false -> dedup_loop(arr, total, read_index + 1u64, write_index)
                 },
-            _ -> write_index
+            false -> write_index
         }
     }
 }
@@ -1836,7 +1806,7 @@ machine sort_pending_batches(
             build_heap(batches, count, count / 2u64);
             drain_heap(batches, count);
         },
-        _ -> {}
+        false -> {}
     }
 
     machine sift_down(
@@ -1857,10 +1827,10 @@ machine sort_pending_batches(
                         let right_child: u64 = heap_len - (rem_after_left - 1u64);
                         match compare_pending_batch_key(arr[right_child], arr[left_child]) > 0i8 {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 match best_child > root && heap_len - best_child < heap_len - root && compare_pending_batch_key(arr[best_child], arr[root]) > 0i8 {
                     false -> {},
@@ -1887,7 +1857,7 @@ machine sort_pending_batches(
                 sift_down(arr, next_pos - 1u64, heap_len);
                 build_heap(arr, heap_len, next_pos - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1906,7 +1876,7 @@ machine sort_pending_batches(
                 sift_down(arr, 0u64, last);
                 drain_heap(arr, last)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1937,16 +1907,16 @@ public machine find_sorted_subject(
                         let cmp: i8 = compare_subject(arr[mid], key);
                         match cmp == 0i8 {
                             true -> mid,
-                            _ ->
+                            false ->
                                 match cmp < 0i8 {
                                     true -> bsearch(arr, key, mid + 1u64, span_m1 - half),
-                                    _ -> bsearch(arr, key, low_index, half)
+                                    false -> bsearch(arr, key, low_index, half)
                                 }
                         }
                     }
                 }
             },
-            _ -> arr.length
+            false -> arr.length
         }
     }
 }
@@ -1974,7 +1944,7 @@ public machine merge_carrier_origin_batches(
                 subject_count: 0u64,
                 proof_count: 0u64
             },
-        _ -> {
+        false -> {
             sort_pending_batches(pending_batches, batch_count);
             mutable ok_flag: bool8 = true;
             mutable entry_count: u64 = 0u64;
@@ -2003,7 +1973,7 @@ public machine merge_carrier_origin_batches(
                         subject_count: subject_count,
                         proof_count: proof_count
                     },
-                _ -> CarrierMergeResult {
+                false -> CarrierMergeResult {
                         ok: false,
                         entry_count: 0u64,
                         subject_count: 0u64,
@@ -2025,7 +1995,7 @@ public machine merge_carrier_origin_batches(
         terminates by total - cursor {
         transition cursor < total && batches[cursor].machine_id == group_machine && physical_carrier_eq(batches[cursor].carrier, group_carrier) {
             true -> find_group_end(batches, total, cursor + 1u64, group_machine, group_carrier),
-            _ -> cursor
+            false -> cursor
         }
     }
 
@@ -2048,11 +2018,11 @@ public machine merge_carrier_origin_batches(
                         $dst_count = $dst_count + 1u64;
                         copy_subjects_into_scratch(src, src_start, src_end, src_pos + 1u64, dst, dst_count, ok_flag)
                     },
-                    _ -> {
+                    false -> {
                         $ok_flag = false;
                     }
                 },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -2076,13 +2046,13 @@ public machine merge_carrier_origin_batches(
                 );
                 match span.ok && span.start <= span.end && span.end <= raw_subjs.length {
                     true -> copy_subjects_into_scratch(raw_subjs, span.start, span.end, span.start, scratch_subjs, merged_count, ok_flag),
-                    _ -> {
+                    false -> {
                         $ok_flag = false;
                     }
                 };
                 collect_group_subjects(batches, group_cursor + 1u64, group_end, raw_subjs, scratch_subjs, merged_count, ok_flag)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -2105,7 +2075,7 @@ public machine merge_carrier_origin_batches(
                 let original_proof: RetainedProofIdentity = raw_prfs[proof_pos];
                 let remapped_index: u32 = match original_proof.subject_index == |ft|::UNASSIGNED_CARRIER_ID {
                     true -> |ft|::UNASSIGNED_CARRIER_ID,
-                    _ -> {
+                    false -> {
                         let subj_span: |ft|::CheckedSpanRange = |ft|::slice_span_range_checked(
                             |ft|::SliceSpan { offset: batch.subject_offset, count: batch.subject_len },
                             raw_subjs.length
@@ -2120,13 +2090,13 @@ public machine merge_carrier_origin_batches(
                                         let found_pos: u64 = find_sorted_subject(merged_subjs, raw_subjs[elem_pos]);
                                         match found_pos < merged_subjs.length {
                                             true -> saturating_u64_to_u32(found_pos),
-                                            _ -> |ft|::UNASSIGNED_CARRIER_ID - 1u32
+                                            false -> |ft|::UNASSIGNED_CARRIER_ID - 1u32
                                         }
                                     },
-                                    _ -> |ft|::UNASSIGNED_CARRIER_ID - 1u32
+                                    false -> |ft|::UNASSIGNED_CARRIER_ID - 1u32
                                 }
                             },
-                            _ -> |ft|::UNASSIGNED_CARRIER_ID - 1u32
+                            false -> |ft|::UNASSIGNED_CARRIER_ID - 1u32
                         }
                     }
                 };
@@ -2154,12 +2124,12 @@ public machine merge_carrier_origin_batches(
                             ok_flag
                         )
                     },
-                    _ -> {
+                    false -> {
                         $ok_flag = false;
                     }
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -2197,13 +2167,13 @@ public machine merge_carrier_origin_batches(
                             merged_proof_count,
                             ok_flag
                         ),
-                    _ -> {
+                    false -> {
                         $ok_flag = false;
                     }
                 };
                 collect_group_proofs(batches, group_cursor + 1u64, group_end, raw_subjs, raw_prfs, merged_subjs, scratch_prfs, merged_proof_count, ok_flag)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -2225,11 +2195,11 @@ public machine merge_carrier_origin_batches(
                         $dst_count = $dst_count + 1u64;
                         append_subjects_to_arena(src, src_pos + 1u64, src_len, dst, dst_count, ok_flag)
                     },
-                    _ -> {
+                    false -> {
                         $ok_flag = false;
                     }
                 },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -2251,11 +2221,11 @@ public machine merge_carrier_origin_batches(
                         $dst_count = $dst_count + 1u64;
                         append_proofs_to_arena(src, src_pos + 1u64, src_len, dst, dst_count, ok_flag)
                     },
-                    _ -> {
+                    false -> {
                         $ok_flag = false;
                     }
                 },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -2295,7 +2265,7 @@ public machine merge_carrier_origin_batches(
                     @mutable merged_prf_count,
                     ok_flag
                 ),
-            _ -> {
+            false -> {
                 $ok_flag = false;
             }
         };
@@ -2318,10 +2288,10 @@ public machine merge_carrier_origin_batches(
                         };
                         $entry_cnt = $entry_cnt + 1u64;
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {
+            false -> {
                 $ok_flag = false;
             }
         }
@@ -2382,10 +2352,10 @@ public machine merge_carrier_origin_batches(
                             subject_cnt,
                             proof_cnt
                         ),
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -2403,7 +2373,7 @@ public machine entry_range_provenance_span(
     let end: u64 = upper_bound(rows, machine_id, value_id, start, rows.length - start);
     match start <= end {
         true -> TableIndexSpan { start: start, count: end - start },
-        _ -> TableIndexSpan { start: start, count: 0u64 }
+        false -> TableIndexSpan { start: start, count: 0u64 }
     }
 
     machine lower_bound(
@@ -2428,12 +2398,12 @@ public machine entry_range_provenance_span(
                         let less: bool8 = row.machine_id < m_id || (row.machine_id == m_id && row.value_id < v_id);
                         match less {
                             true -> lower_bound(arr, m_id, v_id, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound(arr, m_id, v_id, low, half)
+                            false -> lower_bound(arr, m_id, v_id, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 
@@ -2458,12 +2428,12 @@ public machine entry_range_provenance_span(
                         let row: EntryContractRangeProvenance = arr[mid];
                         match row.machine_id == m_id && row.value_id == v_id {
                             true -> upper_bound(arr, m_id, v_id, mid + 1u64, span_m1 - half),
-                            _ -> upper_bound(arr, m_id, v_id, low, half)
+                            false -> upper_bound(arr, m_id, v_id, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -2476,7 +2446,7 @@ public machine machine_entry_range_provenance_span(
     let end: u64 = upper_bound(rows, machine_id, start, rows.length - start);
     match start <= end {
         true -> TableIndexSpan { start: start, count: end - start },
-        _ -> TableIndexSpan { start: start, count: 0u64 }
+        false -> TableIndexSpan { start: start, count: 0u64 }
     }
 
     machine lower_bound(
@@ -2498,12 +2468,12 @@ public machine machine_entry_range_provenance_span(
                         let mid: u64 = low + half;
                         match arr[mid].machine_id < m_id {
                             true -> lower_bound(arr, m_id, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound(arr, m_id, low, half)
+                            false -> lower_bound(arr, m_id, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 
@@ -2526,12 +2496,12 @@ public machine machine_entry_range_provenance_span(
                         let mid: u64 = low + half;
                         match arr[mid].machine_id == m_id {
                             true -> upper_bound(arr, m_id, mid + 1u64, span_m1 - half),
-                            _ -> upper_bound(arr, m_id, low, half)
+                            false -> upper_bound(arr, m_id, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -2544,17 +2514,17 @@ public machine entry_order_provenance_span(
 ) -> TableIndexSpan {
     let canonical_left: u64 = match left_value_id <= right_value_id {
         true -> left_value_id,
-        _ -> right_value_id
+        false -> right_value_id
     };
     let canonical_right: u64 = match left_value_id <= right_value_id {
         true -> right_value_id,
-        _ -> left_value_id
+        false -> left_value_id
     };
     let start: u64 = lower_bound(rows, machine_id, canonical_left, canonical_right, 0u64, rows.length);
     let end: u64 = upper_bound(rows, machine_id, canonical_left, canonical_right, start, rows.length - start);
     match start <= end {
         true -> TableIndexSpan { start: start, count: end - start },
-        _ -> TableIndexSpan { start: start, count: 0u64 }
+        false -> TableIndexSpan { start: start, count: 0u64 }
     }
 
     machine lower_bound(
@@ -2581,12 +2551,12 @@ public machine entry_order_provenance_span(
                             && row.right_value_id < r_id)));
                         match less {
                             true -> lower_bound(arr, m_id, l_id, r_id, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound(arr, m_id, l_id, r_id, low, half)
+                            false -> lower_bound(arr, m_id, l_id, r_id, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 
@@ -2612,12 +2582,12 @@ public machine entry_order_provenance_span(
                         let row: EntryContractOrderProvenance = arr[mid];
                         match row.machine_id == m_id && row.left_value_id == l_id && row.right_value_id == r_id {
                             true -> upper_bound(arr, m_id, l_id, r_id, mid + 1u64, span_m1 - half),
-                            _ -> upper_bound(arr, m_id, l_id, r_id, low, half)
+                            false -> upper_bound(arr, m_id, l_id, r_id, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -2630,7 +2600,7 @@ public machine sealed_site_facts_span(
     let end: u64 = upper_bound(facts, machine_id, start, facts.length - start);
     match start <= end {
         true -> TableIndexSpan { start: start, count: end - start },
-        _ -> TableIndexSpan { start: start, count: 0u64 }
+        false -> TableIndexSpan { start: start, count: 0u64 }
     }
 
     machine lower_bound(
@@ -2652,12 +2622,12 @@ public machine sealed_site_facts_span(
                         let mid: u64 = low + half;
                         match arr[mid].machine_id < m_id {
                             true -> lower_bound(arr, m_id, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound(arr, m_id, low, half)
+                            false -> lower_bound(arr, m_id, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 
@@ -2680,12 +2650,12 @@ public machine sealed_site_facts_span(
                         let mid: u64 = low + half;
                         match arr[mid].machine_id == m_id {
                             true -> upper_bound(arr, m_id, mid + 1u64, span_m1 - half),
-                            _ -> upper_bound(arr, m_id, low, half)
+                            false -> upper_bound(arr, m_id, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -2698,7 +2668,7 @@ public machine sealed_index_orders_span(
     let end: u64 = upper_bound(orders, machine_id, start, orders.length - start);
     match start <= end {
         true -> TableIndexSpan { start: start, count: end - start },
-        _ -> TableIndexSpan { start: start, count: 0u64 }
+        false -> TableIndexSpan { start: start, count: 0u64 }
     }
 
     machine lower_bound(
@@ -2720,12 +2690,12 @@ public machine sealed_index_orders_span(
                         let mid: u64 = low + half;
                         match arr[mid].machine_id < m_id {
                             true -> lower_bound(arr, m_id, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound(arr, m_id, low, half)
+                            false -> lower_bound(arr, m_id, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 
@@ -2748,12 +2718,12 @@ public machine sealed_index_orders_span(
                         let mid: u64 = low + half;
                         match arr[mid].machine_id == m_id {
                             true -> upper_bound(arr, m_id, mid + 1u64, span_m1 - half),
-                            _ -> upper_bound(arr, m_id, low, half)
+                            false -> upper_bound(arr, m_id, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -2786,20 +2756,20 @@ public machine find_carrier_entry(
                         let m_cmp: i8 = compare_u64(entry.machine_id, m_id);
                         let cmp: i8 = match m_cmp != 0i8 {
                             true -> m_cmp,
-                            _ -> compare_physical_carrier(entry.carrier, target)
+                            false -> compare_physical_carrier(entry.carrier, target)
                         };
                         match cmp == 0i8 {
                             true -> CarrierEntryLookup { found: true, entry_index: mid },
-                            _ ->
+                            false ->
                                 match cmp < 0i8 {
                                     true -> bsearch(arr, m_id, target, mid + 1u64, span_m1 - half),
-                                    _ -> bsearch(arr, m_id, target, low, half)
+                                    false -> bsearch(arr, m_id, target, low, half)
                                 }
                         }
                     }
                 }
             },
-            _ -> CarrierEntryLookup { found: false, entry_index: 0u64 }
+            false -> CarrierEntryLookup { found: false, entry_index: 0u64 }
         }
     }
 }
@@ -2812,7 +2782,7 @@ public machine machine_carrier_entries_span(
     let end: u64 = upper_bound(entries, machine_id, start, entries.length - start);
     match start <= end {
         true -> TableIndexSpan { start: start, count: end - start },
-        _ -> TableIndexSpan { start: start, count: 0u64 }
+        false -> TableIndexSpan { start: start, count: 0u64 }
     }
 
     machine lower_bound(
@@ -2834,12 +2804,12 @@ public machine machine_carrier_entries_span(
                         let mid: u64 = low + half;
                         match arr[mid].machine_id < m_id {
                             true -> lower_bound(arr, m_id, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound(arr, m_id, low, half)
+                            false -> lower_bound(arr, m_id, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 
@@ -2862,12 +2832,12 @@ public machine machine_carrier_entries_span(
                         let mid: u64 = low + half;
                         match arr[mid].machine_id == m_id {
                             true -> upper_bound(arr, m_id, mid + 1u64, span_m1 - half),
-                            _ -> upper_bound(arr, m_id, low, half)
+                            false -> upper_bound(arr, m_id, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -2888,15 +2858,15 @@ public machine verify_table_canonical_identities(
     let range_err: FactTransportIntegrityError = check_ranges(encoder, entry_ranges, 0u64);
     match range_err.kind != INTEGRITY_OK {
         true -> range_err,
-        _ -> {
+        false -> {
             let order_err: FactTransportIntegrityError = check_orders(encoder, entry_orders, 0u64);
             match order_err.kind != INTEGRITY_OK {
                 true -> order_err,
-                _ -> {
+                false -> {
                     let site_err: FactTransportIntegrityError = check_sites(sealed_sites, 0u64);
                     match site_err.kind != INTEGRITY_OK {
                         true -> site_err,
-                        _ -> check_carriers(carrier_entries, carrier_subjects, carrier_proofs, 0u64)
+                        false -> check_carriers(carrier_entries, carrier_subjects, carrier_proofs, 0u64)
                     }
                 }
             }
@@ -2926,7 +2896,7 @@ public machine verify_table_canonical_identities(
                     true -> check_ranges(enc, rows, row_index + 1u64)
                 }
             },
-            _ -> integrity_ok()
+            false -> integrity_ok()
         }
     }
 
@@ -2953,7 +2923,7 @@ public machine verify_table_canonical_identities(
                     true -> check_orders(enc, rows, row_index + 1u64)
                 }
             },
-            _ -> integrity_ok()
+            false -> integrity_ok()
         }
     }
 
@@ -2978,10 +2948,10 @@ public machine verify_table_canonical_identities(
                             physical_carrier_virtual_register(0u32),
                             |ft|::subject_ssa_value(0u64)
                         ),
-                    _ -> check_sites(facts, site_index + 1u64)
+                    false -> check_sites(facts, site_index + 1u64)
                 }
             },
-            _ -> integrity_ok()
+            false -> integrity_ok()
         }
     }
 
@@ -2998,10 +2968,10 @@ public machine verify_table_canonical_identities(
                 let subj: |ft|::FactSubjectIdentity = all_subjects[pos];
                 match !|ft|::subject_is_valid_coordinate(subj) || |ft|::subject_is_multi(subj) {
                     true -> integrity_err(INTEGRITY_ERR_INVALID_CARRIER_SUBJECT, entry.machine_id, 0u64, 0u64, entry.carrier, subj),
-                    _ -> check_carrier_subjects(entry, all_subjects, pos + 1u64, end)
+                    false -> check_carrier_subjects(entry, all_subjects, pos + 1u64, end)
                 }
             },
-            _ -> integrity_ok()
+            false -> integrity_ok()
         }
     }
 
@@ -3044,10 +3014,10 @@ public machine verify_table_canonical_identities(
                             entry.carrier,
                             |ft|::subject_ssa_value(0u64)
                         ),
-                    _ -> check_carrier_proofs(entry, expected_carrier_id, subject_count, all_proofs, pos + 1u64, end)
+                    false -> check_carrier_proofs(entry, expected_carrier_id, subject_count, all_proofs, pos + 1u64, end)
                 }
             },
-            _ -> integrity_ok()
+            false -> integrity_ok()
         }
     }
 
@@ -3059,7 +3029,7 @@ public machine verify_table_canonical_identities(
         let expected_carrier_id: u32 = physical_carrier_encoded_id(entry.carrier);
         match expected_carrier_id == |ft|::UNASSIGNED_CARRIER_ID {
             true -> integrity_err(INTEGRITY_ERR_INVALID_PHYSICAL_CARRIER_HANDLE, entry.machine_id, 0u64, 0u64, entry.carrier, |ft|::subject_ssa_value(0u64)),
-            _ -> {
+            false -> {
                 let subj_range: |ft|::CheckedSpanRange = |ft|::slice_span_range_checked(
                     |ft|::SliceSpan { offset: entry.subject_offset, count: entry.subject_len },
                     all_subjects.length
@@ -3072,12 +3042,12 @@ public machine verify_table_canonical_identities(
                         || prf_range.end > all_proofs.length {
                     true ->
                         integrity_err(INTEGRITY_ERR_INVALID_CARRIER_SLICE_BOUNDS, entry.machine_id, 0u64, 0u64, entry.carrier, |ft|::subject_ssa_value(0u64)),
-                    _ -> {
+                    false -> {
                         let subj_len: u64 = subj_range.end - subj_range.start;
                         let prf_len: u64 = prf_range.end - prf_range.start;
                         match subj_len == 0u64 && prf_len == 0u64 {
                             true -> integrity_err(INTEGRITY_ERR_EMPTY_CARRIER_ENTRY, entry.machine_id, 0u64, 0u64, entry.carrier, |ft|::subject_ssa_value(0u64)),
-                            _ ->
+                            false ->
                                 match subj_len > 1u64 && prf_len == 0u64 {
                                     true ->
                                         integrity_err(
@@ -3088,7 +3058,7 @@ public machine verify_table_canonical_identities(
                                             entry.carrier,
                                             |ft|::subject_ssa_value(0u64)
                                         ),
-                                    _ -> {
+                                    false -> {
                                         let subj_err: FactTransportIntegrityError = check_carrier_subjects(
                                             entry,
                                             all_subjects,
@@ -3097,7 +3067,7 @@ public machine verify_table_canonical_identities(
                                         );
                                         match subj_err.kind != INTEGRITY_OK {
                                             true -> subj_err,
-                                            _ -> check_carrier_proofs(entry, expected_carrier_id, subj_len, all_proofs, prf_range.start, prf_range.end)
+                                            false -> check_carrier_proofs(entry, expected_carrier_id, subj_len, all_proofs, prf_range.start, prf_range.end)
                                         }
                                     }
                                 }
@@ -3121,10 +3091,10 @@ public machine verify_table_canonical_identities(
                 let err: FactTransportIntegrityError = check_one_carrier(entries[entry_index], all_subjects, all_proofs);
                 match err.kind != INTEGRITY_OK {
                     true -> err,
-                    _ -> check_carriers(entries, all_subjects, all_proofs, entry_index + 1u64)
+                    false -> check_carriers(entries, all_subjects, all_proofs, entry_index + 1u64)
                 }
             },
-            _ -> integrity_ok()
+            false -> integrity_ok()
         }
     }
 }
@@ -3146,19 +3116,19 @@ public machine verify_proved_ranges_transport_integrity(
             let machine_count: u64 = proved_ranges.count;
             let dup_m_err: FactTransportIntegrityError = match machine_count > 1u64 {
                 true -> check_dup_machines(proved_ranges, machine_count, 1u64),
-                _ -> integrity_ok()
+                false -> integrity_ok()
             };
             match dup_m_err.kind != INTEGRITY_OK {
                 true -> dup_m_err,
-                _ -> {
+                false -> {
                     let m_err: FactTransportIntegrityError = check_machines(proved_ranges, machine_count, 0u64);
                     match m_err.kind != INTEGRITY_OK {
                         true -> m_err,
-                        _ -> {
+                        false -> {
                             let sio_err: FactTransportIntegrityError = check_sealed_index_orders(sealed_index_orders, 0u64);
                             match sio_err.kind != INTEGRITY_OK {
                                 true -> sio_err,
-                                _ ->
+                                false ->
                                     verify_table_canonical_identities(
                                         encoder,
                                         entry_ranges,
@@ -3195,7 +3165,7 @@ public machine verify_proved_ranges_transport_integrity(
                             physical_carrier_virtual_register(0u32),
                             |ft|::subject_ssa_value(0u64)
                         ),
-                    _ ->
+                    false ->
                         match ranges.rows[machine_index - 1u64].machine_id > ranges.rows[machine_index].machine_id {
                             true ->
                                 integrity_err(
@@ -3206,10 +3176,10 @@ public machine verify_proved_ranges_transport_integrity(
                                     physical_carrier_virtual_register(0u32),
                                     |ft|::subject_ssa_value(0u64)
                                 ),
-                            _ -> check_dup_machines(ranges, limit, machine_index + 1u64)
+                            false -> check_dup_machines(ranges, limit, machine_index + 1u64)
                         }
                 },
-            _ -> integrity_ok()
+            false -> integrity_ok()
         }
     }
 
@@ -3226,11 +3196,11 @@ public machine verify_proved_ranges_transport_integrity(
                 let entry: |vr|::ParamRangeEntry = m_ranges.params[param_index];
                 let is_dup: bool8 = match param_index > 0u64 {
                     true -> m_ranges.params[param_index - 1u64].value_id == entry.value_id,
-                    _ -> false
+                    false -> false
                 };
                 let is_unsorted: bool8 = match param_index > 0u64 {
                     true -> m_ranges.params[param_index - 1u64].value_id > entry.value_id,
-                    _ -> false
+                    false -> false
                 };
                 match is_dup {
                     true ->
@@ -3242,7 +3212,7 @@ public machine verify_proved_ranges_transport_integrity(
                             physical_carrier_virtual_register(0u32),
                             |ft|::subject_ssa_value(0u64)
                         ),
-                    _ ->
+                    false ->
                         match is_unsorted {
                             true ->
                                 integrity_err(
@@ -3253,7 +3223,7 @@ public machine verify_proved_ranges_transport_integrity(
                                     physical_carrier_virtual_register(0u32),
                                     |ft|::subject_ssa_value(0u64)
                                 ),
-                            _ ->
+                            false ->
                                 match entry.has_range && |vr|::i128_gt(entry.range.min, entry.range.max) {
                                     true ->
                                         integrity_err(
@@ -3264,12 +3234,12 @@ public machine verify_proved_ranges_transport_integrity(
                                             physical_carrier_virtual_register(0u32),
                                             |ft|::subject_ssa_value(0u64)
                                         ),
-                                    _ -> check_machine_params(machine_id, m_ranges, param_limit, param_index + 1u64)
+                                    false -> check_machine_params(machine_id, m_ranges, param_limit, param_index + 1u64)
                                 }
                         }
                 }
             },
-            _ -> integrity_ok()
+            false -> integrity_ok()
         }
     }
 
@@ -3297,7 +3267,7 @@ public machine verify_proved_ranges_transport_integrity(
                         let p_err: FactTransportIntegrityError = check_machine_params(row.machine_id, row.ranges, row.ranges.param_count, 0u64);
                         match p_err.kind != INTEGRITY_OK {
                             true -> p_err,
-                            _ ->
+                            false ->
                                 match row.ranges.has_return_range && |vr|::i128_gt(row.ranges.return_range.min, row.ranges.return_range.max) {
                                     true ->
                                         integrity_err(
@@ -3308,13 +3278,13 @@ public machine verify_proved_ranges_transport_integrity(
                                             physical_carrier_virtual_register(0u32),
                                             |ft|::subject_ssa_value(0u64)
                                         ),
-                                    _ -> check_machines(ranges, limit, machine_index + 1u64)
+                                    false -> check_machines(ranges, limit, machine_index + 1u64)
                                 }
                         }
                     }
                 }
             },
-            _ -> integrity_ok()
+            false -> integrity_ok()
         }
     }
 
@@ -3337,10 +3307,10 @@ public machine verify_proved_ranges_transport_integrity(
                             physical_carrier_virtual_register(0u32),
                             |ft|::subject_ssa_value(0u64)
                         ),
-                    _ -> check_sealed_index_orders(orders, order_index + 1u64)
+                    false -> check_sealed_index_orders(orders, order_index + 1u64)
                 }
             },
-            _ -> integrity_ok()
+            false -> integrity_ok()
         }
     }
 }
@@ -3399,7 +3369,7 @@ machine distinct_nonzero_digest(
         true -> {
             out[0u64] = out[0u64] ^ 1u8;
         },
-        _ -> {}
+        false -> {}
     };
     match digest_is_zero(@out[..]) {
         true -> {
@@ -3408,10 +3378,10 @@ machine distinct_nonzero_digest(
                 true -> {
                     out[0u64] = 2u8;
                 },
-                _ -> {}
+                false -> {}
             };
         },
-        _ -> {}
+        false -> {}
     };
     out
 }
@@ -3423,7 +3393,7 @@ machine encode_validity_scope(
     |dde|::dde_byte(encoder, scope.kind);
     match scope.kind != |ft|::SCOPE_MACHINE_ENTRY {
         true -> |dde|::dde_u64(encoder, scope.site),
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -3448,7 +3418,7 @@ machine encode_subject_identity(
             |dde|::dde_u32(encoder, subject.offset);
             |dde|::dde_u32(encoder, subject.count);
         },
-        _ -> {}
+        _ -> |dde|::dde_byte(encoder, 255u8)
     }
 }
 
@@ -3458,6 +3428,7 @@ machine encode_boundary_disposition(
 ) {
     |dde|::dde_byte(encoder, disposition.kind);
     match disposition.kind {
+        0u8 -> {},
         1u8 -> {
             encode_subject_identity(encoder, disposition.new_subject);
             |dde|::dde_byte(encoder, disposition.proof_rule);
@@ -3471,7 +3442,8 @@ machine encode_boundary_disposition(
             |dde|::dde_u64(encoder, disposition.site);
         },
         4u8 -> |dde|::dde_u32(encoder, disposition.physical_carrier),
-        _ -> {}
+        5u8 -> {},
+        _ -> |dde|::dde_byte(encoder, 255u8)
     }
 }
 
@@ -3522,7 +3494,7 @@ machine non_matching_leaf_subject(
     let fallback: |ft|::FactSubjectIdentity = |ft|::subject_terminator_site(0u64);
     match !|ft|::subject_eq(avoid, fallback) {
         true -> fallback,
-        _ -> |ft|::subject_terminator_site(1u64)
+        false -> |ft|::subject_terminator_site(1u64)
     }
 }
 
@@ -3532,7 +3504,7 @@ public machine sorted_subjects_is_subset(
 ) -> bool8 {
     match required.length > available.length {
         true -> false,
-        _ -> scan_subset(required, available, 0u64, 0u64)
+        false -> scan_subset(required, available, 0u64, 0u64)
     }
 
     machine advance_available(
@@ -3545,7 +3517,7 @@ public machine sorted_subjects_is_subset(
         terminates by avail.length - avail_index {
         transition avail_index < avail.length && compare_subject(avail[avail_index], target) < 0i8 {
             true -> advance_available(avail, target, avail_index + 1u64),
-            _ -> avail_index
+            false -> avail_index
         }
     }
 
@@ -3562,10 +3534,10 @@ public machine sorted_subjects_is_subset(
                 let next_avail: u64 = advance_available(avail, req[req_index], avail_index);
                 match next_avail < avail.length && |ft|::subject_eq(avail[next_avail], req[req_index]) {
                     true -> scan_subset(req, avail, req_index + 1u64, next_avail + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -3588,17 +3560,17 @@ machine carrier_proof_matches_exact(
             let down_unbound: bool8 = downstream_proof.subject_index == |ft|::UNASSIGNED_CARRIER_ID;
             match up_unbound && down_unbound {
                 true -> true,
-                _ ->
+                false ->
                     match !up_unbound && !down_unbound {
                         true -> {
                             let up_idx: u64 = upstream_proof.subject_index as u64;
                             let down_idx: u64 = downstream_proof.subject_index as u64;
                             match up_idx < upstream_subjects.length && down_idx < downstream_subjects.length {
                                 true -> |ft|::subject_eq(upstream_subjects[up_idx], downstream_subjects[down_idx]) == true,
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
             }
         }
@@ -3615,7 +3587,7 @@ machine find_downstream_carrier_proof(
     let exact_match: DownstreamProofMatch = scan_exact(upstream_subjects, upstream_proof, downstream_subjects, downstream_proofs, exact_start);
     match exact_match.found {
         true -> exact_match,
-        _ -> {
+        false -> {
             let ob_start: u64 = lower_bound_obligation(downstream_proofs, upstream_proof.obligation_id, 0u64, downstream_proofs.length);
             scan_obligation(upstream_proof, downstream_proofs, ob_start)
         }
@@ -3640,11 +3612,11 @@ machine find_downstream_carrier_proof(
         let ob_cmp: i8 = compare_u64(candidate.obligation_id, target.obligation_id);
         match ob_cmp != 0i8 {
             true -> ob_cmp,
-            _ -> {
+            false -> {
                 let d_cmp: i8 = compare_bytes(@candidate.accepted_fact[..], @target.accepted_fact[..]);
                 match d_cmp != 0i8 {
                     true -> d_cmp,
-                    _ -> compare_optional_operation(candidate.has_operation, candidate.operation_id, target.has_operation, target.operation_id)
+                    false -> compare_optional_operation(candidate.has_operation, candidate.operation_id, target.has_operation, target.operation_id)
                 }
             }
         }
@@ -3669,12 +3641,12 @@ machine find_downstream_carrier_proof(
                         let mid: u64 = low + half;
                         match compare_exact_prefix(arr[mid], target) < 0i8 {
                             true -> lower_bound_exact(arr, target, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound_exact(arr, target, low, half)
+                            false -> lower_bound_exact(arr, target, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 
@@ -3691,9 +3663,9 @@ machine find_downstream_carrier_proof(
             true ->
                 match carrier_proof_matches_exact(up_subjs, up_proof, down_subjs, down_proofs[pos]) {
                     true -> DownstreamProofMatch { found: true, proof: down_proofs[pos] },
-                    _ -> scan_exact(up_subjs, up_proof, down_subjs, down_proofs, pos + 1u64)
+                    false -> scan_exact(up_subjs, up_proof, down_subjs, down_proofs, pos + 1u64)
                 },
-            _ -> DownstreamProofMatch { found: false, proof: empty_proof() }
+            false -> DownstreamProofMatch { found: false, proof: empty_proof() }
         }
     }
 
@@ -3716,12 +3688,12 @@ machine find_downstream_carrier_proof(
                         let mid: u64 = low + half;
                         match arr[mid].obligation_id < obligation_id {
                             true -> lower_bound_obligation(arr, obligation_id, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound_obligation(arr, obligation_id, low, half)
+                            false -> lower_bound_obligation(arr, obligation_id, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 
@@ -3736,9 +3708,9 @@ machine find_downstream_carrier_proof(
             true ->
                 match compare_optional_operation(down_proofs[pos].has_operation, down_proofs[pos].operation_id, up_proof.has_operation, up_proof.operation_id) == 0i8 {
                     true -> DownstreamProofMatch { found: true, proof: down_proofs[pos] },
-                    _ -> scan_obligation(up_proof, down_proofs, pos + 1u64)
+                    false -> scan_obligation(up_proof, down_proofs, pos + 1u64)
                 },
-            _ -> DownstreamProofMatch { found: false, proof: empty_proof() }
+            false -> DownstreamProofMatch { found: false, proof: empty_proof() }
         }
     }
 }
@@ -3769,7 +3741,7 @@ machine ledger_push_fact(
             };
             $fact_count = $fact_count + 1u64;
         },
-        _ -> {
+        false -> {
             $overflowed = true;
         }
     };
@@ -3787,7 +3759,7 @@ machine ledger_push_consumer_use(
             uses_out[$use_count] = consumer_use;
             $use_count = $use_count + 1u64;
         },
-        _ -> {
+        false -> {
             $overflowed = true;
         }
     }
@@ -3806,7 +3778,7 @@ machine ledger_push_multi_subject(
             copy_members(subjects, 0u64, members_out, member_count);
             |ft|::MultiSubjectSet { offset: start_offset, count: added }
         },
-        _ -> {
+        false -> {
             $overflowed = true;
             |ft|::MultiSubjectSet { offset: start_offset, count: 0u32 }
         }
@@ -3826,7 +3798,7 @@ machine ledger_push_multi_subject(
                 $dst_cnt = $dst_cnt + 1u64;
                 copy_members(src, pos + 1u64, dst, dst_cnt)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -3839,7 +3811,7 @@ machine lookup_parameter_range_opt(
     let m_idx: u64 = |vr|::proved_ranges_find_machine_idx(ranges, machine_id);
     match m_idx < |vr|::VR_MAX_MACHINES && m_idx < ranges.count {
         true -> |vr|::machine_ranges_parameter(@ranges.rows[m_idx].ranges, value_id),
-        _ -> |vr|::OptValueRange {
+        false -> |vr|::OptValueRange {
                 some: false,
                 value: |vr|::ValueRange {
                     min: |vr|::i128_from_u64(0u64),
@@ -3856,7 +3828,7 @@ machine lookup_return_range_opt(
     let m_idx: u64 = |vr|::proved_ranges_find_machine_idx(ranges, machine_id);
     match m_idx < |vr|::VR_MAX_MACHINES && m_idx < ranges.count && ranges.rows[m_idx].ranges.has_return_range {
         true -> |vr|::OptValueRange { some: true, value: ranges.rows[m_idx].ranges.return_range },
-        _ -> |vr|::OptValueRange {
+        false -> |vr|::OptValueRange {
                 some: false,
                 value: |vr|::ValueRange {
                     min: |vr|::i128_from_u64(0u64),
@@ -3874,16 +3846,16 @@ machine lookup_parameter_order(
 ) -> |vr|::ValueOrder {
     let canonical_left: u64 = match left_value_id <= right_value_id {
         true -> left_value_id,
-        _ -> right_value_id
+        false -> right_value_id
     };
     let canonical_right: u64 = match left_value_id <= right_value_id {
         true -> right_value_id,
-        _ -> left_value_id
+        false -> left_value_id
     };
     let raw: |vr|::ValueOrder = scan(orders, machine_id, canonical_left, canonical_right, 0u64);
     match raw.bits == 0u8 || left_value_id <= right_value_id {
         true -> raw,
-        _ -> |vr|::value_order_reversed(raw)
+        false -> |vr|::value_order_reversed(raw)
     }
 
     machine scan(
@@ -3900,22 +3872,22 @@ machine lookup_parameter_order(
                 let item: |vr|::ParameterOrder = arr[pos];
                 let item_l: u64 = match item.left_value_id <= item.right_value_id {
                     true -> item.left_value_id,
-                    _ -> item.right_value_id
+                    false -> item.right_value_id
                 };
                 let item_r: u64 = match item.left_value_id <= item.right_value_id {
                     true -> item.right_value_id,
-                    _ -> item.left_value_id
+                    false -> item.left_value_id
                 };
                 match item.machine_id == m_id && item_l == l_id && item_r == r_id {
                     true ->
                         match item.left_value_id <= item.right_value_id {
                             true -> item.order,
-                            _ -> |vr|::value_order_reversed(item.order)
+                            false -> |vr|::value_order_reversed(item.order)
                         },
-                    _ -> scan(arr, m_id, l_id, r_id, pos + 1u64)
+                    false -> scan(arr, m_id, l_id, r_id, pos + 1u64)
                 }
             },
-            _ -> |vr|::ValueOrder { bits: |vr|::VALUE_ORDER_NONE }
+            false -> |vr|::ValueOrder { bits: |vr|::VALUE_ORDER_NONE }
         }
     }
 }
@@ -3930,17 +3902,17 @@ machine find_downstream_sealed_index_order(
             let exact: u64 = bsearch_exact(downstream_orders, target, span.start, span.count);
             match exact < downstream_orders.length {
                 true -> exact,
-                _ -> {
+                false -> {
                     let fb: u64 = lower_bound_op_ob(downstream_orders, target.operation_id, target.obligation_id, span.start, span.count);
                     match fb < span.start + span.count && fb < downstream_orders.length && downstream_orders[fb].operation_id == target.operation_id
                             && downstream_orders[fb].obligation_id == target.obligation_id {
                         true -> fb,
-                        _ -> downstream_orders.length
+                        false -> downstream_orders.length
                     }
                 }
             }
         },
-        _ -> downstream_orders.length
+        false -> downstream_orders.length
     }
 
     machine bsearch_exact(
@@ -3962,16 +3934,16 @@ machine find_downstream_sealed_index_order(
                         let cmp: i8 = compare_sealed_index_order(arr[mid], key);
                         match cmp == 0i8 {
                             true -> mid,
-                            _ ->
+                            false ->
                                 match cmp < 0i8 {
                                     true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
-                                    _ -> bsearch_exact(arr, key, low, half)
+                                    false -> bsearch_exact(arr, key, low, half)
                                 }
                         }
                     }
                 }
             },
-            _ -> arr.length
+            false -> arr.length
         }
     }
 
@@ -3997,12 +3969,12 @@ machine find_downstream_sealed_index_order(
                         let less: bool8 = c.operation_id < op_id || (c.operation_id == op_id && c.obligation_id < ob_id);
                         match less {
                             true -> lower_bound_op_ob(arr, op_id, ob_id, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound_op_ob(arr, op_id, ob_id, low, half)
+                            false -> lower_bound_op_ob(arr, op_id, ob_id, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -4018,26 +3990,26 @@ machine find_downstream_entry_range(
             let exact: u64 = bsearch_exact(downstream_rows, row, span.start, span.count);
             match exact < downstream_rows.length {
                 true -> exact,
-                _ -> {
+                false -> {
                     let fb_digest: u64 = lower_bound_digest(downstream_rows, row, span.start, span.count);
                     match fb_digest < end && fb_digest < downstream_rows.length && downstream_rows[fb_digest].contract_id == row.contract_id && clause_origin_eq(
                             downstream_rows[fb_digest].clause_origin,
                             row.clause_origin
                         ) && digests_equal(@downstream_rows[fb_digest].clause_digest[..], @row.clause_digest[..]) {
                         true -> fb_digest,
-                        _ -> {
+                        false -> {
                             let fb_origin: u64 = lower_bound_origin(downstream_rows, row, span.start, span.count);
                             match fb_origin < end && fb_origin < downstream_rows.length && downstream_rows[fb_origin].contract_id == row.contract_id
                                     && clause_origin_eq(downstream_rows[fb_origin].clause_origin, row.clause_origin) {
                                 true -> fb_origin,
-                                _ -> downstream_rows.length
+                                false -> downstream_rows.length
                             }
                         }
                     }
                 }
             }
         },
-        _ -> downstream_rows.length
+        false -> downstream_rows.length
     }
 
     machine bsearch_exact(
@@ -4059,16 +4031,16 @@ machine find_downstream_entry_range(
                         let cmp: i8 = compare_entry_range_provenance(arr[mid], key);
                         match cmp == 0i8 {
                             true -> mid,
-                            _ ->
+                            false ->
                                 match cmp < 0i8 {
                                     true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
-                                    _ -> bsearch_exact(arr, key, low, half)
+                                    false -> bsearch_exact(arr, key, low, half)
                                 }
                         }
                     }
                 }
             },
-            _ -> arr.length
+            false -> arr.length
         }
     }
 
@@ -4079,11 +4051,11 @@ machine find_downstream_entry_range(
         let c_cmp: i8 = compare_u64(c.contract_id, t.contract_id);
         match c_cmp != 0i8 {
             true -> c_cmp,
-            _ -> {
+            false -> {
                 let o_cmp: i8 = compare_clause_origin(c.clause_origin, t.clause_origin);
                 match o_cmp != 0i8 {
                     true -> o_cmp,
-                    _ -> compare_bytes(@c.clause_digest[..], @t.clause_digest[..])
+                    false -> compare_bytes(@c.clause_digest[..], @t.clause_digest[..])
                 }
             }
         }
@@ -4108,12 +4080,12 @@ machine find_downstream_entry_range(
                         let mid: u64 = low + half;
                         match cmp_digest_key(arr[mid], key) < 0i8 {
                             true -> lower_bound_digest(arr, key, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound_digest(arr, key, low, half)
+                            false -> lower_bound_digest(arr, key, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 
@@ -4138,12 +4110,12 @@ machine find_downstream_entry_range(
                         let less: bool8 = c_cmp < 0i8 || (c_cmp == 0i8 && compare_clause_origin(arr[mid].clause_origin, key.clause_origin) < 0i8);
                         match less {
                             true -> lower_bound_origin(arr, key, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound_origin(arr, key, low, half)
+                            false -> lower_bound_origin(arr, key, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -4159,26 +4131,26 @@ machine find_downstream_entry_order(
             let exact: u64 = bsearch_exact(downstream_rows, row, span.start, span.count);
             match exact < downstream_rows.length {
                 true -> exact,
-                _ -> {
+                false -> {
                     let fb_digest: u64 = lower_bound_digest(downstream_rows, row, span.start, span.count);
                     match fb_digest < end && fb_digest < downstream_rows.length && downstream_rows[fb_digest].contract_id == row.contract_id && clause_origin_eq(
                             downstream_rows[fb_digest].clause_origin,
                             row.clause_origin
                         ) && digests_equal(@downstream_rows[fb_digest].clause_digest[..], @row.clause_digest[..]) {
                         true -> fb_digest,
-                        _ -> {
+                        false -> {
                             let fb_origin: u64 = lower_bound_origin(downstream_rows, row, span.start, span.count);
                             match fb_origin < end && fb_origin < downstream_rows.length && downstream_rows[fb_origin].contract_id == row.contract_id
                                     && clause_origin_eq(downstream_rows[fb_origin].clause_origin, row.clause_origin) {
                                 true -> fb_origin,
-                                _ -> downstream_rows.length
+                                false -> downstream_rows.length
                             }
                         }
                     }
                 }
             }
         },
-        _ -> downstream_rows.length
+        false -> downstream_rows.length
     }
 
     machine bsearch_exact(
@@ -4200,16 +4172,16 @@ machine find_downstream_entry_order(
                         let cmp: i8 = compare_entry_order_provenance(arr[mid], key);
                         match cmp == 0i8 {
                             true -> mid,
-                            _ ->
+                            false ->
                                 match cmp < 0i8 {
                                     true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
-                                    _ -> bsearch_exact(arr, key, low, half)
+                                    false -> bsearch_exact(arr, key, low, half)
                                 }
                         }
                     }
                 }
             },
-            _ -> arr.length
+            false -> arr.length
         }
     }
 
@@ -4220,11 +4192,11 @@ machine find_downstream_entry_order(
         let c_cmp: i8 = compare_u64(c.contract_id, t.contract_id);
         match c_cmp != 0i8 {
             true -> c_cmp,
-            _ -> {
+            false -> {
                 let o_cmp: i8 = compare_clause_origin(c.clause_origin, t.clause_origin);
                 match o_cmp != 0i8 {
                     true -> o_cmp,
-                    _ -> compare_bytes(@c.clause_digest[..], @t.clause_digest[..])
+                    false -> compare_bytes(@c.clause_digest[..], @t.clause_digest[..])
                 }
             }
         }
@@ -4249,12 +4221,12 @@ machine find_downstream_entry_order(
                         let mid: u64 = low + half;
                         match cmp_digest_key(arr[mid], key) < 0i8 {
                             true -> lower_bound_digest(arr, key, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound_digest(arr, key, low, half)
+                            false -> lower_bound_digest(arr, key, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 
@@ -4279,12 +4251,12 @@ machine find_downstream_entry_order(
                         let less: bool8 = c_cmp < 0i8 || (c_cmp == 0i8 && compare_clause_origin(arr[mid].clause_origin, key.clause_origin) < 0i8);
                         match less {
                             true -> lower_bound_origin(arr, key, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound_origin(arr, key, low, half)
+                            false -> lower_bound_origin(arr, key, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -4300,16 +4272,16 @@ machine find_downstream_sealed_site_fact(
             let exact: u64 = bsearch_exact(downstream_facts, site_fact, span.start, span.count);
             match exact < downstream_facts.length {
                 true -> exact,
-                _ -> {
+                false -> {
                     let fb: u64 = lower_bound_owner_ob(downstream_facts, site_fact, span.start, span.count);
                     match fb < end && fb < downstream_facts.length && sealed_owner_eq(downstream_facts[fb].owner, site_fact.owner) && downstream_facts[fb].obligation_id == site_fact.obligation_id {
                         true -> fb,
-                        _ -> downstream_facts.length
+                        false -> downstream_facts.length
                     }
                 }
             }
         },
-        _ -> downstream_facts.length
+        false -> downstream_facts.length
     }
 
     machine bsearch_exact(
@@ -4331,16 +4303,16 @@ machine find_downstream_sealed_site_fact(
                         let cmp: i8 = compare_sealed_site_fact(arr[mid], key);
                         match cmp == 0i8 {
                             true -> mid,
-                            _ ->
+                            false ->
                                 match cmp < 0i8 {
                                     true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
-                                    _ -> bsearch_exact(arr, key, low, half)
+                                    false -> bsearch_exact(arr, key, low, half)
                                 }
                         }
                     }
                 }
             },
-            _ -> arr.length
+            false -> arr.length
         }
     }
 
@@ -4365,12 +4337,12 @@ machine find_downstream_sealed_site_fact(
                         let less: bool8 = o_cmp < 0i8 || (o_cmp == 0i8 && arr[mid].obligation_id < key.obligation_id);
                         match less {
                             true -> lower_bound_owner_ob(arr, key, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound_owner_ob(arr, key, low, half)
+                            false -> lower_bound_owner_ob(arr, key, low, half)
                         }
                     }
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -4386,25 +4358,25 @@ machine first_accounted_machine_id(
 ) -> u64 {
     match upstream_ranges.count > 0u64 {
         true -> upstream_ranges.rows[0u64].machine_id,
-        _ ->
+        false ->
             match upstream_param_orders.length > 0u64 {
                 true -> upstream_param_orders[0u64].machine_id,
-                _ ->
+                false ->
                     match upstream_sealed_orders.length > 0u64 {
                         true -> upstream_sealed_orders[0u64].machine_id,
-                        _ ->
+                        false ->
                             match upstream_entry_ranges.length > 0u64 {
                                 true -> upstream_entry_ranges[0u64].machine_id,
-                                _ ->
+                                false ->
                                     match upstream_entry_orders.length > 0u64 {
                                         true -> upstream_entry_orders[0u64].machine_id,
-                                        _ ->
+                                        false ->
                                             match upstream_sealed_sites.length > 0u64 {
                                                 true -> upstream_sealed_sites[0u64].machine_id,
-                                                _ ->
+                                                false ->
                                                     match upstream_carrier_entries.length > 0u64 {
                                                         true -> upstream_carrier_entries[0u64].machine_id,
-                                                        _ -> 0u64
+                                                        false -> 0u64
                                                     }
                                             }
                                     }
@@ -4459,7 +4431,7 @@ public machine account_proved_value_ranges_boundary(
 
     let machine_limit: u64 = match upstream_ranges.count <= |vr|::VR_MAX_MACHINES {
         true -> upstream_ranges.count,
-        _ -> {
+        false -> {
             overflowed = true;
             |vr|::VR_MAX_MACHINES
         }
@@ -4633,7 +4605,7 @@ public machine account_proved_value_ranges_boundary(
                             }
                         );
                     },
-                    _ -> {
+                    false -> {
                         _ = ledger_push_fact(
                             f_out,
                             f_cnt,
@@ -4648,7 +4620,7 @@ public machine account_proved_value_ranges_boundary(
                     }
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -4674,7 +4646,7 @@ public machine account_proved_value_ranges_boundary(
                 account_one_param(enc, machine_id, m_ranges.params[p_idx], down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
                 account_params_loop(enc, machine_id, m_ranges, p_limit, p_idx + 1u64, down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -4732,7 +4704,7 @@ public machine account_proved_value_ranges_boundary(
                             }
                         );
                     },
-                    _ -> {
+                    false -> {
                         _ = ledger_push_fact(
                             f_out,
                             f_cnt,
@@ -4747,7 +4719,7 @@ public machine account_proved_value_ranges_boundary(
                     }
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -4772,7 +4744,7 @@ public machine account_proved_value_ranges_boundary(
                 let row: |vr|::MachineRangesRow = up_ranges.rows[m_idx];
                 let p_limit: u64 = match row.ranges.param_count <= |vr|::VR_MAX_PARAMS {
                     true -> row.ranges.param_count,
-                    _ -> {
+                    false -> {
                         $ovf = true;
                         |vr|::VR_MAX_PARAMS
                     }
@@ -4781,7 +4753,7 @@ public machine account_proved_value_ranges_boundary(
                 account_one_machine_return(enc, row, down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
                 account_machines_loop(enc, up_ranges, m_limit, m_idx + 1u64, down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -4802,7 +4774,7 @@ public machine account_proved_value_ranges_boundary(
         $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_RELATIONAL_ORDER_EQUALITY);
         let subject: |ft|::FactSubjectIdentity = match item.left_value_id == item.right_value_id {
             true -> |ft|::subject_ssa_value(item.left_value_id),
-            _ -> {
+            false -> {
                 let pair: [|ft|::FactSubjectIdentity; 2] = [
                     |ft|::subject_ssa_value(item.left_value_id),
                     |ft|::subject_ssa_value(item.right_value_id)
@@ -4852,7 +4824,7 @@ public machine account_proved_value_ranges_boundary(
                     }
                 );
             },
-            _ -> {
+            false -> {
                 _ = ledger_push_fact(
                     f_out,
                     f_cnt,
@@ -4890,7 +4862,7 @@ public machine account_proved_value_ranges_boundary(
                 account_one_param_order(enc, up_orders[order_index], down_orders, b, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf);
                 account_param_orders_loop(enc, up_orders, order_index + 1u64, down_orders, b, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -4926,7 +4898,7 @@ public machine account_proved_value_ranges_boundary(
                 );
                 let obs_subject: |ft|::FactSubjectIdentity = match candidate.index_value_id == order.index_value_id && candidate.length_value_id == order.length_value_id {
                     true -> subject,
-                    _ -> |ft|::subject_exact_storage_version(candidate.index_value_id, candidate.length_value_id)
+                    false -> |ft|::subject_exact_storage_version(candidate.index_value_id, candidate.length_value_id)
                 };
                 ledger_push_consumer_use(
                     u_out,
@@ -4942,7 +4914,7 @@ public machine account_proved_value_ranges_boundary(
                     }
                 );
             },
-            _ -> {
+            false -> {
                 _ = ledger_push_fact(
                     f_out,
                     f_cnt,
@@ -4977,7 +4949,7 @@ public machine account_proved_value_ranges_boundary(
                 account_one_sealed_index_order(up_orders[order_index], down_orders, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
                 account_sealed_index_orders_loop(up_orders, order_index + 1u64, down_orders, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -5013,7 +4985,7 @@ public machine account_proved_value_ranges_boundary(
                 );
                 let obs_ev: |ft|::SupportingEvidenceKind = match compare_entry_range_provenance(candidate, row) == 0i8 {
                     true -> up_ev,
-                    _ -> {
+                    false -> {
                         let recomputed: [u8; 32] = compute_entry_range_provenance_identity(
                             enc,
                             candidate.machine_id,
@@ -5025,7 +4997,7 @@ public machine account_proved_value_ranges_boundary(
                         );
                         let digest: [u8; 32] = match !digests_equal(@candidate.provenance_identity[..], @row.provenance_identity[..]) {
                             true -> candidate.provenance_identity,
-                            _ -> distinct_nonzero_digest(recomputed, row.provenance_identity)
+                            false -> distinct_nonzero_digest(recomputed, row.provenance_identity)
                         };
                         |ft|::evidence_sealed_obligation(digest)
                     }
@@ -5044,7 +5016,7 @@ public machine account_proved_value_ranges_boundary(
                     }
                 );
             },
-            _ -> {
+            false -> {
                 _ = ledger_push_fact(
                     f_out,
                     f_cnt,
@@ -5080,7 +5052,7 @@ public machine account_proved_value_ranges_boundary(
                 account_one_entry_range(enc, up_rows[row_index], down_rows, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
                 account_entry_ranges_loop(enc, up_rows, row_index + 1u64, down_rows, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -5101,7 +5073,7 @@ public machine account_proved_value_ranges_boundary(
         $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_RELATIONAL_ORDER_EQUALITY);
         let subject: |ft|::FactSubjectIdentity = match row.left_value_id == row.right_value_id {
             true -> |ft|::subject_ssa_value(row.left_value_id),
-            _ -> {
+            false -> {
                 let pair: [|ft|::FactSubjectIdentity; 2] = [
                     |ft|::subject_ssa_value(row.left_value_id),
                     |ft|::subject_ssa_value(row.right_value_id)
@@ -5127,7 +5099,7 @@ public machine account_proved_value_ranges_boundary(
                 );
                 let obs_ev: |ft|::SupportingEvidenceKind = match compare_entry_order_provenance(candidate, row) == 0i8 {
                     true -> up_ev,
-                    _ -> {
+                    false -> {
                         let recomputed: [u8; 32] = compute_entry_order_provenance_identity(
                             enc,
                             candidate.machine_id,
@@ -5140,7 +5112,7 @@ public machine account_proved_value_ranges_boundary(
                         );
                         let digest: [u8; 32] = match !digests_equal(@candidate.provenance_identity[..], @row.provenance_identity[..]) {
                             true -> candidate.provenance_identity,
-                            _ -> distinct_nonzero_digest(recomputed, row.provenance_identity)
+                            false -> distinct_nonzero_digest(recomputed, row.provenance_identity)
                         };
                         |ft|::evidence_sealed_obligation(digest)
                     }
@@ -5159,7 +5131,7 @@ public machine account_proved_value_ranges_boundary(
                     }
                 );
             },
-            _ -> {
+            false -> {
                 _ = ledger_push_fact(
                     f_out,
                     f_cnt,
@@ -5197,7 +5169,7 @@ public machine account_proved_value_ranges_boundary(
                 account_one_entry_order(enc, up_rows[row_index], down_rows, b, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf);
                 account_entry_orders_loop(enc, up_rows, row_index + 1u64, down_rows, b, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -5232,10 +5204,10 @@ public machine account_proved_value_ranges_boundary(
                 );
                 let obs_ev: |ft|::SupportingEvidenceKind = match !digests_equal(@candidate.accepted_fact[..], @site_fact.accepted_fact[..]) {
                     true -> |ft|::evidence_sealed_obligation(candidate.accepted_fact),
-                    _ ->
+                    false ->
                         match candidate.fact_family != site_fact.fact_family || !|ft|::scope_eq(candidate.validity_scope, site_fact.validity_scope) {
                             true -> |ft|::evidence_sealed_obligation(mutated_sealed_site_witness_digest(enc, candidate, site_fact.accepted_fact)),
-                            _ -> up_ev
+                            false -> up_ev
                         }
                 };
                 ledger_push_consumer_use(
@@ -5252,7 +5224,7 @@ public machine account_proved_value_ranges_boundary(
                     }
                 );
             },
-            _ -> {
+            false -> {
                 _ = ledger_push_fact(
                     f_out,
                     f_cnt,
@@ -5288,7 +5260,7 @@ public machine account_proved_value_ranges_boundary(
                 account_one_sealed_site(enc, up_facts[site_index], down_facts, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
                 account_sealed_sites_loop(enc, up_facts, site_index + 1u64, down_facts, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -5335,10 +5307,10 @@ public machine account_proved_value_ranges_boundary(
                         );
                         let obs_subj: |ft|::FactSubjectIdentity = match find_sorted_subject(down_subjects, subj) < down_subjects.length {
                             true -> subj,
-                            _ ->
+                            false ->
                                 match down_subjects.length > 0u64 && !|ft|::subject_eq(down_subjects[0u64], subj) {
                                     true -> down_subjects[0u64],
-                                    _ -> non_matching_leaf_subject(subj)
+                                    false -> non_matching_leaf_subject(subj)
                                 }
                         };
                         ledger_push_consumer_use(
@@ -5355,7 +5327,7 @@ public machine account_proved_value_ranges_boundary(
                             }
                         );
                     },
-                    _ -> {
+                    false -> {
                         _ = ledger_push_fact(
                             f_out,
                             f_cnt,
@@ -5386,7 +5358,7 @@ public machine account_proved_value_ranges_boundary(
                     ovf
                 )
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -5414,7 +5386,7 @@ public machine account_proved_value_ranges_boundary(
         let has_bound_up: bool8 = proof.subject_index != |ft|::UNASSIGNED_CARRIER_ID && (proof.subject_index as u64) < up_subjects.length;
         let bound_up: |ft|::FactSubjectIdentity = match has_bound_up {
             true -> up_subjects[proof.subject_index as u64],
-            _ -> |ft|::subject_ssa_value(0u64)
+            false -> |ft|::subject_ssa_value(0u64)
         };
         let use_site_id: u64 = match
         proof.has_operation {
@@ -5423,13 +5395,13 @@ public machine account_proved_value_ranges_boundary(
         ;
         let subject: |ft|::FactSubjectIdentity = match has_bound_up {
             true -> bound_up,
-            _ ->
+            false ->
                 match up_subjects.length == 1u64 {
                     true -> up_subjects[0u64],
-                    _ ->
+                    false ->
                         match up_subjects.length > 1u64 {
                             true -> |ft|::subject_multi(ledger_push_multi_subject(m_out, m_cnt, ovf, up_subjects)),
-                            _ -> |ft|::subject_operation_site(entry.machine_id, use_site_id)
+                            false -> |ft|::subject_operation_site(entry.machine_id, use_site_id)
                         }
                 }
         };
@@ -5441,7 +5413,7 @@ public machine account_proved_value_ranges_boundary(
         let up_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(proof.accepted_fact);
         let found: DownstreamProofMatch = match has_down {
             true -> find_downstream_carrier_proof(up_subjects, proof, down_subjects, down_proofs),
-            _ -> DownstreamProofMatch { found: false, proof: proof }
+            false -> DownstreamProofMatch { found: false, proof: proof }
         };
         match found.found {
             true -> {
@@ -5472,10 +5444,10 @@ public machine account_proved_value_ranges_boundary(
                 );
                 let obs_ev: |ft|::SupportingEvidenceKind = match !digests_equal(@candidate.accepted_fact[..], @proof.accepted_fact[..]) {
                     true -> |ft|::evidence_sealed_obligation(candidate.accepted_fact),
-                    _ ->
+                    false ->
                         match !disposition_eq(candidate.disposition, proof.disposition) {
                             true -> |ft|::evidence_sealed_obligation(mutated_carrier_proof_disposition_digest(enc, candidate, proof.accepted_fact)),
-                            _ -> up_ev
+                            false -> up_ev
                         }
                 };
                 ledger_push_consumer_use(
@@ -5492,7 +5464,7 @@ public machine account_proved_value_ranges_boundary(
                     }
                 );
             },
-            _ -> {
+            false -> {
                 _ = ledger_push_fact(
                     f_out,
                     f_cnt,
@@ -5526,27 +5498,27 @@ public machine account_proved_value_ranges_boundary(
             true ->
                 match has_cand_bound && |ft|::subject_eq(down_subjects[candidate.subject_index as u64], bound_up) && preserves_all_subjects {
                     true -> bound_up,
-                    _ ->
+                    false ->
                         match has_cand_bound && !|ft|::subject_eq(down_subjects[candidate.subject_index as u64], bound_up) {
                             true -> down_subjects[candidate.subject_index as u64],
-                            _ -> non_matching_leaf_subject(bound_up)
+                            false -> non_matching_leaf_subject(bound_up)
                         }
                 },
-            _ ->
+            false ->
                 match up_subjects.length > 1u64 {
                     true ->
                         match candidate.subject_index == |ft|::UNASSIGNED_CARRIER_ID && preserves_all_subjects {
                             true -> subject,
-                            _ ->
+                            false ->
                                 match down_subjects.length > 0u64 {
                                     true -> |ft|::subject_multi(ledger_push_multi_subject(m_out, m_cnt, ovf, down_subjects)),
-                                    _ -> {
+                                    false -> {
                                         let fb_arr: [|ft|::FactSubjectIdentity; 1] = [|ft|::subject_terminator_site(machine_id)];
                                         |ft|::subject_multi(ledger_push_multi_subject(m_out, m_cnt, ovf, @fb_arr[..]))
                                     }
                                 }
                         },
-                    _ ->
+                    false ->
                         match up_subjects.length == 1u64 {
                             true -> {
                                 let single_subj: |ft|::FactSubjectIdentity = up_subjects[0u64];
@@ -5554,20 +5526,20 @@ public machine account_proved_value_ranges_boundary(
                                     || (has_cand_bound && |ft|::subject_eq(down_subjects[candidate.subject_index as u64], single_subj)));
                                 match matches_single {
                                     true -> single_subj,
-                                    _ ->
+                                    false ->
                                         match down_subjects.length > 0u64 && !|ft|::subject_eq(down_subjects[0u64], single_subj) {
                                             true -> down_subjects[0u64],
-                                            _ -> non_matching_leaf_subject(single_subj)
+                                            false -> non_matching_leaf_subject(single_subj)
                                         }
                                 }
                             },
-                            _ ->
+                            false ->
                                 match candidate.subject_index == |ft|::UNASSIGNED_CARRIER_ID && down_subjects.length == 0u64 {
                                     true -> subject,
-                                    _ ->
+                                    false ->
                                         match down_subjects.length > 0u64 && !|ft|::subject_eq(down_subjects[0u64], subject) {
                                             true -> down_subjects[0u64],
-                                            _ -> non_matching_leaf_subject(subject)
+                                            false -> non_matching_leaf_subject(subject)
                                         }
                                 }
                         }
@@ -5642,7 +5614,7 @@ public machine account_proved_value_ranges_boundary(
                     ovf
                 )
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -5689,7 +5661,7 @@ public machine account_proved_value_ranges_boundary(
                             },
                             down_all_subjects.length
                         ),
-                    _ -> |ft|::CheckedSpanRange { ok: false, start: 0u64, end: 0u64 }
+                    false -> |ft|::CheckedSpanRange { ok: false, start: 0u64, end: 0u64 }
                 };
                 let dp_span: |ft|::CheckedSpanRange = match has_down_entry {
                     true ->
@@ -5700,25 +5672,25 @@ public machine account_proved_value_ranges_boundary(
                             },
                             down_all_proofs.length
                         ),
-                    _ -> |ft|::CheckedSpanRange { ok: false, start: 0u64, end: 0u64 }
+                    false -> |ft|::CheckedSpanRange { ok: false, start: 0u64, end: 0u64 }
                 };
                 let has_down: bool8 = ds_span.ok && dp_span.ok && ds_span.start <= ds_span.end && ds_span.end <= down_all_subjects.length && dp_span.start <= dp_span.end
                     && dp_span.end <= down_all_proofs.length;
                 let ds_start: u64 = match has_down {
                     true -> ds_span.start,
-                    _ -> 0u64
+                    false -> 0u64
                 };
                 let ds_end: u64 = match has_down {
                     true -> ds_span.end,
-                    _ -> 0u64
+                    false -> 0u64
                 };
                 let dp_start: u64 = match has_down {
                     true -> dp_span.start,
-                    _ -> 0u64
+                    false -> 0u64
                 };
                 let dp_end: u64 = match has_down {
                     true -> dp_span.end,
-                    _ -> 0u64
+                    false -> 0u64
                 };
                 let down_subjects: @[|ft|::FactSubjectIdentity] = @down_all_subjects[ds_start..ds_end];
                 let down_proofs: @[RetainedProofIdentity] = @down_all_proofs[dp_start..dp_end];
@@ -5740,7 +5712,7 @@ public machine account_proved_value_ranges_boundary(
                             u_cnt,
                             ovf
                         ),
-                    _ -> {
+                    false -> {
                         let preserves_all: bool8 = has_down && sorted_subjects_is_subset(up_subjects, down_subjects);
                         account_carrier_proofs_loop(
                             enc,
@@ -5766,7 +5738,7 @@ public machine account_proved_value_ranges_boundary(
                     }
                 }
             },
-            _ -> {
+            false -> {
                 $ovf = true;
             }
         }
@@ -5833,7 +5805,7 @@ public machine account_proved_value_ranges_boundary(
                     ovf
                 )
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -5915,15 +5887,15 @@ public machine verify_proved_value_ranges_boundary(
     );
     let fact_len: u64 = match summary.fact_count <= facts_buf.length {
         true -> summary.fact_count,
-        _ -> facts_buf.length
+        false -> facts_buf.length
     };
     let member_len: u64 = match summary.subject_member_count <= subject_members_buf.length {
         true -> summary.subject_member_count,
-        _ -> subject_members_buf.length
+        false -> subject_members_buf.length
     };
     let use_len: u64 = match summary.consumer_use_count <= consumer_uses_buf.length {
         true -> summary.consumer_use_count,
-        _ -> consumer_uses_buf.length
+        false -> consumer_uses_buf.length
     };
     let empty_steps: [|ft|::FactTransformStep; 1] = [|ft|::FactTransformStep { boundary: boundary, translation_basis: |ft|::BASIS_IDENTITY_REMAP, rule_identifier: 0u32, prior_subject: |ft|::subject_ssa_value(0u64), prior_scope: |ft|::scope_machine_entry(), prior_evidence: |ft|::evidence_contract_clause(0u32) }];
     let empty_rule_bytes: [u8; 1] = [0u8];
