@@ -67,7 +67,7 @@ fn import_free_image_omits_empty_read_only_section() {
             target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
         )
         .expect("emit image");
-        assert_eq!(output.format, expected_format);
+        assert_eq!(output.format.as_ref(), expected_format);
         let bytes = &output.bytes;
         let pe_offset = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize;
         let machine = u16::from_le_bytes(bytes[pe_offset + 4..pe_offset + 6].try_into().unwrap());

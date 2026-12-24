@@ -22,6 +22,7 @@ pub(super) fn copy_object_symbols_and_executable_regions(
         .symbol_table
         .symbols
         .insert_many(object.layout.symbols.iter().map(|(_, symbol)| {
+            let name: std::sync::Arc<str> = std::sync::Arc::from(symbol.name.as_str());
             if symbol.section == SymbolSection::Section(SectionKind::Text) {
                 let origin = match symbol.kind {
                     SymbolKind::Function => Some(FinalExecutableRegionOrigin::CompilerFunction),
@@ -33,14 +34,14 @@ pub(super) fn copy_object_symbols_and_executable_regions(
                         origin,
                         section_offset: symbol.offset,
                         byte_count: symbol.size,
-                        symbol: symbol.name.clone(),
+                        symbol: name.clone(),
                         footprint: None,
                         entry_effects: None,
                     });
                 }
             }
             FinalImageSymbol {
-                name: symbol.name.clone(),
+                name,
                 section: final_image_section(symbol.section),
                 offset: symbol.offset,
                 size: symbol.size,
@@ -75,7 +76,7 @@ pub(super) fn copy_object_data_regions(image: &mut FinalImage) {
         origin: FinalDataRegionOrigin::CompilerData,
         section_offset: 0,
         byte_count: image.memory.data.len(),
-        symbol: String::new(),
+        symbol: std::sync::Arc::from(""),
     });
 }
 

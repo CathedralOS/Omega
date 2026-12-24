@@ -397,7 +397,7 @@ fn placed_region_fields(
         region.origin,
         region.section_offset,
         region.byte_count,
-        region.symbol.as_str(),
+        region.symbol.as_ref(),
     )
 }
 

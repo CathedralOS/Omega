@@ -90,7 +90,7 @@ pub fn prepare_component_function_image(
             image.memory.text.resize(offset, 0);
             image.memory.text.extend_from_slice(bridge.bytes());
             let symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
-                name: component_export_symbol(&slot_commitment),
+                name: component_export_symbol(&slot_commitment).into(),
                 section: FinalImageSection::Text,
                 offset,
                 size: bridge.bytes().len(),
@@ -180,7 +180,7 @@ mod region_lookup_tests {
             origin: image::FinalExecutableRegionOrigin::CompilerFunction,
             section_offset: offset,
             byte_count: size,
-            symbol: String::new(),
+            symbol: "".into(),
             footprint: None,
             entry_effects: None,
         }

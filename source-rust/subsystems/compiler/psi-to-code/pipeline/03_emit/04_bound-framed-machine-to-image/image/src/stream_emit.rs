@@ -752,14 +752,14 @@ mod tests {
             2,
         );
         let callee = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "callee".to_owned(),
+            name: "callee".into(),
             section: FinalImageSection::Text,
             offset: 6,
             size: 2,
             kind: SymbolKind::Function,
         });
         let data_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "global".to_owned(),
+            name: "global".into(),
             section: FinalImageSection::Data,
             offset: 8,
             size: 8,
@@ -861,14 +861,14 @@ mod tests {
             3,
         );
         let arm_fn = arm_image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "arm_callee".to_owned(),
+            name: "arm_callee".into(),
             section: FinalImageSection::Text,
             offset: 12,
             size: 4,
             kind: SymbolKind::Function,
         });
         let arm_data = arm_image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "arm_data".to_owned(),
+            name: "arm_data".into(),
             section: FinalImageSection::Data,
             offset: 0,
             size: 16,
@@ -981,7 +981,7 @@ mod tests {
                 1,
             );
             let target_symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
-                name: "target".to_owned(),
+                name: "target".into(),
                 section: FinalImageSection::Text,
                 offset: 0,
                 size: 4,

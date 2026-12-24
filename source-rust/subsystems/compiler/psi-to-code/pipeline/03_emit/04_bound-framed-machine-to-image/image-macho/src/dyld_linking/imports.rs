@@ -2,6 +2,8 @@
 // `__DATA` binding slots, encodes dyld bind opcodes, and verifies thunk-to-slot
 // pairing.
 
+use std::sync::Arc;
+
 use crate::dyld_linking::load_commands::MachoDylib;
 use crate::dyld_linking::write_uleb128;
 use crate::file_layout::layout::checked_align_to;
@@ -17,7 +19,7 @@ use target::{ForeignLocatorCandidate, NormalizedImportLocator};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MachoImportThunk {
-    pub(crate) symbol: String, // Diagnostic/inventory symbol name from `FinalImage`.
+    pub(crate) symbol: Arc<str>, // Diagnostic/inventory symbol name from `FinalImage`.
     pub(crate) bind_symbol: Vec<u8>, // Non-empty, NUL-free dyld bind symbol bytes.
     pub(crate) text_offset: usize, // Offset of the installed thunk inside `.text`.
     pub(crate) data_offset: usize, // 8-byte-aligned offset of the pointer slot inside `.data`.
@@ -34,7 +36,7 @@ pub(crate) struct InstalledMachoImports {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PreparedMachoImport {
     symbol_handle: FinalImageSymbolHandle,
-    symbol: String,
+    symbol: Arc<str>,
     bind_symbol: Vec<u8>,
     library: Vec<u8>,
 }
@@ -248,7 +250,7 @@ pub(crate) fn install_import_thunks(
                 origin: FinalDataRegionOrigin::AlignmentPadding,
                 section_offset: unpadded_data_len,
                 byte_count: image.memory.data.len() - unpadded_data_len,
-                symbol: String::new(),
+                symbol: Arc::from(""),
             });
         }
         let data_offset = image.memory.data.len();

@@ -360,7 +360,7 @@ fn emit_foreign_shared_library_image(
             .symbols
             .iter()
             .find(|(_, symbol)| {
-                symbol.name == expected_name
+                symbol.name.as_ref() == expected_name
                     && symbol.section == image::FinalImageSection::Text
                     && symbol.offset == function.text_offset
                     && symbol.size == function.byte_count
@@ -439,12 +439,12 @@ fn emit_foreign_shared_library_image(
                         origin: image::FinalDataRegionOrigin::AlignmentPadding,
                         section_offset: pad_offset,
                         byte_count: pad,
-                        symbol: format!("omega_export_data_pad_{index}"),
+                        symbol: format!("omega_export_data_pad_{index}").into(),
                     });
                 }
                 let data_offset = image.memory.data.len();
                 image.memory.data.extend_from_slice(bytes);
-                let symbol_name = format!("omega_export_data_{index}");
+                let symbol_name: std::sync::Arc<str> = format!("omega_export_data_{index}").into();
                 image.data_regions.push(image::FinalDataRegion {
                     origin: image::FinalDataRegionOrigin::CompilerData,
                     section_offset: data_offset,
@@ -554,8 +554,8 @@ fn emit_foreign_shared_library_image(
         final_data_bytes: final_data_bytes.into(),
         final_import_data_bytes: Vec::new(),
         callback_placement_identity_report_fingerprint: 0,
-        file_name: shared.file_name.clone(),
-        format: format.to_owned(),
+        file_name: shared.file_name.as_str().into(),
+        format: format.into(),
         executable_regions,
         data_regions,
         import_data_regions: image::PlacedDataRegionInventory::empty(),

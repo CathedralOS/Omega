@@ -218,7 +218,7 @@ fn validate_x86_64_mapping(
 fn x86_64_emission_writes_intel_cpu_fields_and_four_kib_pages() {
     let output =
         super::emit_macho_executable(x86_64_storage_image(13, 24, 16)).expect("emit x86-64");
-    assert_eq!(output.format, "mach-o-x86_64-executable");
+    assert_eq!(output.format.as_ref(), "mach-o-x86_64-executable");
     assert_eq!(word(&output.bytes, 0), 0xfeed_facf);
     assert_eq!(word(&output.bytes, 4), 0x0100_0007, "CPU_TYPE_X86_64");
     assert_eq!(
@@ -420,7 +420,7 @@ fn authored_identifier_is_bound_into_the_code_directory() {
         let fallback =
             super::emit_macho_executable(make_image()).expect("emit leaf-fallback image");
         assert_eq!(code_signature_identifier(&fallback.bytes), "omega-program");
-        assert_eq!(fallback.file_name, "omega-program");
+        assert_eq!(fallback.file_name.as_ref(), "omega-program");
         let signed = super::emit_macho_executable_signed(make_image(), "com.omega.window-app")
             .expect("emit authored-identifier image");
         assert_eq!(

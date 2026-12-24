@@ -16,7 +16,7 @@ fn private_function(
     size: usize,
 ) -> Handle<FinalImageSymbol> {
     image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "private-realization".to_owned(),
+        name: "private-realization".into(),
         section: FinalImageSection::Text,
         offset,
         size,

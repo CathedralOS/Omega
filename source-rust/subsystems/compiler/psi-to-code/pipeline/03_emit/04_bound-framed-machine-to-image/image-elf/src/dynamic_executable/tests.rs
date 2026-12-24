@@ -47,7 +47,7 @@ fn callback_image(target: TargetProfile) -> FinalImage {
     image.memory.data[CALLBACK_POINTER_DATA_OFFSET..CALLBACK_POINTER_DATA_OFFSET + 8].fill(0);
     text_entry(&mut image, 24);
     let private_callback = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "__omega_private_callback".to_owned(),
+        name: "__omega_private_callback".into(),
         section: FinalImageSection::Text,
         offset: PRIVATE_CALLBACK_OFFSET,
         size: 8,

@@ -47,7 +47,7 @@ pub fn final_image_symbol_name(image: &FinalImage, symbol: FinalImageSymbolHandl
     image
         .symbol_table
         .symbol(symbol)
-        .map_or("", |symbol| symbol.name.as_str())
+        .map_or("", |symbol| symbol.name.as_ref())
 }
 
 pub fn final_image_entry_symbol<'a>(

@@ -53,7 +53,7 @@ pub(crate) fn text_entry(image: &mut FinalImage, offset: usize) {
     use native_object::SymbolKind;
 
     let entry = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: "_start".to_owned(),
+        name: "_start".into(),
         section: FinalImageSection::Text,
         offset,
         size: 4,

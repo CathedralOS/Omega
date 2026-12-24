@@ -1,5 +1,7 @@
 // Installs PE import thunks onto `.text`, builds the `.rdata` import directory and IAT, and patches and validates every thunk.
 
+use std::sync::Arc;
+
 use crate::bytes::{write_u16_at, write_u32_at, write_u64_at};
 use crate::constants::IMAGE_BASE;
 use diagnostics::Diagnostic;
@@ -53,7 +55,7 @@ impl PeIsa {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PeImportThunk {
-    pub(crate) symbol: String, // Object-local import symbol name for diagnostics and placement.
+    pub(crate) symbol: Arc<str>, // Object-local import symbol name for diagnostics and placement.
     pub(crate) library: Vec<u8>, // Non-empty, NUL-free DLL filename bytes.
     pub(crate) lookup: PeImportLookup,
     pub(crate) text_offset: usize, // Byte offset of the installed thunk inside `.text`.
@@ -98,7 +100,7 @@ pub(crate) fn install_import_thunks(
 
     struct PreparedPeImport {
         symbol_handle: image::FinalImageSymbolHandle,
-        symbol: String,
+        symbol: Arc<str>,
         library: Vec<u8>,
         lookup: PeImportLookup,
     }

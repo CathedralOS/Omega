@@ -65,7 +65,7 @@ fn windows_receiver_import_addresses(
         output.final_image_layout.text_address,
         &names,
         invalid,
-        |region| (region.origin, region.symbol.as_str(), region.section_offset),
+        |region| (region.origin, region.symbol.as_ref(), region.section_offset),
     )
 }
 

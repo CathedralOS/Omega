@@ -611,7 +611,7 @@ pub(crate) fn resolve_dynamic_relocations(
                 Diagnostic::error("dynamic ELF import symbol spelling is not UTF-8")
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
             })?
-            .to_owned();
+            .into();
         import_regions.push(FinalDataRegion {
             origin: FinalDataRegionOrigin::ImportBindingSlot,
             section_offset: (GOT_PLT_HEADER_WORDS + slot.logical_ordinal as usize)

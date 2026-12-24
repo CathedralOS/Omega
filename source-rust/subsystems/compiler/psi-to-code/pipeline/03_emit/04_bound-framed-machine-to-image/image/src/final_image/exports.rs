@@ -159,14 +159,14 @@ mod tests {
         image.memory.text = vec![0x90; 16];
         image.memory.data = vec![1, 2, 3, 4, 5, 6, 7, 8];
         let fn_handle = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "alpha".to_owned(),
+            name: "alpha".into(),
             section: FinalImageSection::Text,
             offset: 0,
             size: 16,
             kind: SymbolKind::Function,
         });
         let data_handle = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: "table".to_owned(),
+            name: "table".into(),
             section: FinalImageSection::Data,
             offset: 0,
             size: 8,
