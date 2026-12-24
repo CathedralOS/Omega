@@ -537,7 +537,7 @@ fn scalar_lookup<'a>(
 
 pub(super) fn validate_machine(
     rows: &DescriptorRowSource<'_, '_>,
-    places: Declared<'_>,
+    places: &Declared<'_>,
     changes: &[&terminal_psi::StructuralQualificationChange],
     facts: &crate::membership_facts::MembershipFacts,
     inhabitation: &std::sync::OnceLock<Option<crate::inhabitation::Inhabitation>>,
@@ -568,7 +568,7 @@ pub(super) fn validate_machine(
     let scalar = scalar_lookup(machine);
     let types = rows.type_index();
     let id = Some(machine.id);
-    validate_declared(module, types, &places)?;
+    validate_declared(module, types, places)?;
     let mut used = vec![false; changes.len()];
     let mut byte_establishments = Vec::new();
     let mut provisional = Vec::new();
@@ -618,7 +618,7 @@ pub(super) fn validate_machine(
                         })?;
                         validate_change(
                             module,
-                            &places,
+                            places,
                             changes[index],
                             argument,
                             &expected,
@@ -628,7 +628,7 @@ pub(super) fn validate_machine(
                         if let Some(established) = byte_change_judgment(
                             module,
                             types,
-                            &places,
+                            places,
                             changes[index],
                             argument,
                             &expected,
@@ -642,12 +642,12 @@ pub(super) fn validate_machine(
                         let actual = argument_memberships(
                             module,
                             types,
-                            &places,
+                            places,
                             argument,
                             parameter.structural_type,
                         )?;
                         require_exact(
-                            &places,
+                            places,
                             &actual,
                             &expected,
                             "a structural successor does not deliver its parameter's exact domains",
@@ -690,7 +690,7 @@ pub(super) fn validate_machine(
                     });
             if !uninhabited_other {
                 require_exact(
-                    &places,
+                    places,
                     &places.root(*source),
                     &Memberships::of(&result.qualifications, &result.projected_qualifications),
                     "a structural return does not deliver its result's exact domains",
@@ -698,7 +698,7 @@ pub(super) fn validate_machine(
             }
         }
         if let Some((_, inputs)) = block.terminator.declared_invocation() {
-            validate_arguments(module, types, &places, inputs, None)?;
+            validate_arguments(module, types, places, inputs, None)?;
         }
         for operation in &block.operations {
             let result = operation.result.structural();
@@ -716,7 +716,7 @@ pub(super) fn validate_machine(
                 Memberships::of(&result.qualifications, &result.projected_qualifications)
             });
             if let Some(inputs) = operation.declared_invocation() {
-                validate_arguments(module, types, &places, inputs, produced.as_ref())?;
+                validate_arguments(module, types, places, inputs, produced.as_ref())?;
                 continue;
             }
             if let Some(call) = operation.kind.callable_invocation()
@@ -741,7 +741,7 @@ pub(super) fn validate_machine(
                 validate_call_memberships(
                     module,
                     types,
-                    &places,
+                    places,
                     call.structural_arguments,
                     &contract.structural_parameters,
                     result,
@@ -765,7 +765,7 @@ pub(super) fn validate_machine(
                         None => path.clone(),
                     };
                     require_exact(
-                        &places,
+                        places,
                         &places.argument(value),
                         &places.at(*destination, &target),
                         "a structural store does not deliver its destination's exact domains",
@@ -799,7 +799,7 @@ pub(super) fn validate_machine(
                     path,
                     field: None,
                 } => require_exact(
-                    &places,
+                    places,
                     &places.at(*source, path),
                     &produced,
                     "a structural copy does not keep its source's exact domains",
@@ -906,7 +906,7 @@ pub(super) fn validate_machine(
                     let expected = produced.beneath(&[StructuralPathSegment::AllElements]);
                     for element in elements {
                         require_exact(
-                            &places,
+                            places,
                             &places.argument(element),
                             &expected,
                             "a collection element does not deliver its declared domains",
@@ -947,7 +947,7 @@ pub(super) fn validate_machine(
                             .retain(StructuralPathQualification::is_element_membership);
                     }
                     require_exact(
-                        &places,
+                        places,
                         &expected,
                         &produced,
                         "an element view does not keep its source elements' exact domains",
@@ -966,7 +966,7 @@ pub(super) fn validate_machine(
                 // The same referent and projected fields remain qualified when
                 // only the descriptor's access changes.
                 OperationKind::UpgradeMutability { source } => require_exact(
-                    &places,
+                    places,
                     &places.argument(source),
                     &produced,
                     "upgrading mutability must preserve the source borrow's exact domains",
@@ -982,7 +982,7 @@ pub(super) fn validate_machine(
                         .map(|row| &row.shape)
                     {
                         Some(StructuralTypeShape::Reference { referent, .. }) => {
-                            argument_memberships(module, types, &places, source, *referent)?
+                            argument_memberships(module, types, places, source, *referent)?
                         }
                         _ => places.argument(source),
                     };
@@ -1013,7 +1013,7 @@ pub(super) fn validate_machine(
                         Memberships::of(&expected.whole, &expected.projected)
                     };
                     require_exact(
-                        &places,
+                        places,
                         &expected,
                         &produced,
                         "a reference does not keep its referent's exact domains",
@@ -1045,7 +1045,7 @@ pub(super) fn validate_machine(
                         );
                     };
                     require_exact(
-                        &places,
+                        places,
                         &Memberships::of(&expected, &[]),
                         &produced,
                         "primitive local does not preserve its initializer's exact domains",
@@ -1109,7 +1109,7 @@ pub(super) fn validate_machine(
                         })
                         .collect();
                     require_exact(
-                        &places,
+                        places,
                         &Memberships::of(&[], &projected),
                         &produced,
                         "scalar array does not preserve its elements' exact domains",

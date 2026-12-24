@@ -30,7 +30,7 @@ mod loan_choices;
 pub(crate) mod locations;
 pub(crate) mod residences;
 mod transport;
-pub(crate) use transport::LocSet;
+pub(crate) use transport::{CompactLocations, LocSet};
 
 #[cfg(test)]
 pub(crate) use lifetimes::descriptor_successor_lifetime;

@@ -65,7 +65,7 @@ impl LocSet {
     const EMPTY: Self = Self::Small(0);
 
     #[inline]
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         match self {
             Self::Small(bits) => *bits == 0,
             Self::Large(words) => words.iter().all(|&w| w == 0),
@@ -894,6 +894,38 @@ pub(super) fn transported_locations_with_predecessors(
         })
 }
 
+fn transport_edge_loc_set(
+    edge: &super::DescriptorFlowEdge,
+    locs: &[DescriptorLocation],
+    filtered: LocSet,
+    invalidate_containers: bool,
+) -> LocSet {
+    filtered.filter_bits(|id| {
+        let location = &locs[id as usize];
+        if !edge.borrowed_header_ends.is_empty()
+            && location.path.is_empty()
+            && edge.borrowed_header_ends.contains(&location.root)
+        {
+            return false;
+        }
+        for definition in &edge.definitions {
+            if definition.contains(location)
+                || (invalidate_containers && location.contains(definition))
+            {
+                return false;
+            }
+        }
+        for parameter in &edge.parameters {
+            if parameter.contains(location)
+                || (invalidate_containers && location.contains(parameter))
+            {
+                return false;
+            }
+        }
+        true
+    })
+}
+
 /// Runs the forward `may` transport pass, populating `scratch` and returning
 /// `(desc_id, birth_idx, needs_must_pass, overflow)`.
 fn run_forward_may_pass(
@@ -1035,6 +1067,13 @@ fn run_forward_may_pass(
                 };
                 if filtered.is_empty() {
                     LocSet::EMPTY
+                } else if edge.effects.is_empty() && edge.bindings.is_empty() {
+                    transport_edge_loc_set(
+                        edge,
+                        &scratch.loc_table.locs,
+                        filtered,
+                        invalidate_containers,
+                    )
                 } else {
                     let set = filtered.to_flat_set(&scratch.loc_table.locs);
                     let moved = edge.transport_locations(&set, invalidate_containers, true);
@@ -1162,6 +1201,13 @@ fn run_must_refinement_pass(
                     };
                     if filtered.is_empty() {
                         LocSet::EMPTY
+                    } else if edge.effects.is_empty() && edge.bindings.is_empty() {
+                        transport_edge_loc_set(
+                            edge,
+                            &scratch.loc_table.locs,
+                            filtered,
+                            invalidate_containers,
+                        )
                     } else {
                         let set = filtered.to_flat_set(&scratch.loc_table.locs);
                         let moved = edge.transport_locations(&set, invalidate_containers, false);

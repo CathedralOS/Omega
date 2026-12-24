@@ -156,6 +156,16 @@ impl<'a> DefaultRequirements<'a> {
         domains: &'a [StructuralDomainDeclaration],
         machine: &'a TerminalMachine,
     ) -> Judged<Self> {
+        let declared = Declared::new(machine)?;
+        Self::with_type_index_and_declared(type_index, domains, machine, declared)
+    }
+
+    pub(super) fn with_type_index_and_declared(
+        type_index: &'a crate::descriptor_lifetimes::StructuralTypeIndex<'a>,
+        domains: &'a [StructuralDomainDeclaration],
+        machine: &'a TerminalMachine,
+        declared: Declared<'a>,
+    ) -> Judged<Self> {
         let type_defaults =
             type_index
                 .type_defaults()
@@ -169,7 +179,7 @@ impl<'a> DefaultRequirements<'a> {
             type_index: Some(type_index),
             domains,
             machine,
-            declared: Declared::new(machine)?,
+            declared,
             type_defaults: std::borrow::Cow::Borrowed(type_defaults),
         })
     }

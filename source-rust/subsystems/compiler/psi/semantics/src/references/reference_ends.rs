@@ -745,10 +745,12 @@ fn candidates_with(
     }
     let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
     let mut callee_may_store = vec![0u8; n + 1];
+    let mut scratch = MachineCandidatesScratch::default();
     let compute_machine = |slot: usize,
                            machine: &terminal_psi::TerminalMachine,
                            analysis: &mut DescriptorAnalysis<'_>,
-                           callee_may_store: &mut [u8]|
+                           callee_may_store: &mut [u8],
+                           scratch: &mut MachineCandidatesScratch|
      -> Result<Candidates, Error> {
         let prepared = graph.machine(machine.id).ok_or_else(|| Error {
             machine: machine.id,
@@ -772,6 +774,7 @@ fn candidates_with(
             &flow,
             analysis,
             callee_may_store,
+            scratch,
         )
     };
     let per_machine: Vec<Result<Candidates, Error>> = module
@@ -783,7 +786,13 @@ fn candidates_with(
             if !active {
                 Ok(Candidates::new())
             } else {
-                let res = compute_machine(slot, machine, &mut analysis, &mut callee_may_store);
+                let res = compute_machine(
+                    slot,
+                    machine,
+                    &mut analysis,
+                    &mut callee_may_store,
+                    &mut scratch,
+                );
                 analysis.release_storage_snapshots();
                 analysis.clear_prepared_flows();
                 res
@@ -1475,6 +1484,60 @@ fn build_dead_tail_cutoff(
     DeadTailCutoff::new(graph.is_acyclic, stops)
 }
 
+#[derive(Default)]
+struct MachineCandidatesScratch {
+    raw_dead_by_pos: Vec<(u32, DescriptorLocation)>,
+    dead_or_dep_stamp: Vec<u32>,
+    dead_or_dep_epoch: u32,
+    overflow_dead: Vec<(DescriptorPosition, DescriptorLocation)>,
+    live: PositionMap<Vec<DescriptorLocation>>,
+    dependencies: PositionMap<Vec<(DescriptorLocation, DescriptorLocation)>>,
+    lifetimes: Vec<crate::descriptor_lifetimes::DescriptorLifetime>,
+    shared_windows: Vec<(DescriptorPosition, DescriptorLocation, usize)>,
+    compact_lifetimes: Vec<CompactLifetime>,
+    retained_inputs: Vec<(DescriptorPosition, Vec<(DescriptorLocation, usize)>)>,
+    deferred_live_retained: Vec<
+        Vec<(
+            DescriptorPosition,
+            crate::descriptor_results::FlatIdSet<DescriptorLocation>,
+        )>,
+    >,
+    overflow_dead_grouped: FlatLocationMap,
+    dead_entries: Vec<(DescriptorPosition, Vec<DescriptorLocation>)>,
+    selected: Vec<(DescriptorLocation, Option<Candidate>)>,
+    retained_by_pos: Vec<u32>,
+    retained_overflow: arena::FlatFnvMap<(u64, u64), u32>,
+    matched_child_stamp: Vec<u32>,
+    matched_child_epoch: u32,
+    live_parents: LiveParents,
+    release_order: ReleaseOrder,
+}
+
+impl MachineCandidatesScratch {
+    #[inline]
+    fn reset(&mut self, pos_count: usize) {
+        self.raw_dead_by_pos.clear();
+        self.dead_or_dep_epoch = self.dead_or_dep_epoch.wrapping_add(1);
+        if self.dead_or_dep_epoch == 0 || self.dead_or_dep_stamp.len() < pos_count {
+            self.dead_or_dep_epoch = 1;
+            self.dead_or_dep_stamp.clear();
+            self.dead_or_dep_stamp.resize(pos_count, 0);
+        }
+        self.overflow_dead.clear();
+        self.live.reset(pos_count);
+        self.dependencies.reset(pos_count);
+        self.lifetimes.clear();
+        self.shared_windows.clear();
+        self.compact_lifetimes.clear();
+        self.retained_inputs.clear();
+        self.deferred_live_retained.clear();
+        self.overflow_dead_grouped.clear();
+        self.dead_entries.clear();
+        self.selected.clear();
+        self.retained_overflow.clear();
+    }
+}
+
 fn machine_candidates(
     module: &TerminalModule,
     type_index: &StructuralTypeIndex<'_>,
@@ -1483,6 +1546,7 @@ fn machine_candidates(
     flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
     analysis: &mut DescriptorAnalysis<'_>,
     callee_may_store: &mut [u8],
+    scratch: &mut MachineCandidatesScratch,
 ) -> Result<Candidates, Error> {
     validate_call_owners(type_index, machine, prepared)
         .map_err(|detail| Error::local(machine.id, None, detail))?;
@@ -1526,23 +1590,21 @@ fn machine_candidates(
     let mut grouped_by_type: StructuralTypeTable<Vec<SlotSymmetryGroup<'_>>> =
         StructuralTypeTable::new();
     let positions = predecessors.positions();
-    let mut raw_dead_by_pos: Vec<(u32, DescriptorLocation)> = Vec::new();
-    let mut has_dead_or_dep = vec![false; positions.len()];
+    scratch.reset(positions.len());
     let mut any_dead_or_dep = false;
-    let mut overflow_dead: Vec<(DescriptorPosition, DescriptorLocation)> = Vec::new();
-    let mut live: PositionMap<Vec<DescriptorLocation>> = PositionMap::new(positions.len());
-    let mut lifetimes = Vec::new();
-    let mut shared_windows = Vec::new();
-    let mut compact_lifetimes: Vec<CompactLifetime> = Vec::new();
     struct SymmetryLifetime<'t> {
         rep: CompactLifetime,
         expansion: SlotSymmetryExpansion<'t>,
     }
     let mut symmetry_lifetimes: Vec<SymmetryLifetime<'_>> = Vec::new();
-    let mut retained_inputs: Vec<(DescriptorPosition, Vec<(DescriptorLocation, usize)>)> =
-        Vec::new();
-    let mut dependencies: PositionMap<Vec<(DescriptorLocation, DescriptorLocation)>> =
-        PositionMap::new(positions.len());
+    let raw_dead_by_pos = &mut scratch.raw_dead_by_pos;
+    let overflow_dead = &mut scratch.overflow_dead;
+    let live = &mut scratch.live;
+    let lifetimes = &mut scratch.lifetimes;
+    let shared_windows = &mut scratch.shared_windows;
+    let compact_lifetimes = &mut scratch.compact_lifetimes;
+    let retained_inputs = &mut scratch.retained_inputs;
+    let dependencies = &mut scratch.dependencies;
     for parameter in machine
         .structural_parameters
         .iter()
@@ -1702,13 +1764,13 @@ fn machine_candidates(
                             birth,
                             &retained.lifetime,
                             &source,
-                            &mut dependencies,
-                            &mut live,
+                            &mut *dependencies,
+                            &mut *live,
                         )
                         .map_err(|detail| Error::local(machine.id, Some(operation.id), detail))?;
                         for parent in parents {
                             push_retained_input(
-                                &mut retained_inputs,
+                                &mut *retained_inputs,
                                 birth,
                                 (parent, lifetimes.len()),
                             );
@@ -1791,8 +1853,8 @@ fn machine_candidates(
                             birth,
                             &lifetime,
                             source,
-                            &mut dependencies,
-                            &mut live,
+                            &mut *dependencies,
+                            &mut *live,
                         )
                         .map_err(|detail| Error::local(machine.id, Some(operation.id), detail))?;
                         // A loop in the machine need not carry this window. Only
@@ -1815,7 +1877,7 @@ fn machine_candidates(
                         }
                         for parent in parents {
                             push_retained_input(
-                                &mut retained_inputs,
+                                &mut *retained_inputs,
                                 birth,
                                 (parent, lifetimes.len()),
                             );
@@ -1865,7 +1927,7 @@ fn machine_candidates(
         }
         let mut windows_at = Vec::new();
         if shared_windows.len() > 1 {
-            for (birth, input, index) in &shared_windows {
+            for (birth, input, index) in shared_windows.iter() {
                 let loan = &lifetimes[*index];
                 for (&at, names) in &loan.authorized {
                     for name in names {
@@ -1947,9 +2009,11 @@ fn machine_candidates(
         // Build O(1) position lookup for `retained_inputs` so parent-home
         // matching skips untouched positions without binary searches or
         // quadratic `lifetimes × retained_inputs` scans.
-        let mut retained_by_pos: Vec<u32> = vec![u32::MAX; positions.len()];
-        let mut retained_overflow: arena::FlatFnvMap<(u64, u64), u32> =
-            arena::FlatFnvMap::default();
+        scratch.retained_by_pos.clear();
+        scratch.retained_by_pos.resize(positions.len(), u32::MAX);
+        scratch.retained_overflow.clear();
+        let retained_by_pos = &mut scratch.retained_by_pos;
+        let retained_overflow = &mut scratch.retained_overflow;
         let indexed_retained: Vec<(
             DescriptorPosition,
             Option<u32>,
@@ -1990,7 +2054,7 @@ fn machine_candidates(
                         continue;
                     };
                     for (input, child) in indexed_retained[idx].2 {
-                        if authorities.contains(input) {
+                        if authorities.contains(input) && lenders[*child].last() != Some(&index) {
                             lenders[*child].push(index);
                             any_lender = true;
                         }
@@ -2002,7 +2066,7 @@ fn machine_candidates(
                         continue;
                     };
                     for (input, child) in inputs {
-                        if authorities.contains(input) {
+                        if authorities.contains(input) && lenders[*child].last() != Some(&index) {
                             lenders[*child].push(index);
                             any_lender = true;
                         }
@@ -2035,8 +2099,8 @@ fn machine_candidates(
                         loan,
                         ParentHomes::FlatMap(&parent.authorized),
                         Some(ParentHomes::FlatMap(&parent.surviving)),
-                        &mut dependencies,
-                        &mut live,
+                        &mut *dependencies,
+                        &mut *live,
                     );
                     // A child may survive the intermediate descriptor. Where
                     // that descriptor no longer has a home, there is no slot to
@@ -2053,7 +2117,7 @@ fn machine_candidates(
         // leaves of this ancestry walk. Match descendants at the same birth
         // and exact path as the intermediate loan.
         if any_descendant {
-            for (_, inputs) in &mut retained_inputs {
+            for (_, inputs) in retained_inputs.iter_mut() {
                 for index in 0..inputs.len() {
                     let (input, child) = &inputs[index];
                     if !descendants[*child].is_empty() {
@@ -2079,7 +2143,13 @@ fn machine_candidates(
                 inner | (1u64 << (input.root.get() & 63))
             })
         });
-        for parent in &compact_lifetimes {
+        let mut matched_child_epoch = scratch.matched_child_epoch;
+        if scratch.matched_child_stamp.len() < lifetimes.len() {
+            matched_child_epoch = 1;
+            scratch.matched_child_stamp.clear();
+            scratch.matched_child_stamp.resize(lifetimes.len(), 0);
+        }
+        for parent in compact_lifetimes.iter() {
             if parent.authorized.is_empty() {
                 continue;
             }
@@ -2096,11 +2166,26 @@ fn machine_candidates(
             } else {
                 None
             };
-            let mut materialized: Option<(FlatLocationMap, Option<FlatLocationMap>)> = None;
+            matched_child_epoch = matched_child_epoch.wrapping_add(1);
+            if matched_child_epoch == 0 {
+                matched_child_epoch = 1;
+                scratch.matched_child_stamp.fill(0);
+            }
+            let parent_homes = ParentHomes::Compact {
+                compact: &parent.authorized,
+                predecessors: &predecessors,
+            };
+            let parent_surv = parent.surviving.as_ref().map(|surv| ParentHomes::Compact {
+                compact: surv,
+                predecessors: &predecessors,
+            });
             let mut check_match =
                 |auth_set: &crate::descriptors::descriptor_lifetimes::LocSet,
                  inputs: &[(DescriptorLocation, usize)]| {
                     for (input, child) in inputs {
+                        if scratch.matched_child_stamp[*child] == matched_child_epoch {
+                            continue;
+                        }
                         let matched = match single_loc {
                             Some(only) => only == input && auth_set.contains(0),
                             None => parent
@@ -2109,15 +2194,14 @@ fn machine_candidates(
                                 .is_some_and(|id| auth_set.contains(id)),
                         };
                         if matched {
-                            let (auth_map, surv_map) =
-                                materialized.get_or_insert_with(|| materialize_compact(parent));
+                            scratch.matched_child_stamp[*child] = matched_child_epoch;
                             record_parent_homes(
                                 &predecessors,
                                 &lifetimes[*child],
-                                ParentHomes::Flat(auth_map),
-                                surv_map.as_deref().map(ParentHomes::Flat),
-                                &mut dependencies,
-                                &mut live,
+                                parent_homes,
+                                parent_surv,
+                                dependencies,
+                                live,
                             );
                         }
                     }
@@ -2150,6 +2234,7 @@ fn machine_candidates(
                 }
             }
         }
+        scratch.matched_child_epoch = matched_child_epoch;
         for parent in &symmetry_lifetimes {
             if parent.rep.authorized.is_empty() {
                 continue;
@@ -2197,8 +2282,8 @@ fn machine_candidates(
                                 &lifetimes[*child],
                                 ParentHomes::Flat(auth_map),
                                 surv_map.as_deref().map(ParentHomes::Flat),
-                                &mut dependencies,
-                                &mut live,
+                                &mut *dependencies,
+                                &mut *live,
                             );
                         }
                         let authorities = auth_at_pos.get_or_insert_with(|| {
@@ -2223,8 +2308,8 @@ fn machine_candidates(
                                         &lifetimes[*child],
                                         ParentHomes::Flat(mapped_auth),
                                         Some(ParentHomes::Flat(mapped_surv)),
-                                        &mut dependencies,
-                                        &mut live,
+                                        &mut *dependencies,
+                                        &mut *live,
                                     );
                                 },
                             );
@@ -2312,8 +2397,8 @@ fn machine_candidates(
             });
         }
     }
-    let mut deferred_live_retained = Vec::new();
-    for lifetime in lifetimes {
+    let deferred_live_retained = &mut scratch.deferred_live_retained;
+    for lifetime in lifetimes.drain(..) {
         let mut live_entries = Vec::new();
         for (at, locations) in lifetime.authorized {
             if locations.is_empty() {
@@ -2322,7 +2407,7 @@ fn machine_candidates(
             if lifetime.live.contains(&at) {
                 live_entries.push((at, locations));
             } else if let Some(pos_idx) = predecessors.position_index(at) {
-                has_dead_or_dep[pos_idx as usize] = true;
+                scratch.dead_or_dep_stamp[pos_idx as usize] = scratch.dead_or_dep_epoch;
                 any_dead_or_dep = true;
                 for loc in locations {
                     raw_dead_by_pos.push((pos_idx, loc));
@@ -2337,7 +2422,7 @@ fn machine_candidates(
             deferred_live_retained.push(live_entries);
         }
     }
-    for lifetime in &compact_lifetimes {
+    for lifetime in compact_lifetimes.iter() {
         let mut live_cursor = 0usize;
         let live_pos = &lifetime.live_pos;
         for &(pos_idx, ref set) in &lifetime.authorized.by_pos {
@@ -2352,7 +2437,7 @@ fn machine_candidates(
                 raw_dead_by_pos.push((pos_idx, lifetime.authorized.locs[id as usize].clone()));
             });
             if raw_dead_by_pos.len() > before_len {
-                has_dead_or_dep[pos_idx as usize] = true;
+                scratch.dead_or_dep_stamp[pos_idx as usize] = scratch.dead_or_dep_epoch;
                 any_dead_or_dep = true;
             }
         }
@@ -2380,7 +2465,7 @@ fn machine_candidates(
                 raw_dead_by_pos.push((pos_idx, loc.clone()));
             });
             if raw_dead_by_pos.len() > before_len {
-                has_dead_or_dep[pos_idx as usize] = true;
+                scratch.dead_or_dep_stamp[pos_idx as usize] = scratch.dead_or_dep_epoch;
                 any_dead_or_dep = true;
             }
         }
@@ -2397,10 +2482,10 @@ fn machine_candidates(
     if raw_dead_by_pos.is_empty() && overflow_dead.is_empty() {
         return Ok(Candidates::new());
     }
-    let mut overflow_dead_grouped: FlatLocationMap = Vec::new();
+    let overflow_dead_grouped = &mut scratch.overflow_dead_grouped;
     if !overflow_dead.is_empty() {
-        sort_dedup_if_needed(&mut overflow_dead);
-        for (at, loc) in overflow_dead {
+        sort_dedup_if_needed(overflow_dead);
+        for (at, loc) in overflow_dead.drain(..) {
             if let Some((last_at, locs)) = overflow_dead_grouped.last_mut()
                 && *last_at == at
             {
@@ -2410,13 +2495,13 @@ fn machine_candidates(
             }
         }
     }
-    for (idx, dep_bucket) in dependencies.by_pos.iter().enumerate() {
+    for (idx, dep_bucket) in dependencies.by_pos[..positions.len()].iter().enumerate() {
         if !dep_bucket.is_empty() {
-            has_dead_or_dep[idx] = true;
+            scratch.dead_or_dep_stamp[idx] = scratch.dead_or_dep_epoch;
             any_dead_or_dep = true;
         }
     }
-    for live_entries in deferred_live_retained {
+    for live_entries in deferred_live_retained.drain(..) {
         for (at, locations) in live_entries {
             let active = predecessors.position_index(at).map_or_else(
                 || {
@@ -2427,7 +2512,7 @@ fn machine_candidates(
                             .get(at, &predecessors)
                             .is_some_and(|deps| !deps.is_empty())
                 },
-                |idx| has_dead_or_dep[idx as usize],
+                |idx| scratch.dead_or_dep_stamp[idx as usize] == scratch.dead_or_dep_epoch,
             );
             if active {
                 live.entry_mut(at, &predecessors).extend(locations);
@@ -2435,14 +2520,14 @@ fn machine_candidates(
         }
     }
     if any_dead_or_dep {
-        for lifetime in &compact_lifetimes {
+        for lifetime in compact_lifetimes.iter() {
             if lifetime.live_pos.is_empty() || lifetime.authorized.by_pos.is_empty() {
                 continue;
             }
             let mut live_cursor = 0usize;
             let live_pos = &lifetime.live_pos;
             for &(pos_idx, ref set) in &lifetime.authorized.by_pos {
-                if !has_dead_or_dep[pos_idx as usize] {
+                if scratch.dead_or_dep_stamp[pos_idx as usize] != scratch.dead_or_dep_epoch {
                     continue;
                 }
                 while live_cursor < live_pos.len() && live_pos[live_cursor] < pos_idx {
@@ -2463,7 +2548,7 @@ fn machine_candidates(
             let mut live_cursor = 0usize;
             let live_pos = &sym.rep.live_pos;
             for &(pos_idx, ref set) in &sym.rep.authorized.by_pos {
-                if !has_dead_or_dep[pos_idx as usize] {
+                if scratch.dead_or_dep_stamp[pos_idx as usize] != scratch.dead_or_dep_epoch {
                     continue;
                 }
                 while live_cursor < live_pos.len() && live_pos[live_cursor] < pos_idx {
@@ -2482,7 +2567,7 @@ fn machine_candidates(
             }
         }
     }
-    for bucket in &mut live.by_pos {
+    for bucket in &mut live.by_pos[..positions.len()] {
         sort_dedup_if_needed(bucket);
     }
     for (_, bucket) in live.iter_overflow_mut() {
@@ -2491,8 +2576,11 @@ fn machine_candidates(
     // A parent descriptor backs every child, even when the parent has no
     // direct observation left. Closing only its own use interval would erase
     // the resource the child's permission still depends on.
-    let mut live_parents = LiveParents::default();
-    for (position, edges) in dependencies.by_pos.iter_mut().enumerate() {
+    let live_parents = &mut scratch.live_parents;
+    for (position, edges) in dependencies.by_pos[..positions.len()]
+        .iter_mut()
+        .enumerate()
+    {
         if !edges.is_empty() {
             sort_dedup_if_needed(edges);
             live_parents.propagate(edges, &mut live.by_pos[position]);
@@ -2504,10 +2592,10 @@ fn machine_candidates(
             live_parents.propagate(edges, live.entry_mut(position, &predecessors));
         }
     }
-    let mut dead_entries: Vec<(DescriptorPosition, Vec<DescriptorLocation>)> = Vec::new();
+    let dead_entries = &mut scratch.dead_entries;
     if !raw_dead_by_pos.is_empty() {
-        sort_dedup_if_needed(&mut raw_dead_by_pos);
-        let mut iter = raw_dead_by_pos.into_iter().peekable();
+        sort_dedup_if_needed(raw_dead_by_pos);
+        let mut iter = raw_dead_by_pos.drain(..).peekable();
         while let Some(&(pos_idx, _)) = iter.peek() {
             let mut locs = Vec::new();
             while let Some((_, loc)) = iter.next_if(|(p, _)| *p == pos_idx) {
@@ -2517,7 +2605,7 @@ fn machine_candidates(
         }
     }
     if !overflow_dead_grouped.is_empty() {
-        dead_entries.extend(overflow_dead_grouped);
+        dead_entries.append(overflow_dead_grouped);
         if !dead_entries.is_sorted_by_key(|(at, _)| *at) {
             dead_entries.sort_unstable_by_key(|(at, _)| *at);
         }
@@ -2525,9 +2613,9 @@ fn machine_candidates(
     let mut resolved_segments_by_type: StructuralTypeTable<ResolvedSegmentTable> =
         StructuralTypeTable::new();
     let mut candidates = Candidates::new();
-    let mut selected = Vec::new();
-    let mut release_order = live_parents.into_release_order();
-    for (at, locations) in dead_entries {
+    let selected = &mut scratch.selected;
+    let release_order = &mut scratch.release_order;
+    for (at, locations) in dead_entries.drain(..) {
         let live_slice = live.get(at, &predecessors).map_or(&[][..], Vec::as_slice);
         let mut live_cursor = 0usize;
         selected.clear();
@@ -2640,8 +2728,8 @@ fn machine_candidates(
                     .drain(..)
                     .map(|(_, candidate)| candidate.expect("unpruned reference end")),
             );
-        } else if !release_order.emit(&mut selected, dependencies_here, &mut candidates.releases) {
-            let fallback_operation = cyclic_birth_operation(machine, &retained_inputs, &selected);
+        } else if !release_order.emit(selected, dependencies_here, &mut candidates.releases) {
+            let fallback_operation = cyclic_birth_operation(machine, retained_inputs, selected);
             return Err(Error::at_position(
                 machine,
                 at,
@@ -3032,17 +3120,6 @@ struct PositionMap<T> {
 impl<T: Default> PositionMap<T> {
     const INITIAL_OVERFLOW_SLOTS: usize = 16;
 
-    fn new(len: usize) -> Self {
-        let mut by_pos = Vec::with_capacity(len);
-        by_pos.resize_with(len, T::default);
-        Self {
-            by_pos,
-            overflow_keys: Vec::new(),
-            overflow_values: Vec::new(),
-            overflow_occupied: 0,
-        }
-    }
-
     #[cold]
     fn grow_overflow(&mut self) {
         let next_slots = if self.overflow_keys.is_empty() {
@@ -3118,11 +3195,57 @@ impl<T: Default> PositionMap<T> {
         }
     }
 
+    fn reset(&mut self, len: usize)
+    where
+        T: ClearBucket,
+    {
+        for bucket in &mut self.by_pos {
+            bucket.clear_bucket();
+        }
+        if self.by_pos.len() < len {
+            self.by_pos.resize_with(len, T::default);
+        }
+        if self.overflow_occupied > 0 {
+            for (key, value) in self
+                .overflow_keys
+                .iter_mut()
+                .zip(self.overflow_values.iter_mut())
+            {
+                if key.take().is_some() {
+                    value.clear_bucket();
+                }
+            }
+            self.overflow_occupied = 0;
+        }
+    }
+
     fn iter_overflow_mut(&mut self) -> impl Iterator<Item = (DescriptorPosition, &mut T)> {
         self.overflow_keys
             .iter()
             .zip(self.overflow_values.iter_mut())
             .filter_map(|(key, value)| key.map(|position| (position, value)))
+    }
+}
+
+trait ClearBucket {
+    fn clear_bucket(&mut self);
+}
+
+impl<T> ClearBucket for Vec<T> {
+    #[inline]
+    fn clear_bucket(&mut self) {
+        self.clear();
+    }
+}
+
+impl<T: Default> Default for PositionMap<T> {
+    fn default() -> Self {
+        Self {
+            by_pos: Vec::new(),
+            overflow_keys: Vec::new(),
+            overflow_values: Vec::new(),
+            overflow_occupied: 0,
+        }
     }
 }
 
@@ -3149,16 +3272,6 @@ struct LiveParents {
 }
 
 impl LiveParents {
-    // Propagation and release ordering run in separate phases. Reuse the
-    // edge buffer for packed parent slots and retire the expansion marks.
-    fn into_release_order(mut self) -> ReleaseOrder {
-        self.edges.clear();
-        ReleaseOrder {
-            parents: self.edges,
-            ..ReleaseOrder::default()
-        }
-    }
-
     fn propagate(
         &mut self,
         dependencies: &[(DescriptorLocation, DescriptorLocation)],
@@ -3222,20 +3335,55 @@ impl LiveParents {
 enum ParentHomes<'a> {
     FlatMap(&'a FlatIdMap<DescriptorPosition, FlatIdSet<DescriptorLocation>>),
     Flat(&'a [(DescriptorPosition, Vec<DescriptorLocation>)]),
+    Compact {
+        compact: &'a crate::descriptors::descriptor_lifetimes::CompactLocations,
+        predecessors: &'a FlowPredecessors<'a>,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum ParentEntries<'a> {
+    Slice(&'a [DescriptorLocation]),
+    Compact(
+        &'a [DescriptorLocation],
+        &'a crate::descriptors::descriptor_lifetimes::LocSet,
+    ),
+}
+
+impl<'a> ParentEntries<'a> {
+    #[inline]
+    fn for_each(self, mut f: impl FnMut(&'a DescriptorLocation)) {
+        match self {
+            Self::Slice(names) => names.iter().for_each(f),
+            Self::Compact(locs, set) => set.for_each_bit(|id| f(&locs[id as usize])),
+        }
+    }
 }
 
 impl<'a> ParentHomes<'a> {
-    fn get(self, at: DescriptorPosition) -> Option<&'a [DescriptorLocation]> {
+    fn get(self, at: DescriptorPosition) -> Option<ParentEntries<'a>> {
         match self {
             Self::FlatMap(map) => map
                 .get(&at)
                 .map(FlatIdSet::as_slice)
-                .filter(|names| !names.is_empty()),
+                .filter(|names| !names.is_empty())
+                .map(ParentEntries::Slice),
             Self::Flat(entries) => entries
                 .binary_search_by_key(&at, |(pos, _)| *pos)
                 .ok()
                 .map(|idx| entries[idx].1.as_slice())
-                .filter(|names| !names.is_empty()),
+                .filter(|names| !names.is_empty())
+                .map(ParentEntries::Slice),
+            Self::Compact {
+                compact,
+                predecessors,
+            } => {
+                let set = match predecessors.position_index(at) {
+                    Some(idx) => compact.set_at_pos(idx),
+                    None => compact.set_at_overflow(at),
+                }?;
+                (!set.is_empty()).then_some(ParentEntries::Compact(&compact.locs, set))
+            }
         }
     }
 }
@@ -3407,7 +3555,7 @@ fn record_parent_homes(
             && let Some(parents) = parents_at(at)
         {
             let target = live.entry_mut(at, predecessors);
-            target.extend(parents.iter().cloned());
+            parents.for_each(|parent| target.push(parent.clone()));
         }
     }
     // A live child loan that has no direct must-authorized slot at `at` (for
@@ -3419,9 +3567,7 @@ fn record_parent_homes(
             && let Some(parents) = parents_at(at)
         {
             let target = live.entry_mut(at, predecessors);
-            for parent in parents {
-                target.push(parent.clone());
-            }
+            parents.for_each(|parent| target.push(parent.clone()));
         }
     }
     let mut record = |at: DescriptorPosition, children: &FlatIdSet<DescriptorLocation>| {
@@ -3430,13 +3576,13 @@ fn record_parent_homes(
         // Another home of this child is never a parent to release after it.
         if let Some(parents) = parents_at(at) {
             let target = dependencies.entry_mut(at, predecessors);
-            for parent in parents {
+            parents.for_each(|parent| {
                 if !children.contains(parent) {
                     for child in children {
                         target.push((child.clone(), parent.clone()));
                     }
                 }
-            }
+            });
         }
     };
     for (&at, children) in &child.authorized {
