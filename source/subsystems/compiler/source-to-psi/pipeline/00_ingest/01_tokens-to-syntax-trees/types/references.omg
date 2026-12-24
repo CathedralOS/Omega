@@ -116,51 +116,52 @@ machine static_operand(
     }
 }
 
-// Large cold frame payloads (Probe, StaticTarget, TypeFallback) live in
-// depth-indexed side arrays on `Stack` so `TypeFrame` stays compact.
+data AppliedFrame [copy] {
+    base: u64;
+    level: u64;
+    separator: u64;
+    head_end: u64;
+    target: |ids|::Identifier;
+    after_member: |input|::ParserCursor;
+}
+
+data BorrowFrame [copy] {
+    access: u8;
+    lifetime: |ids|::Identifier;
+    allows_some: bool8;
+}
+
+data ColdFrame [copy] {
+    case CastTarget(site: |casts|::Site);
+    case SelectedReceiver(post_check: |args|::NamedPostCheck);
+    case AppliedRequirement(applied: AppliedFrame);
+    case Borrow(borrow: BorrowFrame);
+    case Application(call: |args|::Application);
+}
+
+// Large cold frame payloads live in `frame_cold[depth]` (alongside `probes`,
+// `static_targets`, `type_fallbacks`) so `TypeFrame` stays 24 B instead of 320 B.
 public data TypeFrame [copy] {
     case Constant(request: Embedded);
     case TypePrimary(level: u64);
-    case CastTarget(site: |casts|::Site);
-    case SelectedReceiver(post_check: |args|::NamedPostCheck);
+    case CastTarget;
+    case SelectedReceiver;
     case StaticType(base: u64, has_bracket_probe: bool8);
     case ZeroValue(base: u64, level: u64);
-    case AppliedRequirement(base: u64, level: u64, separator: u64, head_end: u64, target: |ids|::Identifier, after_member: |input|::ParserCursor);
-    case Borrow(access: u8, lifetime: |ids|::Identifier, allows_some: bool8);
-    case Application(call: |args|::Application);
+    case AppliedRequirement;
+    case Borrow;
+    case Application;
     case BracketElement;
 }
 
 public data SmallFrame [copy] {
-    case CastTarget(site: |casts|::Site);
-    case SelectedReceiver(post_check: |args|::NamedPostCheck);
+    case CastTarget;
+    case SelectedReceiver;
     case ZeroValue(base: u64, level: u64);
-    case AppliedRequirement(base: u64, level: u64, separator: u64, head_end: u64, target: |ids|::Identifier, after_member: |input|::ParserCursor);
-    case Borrow(access: u8, lifetime: |ids|::Identifier, allows_some: bool8);
-    case Application(call: |args|::Application);
+    case AppliedRequirement;
+    case Borrow;
+    case Application;
     case BracketElement;
-}
-
-machine expand_small_frame(
-    frame: SmallFrame
-) -> TypeFrame {
-    match frame {
-        SmallFrame::CastTarget { site } -> TypeFrame::CastTarget { site: site },
-        SmallFrame::SelectedReceiver { post_check } -> TypeFrame::SelectedReceiver { post_check: post_check },
-        SmallFrame::ZeroValue { base, level } -> TypeFrame::ZeroValue { base: base, level: level },
-        SmallFrame::AppliedRequirement { base, level, separator, head_end, target, after_member } ->
-            TypeFrame::AppliedRequirement {
-                base: base,
-                level: level,
-                separator: separator,
-                head_end: head_end,
-                target: target,
-                after_member: after_member
-            },
-        SmallFrame::Borrow { access, lifetime, allows_some } -> TypeFrame::Borrow { access: access, lifetime: lifetime, allows_some: allows_some },
-        SmallFrame::Application { call } -> TypeFrame::Application { call: call },
-        SmallFrame::BracketElement -> TypeFrame::BracketElement
-    }
 }
 
 // Large step payloads (`Action`, `TypeReferenceNode`, `expressions::Step`)
@@ -249,7 +250,8 @@ machine next_domain_constraint(
                         allows_some: false,
                         start: argument_start
                     };
-                    stack.pending_frame = SmallFrame::Application { call: call };
+                    stack.pending_frame = SmallFrame::Application;
+                    stack.pending_cold = ColdFrame::Application { call: call };
                     stack.pending_frame_rest = |input|::cursor_advance(stream, rest);
                     Step::EnterPending
                 },
@@ -364,7 +366,8 @@ machine begin_generic(
                 allows_some: allows_some,
                 start: start
             };
-            stack.pending_frame = SmallFrame::Application { call: call };
+            stack.pending_frame = SmallFrame::Application;
+            stack.pending_cold = ColdFrame::Application { call: call };
             stack.pending_frame_rest = cursor;
             Step::EnterPending
         }
@@ -692,7 +695,8 @@ machine finish_argument(
             transition |args|::push_argument(@mutable stack.pending_arguments, current) {
                 false -> Step::Stop { result: TypeResult::Incomplete },
                 true -> {
-                    stack.pending_frame = SmallFrame::Application { call: call };
+                    stack.pending_frame = SmallFrame::Application;
+                    stack.pending_cold = ColdFrame::Application { call: call };
                     stack.pending_frame_rest = |input|::cursor_advance(stream, cursor);
                     Step::EnterPending
                 }
@@ -782,7 +786,10 @@ machine access_mode(
     let parsed: |input|::ReferenceAccess = |input|::take_reference_access(source, stream, cursor);
     let access: u8 = parsed.mode;
     let rest: |input|::ParserCursor = parsed.rest;
-    stack.pending_frame = SmallFrame::Borrow { access: access, lifetime: lifetime, allows_some: allows_some };
+    stack.pending_frame = SmallFrame::Borrow;
+    stack.pending_cold = ColdFrame::Borrow {
+        borrow: BorrowFrame { access: access, lifetime: lifetime, allows_some: allows_some }
+    };
     stack.pending_frame_rest = rest;
     Step::EnterPending
 }
@@ -941,15 +948,20 @@ machine unwind(
     requires frame_slot < 128u64 {
     transition frame {
         TypeFrame::Constant { .. } -> Step::Stop { result: TypeResult::Incomplete },
-        TypeFrame::SelectedReceiver { post_check } -> {
-            let index: u64 = current.arena_index as u64;
-            transition cursor.pos == cursor.end && index > 0 && index <= tables.type_references.nodes.length && tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Generic {
-                false -> Step::Stop { result: TypeResult::Incomplete },
-                true -> {
-                    stack.pending_selection_post_check = post_check;
-                    stack.pending_selection_position = |generic|::SelectionPosition::Expression;
-                    Step::SelectionPending
-                }
+        TypeFrame::SelectedReceiver -> {
+            transition stack.frame_cold[frame_slot] {
+                ColdFrame::SelectedReceiver { post_check } -> {
+                    let index: u64 = current.arena_index as u64;
+                    transition cursor.pos == cursor.end && index > 0 && index <= tables.type_references.nodes.length && tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Generic {
+                        false -> Step::Stop { result: TypeResult::Incomplete },
+                        true -> {
+                            stack.pending_selection_post_check = post_check;
+                            stack.pending_selection_position = |generic|::SelectionPosition::Expression;
+                            Step::SelectionPending
+                        }
+                    }
+                },
+                _ -> Step::Stop { result: TypeResult::Incomplete }
             }
         },
         TypeFrame::StaticType { base,.. } -> {
@@ -985,40 +997,60 @@ machine unwind(
             stack.expressions.base = base;
             set_expr(stack, |expr_suffixes|::finish_zero_value(stream, @mutable tables.expressions, @stack.expressions, level, current, cursor))
         },
-        TypeFrame::AppliedRequirement { base, level, separator, target, after_member,.. } -> {
-            stack.expressions.base = base;
-            let index: u64 = current.arena_index as u64;
-            transition cursor.pos == cursor.end && cursor.end > 0 && index > 0 && index <= tables.type_references.nodes.length && (tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Generic
-                    || tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::StaticSelection) {
-                false -> Step::Stop { result: TypeResult::Incomplete },
-                true ->
-                    set_expr(
-                        stack,
-                        |expr_suffixes|::begin_applied_requirement(
-                            source,
-                            stream,
-                            @mutable tables.expressions,
-                            @mutable tables.type_references,
-                            @mutable stack.expressions,
-                            level,
-                            current,
-                            (cursor.end as u64) - 1u64,
-                            separator,
-                            target,
-                            after_member
-                        )
-                    )
+        TypeFrame::AppliedRequirement -> {
+            transition stack.frame_cold[frame_slot] {
+                ColdFrame::AppliedRequirement { applied } -> {
+                    stack.expressions.base = applied.base;
+                    let index: u64 = current.arena_index as u64;
+                    transition cursor.pos == cursor.end && cursor.end > 0 && index > 0 && index <= tables.type_references.nodes.length && (tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Generic
+                            || tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::StaticSelection) {
+                        false -> Step::Stop { result: TypeResult::Incomplete },
+                        true ->
+                            set_expr(
+                                stack,
+                                |expr_suffixes|::begin_applied_requirement(
+                                    source,
+                                    stream,
+                                    @mutable tables.expressions,
+                                    @mutable tables.type_references,
+                                    @mutable stack.expressions,
+                                    applied.level,
+                                    current,
+                                    (cursor.end as u64) - 1u64,
+                                    applied.separator,
+                                    applied.target,
+                                    applied.after_member
+                                )
+                            )
+                    }
+                },
+                _ -> Step::Stop { result: TypeResult::Incomplete }
             }
         },
-        TypeFrame::CastTarget { site } -> {
-            transition cursor.pos > 0 {
-                true -> set_cast(stack, |casts|::target (source, stream, site, current, cursor)),
-                false -> Step::Stop { result: TypeResult::Incomplete }
+        TypeFrame::CastTarget -> {
+            transition stack.frame_cold[frame_slot] {
+                ColdFrame::CastTarget { site } -> {
+                    transition cursor.pos > 0 {
+                        true -> set_cast(stack, |casts|::target (source, stream, site, current, cursor)),
+                        false -> Step::Stop { result: TypeResult::Incomplete }
+                    }
+                },
+                _ -> Step::Stop { result: TypeResult::Incomplete }
             }
         },
-        TypeFrame::Application { call } -> finish_argument(source, stream, cursor, call, current, stack, @mutable tables.type_references),
-        TypeFrame::Borrow { access, lifetime,.. } ->
-            set_emit(stack, |types|::TypeReferenceNode::Reference { referee: current, access: access, lifetime: lifetime }, cursor),
+        TypeFrame::Application -> {
+            transition stack.frame_cold[frame_slot] {
+                ColdFrame::Application { call } -> finish_argument(source, stream, cursor, call, current, stack, @mutable tables.type_references),
+                _ -> Step::Stop { result: TypeResult::Incomplete }
+            }
+        },
+        TypeFrame::Borrow -> {
+            transition stack.frame_cold[frame_slot] {
+                ColdFrame::Borrow { borrow } ->
+                    set_emit(stack, |types|::TypeReferenceNode::Reference { referee: current, access: borrow.access, lifetime: borrow.lifetime }, cursor),
+                _ -> Step::Stop { result: TypeResult::Incomplete }
+            }
+        },
         TypeFrame::BracketElement -> {
             let code: u8 = |input|::cursor_code(stream, cursor);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
@@ -1123,12 +1155,14 @@ public data Stack {
     without_domain_suffix: bool8;
     pending_arguments: |args|::HandleList;
     frames: [TypeFrame; 128];
+    frame_cold: [ColdFrame; 128];
     probes: [Probe; 128];
     static_targets: [StaticTarget; 128];
     type_fallbacks: [|expr_state|::TypeFallback; 128];
     depth: u64;
     pending_static: StaticTarget;
     pending_frame: SmallFrame;
+    pending_cold: ColdFrame;
     pending_frame_rest: |input|::ParserCursor;
     pending_selection_post_check: |args|::NamedPostCheck;
     pending_selection_position: |generic|::SelectionPosition;
@@ -1181,7 +1215,8 @@ public machine parse_domain_argument_handles_with_stack(
         true -> {
             initialize(stack);
             let call: |args|::Application = |args|::Application { target: |args|::Target::DomainIndices, .. };
-            stack.pending_frame = SmallFrame::Application { call: call };
+            stack.pending_frame = SmallFrame::Application;
+            stack.pending_cold = ColdFrame::Application { call: call };
             stack.pending_frame_rest = |input|::cursor_advance(stream, cursor);
             let first: Step = Step::EnterPending;
             transition run(source, stream, generation, tables, stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
@@ -2305,7 +2340,8 @@ machine cast_step(
                 result: TypeResult::Refused { error: TypeError::Expression { issue: issue }, site: cursor }
             },
         |casts|::Action::Target { site, cursor } -> {
-            stack.pending_frame = SmallFrame::CastTarget { site: site };
+            stack.pending_frame = SmallFrame::CastTarget;
+            stack.pending_cold = ColdFrame::CastTarget { site: site };
             stack.pending_frame_rest = cursor;
             Step::EnterPending
         },
@@ -2323,7 +2359,8 @@ machine cast_step(
                                 start: stack.pending_arguments.argument_count,
                                 allows_some: false
                             };
-                            stack.pending_frame = SmallFrame::Application { call: call };
+                            stack.pending_frame = SmallFrame::Application;
+                            stack.pending_cold = ColdFrame::Application { call: call };
                             stack.pending_frame_rest = |input|::cursor_advance(stream, rest);
                             Step::EnterPending
                         },
@@ -2419,7 +2456,8 @@ machine advance_type(
                                         start: stack.pending_arguments.argument_count,
                                         ..
                                     };
-                                    stack.pending_frame = SmallFrame::Application { call: call };
+                                    stack.pending_frame = SmallFrame::Application;
+                                    stack.pending_cold = ColdFrame::Application { call: call };
                                     stack.pending_frame_rest = cursor;
                                     Step::EnterPending
                                 }
@@ -2528,13 +2566,16 @@ machine advance_type(
                         false -> Step::Stop { result: TypeResult::Incomplete },
                         true -> {
                             stack.expressions.base = level + 1;
-                            stack.pending_frame = SmallFrame::AppliedRequirement {
-                                separator: separator,
-                                base: base,
-                                head_end: head_end,
-                                level: level,
-                                target: target,
-                                after_member: rest
+                            stack.pending_frame = SmallFrame::AppliedRequirement;
+                            stack.pending_cold = ColdFrame::AppliedRequirement {
+                                applied: AppliedFrame {
+                                    separator: separator,
+                                    base: base,
+                                    head_end: head_end,
+                                    level: level,
+                                    target: target,
+                                    after_member: rest
+                                }
                             };
                             stack.pending_frame_rest = cursor;
                             Step::EnterPending
@@ -2602,47 +2643,78 @@ machine advance_type(
         Step::Domain { base, first, rest } -> next_domain_constraint(stream, rest, base, first, @mutable tables.type_references, stack),
         Step::EnterPending -> {
             let rest: |input|::ParserCursor = stack.pending_frame_rest;
-            let frame: TypeFrame = expand_small_frame(stack.pending_frame);
+            let pending: SmallFrame = stack.pending_frame;
             transition depth < stack.frames.length {
                 false -> Step::Stop { result: TypeResult::Incomplete },
                 true -> {
-                    stack.frames[depth] = frame;
                     stack.depth = depth + 1;
                     let start: u64 = stack.pending_arguments.argument_count;
-                    transition frame {
-                        TypeFrame::AppliedRequirement { head_end,.. } -> {
-                            transition {
-                                head_end == rest.end -> begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, stack, start),
-                                head_end > rest.pos && head_end < rest.end -> {
-                                    // Validate just the first generic before retaining the full selection.
-                                    mutable head: |input|::ParserCursor = rest;
-                                    head.end = (head_end) as u32;
-                                    stack.pending_frame = SmallFrame::SelectedReceiver {
-                                        post_check: |args|::NamedPostCheck {
-                                            authored: rest,
-                                            application_only: false,
-                                            domain_target: false,
-                                            checkpoint: |trees|::operand_checkpoint(tables)
-                                        }
-                                    };
-                                    stack.pending_frame_rest = head;
-                                    Step::EnterPending
+                    transition pending {
+                        SmallFrame::CastTarget -> {
+                            stack.frames[depth] = TypeFrame::CastTarget;
+                            stack.frame_cold[depth] = stack.pending_cold;
+                            enter_type(source, stream, rest, generation, tables, stack, start, false)
+                        },
+                        SmallFrame::SelectedReceiver -> {
+                            stack.frames[depth] = TypeFrame::SelectedReceiver;
+                            stack.frame_cold[depth] = stack.pending_cold;
+                            begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, stack, start)
+                        },
+                        SmallFrame::ZeroValue { base, level } -> {
+                            stack.frames[depth] = TypeFrame::ZeroValue { base: base, level: level };
+                            enter_type(source, stream, rest, generation, tables, stack, start, false)
+                        },
+                        SmallFrame::AppliedRequirement -> {
+                            stack.frames[depth] = TypeFrame::AppliedRequirement;
+                            stack.frame_cold[depth] = stack.pending_cold;
+                            transition stack.pending_cold {
+                                ColdFrame::AppliedRequirement { applied } -> {
+                                    let head_end: u64 = applied.head_end;
+                                    transition {
+                                        head_end == rest.end ->
+                                            begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, stack, start),
+                                        head_end > rest.pos && head_end < rest.end -> {
+                                            // Validate just the first generic before retaining the full selection.
+                                            mutable head: |input|::ParserCursor = rest;
+                                            head.end = (head_end) as u32;
+                                            stack.pending_frame = SmallFrame::SelectedReceiver;
+                                            stack.pending_cold = ColdFrame::SelectedReceiver {
+                                                post_check: |args|::NamedPostCheck {
+                                                    authored: rest,
+                                                    application_only: false,
+                                                    domain_target: false,
+                                                    checkpoint: |trees|::operand_checkpoint(tables)
+                                                }
+                                            };
+                                            stack.pending_frame_rest = head;
+                                            Step::EnterPending
+                                        },
+                                        _ -> Step::Stop { result: TypeResult::Incomplete }
+                                    }
                                 },
                                 _ -> Step::Stop { result: TypeResult::Incomplete }
                             }
                         },
-                        TypeFrame::SelectedReceiver { .. } ->
-                            begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, stack, start),
-                        TypeFrame::StaticType { .. } -> {
-                            let operand: |generic|::TypeOperand = static_operand(stack.static_targets[depth]);
-                            transition operand.as_value {
-                                true -> Step::Evaluate { request: Embedded::CallValue, cursor: rest },
-                                false -> enter_type(source, stream, rest, generation, tables, stack, start, false)
+                        SmallFrame::Borrow -> {
+                            stack.frames[depth] = TypeFrame::Borrow;
+                            stack.frame_cold[depth] = stack.pending_cold;
+                            transition stack.pending_cold {
+                                ColdFrame::Borrow { borrow } -> enter_type(source, stream, rest, generation, tables, stack, start, borrow.allows_some),
+                                _ -> Step::Stop { result: TypeResult::Incomplete }
                             }
                         },
-                        TypeFrame::Application { call } -> enter_argument(source, stream, rest, generation, call, start, stack, tables),
-                        TypeFrame::Borrow { allows_some,.. } -> enter_type(source, stream, rest, generation, tables, stack, start, allows_some),
-                        _ -> enter_type(source, stream, rest, generation, tables, stack, start, false)
+                        SmallFrame::Application -> {
+                            stack.frames[depth] = TypeFrame::Application;
+                            stack.frame_cold[depth] = stack.pending_cold;
+                            transition stack.pending_cold {
+                                ColdFrame::Application { call } -> enter_argument(source, stream, rest, generation, call, start, stack, tables),
+                                _ -> Step::Stop { result: TypeResult::Incomplete }
+                            }
+                        },
+                        SmallFrame::BracketElement -> {
+                            stack.frames[depth] = TypeFrame::BracketElement;
+                            enter_type(source, stream, rest, generation, tables, stack, start, false)
+                        }
                     }
                 }
             }

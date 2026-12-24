@@ -629,10 +629,11 @@ public machine begin_named_pattern(
         true -> {
             transition stack.frames[depth - 1] {
                 |st|::Frame::Match -> {
-                    mutable next: |arms|::Frame = stack.match_frames[depth - 1];
-                    next.decomposition = |records|::retain_pattern(source, table, types, handle);
+                    let next: |arms|::Frame = stack.match_frames[depth - 1];
+                    let pattern: |values|::TableDestructurePattern = |records|::retain_pattern(source, table, types, handle);
+                    stack.match_decompositions[depth - 1] = pattern;
                     let first: u64 = stack.match_fields.used;
-                    transition next.decomposition.head.arena_index != 0 {
+                    transition pattern.head.arena_index != 0 {
                         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                         true -> |mexpr|::named_pattern(source, stream, |input|::cursor_advance(stream, opening), table, stack, depth - 1, next, first, false)
                     }

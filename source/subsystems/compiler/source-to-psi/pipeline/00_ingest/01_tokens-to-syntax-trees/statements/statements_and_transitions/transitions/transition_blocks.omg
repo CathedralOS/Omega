@@ -678,7 +678,12 @@ machine named_or_value(
                         binding_base: parser.expressions.matches.bound,
                         ..
                     };
-                    frame.decomposition = |records|::retain_pattern(source, @mutable tables.expressions, @mutable tables.type_references, handle);
+                    mutable decomposition: |values|::TableDestructurePattern = |records|::retain_pattern(
+                        source,
+                        @mutable tables.expressions,
+                        @mutable tables.type_references,
+                        handle
+                    );
                     let first: u64 = parser.expressions.match_fields.used;
                     let start: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
                     let fields: |expr_state|::ExpressionResult = read_fields(
@@ -689,6 +694,7 @@ machine named_or_value(
                         tables,
                         parser,
                         @mutable frame,
+                        @mutable decomposition,
                         first,
                         false,
                         129
@@ -697,17 +703,17 @@ machine named_or_value(
                         |expr_state|::ExpressionResult::Parsed { .. } -> {
                             let offset: u64 = row.count;
                             transition {
-                                offset >= row.fields.length || frame.decomposition.head.arena_index == 0 -> |expr_state|::ExpressionResult::Incomplete,
-                                !|named_fields|::publish(source, @mutable tables.expressions, @mutable parser.expressions.matches, @mutable frame, @mutable parser.expressions.match_fields, first) ->
+                                offset >= row.fields.length || decomposition.head.arena_index == 0 -> |expr_state|::ExpressionResult::Incomplete,
+                                !|named_fields|::publish(source, @mutable tables.expressions, @mutable parser.expressions.matches, @mutable frame, @mutable decomposition, @mutable parser.expressions.match_fields, first) ->
                                     |expr_state|::ExpressionResult::Incomplete,
-                                !|outcome_proof_selectors|::bind(source, @tables.statements.dispatches, @mutable parser.expressions.matches, @mutable frame) ->
+                                !|outcome_proof_selectors|::bind(source, @tables.statements.dispatches, @mutable parser.expressions.matches, @mutable frame, @decomposition) ->
                                     |expr_state|::ExpressionResult::Incomplete,
                                 tuple && frame.duplicate.end > frame.duplicate.start ->
                                     |expr_state|::ExpressionResult::Refused {
                                         error: |expr_state|::ExpressionError::DuplicateArmBinding { name: frame.duplicate },
                                         site: cursor
                                     },
-                                tuple && frame.decomposition.proof_selectors.count != 0 ->
+                                tuple && decomposition.proof_selectors.count != 0 ->
                                     |expr_state|::ExpressionResult::Refused {
                                         error: |expr_state|::ExpressionError::TupleProofSelector,
                                         site: cursor
@@ -717,7 +723,7 @@ machine named_or_value(
                                 _ -> {
                                     row.fields[offset] = |flow|::DispatchPattern {
                                         capture: capture,
-                                        pattern: |values|::MatchPattern::Destructure { pattern: frame.decomposition }
+                                        pattern: |values|::MatchPattern::Destructure { pattern: decomposition }
                                     };
                                     row.duplicate = frame.duplicate;
                                     fields
@@ -743,14 +749,15 @@ machine read_fields(
     tables: @mutable |trees|::SyntaxTreeTables,
     parser: @mutable |refs|::Stack,
     frame: @mutable |arms|::Frame,
+    decomposition: @mutable |values|::TableDestructurePattern,
     first: u64,
     after_field: bool8,
     remaining: u64
 ) -> |expr_state|::ExpressionResult
     terminates by remaining {
-    transition |named_fields|::parse(source, stream, cursor, @mutable parser.expressions.match_fields, frame, first, after_field) {
+    transition |named_fields|::parse(source, stream, cursor, @mutable parser.expressions.match_fields, decomposition, first, after_field) {
         |named_fields|::Result::ProofSelectors { start } ->
-            |outcome_proof_selectors|::parse(source, stream, start, generation, @mutable tables.statements.dispatches, frame),
+            |outcome_proof_selectors|::parse(source, stream, start, generation, @mutable tables.statements.dispatches, decomposition),
         |named_fields|::Result::Parsed { rest } -> |expr_state|::ExpressionResult::Parsed { handle: |spans|::PageHandle { .. }, rest: rest },
         |named_fields|::Result::Incomplete -> |expr_state|::ExpressionResult::Incomplete,
         |named_fields|::Result::Expected { code, site } -> |expr_state|::ExpressionResult::Expected { code: code, site: site },
@@ -772,7 +779,7 @@ machine read_fields(
                             },
                         remaining == 0 || !|named_fields|::append(@mutable parser.expressions.match_fields, field.member, |values|::MatchFieldAction::Equal { value: handle }) ->
                             |expr_state|::ExpressionResult::Incomplete,
-                        _ -> read_fields(source, stream, rest, generation, tables, parser, frame, first, true, remaining - 1)
+                        _ -> read_fields(source, stream, rest, generation, tables, parser, frame, decomposition, first, true, remaining - 1)
                     }
                 },
                 _ -> test

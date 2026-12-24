@@ -517,7 +517,7 @@ public machine fast_match_start_arm_leaf(
                                 arena_index: (expr_slot + 1u64) as u32,
                                 generation: generation
                             };
-                            stack.match_frames[parent_depth].decomposition = |values|::TableDestructurePattern { .. };
+                            stack.match_decompositions[parent_depth] = |values|::TableDestructurePattern { .. };
                             stack.match_frames[parent_depth].duplicate = |tokens|::TokenSpan { .. };
                             stack.match_frames[parent_depth].guard = |rel|::PageHandle { .. };
                             stack.fast_pos = rhs_pos;
@@ -566,7 +566,15 @@ public machine fast_match_close_leaf(
         _ -> {
             mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
             rest_cursor.pos = (pos) as u32;
-            transition |arms|::push(stream, table, @mutable stack.matches, @stack.match_frames[parent_depth], handle, rest_cursor) {
+            transition |arms|::push(
+                    stream,
+                    table,
+                    @mutable stack.matches,
+                    @stack.match_frames[parent_depth],
+                    @stack.match_decompositions[parent_depth],
+                    handle,
+                    rest_cursor
+                ) {
                 false -> |st|::FAST_LEAF_INCOMPLETE,
                 true -> {
                     let m_arm_base: u64 = stack.match_frames[parent_depth].arm_base;

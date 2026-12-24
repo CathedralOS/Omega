@@ -217,6 +217,7 @@ public data ExpressionStack {
     starts: [u32; 129];
     frames: [Frame; 128];
     match_frames: [|arms|::Frame; 128];
+    match_decompositions: [|values|::TableDestructurePattern; 128];
     field_value_frames: [|named_fields|::TestField; 128];
     call_frames: [CallFrame; 128];
     struct_frames: [|constructors|::StructLiteralFrame; 128];
