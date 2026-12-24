@@ -89,7 +89,6 @@
 1 source-rust/subsystems/interpreter/host/src/execution/host_imports/numerics/scalar_record.rs
 1 source-rust/subsystems/interpreter/instructions/calls/boundary_calls.rs
 1 source-rust/subsystems/interpreter/instructions/execution/scalar_operations/trapping.rs
-3 source-rust/subsystems/interpreter/instructions/vm.rs
 1 source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/binding.rs
 1 source-rust/subsystems/interpreter/memory/custody/affine_frontier.rs
 1 source-rust/subsystems/interpreter/memory/references/origin_backings.rs
