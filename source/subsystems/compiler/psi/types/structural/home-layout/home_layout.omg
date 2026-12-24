@@ -593,6 +593,197 @@ machine not_eligible(
     }
 }
 
+machine bounded_int_nonzero_info(
+    field: FieldDecl,
+    sum_req_len: u64,
+    total_allowed: bool8
+) -> ZeroSentinelSumInfo {
+    transition !is_fixed_native_integer(field.is_fixed, field.is_address, field.bits) || field.bounded_contains_zero {
+        true -> not_eligible(),
+        false -> {
+            let total_ok: bool8 = total_allowed && sum_req_len == 0u64 && bounded_covers_all_nonzero(
+                field.is_signed,
+                field.bits,
+                field.bounded_min,
+                field.bounded_max
+            );
+            ZeroSentinelSumInfo {
+                eligible: true,
+                integer_bits: field.bits,
+                is_signed: field.is_signed,
+                total: total_ok
+            }
+        }
+    }
+}
+
+machine refined_int_nonzero_info(
+    props: @[PropNode],
+    field: FieldDecl,
+    sum_req_len: u64,
+    total_allowed: bool8
+) -> ZeroSentinelSumInfo {
+    transition !is_fixed_native_integer(field.is_fixed, field.is_address, field.bits) {
+        true -> not_eligible(),
+        false ->
+            match !proposition_proves_nonzero(props, field.refinement_prop, true, 0u64, false, 0u32) {
+                true -> not_eligible(),
+                false -> {
+                    let total_ok: bool8 = total_allowed && sum_req_len == 0u64 && proposition_is_exact_nonzero(
+                        props,
+                        field.refinement_prop,
+                        true,
+                        0u64,
+                        field.is_signed,
+                        false,
+                        0u32
+                    );
+                    ZeroSentinelSumInfo {
+                        eligible: true,
+                        integer_bits: field.bits,
+                        is_signed: field.is_signed,
+                        total: total_ok
+                    }
+                }
+            }
+    }
+}
+
+machine scalar_int_nonzero_info(
+    props: @[PropNode],
+    field: FieldDecl,
+    sum_req_start: u64,
+    sum_req_len: u64,
+    payload_case: u32,
+    sum_path_hash: u64,
+    total_allowed: bool8
+) -> ZeroSentinelSumInfo {
+    transition !is_fixed_native_integer(field.is_fixed, field.is_address, field.bits) {
+        true -> not_eligible(),
+        false ->
+            match !any_requires_proves(props, sum_req_start, sum_req_len, sum_path_hash, true, payload_case) {
+                true -> not_eligible(),
+                false -> {
+                    let total_ok: bool8 = total_allowed && exact_single_require(
+                        props,
+                        sum_req_start,
+                        sum_req_len,
+                        sum_path_hash,
+                        field.is_signed,
+                        true,
+                        payload_case
+                    );
+                    ZeroSentinelSumInfo {
+                        eligible: true,
+                        integer_bits: field.bits,
+                        is_signed: field.is_signed,
+                        total: total_ok
+                    }
+                }
+            }
+    }
+}
+
+machine wrapped_scalar_int_nonzero_info(
+    props: @[PropNode],
+    child: StructuralTypeDecl,
+    inner: FieldDecl,
+    sum_req_start: u64,
+    sum_req_len: u64,
+    payload_case: u32,
+    next_sum_hash: u64,
+    inner_hash: u64,
+    total_allowed: bool8
+) -> ZeroSentinelSumInfo {
+    let proved: bool8 = any_requires_proves(props, child.requires_start, child.requires_len, inner_hash, false, 0u32) || any_requires_proves(
+        props,
+        sum_req_start,
+        sum_req_len,
+        next_sum_hash,
+        true,
+        payload_case
+    );
+    transition !proved {
+        true -> not_eligible(),
+        false -> {
+            let exact_child: bool8 = sum_req_len == 0u64 && exact_single_require(
+                props,
+                child.requires_start,
+                child.requires_len,
+                inner_hash,
+                inner.is_signed,
+                false,
+                0u32
+            );
+            let exact_sum: bool8 = child.requires_len == 0u64 && exact_single_require(
+                props,
+                sum_req_start,
+                sum_req_len,
+                next_sum_hash,
+                inner.is_signed,
+                true,
+                payload_case
+            );
+            let total_ok: bool8 = total_allowed && !child.owns_linear_claim && !child.has_scalar_restriction && (exact_child || exact_sum);
+            ZeroSentinelSumInfo {
+                eligible: true,
+                integer_bits: inner.bits,
+                is_signed: inner.is_signed,
+                total: total_ok
+            }
+        }
+    }
+}
+
+machine find_packed_wrapper_inner_field(
+    fields: @[FieldDecl],
+    child: StructuralTypeDecl
+) -> u64 {
+    transition child.shape_kind != SHAPE_RECORD || child.record_storage != STORAGE_PACKED {
+        true -> fields.length,
+        false ->
+            match child.fields_start <= fields.length && child.fields_len <= fields.length - child.fields_start {
+                false -> fields.length,
+                true -> unique_live_field_step(fields, child.fields_start, 0u64, child.fields_len, false, 0u64)
+            }
+    }
+}
+
+data PackedWrapperLookup [copy] {
+    found: bool8;
+    child_index: u64;
+    inner_index: u64;
+}
+
+machine resolve_packed_wrapper(
+    types: @[StructuralTypeDecl],
+    types_len: u64,
+    fields: @[FieldDecl],
+    child_type_id: u32
+) -> PackedWrapperLookup
+    requires types_len <= types.length {
+    let child_index: u64 = find_type_step(types, 0u64, types_len, child_type_id);
+    transition child_index < types_len {
+        false -> PackedWrapperLookup { found: false, child_index: 0u64, inner_index: 0u64 },
+        true -> {
+            let child: StructuralTypeDecl = types[child_index];
+            let inner_index: u64 = find_packed_wrapper_inner_field(fields, child);
+            transition inner_index < fields.length {
+                false -> PackedWrapperLookup { found: false, child_index: 0u64, inner_index: 0u64 },
+                true ->
+                    match fields[inner_index].has_explicit_storage {
+                        true -> PackedWrapperLookup { found: false, child_index: 0u64, inner_index: 0u64 },
+                        false -> PackedWrapperLookup {
+                                found: true,
+                                child_index: child_index,
+                                inner_index: inner_index
+                            }
+                    }
+            }
+        }
+    }
+}
+
 machine field_nonzero_info(
     types: @[StructuralTypeDecl],
     types_len: u64,
@@ -613,224 +804,66 @@ machine field_nonzero_info(
     transition field.has_explicit_storage {
         true -> not_eligible(),
         false -> {
-            transition field.kind == FIELD_BOUNDED_INT {
-                true -> {
-                    transition !is_fixed_native_integer(field.is_fixed, field.is_address, field.bits) || field.bounded_contains_zero {
-                        true -> not_eligible(),
-                        false -> {
-                            let tot: bool8 = total_allowed && sum_req_len == 0u64 && bounded_covers_all_nonzero(
-                                field.is_signed,
-                                field.bits,
-                                field.bounded_min,
-                                field.bounded_max
-                            );
-                            ZeroSentinelSumInfo {
-                                eligible: true,
-                                integer_bits: field.bits,
-                                is_signed: field.is_signed,
-                                total: tot
+            transition field.kind != FIELD_STRUCTURAL {
+                true ->
+                    match field.kind == FIELD_BOUNDED_INT {
+                        true -> bounded_int_nonzero_info(field, sum_req_len, total_allowed),
+                        false ->
+                            match field.kind == FIELD_REFINED_INT {
+                                true -> refined_int_nonzero_info(props, field, sum_req_len, total_allowed),
+                                false ->
+                                    match field.kind == FIELD_SCALAR_INT {
+                                        true -> scalar_int_nonzero_info(props, field, sum_req_start, sum_req_len, payload_case, sum_path_hash, total_allowed),
+                                        false -> not_eligible()
+                                    }
                             }
-                        }
-                    }
-                },
+                    },
                 false -> {
-                    transition field.kind == FIELD_REFINED_INT {
+                    let can_descend: bool8 = visited_len <= MAX_WRAPPER_DEPTH && !visited_contains_step(visited, 0u64, visited_len, field.child_type_id);
+                    let wrapper: PackedWrapperLookup = match can_descend {
+                        false -> PackedWrapperLookup { found: false, child_index: 0u64, inner_index: 0u64 },
+                        true -> resolve_packed_wrapper(types, types_len, fields, field.child_type_id)
+                    };
+                    transition wrapper.found && wrapper.child_index < types_len && wrapper.inner_index < fields.length && visited_len <= MAX_WRAPPER_DEPTH {
+                        false -> not_eligible(),
                         true -> {
-                            transition !is_fixed_native_integer(field.is_fixed, field.is_address, field.bits) {
-                                true -> not_eligible(),
+                            let child: StructuralTypeDecl = types[wrapper.child_index];
+                            let inner: FieldDecl = fields[wrapper.inner_index];
+                            let next_sum_hash: u64 = hash_path_step(sum_path_hash, 2u64, inner.id);
+                            let inner_hash: u64 = hash_path_step(0u64, 2u64, inner.id);
+                            let is_fixed_scalar: bool8 = inner.kind == FIELD_SCALAR_INT && is_fixed_native_integer(inner.is_fixed, inner.is_address, inner.bits);
+                            transition is_fixed_scalar {
+                                true ->
+                                    wrapped_scalar_int_nonzero_info(
+                                        props,
+                                        child,
+                                        inner,
+                                        sum_req_start,
+                                        sum_req_len,
+                                        payload_case,
+                                        next_sum_hash,
+                                        inner_hash,
+                                        total_allowed
+                                    ),
                                 false -> {
-                                    transition !proposition_proves_nonzero(props, field.refinement_prop, true, 0u64, false, 0u32) {
-                                        true -> not_eligible(),
-                                        false -> {
-                                            let tot: bool8 = total_allowed && sum_req_len == 0u64 && proposition_is_exact_nonzero(
-                                                props,
-                                                field.refinement_prop,
-                                                true,
-                                                0u64,
-                                                field.is_signed,
-                                                false,
-                                                0u32
-                                            );
-                                            ZeroSentinelSumInfo {
-                                                eligible: true,
-                                                integer_bits: field.bits,
-                                                is_signed: field.is_signed,
-                                                total: tot
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            transition field.kind == FIELD_SCALAR_INT {
-                                true -> {
-                                    transition !is_fixed_native_integer(field.is_fixed, field.is_address, field.bits) {
-                                        true -> not_eligible(),
-                                        false -> {
-                                            transition !any_requires_proves(props, sum_req_start, sum_req_len, sum_path_hash, true, payload_case) {
-                                                true -> not_eligible(),
-                                                false -> {
-                                                    let tot: bool8 = total_allowed && exact_single_require(
-                                                        props,
-                                                        sum_req_start,
-                                                        sum_req_len,
-                                                        sum_path_hash,
-                                                        field.is_signed,
-                                                        true,
-                                                        payload_case
-                                                    );
-                                                    ZeroSentinelSumInfo {
-                                                        eligible: true,
-                                                        integer_bits: field.bits,
-                                                        is_signed: field.is_signed,
-                                                        total: tot
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    transition field.kind == FIELD_STRUCTURAL {
-                                        false -> not_eligible(),
-                                        true -> {
-                                            transition visited_len > MAX_WRAPPER_DEPTH || visited_contains_step(visited, 0u64, visited_len, field.child_type_id) {
-                                                true -> not_eligible(),
-                                                false -> {
-                                                    let child_index: u64 = find_type_step(types, 0u64, types_len, field.child_type_id);
-                                                    transition child_index < types_len {
-                                                        false -> not_eligible(),
-                                                        true -> {
-                                                            let child: StructuralTypeDecl = types[child_index];
-                                                            transition child.shape_kind != SHAPE_RECORD || child.record_storage != STORAGE_PACKED {
-                                                                true -> not_eligible(),
-                                                                false -> {
-                                                                    let cf_s: u64 = child.fields_start;
-                                                                    let cf_l: u64 = child.fields_len;
-                                                                    transition cf_s <= fields.length {
-                                                                        false -> not_eligible(),
-                                                                        true -> {
-                                                                            transition cf_l <= fields.length - cf_s {
-                                                                                false -> not_eligible(),
-                                                                                true -> {
-                                                                                    let inner_index: u64 = unique_live_field_step(
-                                                                                        fields,
-                                                                                        cf_s,
-                                                                                        0u64,
-                                                                                        cf_l,
-                                                                                        false,
-                                                                                        0u64
-                                                                                    );
-                                                                                    transition inner_index < fields.length {
-                                                                                        false -> not_eligible(),
-                                                                                        true -> {
-                                                                                            let inner: FieldDecl = fields[inner_index];
-                                                                                            transition inner.has_explicit_storage {
-                                                                                                true -> not_eligible(),
-                                                                                                false -> {
-                                                                                                    let next_sum_hash: u64 = hash_path_step(
-                                                                                                        sum_path_hash,
-                                                                                                        2u64,
-                                                                                                        inner.id
-                                                                                                    );
-                                                                                                    let inner_hash: u64 = hash_path_step(0u64, 2u64, inner.id);
-                                                                                                    transition inner.kind == FIELD_SCALAR_INT
-                                                                                                            && is_fixed_native_integer(
-                                                                                                            inner.is_fixed,
-                                                                                                            inner.is_address,
-                                                                                                            inner.bits
-                                                                                                        ) {
-                                                                                                        true -> {
-                                                                                                            let proved: bool8 = any_requires_proves(
-                                                                                                                props,
-                                                                                                                child.requires_start,
-                                                                                                                child.requires_len,
-                                                                                                                inner_hash,
-                                                                                                                false,
-                                                                                                                0u32
-                                                                                                            ) || any_requires_proves(
-                                                                                                                props,
-                                                                                                                sum_req_start,
-                                                                                                                sum_req_len,
-                                                                                                                next_sum_hash,
-                                                                                                                true,
-                                                                                                                payload_case
-                                                                                                            );
-                                                                                                            transition !proved {
-                                                                                                                true -> not_eligible(),
-                                                                                                                false -> {
-                                                                                                                    let exact_child: bool8 = sum_req_len == 0u64
-                                                                                                                        && exact_single_require(
-                                                                                                                        props,
-                                                                                                                        child.requires_start,
-                                                                                                                        child.requires_len,
-                                                                                                                        inner_hash,
-                                                                                                                        inner.is_signed,
-                                                                                                                        false,
-                                                                                                                        0u32
-                                                                                                                    );
-                                                                                                                    let exact_sum: bool8 = child.requires_len == 0u64
-                                                                                                                        && exact_single_require(
-                                                                                                                        props,
-                                                                                                                        sum_req_start,
-                                                                                                                        sum_req_len,
-                                                                                                                        next_sum_hash,
-                                                                                                                        inner.is_signed,
-                                                                                                                        true,
-                                                                                                                        payload_case
-                                                                                                                    );
-                                                                                                                    let tot: bool8 = total_allowed
-                                                                                                                        && !child.owns_linear_claim
-                                                                                                                        && !child.has_scalar_restriction
-                                                                                                                        && (exact_child || exact_sum);
-                                                                                                                    ZeroSentinelSumInfo {
-                                                                                                                        eligible: true,
-                                                                                                                        integer_bits: inner.bits,
-                                                                                                                        is_signed: inner.is_signed,
-                                                                                                                        total: tot
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        },
-                                                                                                        false -> {
-                                                                                                            mutable next_visited: [u32; 10] = visited;
-                                                                                                            next_visited[visited_len] = field.child_type_id;
-                                                                                                            let next_total_allowed: bool8 = total_allowed
-                                                                                                                && !child.owns_linear_claim && !child.has_scalar_restriction
-                                                                                                                && child.requires_len == 0u64;
-                                                                                                            field_nonzero_info(
-                                                                                                                types,
-                                                                                                                types_len,
-                                                                                                                fields,
-                                                                                                                props,
-                                                                                                                inner,
-                                                                                                                sum_req_start,
-                                                                                                                sum_req_len,
-                                                                                                                payload_case,
-                                                                                                                next_sum_hash,
-                                                                                                                next_visited,
-                                                                                                                visited_len + 1u64,
-                                                                                                                next_total_allowed
-                                                                                                            )
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    mutable next_visited: [u32; 10] = visited;
+                                    next_visited[visited_len] = field.child_type_id;
+                                    let next_total_allowed: bool8 = total_allowed && !child.owns_linear_claim && !child.has_scalar_restriction
+                                        && child.requires_len == 0u64;
+                                    field_nonzero_info(
+                                        types,
+                                        types_len,
+                                        fields,
+                                        props,
+                                        inner,
+                                        sum_req_start,
+                                        sum_req_len,
+                                        payload_case,
+                                        next_sum_hash,
+                                        next_visited,
+                                        visited_len + 1u64,
+                                        next_total_allowed
+                                    )
                                 }
                             }
                         }
@@ -838,6 +871,55 @@ machine field_nonzero_info(
                 }
             }
         }
+    }
+}
+
+machine payload_case_zero_sentinel_info(
+    types: @[StructuralTypeDecl],
+    types_len: u64,
+    fields: @[FieldDecl],
+    props: @[PropNode],
+    decl: StructuralTypeDecl,
+    empty_case: CaseDecl,
+    payload_case: CaseDecl
+) -> ZeroSentinelSumInfo
+    requires types_len <= types.length {
+    let empty_bounds_ok: bool8 = empty_case.fields_start <= fields.length && empty_case.fields_len <= fields.length - empty_case.fields_start;
+    let payload_bounds_ok: bool8 = payload_case.fields_start <= fields.length && payload_case.fields_len <= fields.length - payload_case.fields_start;
+    transition empty_bounds_ok && payload_bounds_ok {
+        false -> not_eligible(),
+        true ->
+            match has_live_field_step(fields, empty_case.fields_start, 0u64, empty_case.fields_len) {
+                true -> not_eligible(),
+                false -> {
+                    let payload_field_index: u64 = unique_live_field_step(fields, payload_case.fields_start, 0u64, payload_case.fields_len, false, 0u64);
+                    transition payload_field_index < fields.length {
+                        false -> not_eligible(),
+                        true -> {
+                            let payload_field: FieldDecl = fields[payload_field_index];
+                            let path_hash_case: u64 = hash_path_step(0u64, 1u64, payload_case.id);
+                            let path_hash_field: u64 = hash_path_step(path_hash_case, 2u64, payload_field.id);
+                            mutable visited: [u32; 10];
+                            visited[0u64] = decl.id;
+                            let sum_total_allowed: bool8 = !decl.owns_linear_claim && !decl.has_scalar_restriction;
+                            field_nonzero_info(
+                                types,
+                                types_len,
+                                fields,
+                                props,
+                                payload_field,
+                                decl.requires_start,
+                                decl.requires_len,
+                                payload_case.id,
+                                path_hash_field,
+                                visited,
+                                1u64,
+                                sum_total_allowed
+                            )
+                        }
+                    }
+                }
+            }
     }
 }
 
@@ -853,62 +935,14 @@ public machine sum_zero_sentinel_info(
     transition decl.shape_kind != SHAPE_SUM || decl.cases_len != 2u64 {
         true -> not_eligible(),
         false -> {
-            let cs0: u64 = decl.cases_start;
-            transition cs0 < cases.length && cs0 <= 1000000u64 {
+            let first_case_index: u64 = decl.cases_start;
+            transition first_case_index < cases.length && first_case_index <= 1000000u64 {
                 false -> not_eligible(),
                 true -> {
-                    let cs1: u64 = cs0 + 1u64;
-                    transition cs1 < cases.length {
+                    let second_case_index: u64 = first_case_index + 1u64;
+                    transition second_case_index < cases.length {
                         false -> not_eligible(),
-                        true -> {
-                            let c0: CaseDecl = cases[cs0];
-                            let c1: CaseDecl = cases[cs1];
-                            let c0_s: u64 = c0.fields_start;
-                            let c0_l: u64 = c0.fields_len;
-                            let c1_s: u64 = c1.fields_start;
-                            let c1_l: u64 = c1.fields_len;
-                            transition c0_s <= fields.length && c1_s <= fields.length {
-                                false -> not_eligible(),
-                                true -> {
-                                    transition c0_l <= fields.length - c0_s && c1_l <= fields.length - c1_s {
-                                        false -> not_eligible(),
-                                        true -> {
-                                            transition has_live_field_step(fields, c0_s, 0u64, c0_l) {
-                                                true -> not_eligible(),
-                                                false -> {
-                                                    let pf_idx: u64 = unique_live_field_step(fields, c1_s, 0u64, c1_l, false, 0u64);
-                                                    transition pf_idx < fields.length {
-                                                        false -> not_eligible(),
-                                                        true -> {
-                                                            let pf: FieldDecl = fields[pf_idx];
-                                                            let path_h0: u64 = hash_path_step(0u64, 1u64, c1.id);
-                                                            let path_h1: u64 = hash_path_step(path_h0, 2u64, pf.id);
-                                                            mutable visited: [u32; 10];
-                                                            visited[0u64] = decl.id;
-                                                            let sum_total_allowed: bool8 = !decl.owns_linear_claim && !decl.has_scalar_restriction;
-                                                            field_nonzero_info(
-                                                                types,
-                                                                types_len,
-                                                                fields,
-                                                                props,
-                                                                pf,
-                                                                decl.requires_start,
-                                                                decl.requires_len,
-                                                                c1.id,
-                                                                path_h1,
-                                                                visited,
-                                                                1u64,
-                                                                sum_total_allowed
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        true -> payload_case_zero_sentinel_info(types, types_len, fields, props, decl, cases[first_case_index], cases[second_case_index])
                     }
                 }
             }
