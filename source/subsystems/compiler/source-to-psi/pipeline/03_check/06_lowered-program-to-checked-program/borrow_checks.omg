@@ -1345,6 +1345,20 @@ machine peel_window_base_call(
     }
 }
 
+machine call_arg_type_compatible(
+    pool: @|lowered_types|::TypePool,
+    formal: u32,
+    actual: u32
+) -> bool8 {
+    |lowered_types|::types_compatible(pool, formal, actual) || (|lowered_types|::type_kind(pool, formal) == |lowered_types|::TY_KIND_REFERENCE
+        && |lowered_types|::type_kind(pool, actual) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(pool, formal) == |lowered_types|::REF_ACCESS_SHARED
+        && |lowered_types|::type_data_b(pool, actual) == |lowered_types|::REF_ACCESS_MUTABLE && |lowered_types|::types_compatible(
+        pool,
+        |lowered_types|::type_data_a(pool, formal),
+        |lowered_types|::type_data_a(pool, actual)
+    ))
+}
+
 machine finish_call_temporaries(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -1480,7 +1494,7 @@ machine finish_call_temporaries(
                                 }
                             }
                         },
-                        !|lowered_types|::types_compatible(@facts.pool, formal, argument.type_id) -> none,
+                        !call_arg_type_compatible(@facts.pool, formal, argument.type_id) -> none,
                         |value_storage|::reference_free(program, facts, formal) || |instruction_shapes|::literal_argument(program, facts, block_idx, id, argument, formal) || (argument.op == |lpir|::OP_CASE_INIT && argument.arg_b == 0) ->
                             finish_call_temporaries(
                                 program,
