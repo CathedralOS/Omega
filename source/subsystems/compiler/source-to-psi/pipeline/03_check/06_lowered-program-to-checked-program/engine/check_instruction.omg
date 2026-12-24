@@ -931,10 +931,26 @@ machine check_instruction(
                                         inst.type_id as u32,
                                         inst.arg_b,
                                         inst.arg_a as u64
-                                    ));
-                                    let upper_bound: i128 = match strict_midpoint {
+                                    ) || |index_bounds|::strict_midpoint_below_carrier(program, facts, machine_idx, block_idx, workspace, verdict, inst));
+                                    let sub_margin: u64 = |guards|::difference_bound_sub_const_margin(
+                                        program,
+                                        facts,
+                                        machine_idx,
+                                        inst.type_id as u32,
+                                        inst.arg_a,
+                                        inst.arg_b
+                                    );
+                                    let margin_upper: i128 = match sub_margin > 0u64 && (sub_margin as i128) <= carrier.maximum -% (a.minimum +% b.minimum) {
+                                        true -> carrier.maximum -% (sub_margin as i128),
+                                        false -> carrier.maximum
+                                    };
+                                    let mid_upper: i128 = match strict_midpoint {
                                         true -> carrier.maximum -% 1i128,
                                         false -> carrier.maximum
+                                    };
+                                    let upper_bound: i128 = match margin_upper < mid_upper {
+                                        true -> margin_upper,
+                                        false -> mid_upper
                                     };
                                     |cverdict|::Interval {
                                         known: true,

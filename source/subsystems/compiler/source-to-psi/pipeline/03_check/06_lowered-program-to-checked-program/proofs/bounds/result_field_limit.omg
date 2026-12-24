@@ -545,8 +545,9 @@ machine call_proves_result_peer(
         true -> program.ensures_field_bound_count,
         false -> program.ensures_field_bounds.length
     };
-    cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length && cid <= program.residual_ensures.length && !program.residual_ensures[cid - 1u64]
-        && scan_callee_peer(program, cid - 1u64, goal, 0u64, lim)
+    let valid: bool8 = cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length && cid <= program.residual_ensures.length
+        && !program.residual_ensures[cid - 1u64];
+    valid && (scan_callee_peer(program, cid - 1u64, goal, 0u64, lim) || call_preserves_ordered_fields(program, cid - 1u64, call_inst, goal))
 
     machine scan_callee_peer(
         program: @|ir|::LoweredProgram,
@@ -1748,6 +1749,107 @@ public machine proves_lower(
                 let base: |ir|::LoweredInst = |records|::instruction(program, first_init);
                 base.op == |ir|::OP_CALL || base.op == |ir|::OP_BOUNDARY_CALL || base.op == |ir|::OP_INDIRECT_CALL || base.op == |ir|::OP_CASE_INIT
                     || base.op == |ir|::OP_STRUCT_INIT || base.op == |ir|::OP_BLOCK_PARAM
+            }
+        }
+    }
+}
+
+// If the callee preserves both result.a == param.fa and result.b == param.fb from the
+// same argument, and the caller's entry guards order arg.fa <= arg.fb, then result.a <= result.b.
+machine call_preserves_ordered_fields(
+    program: @|ir|::LoweredProgram,
+    callee_slot: u64,
+    call_inst: |ir|::LoweredInst,
+    goal: |ir|::EnsuresFieldBound
+) -> bool8
+    requires callee_slot < program.machines.length {
+    let rfi_lim: u64 = match program.result_field_identity_count <= program.result_field_identities.length {
+        true -> program.result_field_identity_count,
+        false -> program.result_field_identities.length
+    };
+    let lo_id: u64 = find_rfi(program, callee_slot, goal.prefix_offsets[0], 0u64, rfi_lim);
+    let hi_id: u64 = find_rfi(program, callee_slot, goal.result_peer -| 1u32, 0u64, rfi_lim);
+    transition goal.strict || goal.result_peer == 0u32 || lo_id == 0u64 || hi_id == 0u64 || lo_id > program.result_field_identities.length || hi_id > program.result_field_identities.length {
+        true -> false,
+        false -> {
+            let lo_row: |ir|::ResultFieldIdentity = program.result_field_identities[lo_id - 1u64];
+            let hi_row: |ir|::ResultFieldIdentity = program.result_field_identities[hi_id - 1u64];
+            let callee: |ir|::LoweredMachine = program.machines[callee_slot];
+            let pstart: u64 = callee.param_start as u64;
+            let p_idx: u64 = (lo_row.parameter as u64) -| pstart;
+            let arg_pos: u64 = (call_inst.arg_b as u64) +| (p_idx -| 1u64);
+            let same_param: bool8 = lo_row.parameter != 0u32 && lo_row.parameter == hi_row.parameter && lo_row.source_has_field && hi_row.source_has_field
+                && p_idx > 0u64 && p_idx <= (callee.param_count as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length;
+            transition same_param {
+                false -> false,
+                true -> {
+                    let arg_val: u32 = program.args[arg_pos];
+                    let rec_local: u32 = |bounds|::stable_local(program, arg_val);
+                    let glim: u64 = match program.guard_count <= program.guards.length {
+                        true -> program.guard_count,
+                        false -> program.guards.length
+                    };
+                    rec_local != 0u32 && goal.owner < 4294967295u64 && lo_row.source_position < 4294967295u32 && hi_row.source_position < 4294967295u32
+                        && scan_ordered_pair(
+                        program,
+                        (goal.owner + 1u64) as u32,
+                        rec_local,
+                        lo_row.source_position + 1u32,
+                        hi_row.source_position + 1u32,
+                        0u64,
+                        glim
+                    )
+                }
+            }
+        }
+    }
+
+    machine find_rfi(
+        program: @|ir|::LoweredProgram,
+        callee_slot: u64,
+        pos: u32,
+        slot: u64,
+        limit: u64
+    ) -> u64
+        requires slot <= limit && limit <= program.result_field_identities.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> 0u64,
+            false -> {
+                let row: |ir|::ResultFieldIdentity = program.result_field_identities[slot];
+                transition row.owner == callee_slot && row.position == pos && !row.result_is_length && row.source_has_field {
+                    true -> slot + 1u64,
+                    false -> find_rfi(program, callee_slot, pos, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine scan_ordered_pair(
+        program: @|ir|::LoweredProgram,
+        caller: u32,
+        rec_local: u32,
+        lo_field: u32,
+        hi_field: u32,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= program.guards.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> false,
+            false -> {
+                let g: |ir|::EntryGuard = program.guards[slot];
+                let hit: bool8 = g.machine_id == caller && g.carrier == |types|::TYPE_U64 && match g.predicate {
+                    |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                        upper_prefix == 0u32 && !lower.is_length && !upper.is_length && lower.local == rec_local && upper.local == rec_local && lower.field == lo_field
+                            && upper.field == hi_field,
+                    _ -> false
+                };
+                transition hit {
+                    true -> true,
+                    false -> scan_ordered_pair(program, caller, rec_local, lo_field, hi_field, slot + 1u64, limit)
+                }
             }
         }
     }

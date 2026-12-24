@@ -1,4 +1,5 @@
 use proofs/bounds/branch_bounds.omg;
+use proofs/bounds/projection_bounds.omg;
 use proofs/bounds/integer_bounds.omg;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
@@ -297,7 +298,8 @@ machine check_integer_cast(
                         _ -> |branch_bounds|::carrier(from_width, signed)
                     };
                     let src_local: u32 = |branch_bounds|::stable_local(program, source);
-                    let input: |cverdict|::Interval = refine_cast_input_with_branches(
+                    let sub_lin_seed: |cverdict|::Interval = tighten_sub_cast_by_linear_guard(program, machine_idx, original, source, seed_input);
+                    let branch_input: |cverdict|::Interval = refine_cast_input_with_branches(
                         program,
                         facts,
                         verdict,
@@ -307,7 +309,17 @@ machine check_integer_cast(
                         src_local,
                         source,
                         0u64,
-                        seed_input
+                        sub_lin_seed
+                    );
+                    let input: |cverdict|::Interval = refine_cast_with_peers(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        block_local_slot,
+                        src_local,
+                        source,
+                        branch_input
                     );
                     let target: |cverdict|::Interval = |branch_bounds|::carrier(to_width, target_signed);
                     let fits: bool8 = match {
@@ -326,6 +338,519 @@ machine check_integer_cast(
                     }
                 }
             }
+        }
+    }
+}
+
+// W5-10: Tighten `(a - b) as u32` when entry guards contain `LinearRelation(a <= b + C)`.
+machine tighten_sub_cast_by_linear_guard(
+    program: @|lpir|::LoweredProgram,
+    machine_idx: u32,
+    carrier: u32,
+    source: u32,
+    prior: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    let peeled: u32 = |branch_bounds|::unique_immutable_init(program, source);
+    let pid: u64 = peeled as u64;
+    let glim: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    transition !prior.known || carrier != |lowered_types|::TYPE_U64 || machine_idx == 0u32 || pid == 0u64 || pid > program.insts.length || program.insts[pid - 1u64].op != |lpir|::OP_SUB
+            || program.insts[pid - 1u64].imm_u64 != 0u64 {
+        true -> prior,
+        false -> {
+            let sub: |lpir|::LoweredInst = program.insts[pid - 1u64];
+            let a_local: u32 = |branch_bounds|::stable_local(program, sub.arg_a);
+            let b_local: u32 = |branch_bounds|::stable_local(program, sub.arg_b);
+            transition a_local == 0u32 || b_local == 0u32 {
+                true -> prior,
+                false -> scan_sub_cast_lin(program, machine_idx, a_local, b_local, 0u64, glim, prior)
+            }
+        }
+    }
+}
+
+machine scan_sub_cast_lin(
+    program: @|lpir|::LoweredProgram,
+    machine_idx: u32,
+    a_local: u32,
+    b_local: u32,
+    slot: u64,
+    limit: u64,
+    acc: |cverdict|::Interval
+) -> |cverdict|::Interval
+    requires slot <= limit && limit <= program.guards.length
+    terminates by limit - slot {
+    transition slot == limit {
+        true -> acc,
+        false -> {
+            let g: |lpir|::EntryGuard = program.guards[slot];
+            let next: |cverdict|::Interval = match g.machine_id == machine_idx && g.carrier == |lowered_types|::TYPE_U64 {
+                false -> acc,
+                true ->
+                    match g.predicate {
+                        |lpir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } ->
+                            match left_a.local == a_local && left_a.field == 0u32 && !left_a.is_length && left_b.local == 0u32 && right.local == b_local
+                                    && right.field == 0u32 && !right.is_length && (right_const as i128) < acc.maximum && (right_const as i128) >= acc.minimum {
+                                true -> |cverdict|::Interval {
+                                        known: true,
+                                        minimum: acc.minimum,
+                                        maximum: right_const as i128
+                                    },
+                                false -> acc
+                            },
+                        _ -> acc
+                    }
+            };
+            scan_sub_cast_lin(program, machine_idx, a_local, b_local, slot + 1u64, limit, next)
+        }
+    }
+}
+
+// W5-9: Refine cast input using dominating comparisons against peers (e.g. `sc.first <= slot`
+// and `slot <= st.arr.length` where `st.arr` is a fixed-size array). Matches field reads via
+// `projection_bounds::same_path` and resolves fixed-array `OP_COLLECTION_LENGTH` intervals.
+machine refine_cast_with_peers(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    block_local_slot: u64,
+    src_local: u32,
+    src_val: u32,
+    prior: |cverdict|::Interval
+) -> |cverdict|::Interval
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    transition !prior.known {
+        true -> prior,
+        false ->
+            scan_peer_branches_d1(
+                program,
+                facts,
+                workspace,
+                verdict,
+                @workspace.branches[..],
+                @workspace.dominators[block_local_slot].positive,
+                @workspace.dominators[block_local_slot].negative,
+                src_local,
+                src_val,
+                0u64,
+                prior
+            )
+    }
+}
+
+machine cast_val_interval(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    val: u32
+) -> |cverdict|::Interval {
+    let base: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, val).range;
+    let p: u32 = |branch_bounds|::unique_immutable_init(program, val);
+    let pid: u64 = p as u64;
+    match pid > 0u64 && pid <= program.insts.length && program.insts[pid - 1u64].op == |lpir|::OP_COLLECTION_LENGTH {
+        false -> base,
+        true -> {
+            let col: u64 = program.insts[pid - 1u64].arg_a as u64;
+            let col_iv: |cverdict|::Interval = match col > 0u64 && |check_workspace|::inst_slot_in_window(workspace, col - 1u64) {
+                true -> |check_workspace|::collection_length_at(workspace, col - 1u64),
+                false -> |cverdict|::Interval { .. }
+            };
+            match col_iv.known {
+                true -> col_iv,
+                false -> base
+            }
+        }
+    }
+}
+
+machine same_cast_subject(
+    program: @|lpir|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    src_local: u32,
+    src_val: u32,
+    cand: u32
+) -> bool8 {
+    let cloc: u32 = |branch_bounds|::stable_local(program, cand);
+    let sp: u32 = |branch_bounds|::unique_immutable_init(program, src_val);
+    let cp: u32 = |branch_bounds|::unique_immutable_init(program, cand);
+    (cand != 0u32 && cand == src_val) || (src_local != 0u32 && cloc == src_local) || (sp != 0u32 && sp == cp) || (cand != 0u32 && src_val != 0u32
+        && (cand as u64) <= program.insts.length && (src_val as u64) <= program.insts.length && |projection_bounds|::same_path(
+        program,
+        @workspace.history,
+        cand,
+        src_val,
+        0u64,
+        program.insts.length
+    ))
+}
+
+machine narrow_with_iv(
+    op: u8,
+    ml: bool8,
+    peer_iv: |cverdict|::Interval,
+    want_true: bool8,
+    acc: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    let left_op: |branch_bounds|::Operand = match ml {
+        true -> |branch_bounds|::Operand { range: acc, .. },
+        false -> |branch_bounds|::Operand { range: peer_iv, .. }
+    };
+    let right_op: |branch_bounds|::Operand = match ml {
+        true -> |branch_bounds|::Operand { range: peer_iv, .. },
+        false -> |branch_bounds|::Operand { range: acc, .. }
+    };
+    match peer_iv.known {
+        false -> acc,
+        true -> |branch_bounds|::narrow_operand(|branch_bounds|::Branch { op: op, left: left_op, right: right_op,.. }, want_true, ml, !ml, acc)
+    }
+}
+
+machine narrow_atom_d0(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    src_local: u32,
+    src_val: u32,
+    op: u8,
+    lv: u32,
+    rv: u32,
+    want_true: bool8,
+    acc: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    let ml: bool8 = same_cast_subject(program, workspace, src_local, src_val, lv);
+    let mr: bool8 = same_cast_subject(program, workspace, src_local, src_val, rv);
+    transition !acc.known || ml == mr {
+        true -> acc,
+        false -> {
+            let peer_val: u32 = match ml {
+                true -> rv,
+                false -> lv
+            };
+            narrow_with_iv(op, ml, cast_val_interval(program, facts, workspace, verdict, peer_val), want_true, acc)
+        }
+    }
+}
+
+machine worklist_d0(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    src_local: u32,
+    src_val: u32,
+    ids: @mutable [u32],
+    want_true: bool8,
+    count: u64,
+    acc: |cverdict|::Interval,
+    remaining: u64
+) -> |cverdict|::Interval
+    terminates by remaining {
+    transition count == 0u64 || count > ids.length || remaining == 0u64 || !acc.known {
+        true -> acc,
+        false -> {
+            let nc: u64 = count - 1u64;
+            let vid: u32 = ids[nc];
+            let p: u32 = |branch_bounds|::unique_immutable_init(program, vid);
+            let pid: u64 = p as u64;
+            transition pid == 0u64 || pid > program.insts.length {
+                true -> worklist_d0(program, facts, workspace, verdict, src_local, src_val, ids, want_true, nc, acc, remaining - 1u64),
+                false -> {
+                    let row: |lpir|::LoweredInst = program.insts[pid - 1u64];
+                    let op: u8 = row.op;
+                    transition {
+                        ((op == |lpir|::OP_LOG_AND && want_true) || (op == |lpir|::OP_LOG_OR && !want_true)) && ids.length >= 2u64 && nc <= ids.length - 2u64 -> {
+                            ids[nc] = row.arg_a;
+                            ids[nc + 1u64] = row.arg_b;
+                            worklist_d0(program, facts, workspace, verdict, src_local, src_val, ids, want_true, nc + 2u64, acc, remaining - 1u64)
+                        },
+                        op == |lpir|::OP_LT || op == |lpir|::OP_LE || op == |lpir|::OP_GT || op == |lpir|::OP_GE || op == |lpir|::OP_EQ || op == |lpir|::OP_NE -> {
+                            let upd: |cverdict|::Interval = narrow_atom_d0(
+                                program,
+                                facts,
+                                workspace,
+                                verdict,
+                                src_local,
+                                src_val,
+                                op,
+                                row.arg_a,
+                                row.arg_b,
+                                want_true,
+                                acc
+                            );
+                            worklist_d0(program, facts, workspace, verdict, src_local, src_val, ids, want_true, nc, upd, remaining - 1u64)
+                        },
+                        _ -> worklist_d0(program, facts, workspace, verdict, src_local, src_val, ids, want_true, nc, acc, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_peer_branches_d0(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    branches: @[|branch_bounds|::Branch],
+    positive: @|branch_bounds|::BlockSet,
+    negative: @|branch_bounds|::BlockSet,
+    src_local: u32,
+    src_val: u32,
+    slot: u64,
+    acc: |cverdict|::Interval
+) -> |cverdict|::Interval
+    requires slot <= branches.length
+    terminates by branches.length - slot {
+    transition slot >= branches.length || (slot >= positive.limit && slot >= negative.limit) || !acc.known {
+        true -> acc,
+        false -> {
+            let yes: bool8 = |branch_bounds|::has_block(positive, slot);
+            let no: bool8 = |branch_bounds|::has_block(negative, slot);
+            let next: |cverdict|::Interval = match yes != no {
+                false -> acc,
+                true -> {
+                    let br: |branch_bounds|::Branch = branches[slot];
+                    let op: u8 = br.op;
+                    match {
+                        (op == |lpir|::OP_LOG_AND && yes) || (op == |lpir|::OP_LOG_OR && !yes) -> {
+                            mutable ids: [u32; 16];
+                            ids[0] = br.left_value;
+                            ids[1] = br.right_value;
+                            worklist_d0(program, facts, workspace, verdict, src_local, src_val, @mutable ids[..], yes, 2u64, acc, 32u64)
+                        },
+                        op == |lpir|::OP_LT || op == |lpir|::OP_LE || op == |lpir|::OP_GT || op == |lpir|::OP_GE || op == |lpir|::OP_EQ || op == |lpir|::OP_NE ->
+                            narrow_atom_d0(program, facts, workspace, verdict, src_local, src_val, op, br.left_value, br.right_value, yes, acc),
+                        _ -> acc
+                    }
+                }
+            };
+            scan_peer_branches_d0(program, facts, workspace, verdict, branches, positive, negative, src_local, src_val, slot + 1u64, next)
+        }
+    }
+}
+
+machine narrow_atom_d1(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    branches: @[|branch_bounds|::Branch],
+    positive: @|branch_bounds|::BlockSet,
+    negative: @|branch_bounds|::BlockSet,
+    src_local: u32,
+    src_val: u32,
+    op: u8,
+    lv: u32,
+    rv: u32,
+    want_true: bool8,
+    acc: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    let ml: bool8 = same_cast_subject(program, workspace, src_local, src_val, lv);
+    let mr: bool8 = same_cast_subject(program, workspace, src_local, src_val, rv);
+    transition !acc.known || ml == mr {
+        true -> acc,
+        false -> {
+            let peer_val: u32 = match ml {
+                true -> rv,
+                false -> lv
+            };
+            let raw_peer: |cverdict|::Interval = cast_val_interval(program, facts, workspace, verdict, peer_val);
+            let peer_iv: |cverdict|::Interval = match raw_peer.known {
+                true -> {
+                    let peer_local: u32 = |branch_bounds|::stable_local(program, peer_val);
+                    scan_peer_branches_d0(program, facts, workspace, verdict, branches, positive, negative, peer_local, peer_val, 0u64, raw_peer)
+                },
+                false -> raw_peer
+            };
+            narrow_with_iv(op, ml, peer_iv, want_true, acc)
+        }
+    }
+}
+
+machine worklist_d1(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    branches: @[|branch_bounds|::Branch],
+    positive: @|branch_bounds|::BlockSet,
+    negative: @|branch_bounds|::BlockSet,
+    src_local: u32,
+    src_val: u32,
+    ids: @mutable [u32],
+    want_true: bool8,
+    count: u64,
+    acc: |cverdict|::Interval,
+    remaining: u64
+) -> |cverdict|::Interval
+    terminates by remaining {
+    transition count == 0u64 || count > ids.length || remaining == 0u64 || !acc.known {
+        true -> acc,
+        false -> {
+            let nc: u64 = count - 1u64;
+            let vid: u32 = ids[nc];
+            let p: u32 = |branch_bounds|::unique_immutable_init(program, vid);
+            let pid: u64 = p as u64;
+            transition pid == 0u64 || pid > program.insts.length {
+                true ->
+                    worklist_d1(program, facts, workspace, verdict, branches, positive, negative, src_local, src_val, ids, want_true, nc, acc, remaining - 1u64),
+                false -> {
+                    let row: |lpir|::LoweredInst = program.insts[pid - 1u64];
+                    let op: u8 = row.op;
+                    transition {
+                        ((op == |lpir|::OP_LOG_AND && want_true) || (op == |lpir|::OP_LOG_OR && !want_true)) && ids.length >= 2u64 && nc <= ids.length - 2u64 -> {
+                            ids[nc] = row.arg_a;
+                            ids[nc + 1u64] = row.arg_b;
+                            worklist_d1(
+                                program,
+                                facts,
+                                workspace,
+                                verdict,
+                                branches,
+                                positive,
+                                negative,
+                                src_local,
+                                src_val,
+                                ids,
+                                want_true,
+                                nc + 2u64,
+                                acc,
+                                remaining - 1u64
+                            )
+                        },
+                        op == |lpir|::OP_LT || op == |lpir|::OP_LE || op == |lpir|::OP_GT || op == |lpir|::OP_GE || op == |lpir|::OP_EQ || op == |lpir|::OP_NE -> {
+                            let upd: |cverdict|::Interval = narrow_atom_d1(
+                                program,
+                                facts,
+                                workspace,
+                                verdict,
+                                branches,
+                                positive,
+                                negative,
+                                src_local,
+                                src_val,
+                                op,
+                                row.arg_a,
+                                row.arg_b,
+                                want_true,
+                                acc
+                            );
+                            worklist_d1(
+                                program,
+                                facts,
+                                workspace,
+                                verdict,
+                                branches,
+                                positive,
+                                negative,
+                                src_local,
+                                src_val,
+                                ids,
+                                want_true,
+                                nc,
+                                upd,
+                                remaining - 1u64
+                            )
+                        },
+                        _ ->
+                            worklist_d1(
+                                program,
+                                facts,
+                                workspace,
+                                verdict,
+                                branches,
+                                positive,
+                                negative,
+                                src_local,
+                                src_val,
+                                ids,
+                                want_true,
+                                nc,
+                                acc,
+                                remaining - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_peer_branches_d1(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    branches: @[|branch_bounds|::Branch],
+    positive: @|branch_bounds|::BlockSet,
+    negative: @|branch_bounds|::BlockSet,
+    src_local: u32,
+    src_val: u32,
+    slot: u64,
+    acc: |cverdict|::Interval
+) -> |cverdict|::Interval
+    requires slot <= branches.length
+    terminates by branches.length - slot {
+    transition slot >= branches.length || (slot >= positive.limit && slot >= negative.limit) || !acc.known {
+        true -> acc,
+        false -> {
+            let yes: bool8 = |branch_bounds|::has_block(positive, slot);
+            let no: bool8 = |branch_bounds|::has_block(negative, slot);
+            let next: |cverdict|::Interval = match yes != no {
+                false -> acc,
+                true -> {
+                    let br: |branch_bounds|::Branch = branches[slot];
+                    let op: u8 = br.op;
+                    match {
+                        (op == |lpir|::OP_LOG_AND && yes) || (op == |lpir|::OP_LOG_OR && !yes) -> {
+                            mutable ids: [u32; 16];
+                            ids[0] = br.left_value;
+                            ids[1] = br.right_value;
+                            worklist_d1(
+                                program,
+                                facts,
+                                workspace,
+                                verdict,
+                                branches,
+                                positive,
+                                negative,
+                                src_local,
+                                src_val,
+                                @mutable ids[..],
+                                yes,
+                                2u64,
+                                acc,
+                                32u64
+                            )
+                        },
+                        op == |lpir|::OP_LT || op == |lpir|::OP_LE || op == |lpir|::OP_GT || op == |lpir|::OP_GE || op == |lpir|::OP_EQ || op == |lpir|::OP_NE ->
+                            narrow_atom_d1(
+                                program,
+                                facts,
+                                workspace,
+                                verdict,
+                                branches,
+                                positive,
+                                negative,
+                                src_local,
+                                src_val,
+                                op,
+                                br.left_value,
+                                br.right_value,
+                                yes,
+                                acc
+                            ),
+                        _ -> acc
+                    }
+                }
+            };
+            scan_peer_branches_d1(program, facts, workspace, verdict, branches, positive, negative, src_local, src_val, slot + 1u64, next)
         }
     }
 }

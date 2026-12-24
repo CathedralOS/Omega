@@ -485,12 +485,18 @@ machine difference_order(
                 let direct_match: bool8 = pair.left == right && pair.right == left && pair.left_length == right_is_length && pair.right_length == left_is_length;
                 let sym_eq: bool8 = equal && pair.left == left && pair.right == right && pair.left_length == left_is_length && pair.right_length == right_is_length;
                 transition {
-                    pair.carrier == carrier && (direct_match || sym_eq) ->
-                        |branch_bounds|::Order {
-                            equal: !(pair.relation in |lpir|::ParameterRelation::Less),
-                            greater: !equal,
-                            ..
-                        },
+                    pair.carrier == carrier && (direct_match || sym_eq) -> {
+                        let res_eq: bool8 = prior.equal && !(pair.relation in |lpir|::ParameterRelation::Less);
+                        let res_gt: bool8 = prior.greater && !equal;
+                        match res_eq || res_gt {
+                            true -> |branch_bounds|::Order { equal: res_eq, greater: res_gt, .. },
+                            false -> |branch_bounds|::Order {
+                                    equal: !(pair.relation in |lpir|::ParameterRelation::Less),
+                                    greater: !equal,
+                                    ..
+                                }
+                        }
+                    },
                     _ ->
                         find_chain(
                             program,
@@ -529,12 +535,18 @@ machine difference_order(
                 let direct_match: bool8 = pair.left == right && pair.right == left && pair.left_length == right_is_length && pair.right_length == left_is_length;
                 let sym_eq: bool8 = equal && pair.left == left && pair.right == right && pair.left_length == left_is_length && pair.right_length == right_is_length;
                 transition {
-                    pair.owner == owner && pair.carrier == carrier && (direct_match || sym_eq) ->
-                        |branch_bounds|::Order {
-                            equal: !(pair.relation in |lpir|::ParameterRelation::Less),
-                            greater: !equal,
-                            ..
-                        },
+                    pair.owner == owner && pair.carrier == carrier && (direct_match || sym_eq) -> {
+                        let res_eq: bool8 = prior.equal && !(pair.relation in |lpir|::ParameterRelation::Less);
+                        let res_gt: bool8 = prior.greater && !equal;
+                        match res_eq || res_gt {
+                            true -> |branch_bounds|::Order { equal: res_eq, greater: res_gt, .. },
+                            false -> |branch_bounds|::Order {
+                                    equal: !(pair.relation in |lpir|::ParameterRelation::Less),
+                                    greater: !equal,
+                                    ..
+                                }
+                        }
+                    },
                     _ -> find(program, owner, carrier, left, left_is_length, right, right_is_length, prior, remaining - 1)
                 }
             }

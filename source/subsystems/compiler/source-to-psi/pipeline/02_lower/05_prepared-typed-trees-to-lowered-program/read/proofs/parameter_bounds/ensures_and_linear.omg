@@ -492,6 +492,44 @@ public machine compound(
             match {
                 diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && scalars && value.local != 0 && !value.is_length && upper.is_length && upper.local != 0 && upper.field == 0 && count > 0 && count <= 18446744073709551615i128 ->
                     retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::Window { start: value.local, buffer: upper.local, count: count as u64 }),
+                diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && scalars && value.local != 0 && !value.is_length && upper.local != 0 && upper.field == 0 && !upper.is_length && count > 0 && count <= 18446744073709551615i128 ->
+                    retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::SubConstUpper { value: value, upper: upper, delta: count as u64 }),
+                max_const ->
+                    retain_guard(program, target, typed.expr_types[test.left], |ir|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }),
+                _ ->
+                    value.local != 0 && lower.local != 0 && upper.local != 0 && upper.field == 0 && (scalars || span) && retain_guard(
+                        program,
+                        target,
+                        typed.expr_types[test.left],
+                        |ir|::ScalarGuard::DifferenceBound { value: value, lower: lower, upper: upper }
+                    )
+            }
+        },
+        comparison == |ir|::OP_GE && typed.expr_types[test.left] == typed.expr_types[test.right] && |tside|::type_kind(@typed.pool, typed.expr_types[test.left]) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, typed.expr_types[test.left]) == 0 && |tside|::type_data_b(@typed.pool, typed.expr_types[test.left]) <= 64 && binary_pair(tables, typed, test.left).valid && binary_pair(tables, typed, test.left).operator in |exprs|::BinaryOperator::Subtract -> {
+            let diff: Pair = binary_pair(tables, typed, test.left);
+            let value: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, target, test.right);
+            let upper: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, target, diff.left);
+            let lower: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, target, diff.right);
+            let rhs_const: i128 = natural(prepared, test.right);
+            let scalars: bool8 = value.field == 0 && lower.field == 0;
+            let span: bool8 = diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && upper.is_length && value.local == lower.local
+                && lower.field != 0 && !lower.is_length && value.field != lower.field && record_parameter(program, typed, value);
+            let max_const: bool8 = upper.local == 0 && scalars && value.local != 0 && lower.local != 0 && !value.is_length && !lower.is_length
+                && natural(prepared, diff.left) == 18446744073709551615i128;
+            match {
+                diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && lower.field == 0 && lower.local != 0 && !lower.is_length && upper.is_length && upper.local != 0 && upper.field == 0 && rhs_const > 0 && rhs_const <= 18446744073709551615i128 ->
+                    retain_guard(
+                        program,
+                        target,
+                        |tside|::TYPE_U64,
+                        |ir|::ScalarGuard::Window {
+                            start: lower.local,
+                            buffer: upper.local,
+                            count: rhs_const as u64
+                        }
+                    ),
+                diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && lower.field == 0 && lower.local != 0 && !lower.is_length && upper.local != 0 && upper.field == 0 && !upper.is_length && rhs_const > 0 && rhs_const <= 18446744073709551615i128 ->
+                    retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::SubConstUpper { value: lower, upper: upper, delta: rhs_const as u64 }),
                 max_const ->
                     retain_guard(program, target, typed.expr_types[test.left], |ir|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }),
                 _ ->
@@ -2320,6 +2358,25 @@ public machine retain_linear_relation(
                                 equal: true
                             }
                         ),
+                    // Case 5: `a - b <= C` / `a - b < C` / `a - b == C` -> `a <= b + C` (or `==`)
+                    lt.is_sub && lt.var_a.local != 0u32 && lt.sub_var.local != 0u32 && lt.constant == 0u64 && !rt.is_sub && rt.var_a.local == 0u32 && rt.var_b.local == 0u32 && (!strict || rt.constant >= 1u64) -> {
+                        let adj_const: u64 = match strict {
+                            true -> rt.constant -| 1u64,
+                            false -> rt.constant
+                        };
+                        retain_guard(
+                            program,
+                            target,
+                            |tside|::TYPE_U64,
+                            |ir|::ScalarGuard::LinearRelation {
+                                left_a: lt.var_a,
+                                left_b: |ir|::GuardSubject { .. },
+                                right: lt.sub_var,
+                                right_const: adj_const,
+                                equal: is_eq
+                            }
+                        )
+                    },
                     // Case 4: `a == b - C` or `b - C == a` (exact u64 subtraction implies `b == a + C`)
                     is_eq && !lt.is_sub && lt.var_a.local != 0u32 && lt.var_b.local == 0u32 && lt.constant == 0u64 && rt.is_sub && rt.sub_var.local == 0u32 && rt.var_a.local != 0u32 ->
                         retain_guard(
