@@ -44,7 +44,7 @@ public data ResolvedLayoutAdmissionResult [copy] {
 
 // Admit a current selected-form machine encoding by composing:
 // 1. `row_validation::validate_encoded_integrity` (roots & handle/context/frame match)
-// 2. `frame_address::validate_frame_layout` (slot alignment, bounds, and non-overlap)
+// 2. `frame_address::validate_frame_layout_with_scratch` (slot alignment, bounds, and non-overlap)
 // 3. `frame_protocol::validate_target_frame_protocol_encoding` (prologue/epilogue/continuation bytes & steps)
 // 4. `control_encoding::validate_alternative_row` (deferred control alternative row admission)
 // 5. `exit_requirements::validate_non_return_effects` (stack/memory/control exit discipline)
@@ -56,6 +56,7 @@ public machine admit_current_encoded_machine(
     frame_locals: @[|fa|::LocalSlotSpec],
     frame_loans: @[u32],
     frame_saves: @[|fa|::CalleeSaveSlot],
+    frame_sorted_ids_scratch: @mutable [u32],
     protocol_roots: |fp|::ProtocolRoots,
     frame_function_count: u64,
     protocol_rows: @[|fp|::FunctionProtocolRow],
@@ -97,7 +98,7 @@ public machine admit_current_encoded_machine(
                 provenance_kind: 0u64
             },
         false -> {
-            let fl_rc: u8 = |fa|::validate_frame_layout(frame_spec, frame_locals, frame_loans, frame_saves);
+            let fl_rc: u8 = |fa|::validate_frame_layout_with_scratch(frame_spec, frame_locals, frame_loans, frame_saves, frame_sorted_ids_scratch);
             match fl_rc != |fa|::FRAME_OK {
                 true -> CurrentEncodingAdmissionResult {
                         status: ENC_ERR_FRAME_LAYOUT,

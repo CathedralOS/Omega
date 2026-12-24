@@ -13,8 +13,6 @@ public const FRAME_ERR_UNKNOWN_LOAN: u8 = 5u8;
 public const FRAME_ERR_CALLEE_SAVE: u8 = 6u8;
 public const FRAME_ERR_CAPACITY: u8 = 7u8;
 
-public const MAX_LOCAL_SLOTS: u64 = 32u64;
-
 public data FrameLayoutSpec [copy] {
     frame_size_bytes: u64;
     red_zone_resident_bytes: u64;
@@ -448,16 +446,6 @@ public machine validate_frame_layout_with_scratch(
             false -> FRAME_OK
         }
     }
-}
-
-public machine validate_frame_layout(
-    spec: FrameLayoutSpec,
-    locals: @[LocalSlotSpec],
-    loans: @[u32],
-    callee_saves: @[CalleeSaveSlot]
-) -> u8 {
-    mutable sorted_ids: [u32; 32];
-    validate_frame_layout_with_scratch(spec, locals, loans, callee_saves, @mutable sorted_ids[..])
 }
 
 data SavedEndRes [copy] {
