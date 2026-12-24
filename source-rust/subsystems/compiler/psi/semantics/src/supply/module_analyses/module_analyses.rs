@@ -1026,7 +1026,7 @@ pub struct ModuleAnalyses<'m> {
     roster: Box<[&'m TerminalMachine]>,
     // Borrowed rows belong to this module. Rebinding a reusable bundle
     // must start with an empty index, even when machine IDs are unchanged.
-    qualification_changes: OnceLock<crate::structural_qualifications::MachineChangesIndex<'m>>,
+    qualification_changes: OnceLock<crate::structural_qualifications::MachineChangesIndex>,
     zeroed_cases: ZeroedCases<'m>,
     /// Positions of bodies that contain a dynamic call, ascending.
     dynamic_slots: OnceLock<Box<[usize]>>,
@@ -1034,8 +1034,9 @@ pub struct ModuleAnalyses<'m> {
     rows: [OnceLock<DescriptorRowFamily>; SLOT_KINDS],
     /// Borrowed-storage dataflow summaries, shared by the analyses this bundle
     /// builds over its borrowed-storage family. Built on the first such
-    /// analysis.
-    descriptor_summaries: OnceLock<ModuleSummaries<'m>>,
+    /// analysis. Family-backed tables match by `RowFamilyIdentity`, so they
+    /// carry `'static` empty slices and keep `ModuleAnalyses<'m>` covariant.
+    descriptor_summaries: OnceLock<ModuleSummaries<'static>>,
     /// Which calls may run while an owned value is out of borrowed storage,
     /// shared by every affine walk over the module. The tables fill on the
     /// first call inside an open window.
@@ -1442,14 +1443,34 @@ impl<'m> ModuleAnalyses<'m> {
     pub(crate) fn qualification_changes(
         &self,
         machine: MachineId,
-    ) -> &[&'m terminal_psi::StructuralQualificationChange] {
+    ) -> crate::structural_qualifications::MachineChanges<'_> {
         self.qualification_changes
             .get_or_init(|| {
                 crate::structural_qualifications::MachineChangesIndex::new(
                     &self.module.types.structural_qualification_changes,
                 )
             })
-            .for_machine(machine)
+            .for_machine(&self.module.types.structural_qualification_changes, machine)
+    }
+
+    pub(crate) fn assembly_disposals(&self) -> &[(MachineId, usize)] {
+        self.assembly_disposals
+            .get_or_init(|| {
+                let rows = &self.module.proofs.assembly_linear_disposals;
+                if rows.is_empty() {
+                    return Vec::new().into_boxed_slice();
+                }
+                let mut indexed: Vec<_> = rows
+                    .iter()
+                    .enumerate()
+                    .map(|(row_index, row)| (row.machine, row_index))
+                    .collect();
+                if indexed.len() > 1 && !indexed.is_sorted_by_key(|(machine, _)| *machine) {
+                    indexed.sort_by_key(|(machine, _)| *machine);
+                }
+                indexed.into_boxed_slice()
+            })
+            .as_ref()
     }
 
     /// Replay the package sites once for all consumers of this module's analyses.
@@ -1477,7 +1498,7 @@ impl<'m> ModuleAnalyses<'m> {
         &self.machine_slots
     }
 
-    pub(crate) fn borrowed_storage_summaries(&self) -> Option<&ModuleSummaries<'m>> {
+    pub(crate) fn borrowed_storage_summaries(&self) -> Option<&ModuleSummaries<'static>> {
         self.descriptor_summaries.get()
     }
 

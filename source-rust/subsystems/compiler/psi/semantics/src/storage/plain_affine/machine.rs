@@ -17,74 +17,6 @@ pub(crate) fn checked_type_permissions(
         .clone()
 }
 
-/// Where a walk takes its machine's borrowed-storage closure from when a
-/// `ModuleAnalyses` bundle built it. A trait object lets `MachineAffine`
-/// borrow the bundle without naming the bundle's module lifetime.
-pub(super) trait BorrowedStorageClosure {
-    fn borrowed_storage_closure(
-        &self,
-        root: semantic_vocabulary::MachineId,
-    ) -> Result<
-        crate::module_analyses::DescriptorRows<'_>,
-        crate::descriptor_results::DescriptorGraphError,
-    >;
-
-    /// A borrowed-storage analysis of rows this bundle returned, sharing the
-    /// bundle's callee summaries where the rows allow it.
-    fn borrowed_storage_analysis<'a>(
-        &'a self,
-        rows: &'a crate::module_analyses::DescriptorRows<'_>,
-    ) -> crate::descriptor_results::DescriptorAnalysis<'a>;
-
-    /// Sorted `(machine_id, row_index)` table for `module.proofs.assembly_linear_disposals`.
-    fn assembly_disposals(&self) -> &[(semantic_vocabulary::MachineId, usize)];
-}
-
-impl BorrowedStorageClosure for crate::module_analyses::ModuleAnalyses<'_> {
-    fn borrowed_storage_closure(
-        &self,
-        root: semantic_vocabulary::MachineId,
-    ) -> Result<
-        crate::module_analyses::DescriptorRows<'_>,
-        crate::descriptor_results::DescriptorGraphError,
-    > {
-        self.descriptor_closure(
-            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-            [root],
-        )
-    }
-
-    fn borrowed_storage_analysis<'a>(
-        &'a self,
-        rows: &'a crate::module_analyses::DescriptorRows<'_>,
-    ) -> crate::descriptor_results::DescriptorAnalysis<'a> {
-        self.analysis(
-            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-            rows,
-        )
-    }
-
-    fn assembly_disposals(&self) -> &[(semantic_vocabulary::MachineId, usize)] {
-        self.assembly_disposals
-            .get_or_init(|| {
-                let rows = &self.module().proofs.assembly_linear_disposals;
-                if rows.is_empty() {
-                    return Vec::new().into_boxed_slice();
-                }
-                let mut indexed: Vec<_> = rows
-                    .iter()
-                    .enumerate()
-                    .map(|(row_index, row)| (row.machine, row_index))
-                    .collect();
-                if indexed.len() > 1 && !indexed.is_sorted_by_key(|(machine, _)| *machine) {
-                    indexed.sort_by_key(|(machine, _)| *machine);
-                }
-                indexed.into_boxed_slice()
-            })
-            .as_ref()
-    }
-}
-
 pub(super) enum MachineTypeIndex<'s> {
     Borrowed(&'s crate::descriptor_lifetimes::StructuralTypeIndex<'s>),
     Owned(std::cell::OnceCell<crate::descriptor_lifetimes::StructuralTypeIndex<'s>>),
@@ -117,7 +49,7 @@ pub struct MachineAffine<'s> {
     pub(super) machine: &'s TerminalMachine,
     /// The bundle that builds this machine's closure, or `None` when the walk
     /// builds its own (`terminal_borrowed_storage_graph_from`).
-    pub(super) analyses: Option<&'s dyn BorrowedStorageClosure>,
+    pub(super) analyses: Option<&'s crate::module_analyses::ModuleAnalyses<'s>>,
     pub(super) graph: std::cell::OnceCell<
         Result<
             crate::module_analyses::DescriptorRows<'s>,
@@ -244,7 +176,10 @@ impl<'s> MachineAffine<'s> {
         crate::descriptor_results::DescriptorGraphError,
     > {
         match self.graph.get_or_init(|| match self.analyses {
-            Some(analyses) => analyses.borrowed_storage_closure(self.machine.id),
+            Some(analyses) => analyses.descriptor_closure(
+                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                [self.machine.id],
+            ),
             None => crate::descriptor_results::terminal_borrowed_storage_graph_from(
                 self.module,
                 [self.machine.id],
@@ -265,7 +200,10 @@ impl<'s> MachineAffine<'s> {
         graph: crate::module_analyses::DescriptorRowView<'r>,
     ) -> crate::descriptor_results::DescriptorAnalysis<'r> {
         match (self.analyses, self.graph.get()) {
-            (Some(analyses), Some(Ok(rows))) => analyses.borrowed_storage_analysis(rows),
+            (Some(analyses), Some(Ok(rows))) => analyses.analysis(
+                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                rows,
+            ),
             _ => crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
                 &self.module.types.structural_types,
                 graph,

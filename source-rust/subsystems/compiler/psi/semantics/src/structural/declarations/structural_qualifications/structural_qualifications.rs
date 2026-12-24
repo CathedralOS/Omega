@@ -313,15 +313,22 @@ fn contains_projected_membership(
     projected[1..last_index].binary_search_by(cmp).is_ok()
 }
 
-fn find_change_index(
-    changes: &[&StructuralQualificationChange],
-    target: (EdgeId, u32),
-) -> Option<usize> {
-    let pos = changes.partition_point(|row| (row.edge, row.argument_ordinal) < target);
+fn find_change_index(changes: MachineChanges<'_>, target: (EdgeId, u32)) -> Option<usize> {
+    let mut low = 0usize;
+    let mut high = changes.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        let row = &changes[mid];
+        if (row.edge, row.argument_ordinal) < target {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
     changes
-        .get(pos)
+        .get(low)
         .is_some_and(|row| (row.edge, row.argument_ordinal) == target)
-        .then_some(pos)
+        .then_some(low)
 }
 
 struct Declared<'a> {
@@ -789,7 +796,7 @@ use default_bindings::{
 };
 pub(crate) use default_bindings::{compute_type_defaults, default_domain_clause};
 use default_requirements::{call_restored_domains, call_restored_domains_at};
-pub(crate) use machine_validation::MachineChangesIndex;
+pub(crate) use machine_validation::{MachineChanges, MachineChangesIndex};
 use machine_validation::{byte_change_judgment, validate_machine};
 
 /// Check the exact membership transfers, domain theories and issuer routes.
@@ -958,8 +965,10 @@ fn validate_shape_from_facts_all(
         let root = permissions.select(&places);
         let changes = match (&shared_analyses, &owned_changes_index) {
             (Some(analyses), _) => analyses.qualification_changes(machine.id),
-            (None, Some(index)) => index.for_machine(machine.id),
-            (None, None) => &[],
+            (None, Some(index)) => {
+                index.for_machine(&module.types.structural_qualification_changes, machine.id)
+            }
+            (None, None) => MachineChanges::empty(),
         };
         errors.extend(validate_machine(rows, &places, changes, facts, &inhabitation, None).err());
         permissions.record(Ok(root));
@@ -1029,20 +1038,14 @@ pub fn byte_qualification_change_judgments_in(
     machine: &TerminalMachine,
     analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
 ) -> Judged<Vec<(EdgeId, bool)>> {
-    let mut changes: Vec<_> = module
-        .types
-        .structural_qualification_changes
-        .iter()
-        .filter(|change| change.machine == machine.id)
-        .collect();
-    if !changes.is_sorted_by_key(|change| (change.edge, change.argument_ordinal)) {
-        changes.sort_unstable_by_key(|change| (change.edge, change.argument_ordinal));
-    }
+    let changes_index = MachineChangesIndex::new(&module.types.structural_qualification_changes);
+    let changes =
+        changes_index.for_machine(&module.types.structural_qualification_changes, machine.id);
     byte_change_judgments(
         &DescriptorRowSource::new(module),
         machine,
         analysis,
-        &changes,
+        changes,
     )
 }
 
@@ -1065,12 +1068,13 @@ fn byte_change_judgments(
     rows: &DescriptorRowSource<'_, '_>,
     machine: &TerminalMachine,
     analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
-    changes: &[&StructuralQualificationChange],
+    changes: MachineChanges<'_>,
 ) -> Judged<Vec<(EdgeId, bool)>> {
     let module = rows.module();
     let places = Declared::new(machine)?;
-    if changes.windows(2).any(|pair| {
-        pair[0].edge == pair[1].edge && pair[0].argument_ordinal == pair[1].argument_ordinal
+    if (1..changes.len()).any(|i| {
+        changes[i - 1].edge == changes[i].edge
+            && changes[i - 1].argument_ordinal == changes[i].argument_ordinal
     }) {
         return malformed(
             Some(machine.id),
@@ -1103,7 +1107,7 @@ fn byte_change_judgments(
                 let Some(change_idx) = find_change_index(changes, (edge, ordinal)) else {
                     continue;
                 };
-                let change = changes[change_idx];
+                let change = &changes[change_idx];
                 let parameter = target
                     .structural_parameters
                     .get(ordinal as usize)
@@ -1208,7 +1212,7 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
         if validate_machine(
             rows,
             &places,
-            changes_index.for_machine(machine.id),
+            changes_index.for_machine(&module.types.structural_qualification_changes, machine.id),
             &facts,
             &inhabitation,
             Some(&mut analysis),

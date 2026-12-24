@@ -473,42 +473,103 @@ pub(super) fn byte_change_judgment(
     Ok(byte_domain.then_some(established))
 }
 
-/// Pre-sorted per-machine view of `module.types.structural_qualification_changes`
-/// built once per module validation pass (zero allocation when empty).
-pub(crate) struct MachineChangesIndex<'a> {
-    sorted: Vec<&'a terminal_psi::StructuralQualificationChange>, // Stably sorted by `(machine, edge, argument_ordinal)`.
+/// Pre-sorted per-machine slice view over `module.types.structural_qualification_changes`.
+#[derive(Clone, Copy)]
+pub(crate) struct MachineChanges<'a> {
+    all: &'a [terminal_psi::StructuralQualificationChange],
+    indices: &'a [u32],
 }
 
-impl<'a> MachineChangesIndex<'a> {
-    pub(crate) fn new(changes: &'a [terminal_psi::StructuralQualificationChange]) -> Self {
+impl<'a> MachineChanges<'a> {
+    pub(crate) const fn empty() -> Self {
+        Self {
+            all: &[],
+            indices: &[],
+        }
+    }
+
+    #[inline]
+    pub(crate) fn len(self) -> usize {
+        self.indices.len()
+    }
+
+    #[inline]
+    pub(crate) fn is_empty(self) -> bool {
+        self.indices.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn get(
+        self,
+        index: usize,
+    ) -> Option<&'a terminal_psi::StructuralQualificationChange> {
+        let slot = *self.indices.get(index)? as usize;
+        self.all.get(slot)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn iter(
+        self,
+    ) -> impl Iterator<Item = &'a terminal_psi::StructuralQualificationChange> {
+        self.indices
+            .iter()
+            .map(move |&slot| &self.all[slot as usize])
+    }
+}
+
+impl std::ops::Index<usize> for MachineChanges<'_> {
+    type Output = terminal_psi::StructuralQualificationChange;
+
+    #[inline]
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.all[self.indices[index] as usize]
+    }
+}
+
+/// Pre-sorted per-machine index over `module.types.structural_qualification_changes`
+/// built once per module validation pass (zero allocation when empty, lifetime-free
+/// so `ModuleAnalyses<'m>` stays covariant in `'m`).
+pub(crate) struct MachineChangesIndex {
+    sorted: Vec<u32>, // Indices into `changes`, stably sorted by `(machine, edge, argument_ordinal)`.
+}
+
+impl MachineChangesIndex {
+    pub(crate) fn new(changes: &[terminal_psi::StructuralQualificationChange]) -> Self {
         if changes.is_empty() {
             return Self { sorted: Vec::new() };
         }
-        let mut sorted: Vec<&'a terminal_psi::StructuralQualificationChange> =
-            changes.iter().collect();
+        let mut sorted: Vec<u32> =
+            (0..u32::try_from(changes.len()).expect("change index overflow")).collect();
         if sorted.len() > 1
-            && !sorted
+            && !changes
                 .is_sorted_by_key(|change| (change.machine, change.edge, change.argument_ordinal))
         {
             // Stable sort preserves first-match order when duplicate `(edge, ordinal)` exist.
-            sorted.sort_by_key(|change| (change.machine, change.edge, change.argument_ordinal));
+            sorted.sort_by_key(|&slot| {
+                let change = &changes[slot as usize];
+                (change.machine, change.edge, change.argument_ordinal)
+            });
         }
         Self { sorted }
     }
 
-    pub(crate) fn for_machine(
-        &self,
+    pub(crate) fn for_machine<'a>(
+        &'a self,
+        changes: &'a [terminal_psi::StructuralQualificationChange],
         machine: MachineId,
-    ) -> &[&'a terminal_psi::StructuralQualificationChange] {
+    ) -> MachineChanges<'a> {
         if self.sorted.is_empty() {
-            return &[];
+            return MachineChanges::empty();
         }
         let start = self
             .sorted
-            .partition_point(|change| change.machine < machine);
+            .partition_point(|&slot| changes[slot as usize].machine < machine);
         let tail = &self.sorted[start..];
-        let end = tail.partition_point(|change| change.machine == machine);
-        &tail[..end]
+        let end = tail.partition_point(|&slot| changes[slot as usize].machine == machine);
+        MachineChanges {
+            all: changes,
+            indices: &tail[..end],
+        }
     }
 }
 
@@ -538,7 +599,7 @@ fn scalar_lookup<'a>(
 pub(super) fn validate_machine(
     rows: &DescriptorRowSource<'_, '_>,
     places: &Declared<'_>,
-    changes: &[&terminal_psi::StructuralQualificationChange],
+    changes: MachineChanges<'_>,
     facts: &crate::membership_facts::MembershipFacts,
     inhabitation: &std::sync::OnceLock<Option<crate::inhabitation::Inhabitation>>,
     mut incoming: Option<&mut crate::descriptor_results::DescriptorAnalysis<'_>>,
@@ -619,7 +680,7 @@ pub(super) fn validate_machine(
                         validate_change(
                             module,
                             places,
-                            changes[index],
+                            &changes[index],
                             argument,
                             &expected,
                             target.id,
@@ -629,7 +690,7 @@ pub(super) fn validate_machine(
                             module,
                             types,
                             places,
-                            changes[index],
+                            &changes[index],
                             argument,
                             &expected,
                             (block.id, position),

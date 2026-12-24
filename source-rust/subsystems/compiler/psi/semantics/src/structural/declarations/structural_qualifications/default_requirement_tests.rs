@@ -217,7 +217,10 @@ fn shared_byte_changes_preserve_errors_and_rebind_to_the_new_module() {
         assert_eq!(shared.err().map(|error| error.detail), expected);
         let rows = bundle.qualification_changes(machine.id);
         assert!(rows.iter().all(|row| row.machine == machine.id));
-        assert!(rows.is_sorted_by_key(|row| (row.edge, row.argument_ordinal)));
+        assert!(
+            rows.iter()
+                .is_sorted_by_key(|row| (row.edge, row.argument_ordinal))
+        );
         assert!(
             bundle
                 .qualification_changes(MachineId::new(8).unwrap())
