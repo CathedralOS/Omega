@@ -353,14 +353,19 @@ machine rewrite_block_instructions_loop(
                         false -> {}
                     };
                     let is_call_inst: bool8 = raw_op == |selected_ir|::SEL_OP_CALL_DIRECT || raw_op == |selected_ir|::SEL_OP_CALL_EXTERNAL;
-                    let span: |selected_ir|::CallArgumentSpan = program.instructions[cursor].arguments;
-                    match constants.rules.call_operands && is_call_inst && |selected_ir|::contains_arguments(@program.arguments, span) {
-                        true ->
-                            |a64fuse|::rewrite_call_arguments(
-                                constants,
-                                @mutable program.arguments.vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)],
-                                0
-                            ),
+                    match constants.rules.call_operands && is_call_inst {
+                        true -> {
+                            let span: |selected_ir|::CallArgumentSpan = program.instructions[cursor].arguments;
+                            match |selected_ir|::contains_arguments(@program.arguments, span) {
+                                true ->
+                                    |a64fuse|::rewrite_call_arguments(
+                                        constants,
+                                        @mutable program.arguments.vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)],
+                                        0
+                                    ),
+                                false -> {}
+                            };
+                        },
                         false -> {}
                     };
                 },
