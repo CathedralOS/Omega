@@ -1484,7 +1484,7 @@ machine scan_call_upper_bounds(
         true -> DifferenceBound { .. },
         false -> {
             let row: |ir|::ResultUpperBound = program.result_upper_bounds[remaining - 1u64];
-            let found: DifferenceBound = match row.owner == owner && row.offset == 0u64 && !row.is_length && row.param_local != 0u32 {
+            let found: DifferenceBound = match row.owner == owner && row.field_offset == 0u32 && row.offset == 0u64 && !row.is_length && row.param_local != 0u32 {
                 true ->
                     try_call_upper_param(
                         program,
