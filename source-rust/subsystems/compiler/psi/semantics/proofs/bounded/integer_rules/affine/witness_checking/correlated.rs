@@ -54,11 +54,11 @@ pub(super) fn check_correlated_witness(
     {
         return Ok(None);
     }
-    let (expression, landing) = match (
+    let Some((expression, landing)) = (match (
         witness.definition_axioms.as_slice(),
         witness.literal_axioms.as_slice(),
     ) {
-        ([], []) => (&witness.root, None),
+        ([], []) => Some((&witness.root, None)),
         ([index], [landing]) if matches!(witness.root, ScalarTerm::Value { .. }) => {
             let axiom = checked_axiom(context, semantic_axioms, *index)?;
             let Proposition::Equal(equal_left, equal_right) = axiom else {
@@ -71,9 +71,11 @@ pub(super) fn check_correlated_witness(
             } else {
                 return Ok(None);
             };
-            (expression, Some((*index, *landing)))
+            Some((expression, Some((*index, *landing))))
         }
-        _ => return Ok(None),
+        _ => None,
+    }) else {
+        return Ok(None);
     };
     let Some((inner_type, endpoint, inner_right)) = inner(expression) else {
         return Ok(None);

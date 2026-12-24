@@ -85,13 +85,14 @@ impl Denotation {
                 (em, bd, ev_v, bv)
             };
             return match lv.cmp(rv) {
-                Ordering::Less => match self.big_lt_numeral(lv, rv)? {
-                    Some(strict_order) => {
+                Ordering::Less => {
+                    if let Some(strict_order) = self.big_lt_numeral(lv, rv)? {
                         let (lt, rt) = (self.math_term(gl)?, self.math_term(gr)?);
                         self.le_of_lt(lt, rt, strict_order).map(Some)
+                    } else {
+                        Ok(None)
                     }
-                    None => Ok(None),
-                },
+                }
                 Ordering::Equal => {
                     let (lt, rt, int) = (
                         self.math_term(gl)?,
@@ -448,7 +449,7 @@ impl Denotation {
         let [dividend_bound, divisor_bound] = parts.as_slice() else {
             return Ok(None);
         };
-        match (dividend_bound, divisor_bound, goal) {
+        Ok(match (dividend_bound, divisor_bound, goal) {
             (
                 Proposition::LessOrEqual(lower, num),
                 Proposition::LessThan(zero_term, den),
@@ -488,9 +489,7 @@ impl Denotation {
                 let head = self.constant(div_laws.int_quot_le_dividend);
                 let raw = self.arena.apply_arguments(head, &[a, b, h_0_le_a, ev2]);
                 let _ = ty;
-                Ok(Some(
-                    self.ord_subst(false, true, quot, res, a, sym_def, raw)?,
-                ))
+                Some(self.ord_subst(false, true, quot, res, a, sym_def, raw)?)
             }
             (
                 Proposition::LessThan(_, num),
@@ -513,12 +512,10 @@ impl Denotation {
                 let (_, _, _, _, div_laws) = self.integer_div_laws()?;
                 let head = self.constant(div_laws.int_quot_lt_dividend);
                 let raw = self.arena.apply_arguments(head, &[a, b, ev1, ev2]);
-                Ok(Some(
-                    self.ord_subst(true, true, quot, res, a, sym_def, raw)?,
-                ))
+                Some(self.ord_subst(true, true, quot, res, a, sym_def, raw)?)
             }
-            _ => Ok(None),
-        }
+            _ => None,
+        })
     }
 
     /// Derive `result <= max(U, 0)` or `min(L, 0) <= result` from the checked
@@ -868,7 +865,7 @@ impl Denotation {
         if g_target != &witness.target || g_divisor != &witness.root {
             return Ok(None);
         }
-        let (integer_type, dividend, divisor, def_info) = match (&witness.target, defs) {
+        let Some((integer_type, dividend, divisor, def_info)) = (match (&witness.target, defs) {
             (
                 ScalarTerm::ExactIntegerRemainder {
                     scalar_type,
@@ -887,7 +884,7 @@ impl Denotation {
                 },
                 [],
             ) if right.as_ref() == &witness.root => {
-                (*scalar_type, left.as_ref(), right.as_ref(), None)
+                Some((*scalar_type, left.as_ref(), right.as_ref(), None))
             }
             (_, [(def_prop, def_ev)]) => {
                 let Proposition::Equal(result, expr) = def_prop else {
@@ -917,24 +914,28 @@ impl Denotation {
                 if right.as_ref() != &witness.root {
                     return Ok(None);
                 }
-                (
+                Some((
                     *scalar_type,
                     left.as_ref(),
                     right.as_ref(),
                     Some((def_prop, *def_ev, expr)),
-                )
+                ))
             }
-            _ => return Ok(None),
+            _ => None,
+        }) else {
+            return Ok(None);
         };
-        let (divisor_prop, divisor_ev) = match (integer_type.sign(), root_bound) {
-            (IntegerSign::Unsigned, prop) => (prop, root_ev),
+        let Some((divisor_prop, divisor_ev)) = (match (integer_type.sign(), root_bound) {
+            (IntegerSign::Unsigned, prop) => Some((prop, root_ev)),
             (IntegerSign::Signed, Proposition::Conjunction(parts)) => {
                 let [_, divisor_pos] = parts.as_slice() else {
                     return Ok(None);
                 };
-                (divisor_pos, self.snd(root_ev))
+                Some((divisor_pos, self.snd(root_ev)))
             }
-            _ => return Ok(None),
+            _ => None,
+        }) else {
+            return Ok(None);
         };
         let (divisor_strict, lower, lv) = match divisor_prop {
             Proposition::LessThan(lower, d) if d == divisor => {

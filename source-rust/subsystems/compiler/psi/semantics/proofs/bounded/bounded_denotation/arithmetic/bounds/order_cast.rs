@@ -684,7 +684,7 @@ impl Denotation {
         else {
             return Ok(None);
         };
-        match parts.as_slice() {
+        Ok(match parts.as_slice() {
             [minuends, subtrahends] => {
                 let mut h_m = self.fst(oev);
                 if matches!(minuends, Proposition::LessThan(..)) {
@@ -739,8 +739,7 @@ impl Denotation {
                     (false, false) => unreachable!(),
                 };
                 let left = self.ord_subst(false, true, target1, s, target2, eq1, ord)?;
-                self.ord_subst(false, false, target2, l, s, eq2, left)
-                    .map(Some)
+                Some(self.ord_subst(false, false, target2, l, s, eq2, left)?)
             }
             [minuends, subtrahends, _positive] => {
                 let h_m = self.fst(oev);
@@ -779,11 +778,10 @@ impl Denotation {
                     lt_diff2
                 };
                 let left = self.ord_subst(true, true, target1, s, target2, eq1, ord)?;
-                self.ord_subst(true, false, target2, l, s, eq2, left)
-                    .map(Some)
+                Some(self.ord_subst(true, false, target2, l, s, eq2, left)?)
             }
-            _ => Ok(None),
-        }
+            _ => None,
+        })
     }
 
     /// Elaborates `IntegerMultiplyOrder` using checked `int_mul_le_mono_left`
@@ -1120,10 +1118,12 @@ impl Denotation {
         concl: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let goal = self.denote(concl)?;
-        let (strict, gl, gr) = match self.integer_relation(goal) {
-            Some(IntegerRelation::LessThan { left, right }) => (true, left, right),
-            Some(IntegerRelation::LessOrEqual { left, right }) => (false, left, right),
-            _ => return Ok(None),
+        let Some((strict, gl, gr)) = (match self.integer_relation(goal) {
+            Some(IntegerRelation::LessThan { left, right }) => Some((true, left, right)),
+            Some(IntegerRelation::LessOrEqual { left, right }) => Some((false, left, right)),
+            _ => None,
+        }) else {
+            return Ok(None);
         };
         let is_truth_root = *root_bd == Proposition::Truth;
         let (mut edges, mut vals, mut prev) = (
@@ -1266,10 +1266,14 @@ impl Denotation {
             (ev, bt, ep, usize::from(lower), origin)
         } else {
             let rty = self.denote(root_bd)?;
-            let (l, r) = match self.integer_relation(rty) {
-                Some(IntegerRelation::LessThan { left, right }) if strict => (left, right),
-                Some(IntegerRelation::LessOrEqual { left, right }) if !strict => (left, right),
-                _ => return Ok(None),
+            let Some((l, r)) = (match self.integer_relation(rty) {
+                Some(IntegerRelation::LessThan { left, right }) if strict => Some((left, right)),
+                Some(IntegerRelation::LessOrEqual { left, right }) if !strict => {
+                    Some((left, right))
+                }
+                _ => None,
+            }) else {
+                return Ok(None);
             };
             let root = self.fixed_scalar_term(chain.root())?;
             let (ep, mv) = if self.arena.structurally_equal(r, root) {

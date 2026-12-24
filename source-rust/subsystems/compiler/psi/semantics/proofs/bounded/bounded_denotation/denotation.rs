@@ -2199,21 +2199,21 @@ impl Denotation {
                 IeeeFloatFormat::Binary64 => ia.fmt_64,
             })
         };
-        let term = match (operation.name, arg_terms) {
+        let Some(term) = (match (operation.name, arg_terms) {
             (FloatSemanticName::Fixed("negate"), &[x]) => {
                 let (_, _, _, basic) = self.ensure_ieee_basic_ops()?;
                 let f = self.constant(basic.ieee_negate);
-                self.app(f, x)
+                Some(self.app(f, x))
             }
             (FloatSemanticName::Fixed("minimum"), &[x, y]) => {
                 let (_, _, _, basic) = self.ensure_ieee_basic_ops()?;
                 let f = self.constant(basic.ieee_min);
-                self.arena.apply_binary(f, x, y)
+                Some(self.arena.apply_binary(f, x, y))
             }
             (FloatSemanticName::Fixed("maximum"), &[x, y]) => {
                 let (_, _, _, basic) = self.ensure_ieee_basic_ops()?;
                 let f = self.constant(basic.ieee_max);
-                self.arena.apply_binary(f, x, y)
+                Some(self.arena.apply_binary(f, x, y))
             }
             (FloatSemanticName::Fixed("convert"), &[x]) => {
                 let &[source_format] = meaning_arg_formats else {
@@ -2223,15 +2223,15 @@ impl Denotation {
                     (IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64) => {
                         let (_, _, _, basic) = self.ensure_ieee_basic_ops()?;
                         let f = self.constant(basic.ieee_widen_32_to_64);
-                        self.app(f, x)
+                        Some(self.app(f, x))
                     }
                     (IeeeFloatFormat::Binary64, IeeeFloatFormat::Binary32) => {
                         let (_, _, _, basic) = self.ensure_ieee_basic_ops()?;
                         let f = self.constant(basic.ieee_narrow_64_to_32);
-                        self.app(f, x)
+                        Some(self.app(f, x))
                     }
-                    (a, b) if a == b => x,
-                    _ => return Ok(None),
+                    (IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary32)
+                    | (IeeeFloatFormat::Binary64, IeeeFloatFormat::Binary64) => Some(x),
                 }
             }
             (
@@ -2270,7 +2270,7 @@ impl Denotation {
                 };
                 let f = self.constant(op_decl);
                 let dir_c = self.constant(dir_decl);
-                self.arena.apply_arguments(f, &[fmt_c, dir_c, x, y])
+                Some(self.arena.apply_arguments(f, &[fmt_c, dir_c, x, y]))
             }
             (FloatSemanticName::Fixed("multiply_then_add"), &[x, y, z]) => {
                 // Definitional identity from numeric_values.md:
@@ -2281,7 +2281,7 @@ impl Denotation {
                 let mul_f = self.constant(ia.ieee_mul);
                 let add_f = self.constant(ia.ieee_add);
                 let prod = self.arena.apply_arguments(mul_f, &[fmt_c, rne, x, y]);
-                self.arena.apply_arguments(add_f, &[fmt_c, rne, prod, z])
+                Some(self.arena.apply_arguments(add_f, &[fmt_c, rne, prod, z]))
             }
             (
                 FloatSemanticName::Fixed(
@@ -2303,7 +2303,7 @@ impl Denotation {
                 };
                 let f = self.constant(ia.ieee_fma);
                 let dir_c = self.constant(dir_decl);
-                self.arena.apply_arguments(f, &[fmt_c, dir_c, x, y, z])
+                Some(self.arena.apply_arguments(f, &[fmt_c, dir_c, x, y, z]))
             }
             (FloatSemanticName::FromInteger, &[n]) => {
                 let (_, _, _, bridge) = self.ensure_binary_int_bridge()?;
@@ -2313,7 +2313,7 @@ impl Denotation {
                 let to_bin = self.constant(bridge.int_to_bin);
                 let n_bin = self.app(to_bin, n);
                 let f = self.constant(ia.ieee_from_bin_int);
-                self.arena.apply_arguments(f, &[fmt_c, rne, n_bin])
+                Some(self.arena.apply_arguments(f, &[fmt_c, rne, n_bin]))
             }
             (
                 FloatSemanticName::Fixed(
@@ -2335,10 +2335,10 @@ impl Denotation {
                 };
                 let divide_function = self.constant(ids.ieee_div);
                 let direction_constant = self.constant(direction_declaration);
-                self.arena.apply_arguments(
+                Some(self.arena.apply_arguments(
                     divide_function,
                     &[format_constant, direction_constant, dividend, divisor],
-                )
+                ))
             }
             (
                 FloatSemanticName::Fixed(
@@ -2360,12 +2360,14 @@ impl Denotation {
                 };
                 let square_root_function = self.constant(ids.ieee_sqrt);
                 let direction_constant = self.constant(direction_declaration);
-                self.arena.apply_arguments(
+                Some(self.arena.apply_arguments(
                     square_root_function,
                     &[format_constant, direction_constant, operand],
-                )
+                ))
             }
-            _ => return Ok(None),
+            _ => None,
+        }) else {
+            return Ok(None);
         };
         Ok(Some(term))
     }

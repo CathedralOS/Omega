@@ -108,11 +108,12 @@ pub fn compose_claim_bounds<'a>(
         ));
     }
     if entries.is_empty() {
-        return match first_non_trunk {
-            None => Ok(trunk_sum),
-            Some((_, branch_sum)) => trunk_sum.checked_add(branch_sum).ok_or_else(|| {
+        return if let Some((_, branch_sum)) = first_non_trunk {
+            trunk_sum.checked_add(branch_sum).ok_or_else(|| {
                 ExtentDiagnostic("activation claim bound composition overflows".into())
-            }),
+            })
+        } else {
+            Ok(trunk_sum)
         };
     }
     // Lexicographical order groups every prefix immediately before all branches it covers,

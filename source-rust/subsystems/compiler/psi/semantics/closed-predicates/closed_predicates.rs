@@ -88,11 +88,17 @@ fn walk<E>(
         Proposition::Implication {
             premise,
             conclusion,
-        } => match walk(premise, leaf)? {
-            Some(false) => Ok(Some(true)),
-            Some(true) => walk(conclusion, leaf),
-            None => Ok(walk(conclusion, leaf)?.filter(|value| *value)),
-        },
+        } => {
+            if let Some(premise_value) = walk(premise, leaf)? {
+                if premise_value {
+                    walk(conclusion, leaf)
+                } else {
+                    Ok(Some(true))
+                }
+            } else {
+                Ok(walk(conclusion, leaf)?.filter(|value| *value))
+            }
+        }
         Proposition::Truth
         | Proposition::Falsehood
         | Proposition::Atom(_)

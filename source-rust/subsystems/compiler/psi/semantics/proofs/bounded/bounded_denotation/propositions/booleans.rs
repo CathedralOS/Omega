@@ -133,8 +133,11 @@ impl Denotation {
                 }
             };
             loop {
-                match pending.pop() {
-                    Some(Pending::Not) => {
+                let Some(pending_frame) = pending.pop() else {
+                    return Ok(constructed_term);
+                };
+                match pending_frame {
+                    Pending::Not => {
                         let boolean_motive = self.lam(self.two, self.two);
                         constructed_term = self.case_two(
                             boolean_motive,
@@ -143,12 +146,12 @@ impl Denotation {
                             constructed_term,
                         );
                     }
-                    Some(Pending::EqualityLeft(right_operand)) => {
+                    Pending::EqualityLeft(right_operand) => {
                         pending.push(Pending::EqualityRight(constructed_term));
                         current_scalar = right_operand;
                         continue 'enter;
                     }
-                    Some(Pending::EqualityRight(left_term)) => {
+                    Pending::EqualityRight(left_term) => {
                         if !self.boolean_equality.is_valid() {
                             let (right_variable, left_variable, boolean_motive) =
                                 (self.var(0), self.var(1), self.lam(self.two, self.two));
@@ -182,7 +185,6 @@ impl Denotation {
                             constructed_term,
                         );
                     }
-                    None => return Ok(constructed_term),
                 }
             }
         }

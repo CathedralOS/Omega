@@ -4,29 +4,6 @@
 # and fail closed when unsure (AGENTS.md Law of completion).
 # Written by `./target/release/xtask check-rules --update-fail-open-patterns`.
 1 source-rust/subsystems/compiler/compiler.rs
-1 source-rust/subsystems/compiler/psi/semantics/closed-predicates/closed_predicates.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/arithmetic/bitwise_prefix.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/arithmetic/bounds.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/arithmetic/bounds/chain.rs
-4 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/arithmetic/bounds/correlated_rem.rs
-3 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/arithmetic/bounds/order_cast.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/arithmetic/forbidden_root_chains.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/arithmetic/multiple_remainder.rs
-2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation/carriers.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/elaboration.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/propositions/booleans.rs
-8 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/propositions/equality.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/affine/witness_checking/correlated.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/kernel/quotient_remainder.rs
-3 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/predicate_denotation/value_equalities.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/term/levels.rs
-2 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/term/substitution.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing/judgments/comparison.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing/judgments/driver.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing/judgments/operations.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing/typing.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/unit_tests/substitution_worklists.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/state.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/transfer.rs
 8 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/write_frames.rs
@@ -54,4 +31,3 @@
 1 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/default_bindings.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/default_operations.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/operation_permissions/operation_permissions.rs
-1 source-rust/subsystems/compiler/psi/semantics/storage-bounds/src/lib.rs

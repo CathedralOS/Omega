@@ -491,10 +491,10 @@ fn check_level_compound(arity: u32, level: &Level) -> Result<(), CoreError> {
                 continue;
             }
         }
-        match pending.pop() {
-            Some(next) => current = next,
-            None => return Ok(()),
-        }
+        let Some(next) = pending.pop() else {
+            return Ok(());
+        };
+        current = next;
     }
 }
 

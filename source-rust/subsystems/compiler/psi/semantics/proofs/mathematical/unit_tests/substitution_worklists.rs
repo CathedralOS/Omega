@@ -464,7 +464,7 @@ fn mark3_dag_substitution_and_summaries_benchmark() {
     let start_closure = std::time::Instant::now();
     let mut last_has_constants = true;
     for _ in 0..iterations {
-        last_has_constants = arena.has_constants(root).unwrap_or(true);
+        last_has_constants = arena.has_constants(root) != Some(false);
     }
     let closure_us = start_closure.elapsed().as_micros();
 

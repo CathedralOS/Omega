@@ -179,10 +179,12 @@ pub(super) fn step_operation(
                 | Term::BoxElim { .. }
                 | Term::Constant { .. } => {}
             }
-            let expected_sort = match sort {
-                Some(expected_sort) => Some(expected_sort),
-                None if context.has_checked_environment() => None,
-                None => return Ok(StepOutcome::Next(Operation::Check { term, expected })),
+            let expected_sort = if let Some(expected_sort) = sort {
+                Some(expected_sort)
+            } else if context.has_checked_environment() {
+                None
+            } else {
+                return Ok(StepOutcome::Next(Operation::Check { term, expected }));
             };
             if try_infer_known(arena, context, inferred_types, term) == Some(expected) {
                 return Ok(StepOutcome::Value(JudgmentValue::Checked));

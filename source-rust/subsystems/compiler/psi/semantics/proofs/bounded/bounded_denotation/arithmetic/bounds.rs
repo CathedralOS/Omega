@@ -580,10 +580,12 @@ impl Denotation {
         else {
             return Ok(None);
         };
-        let raw_val = match spec.op {
-            BinaryOp::Add => lv.add(&rv),
-            BinaryOp::Sub => lv.sub(&rv),
-            _ => return Ok(None),
+        let Some(raw_val) = (match spec.op {
+            BinaryOp::Add => Some(lv.add(&rv)),
+            BinaryOp::Sub => Some(lv.sub(&rv)),
+            _ => None,
+        }) else {
+            return Ok(None);
         };
         // Pre-check that the clamped numeral matches `g_val` before building
         // arithmetic/clamp proof terms.

@@ -262,10 +262,10 @@ impl Remapping<'_> {
         scope: u32,
         shifted_argument: &mut [Option<TermHandle>; 8],
     ) -> Result<TermHandle, u32> {
-        match (self, arena.node(term)) {
+        Ok(match (self, arena.node(term)) {
             (Self::Shift { amount }, Term::Variable(index)) if *index >= scope => {
                 let index = index.checked_add(amount).expect("variable shift overflow");
-                Ok(arena.insert_variable(index))
+                arena.insert_variable(index)
             }
             (Self::Substitute { argument }, Term::Variable(index)) => match index.cmp(&scope) {
                 std::cmp::Ordering::Equal => {
@@ -280,13 +280,13 @@ impl Remapping<'_> {
                     if let Some(slot) = shifted_argument.get_mut(depth) {
                         *slot = Some(shifted);
                     }
-                    Ok(shifted)
+                    shifted
                 }
                 std::cmp::Ordering::Greater => {
                     let index = index - 1;
-                    Ok(arena.insert_variable(index))
+                    arena.insert_variable(index)
                 }
-                std::cmp::Ordering::Less => Ok(term),
+                std::cmp::Ordering::Less => term,
             },
             (Self::Instantiate { arguments }, Term::Variable(index)) if *index >= scope => {
                 let count = u32::try_from(arguments.len())
@@ -295,12 +295,12 @@ impl Remapping<'_> {
                 if free < count {
                     let argument = arguments[(count - 1 - free) as usize];
                     if scope == 0 || arena.required_bindings(argument) == Some(0) {
-                        Ok(argument)
+                        argument
                     } else {
-                        Ok(shift(arena, argument, 0, scope))
+                        shift(arena, argument, 0, scope)
                     }
                 } else {
-                    Ok(arena.insert_variable(*index - count))
+                    arena.insert_variable(*index - count)
                 }
             }
             (Self::Levels { arguments }, Term::Sort(sort)) => {
@@ -313,7 +313,7 @@ impl Remapping<'_> {
                     Sort::Type(_) => Sort::Type(level),
                     Sort::Strict(_) => Sort::Strict(level),
                 };
-                Ok(arena.insert(Term::Sort(sort)))
+                arena.insert(Term::Sort(sort))
             }
             (
                 Self::Levels { arguments },
@@ -330,13 +330,13 @@ impl Remapping<'_> {
                     .iter()
                     .map(|level| instantiate_level(level, arguments))
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(arena.insert(Term::Constant {
+                arena.insert(Term::Constant {
                     declaration,
                     levels,
-                }))
+                })
             }
-            _ => Ok(term),
-        }
+            _ => term,
+        })
     }
 
     #[inline]
@@ -347,10 +347,10 @@ impl Remapping<'_> {
         scope: u32,
         shifted_argument: &mut Vec<Option<TermHandle>>,
     ) -> Result<TermHandle, u32> {
-        match (self, arena.node(term)) {
+        Ok(match (self, arena.node(term)) {
             (Self::Shift { amount }, Term::Variable(index)) if *index >= scope => {
                 let index = index.checked_add(amount).expect("variable shift overflow");
-                Ok(arena.insert_variable(index))
+                arena.insert_variable(index)
             }
             (Self::Substitute { argument }, Term::Variable(index)) => match index.cmp(&scope) {
                 std::cmp::Ordering::Equal => {
@@ -366,13 +366,13 @@ impl Remapping<'_> {
                         shifted_argument.resize(depth + 1, None);
                     }
                     shifted_argument[depth] = Some(shifted);
-                    Ok(shifted)
+                    shifted
                 }
                 std::cmp::Ordering::Greater => {
                     let index = index - 1;
-                    Ok(arena.insert_variable(index))
+                    arena.insert_variable(index)
                 }
-                std::cmp::Ordering::Less => Ok(term),
+                std::cmp::Ordering::Less => term,
             },
             (Self::Instantiate { arguments }, Term::Variable(index)) if *index >= scope => {
                 let count = u32::try_from(arguments.len())
@@ -381,12 +381,12 @@ impl Remapping<'_> {
                 if free < count {
                     let argument = arguments[(count - 1 - free) as usize];
                     if scope == 0 || arena.required_bindings(argument) == Some(0) {
-                        Ok(argument)
+                        argument
                     } else {
-                        Ok(shift(arena, argument, 0, scope))
+                        shift(arena, argument, 0, scope)
                     }
                 } else {
-                    Ok(arena.insert_variable(*index - count))
+                    arena.insert_variable(*index - count)
                 }
             }
             (Self::Levels { arguments }, Term::Sort(sort)) => {
@@ -399,7 +399,7 @@ impl Remapping<'_> {
                     Sort::Type(_) => Sort::Type(level),
                     Sort::Strict(_) => Sort::Strict(level),
                 };
-                Ok(arena.insert(Term::Sort(sort)))
+                arena.insert(Term::Sort(sort))
             }
             (
                 Self::Levels { arguments },
@@ -416,13 +416,13 @@ impl Remapping<'_> {
                     .iter()
                     .map(|level| instantiate_level(level, arguments))
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(arena.insert(Term::Constant {
+                arena.insert(Term::Constant {
                     declaration,
                     levels,
-                }))
+                })
             }
-            _ => Ok(term),
-        }
+            _ => term,
+        })
     }
 }
 
