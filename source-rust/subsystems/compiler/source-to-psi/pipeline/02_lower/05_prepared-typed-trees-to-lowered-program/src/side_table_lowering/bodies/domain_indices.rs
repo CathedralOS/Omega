@@ -42,12 +42,16 @@ impl BodyLowerer<'_, '_> {
         else {
             return None;
         };
-        let mut matches = syntax.root_item_handles().iter().copied().filter(|&handle| {
-            matches!(syntax.items.item(handle), Item::Domain(domain)
-                if domain.name.as_str(syntax) == name && domain.facts.is_empty()
-                    && syntax.type_references.type_reference_handles(domain.index_arguments).len() == 1 && domain.alias.is_none()
-                    && domain.access_policy.is_none())
-        });
+        let mut matches = self
+            .context
+            .domain_items_named(name)
+            .filter_map(|(_, _, handle)| {
+                matches!(syntax.items.item(handle), Item::Domain(domain)
+                    if domain.name.as_str(syntax) == name && domain.facts.is_empty()
+                        && syntax.type_references.type_reference_handles(domain.index_arguments).len() == 1 && domain.alias.is_none()
+                        && domain.access_policy.is_none())
+                .then_some(handle)
+            });
         let domain = matches.next()?;
         matches.next().is_none().then_some(Marker {
             domain,

@@ -683,25 +683,136 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(in super::super) fn data_type_for_symbol(&self, symbol: SymbolId) -> Option<TypeId> {
-        self.typed
-            .type_pool
-            .rows
-            .iter()
-            .position(|row| {
-                matches!(
-                    row.kind,
-                    typed_trees::side_table::TypeKind::Data
-                        | typed_trees::side_table::TypeKind::GenericInstance
-                ) && row.data_first == symbol.raw()
-            })
-            .map(TypeId::from_zero_based)
+        self.data_type_by_symbol.get(symbol.raw()).copied()
+    }
+
+    fn push_domain_name_edge(&mut self, name_hash: u64, domain_slot: usize) {
+        let edge_index = self.domain_name_edges.len();
+        self.domain_name_edges.push((domain_slot, None));
+        if let Some((_, last_edge)) = self.domain_slots_by_name_hash.get_mut(name_hash) {
+            self.domain_name_edges[*last_edge].1 = Some(edge_index);
+            *last_edge = edge_index;
+        } else {
+            self.domain_slots_by_name_hash
+                .insert(name_hash, (edge_index, edge_index));
+        }
     }
 
     pub(crate) fn bind_domain(&mut self, symbol_id: u32, name: &'a str, item_handle: ItemHandle) {
+        let slot = self.domain_items.len();
         self.domain_items.push((symbol_id, name, item_handle));
-        if symbol_id != 0 && !self.domain_name_by_symbol.contains_key(symbol_id) {
-            self.domain_name_by_symbol.insert(symbol_id, name);
+        let declared_hash = fnv1a_hash_bytes(name.as_bytes());
+        self.push_domain_name_edge(declared_hash, slot);
+        if symbol_id != 0 {
+            if let Ok(index) = self
+                .resolved
+                .domain_names
+                .binary_search_by_key(&symbol_id, |row| row.0.raw())
+            {
+                let resolved_name = self.resolved.domain_names[index].1.as_str();
+                let resolved_hash = fnv1a_hash_bytes(resolved_name.as_bytes());
+                if resolved_hash != declared_hash {
+                    self.push_domain_name_edge(resolved_hash, slot);
+                }
+            }
+            if !self.domain_name_by_symbol.contains_key(symbol_id) {
+                self.domain_name_by_symbol.insert(symbol_id, name);
+            }
         }
+    }
+
+    pub(in super::super) fn domain_items_named<'s>(
+        &'s self,
+        name: &'s str,
+    ) -> impl Iterator<Item = (u32, &'a str, ItemHandle)> + Clone + 's {
+        let name_hash = fnv1a_hash_bytes(name.as_bytes());
+        let mut next = self
+            .domain_slots_by_name_hash
+            .get(name_hash)
+            .map(|&(first_edge, _)| first_edge);
+        std::iter::from_fn(move || {
+            while let Some(edge_index) = next {
+                let (slot, next_edge) = self.domain_name_edges[edge_index];
+                next = next_edge;
+                let (symbol, declared, handle) = self.domain_items[slot];
+                if declared == name || self.resolved.domain_named(symbol, name) {
+                    return Some((symbol, declared, handle));
+                }
+            }
+            None
+        })
+    }
+
+    pub(crate) fn bind_trait_state_signature(
+        &mut self,
+        sig_handle: StateSignatureHandle,
+        trait_item: ItemHandle,
+    ) {
+        let key = (sig_handle.arena_index(), sig_handle.generation());
+        if !self.trait_by_state_signature.contains_key(key) {
+            self.trait_by_state_signature.insert(key, trait_item);
+        }
+    }
+
+    pub(in super::super) fn trait_for_state_signature(
+        &self,
+        sig_handle: StateSignatureHandle,
+    ) -> Option<ItemHandle> {
+        let key = (sig_handle.arena_index(), sig_handle.generation());
+        self.trait_by_state_signature.get(key).copied().or_else(|| {
+            self.prelude_trait_by_state_signature
+                .and_then(|map| map.get(key).copied())
+        })
+    }
+
+    pub(crate) fn bind_root_machine(&mut self, item_handle: ItemHandle) {
+        let Item::Machine(machine) = self.syntax.items.item(item_handle) else {
+            return;
+        };
+        let source_id = machine.name.source_span().source_id.0 as u32;
+        let name_hash = fnv1a_hash_bytes(machine.name.as_str(self.syntax).as_bytes());
+        let key = (source_id, name_hash);
+        if self
+            .prelude_root_machine_by_source_name
+            .is_some_and(|map| map.contains_key(key))
+            || self.root_machine_by_source_name.contains_key(key)
+        {
+            return;
+        }
+        self.root_machine_by_source_name.insert(key, item_handle);
+    }
+
+    pub(in super::super) fn root_machine_symbol_in_source(
+        &self,
+        source_id: source_text::SourceId,
+        name: &str,
+    ) -> Option<SymbolId> {
+        let key = (source_id.0 as u32, fnv1a_hash_bytes(name.as_bytes()));
+        if let Some(handle) = self
+            .prelude_root_machine_by_source_name
+            .and_then(|map| map.get(key).copied())
+            .or_else(|| self.root_machine_by_source_name.get(key).copied())
+            && let Item::Machine(machine) = self.syntax.items.item(handle)
+            && machine.name.as_str(self.syntax) == name
+            && machine.name.source_span().source_id == source_id
+            && let Some(symbol) = self.resolved.item_symbol(self.dense_index, handle)
+        {
+            return Some(symbol);
+        }
+        // Fallback only on hash collision or if an earlier same-named root lacked a symbol.
+        self.syntax
+            .root_item_handles()
+            .iter()
+            .copied()
+            .find_map(|item_handle| {
+                let Item::Machine(machine) = self.syntax.items.item(item_handle) else {
+                    return None;
+                };
+                (machine.name.as_str(self.syntax) == name
+                    && machine.name.source_span().source_id == source_id)
+                    .then(|| self.resolved.item_symbol(self.dense_index, item_handle))
+                    .flatten()
+            })
     }
 
     pub(crate) fn domain_name_for_symbol(&self, symbol_id: u32) -> Option<&str> {
@@ -895,18 +1006,12 @@ impl<'a> SideTableContext<'a> {
         name: &str,
         carrier: Option<TypeId>,
     ) -> Option<&'a DomainDefinition> {
-        let mut candidates = self
-            .domain_items
-            .iter()
-            .filter_map(|(symbol, declared, handle)| {
-                if *declared != name && !self.resolved.domain_named(*symbol, name) {
-                    return None;
-                }
-                let Item::Domain(definition) = self.syntax.items.item(*handle) else {
-                    return None;
-                };
-                Some(definition)
-            });
+        let mut candidates = self.domain_items_named(name).filter_map(|(_, _, handle)| {
+            let Item::Domain(definition) = self.syntax.items.item(handle) else {
+                return None;
+            };
+            Some(definition)
+        });
         let first = candidates.next()?;
         if candidates.clone().next().is_none() {
             return Some(first);

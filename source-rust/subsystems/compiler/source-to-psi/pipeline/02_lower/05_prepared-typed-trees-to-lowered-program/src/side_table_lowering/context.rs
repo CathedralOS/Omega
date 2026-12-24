@@ -17,7 +17,7 @@ mod records;
 mod services_and_symbols;
 mod type_lowering;
 
-use arena::{FlatFnvMap, IdTable, fnv1a_mix_u32, fnv1a_mix_u64};
+use arena::{FlatFnvMap, IdTable, fnv1a_hash_bytes, fnv1a_mix_u32, fnv1a_mix_u64};
 use prepared_source::side_table::{
     PreparedCallTarget, PreparedConstValue, PreparedSideTable, SpecId,
 };
@@ -1080,7 +1080,14 @@ pub(crate) struct SideTableContext<'a> {
     shared_byte_view_record: Option<StructuralTypeId>,
     /// Flat lookup from declared domain `(symbol_id, name, item_handle)`.
     pub(super) domain_items: Vec<(u32, &'a str, ItemHandle)>,
+    pub(super) domain_slots_by_name_hash: FlatFnvMap<u64, (usize, usize)>,
+    pub(super) domain_name_edges: Vec<(usize, Option<usize>)>,
     domain_name_by_symbol: FlatFnvMap<u32, &'a str>,
+    pub(super) data_type_by_symbol: FlatFnvMap<u32, TypeId>,
+    pub(super) trait_by_state_signature: FlatFnvMap<(u32, u32), ItemHandle>,
+    pub(super) prelude_trait_by_state_signature: Option<&'a FlatFnvMap<(u32, u32), ItemHandle>>,
+    pub(super) root_machine_by_source_name: FlatFnvMap<(u32, u64), ItemHandle>,
+    pub(super) prelude_root_machine_by_source_name: Option<&'a FlatFnvMap<(u32, u64), ItemHandle>>,
     pub(super) nominal: Vec<crate::qualifications::NominalApplication>,
     nominal_indices: NominalIndexTable,
     pub(super) boundary_method: Option<syntax_trees::item::StateSignatureHandle>,
@@ -1353,6 +1360,9 @@ impl<'a> SideTableContext<'a> {
         context.prelude_symbol_to_item = Some(&snapshot.symbol_item_map);
         context.prelude_symbol_to_conformance_member = Some(&snapshot.conformance_member_map);
         context.prelude_enclosing_parameters = Some(&snapshot.enclosing_parameter_map);
+        context.prelude_trait_by_state_signature = Some(&snapshot.trait_by_state_signature_map);
+        context.prelude_root_machine_by_source_name =
+            Some(&snapshot.root_machine_by_source_name_map);
         context
     }
 
@@ -1371,6 +1381,17 @@ impl<'a> SideTableContext<'a> {
         >,
         local_aliases: Vec<((usize, &'a str), syntax_trees::types::TypeReferenceHandle)>,
     ) -> Self {
+        let mut data_type_by_symbol = FlatFnvMap::new();
+        for (index, row) in typed.type_pool.rows.iter().enumerate() {
+            if matches!(
+                row.kind,
+                typed_trees::side_table::TypeKind::Data
+                    | typed_trees::side_table::TypeKind::GenericInstance
+            ) && !data_type_by_symbol.contains_key(row.data_first)
+            {
+                data_type_by_symbol.insert(row.data_first, TypeId::from_zero_based(index));
+            }
+        }
         Self {
             member_parameters,
             local_aliases,
@@ -1452,7 +1473,14 @@ impl<'a> SideTableContext<'a> {
             tuple_records: Vec::new(),
             shared_byte_view_record: None,
             domain_items: Vec::new(),
+            domain_slots_by_name_hash: FlatFnvMap::new(),
+            domain_name_edges: Vec::new(),
             domain_name_by_symbol: FlatFnvMap::new(),
+            data_type_by_symbol,
+            trait_by_state_signature: FlatFnvMap::new(),
+            prelude_trait_by_state_signature: None,
+            root_machine_by_source_name: FlatFnvMap::new(),
+            prelude_root_machine_by_source_name: None,
             nominal: Vec::new(),
             nominal_indices: NominalIndexTable::default(),
             boundary_method: None,
@@ -1875,6 +1903,18 @@ impl<'a> SideTableContext<'a> {
         &mut self,
     ) -> FlatFnvMap<usize, arena::HandleSpan<syntax_trees::item::TypeParameter>> {
         std::mem::take(&mut self.enclosing_parameters)
+    }
+
+    pub(super) fn take_trait_by_state_signature_map(
+        &mut self,
+    ) -> FlatFnvMap<(u32, u32), ItemHandle> {
+        std::mem::take(&mut self.trait_by_state_signature)
+    }
+
+    pub(super) fn take_root_machine_by_source_name_map(
+        &mut self,
+    ) -> FlatFnvMap<(u32, u64), ItemHandle> {
+        std::mem::take(&mut self.root_machine_by_source_name)
     }
 
     pub(super) fn export_callable_signature_bindings(&self) -> Vec<(u32, StateSignatureHandle)> {

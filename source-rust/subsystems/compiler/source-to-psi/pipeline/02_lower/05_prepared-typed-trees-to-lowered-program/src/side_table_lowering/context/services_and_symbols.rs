@@ -1229,22 +1229,8 @@ impl<'a> SideTableContext<'a> {
                                     val,
                                 ));
                             } else if let Some(sym) = self
-                                .syntax
-                                .root_item_handles()
-                                .iter()
-                                .copied()
-                                .find_map(|h| {
-                                    if let Item::Machine(m) = self.syntax.items.item(h)
-                                        && m.name.as_str(self.syntax) == arg_name
-                                        && m.name.source_span().source_id == arg_source
-                                    {
-                                        self.resolved
-                                            .item_symbol(self.dense_index, h)
-                                            .map(SymbolId::raw)
-                                    } else {
-                                        None
-                                    }
-                                })
+                                .root_machine_symbol_in_source(arg_source, arg_name)
+                                .map(SymbolId::raw)
                             {
                                 callee_env.push((
                                     Some(param_sym),
