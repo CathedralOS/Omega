@@ -238,6 +238,9 @@ machine same_storage(
         actual.projection.position == 0 ->
             actual.storage == formal.storage || (actual.view_element != 0 && formal.view_element != 0 && actual.view_element == formal.view_element
                 && actual.count == 2 && formal.count == 2),
+        actual.access == |tags|::ACCESS_SHARED_BORROW && actual.count > 0 && actual.storage != 0 ->
+            actual.projection.position <= actual.projection.owner_width && actual.count == formal.count && actual.count <= actual.projection.owner_width -| (actual.projection.position -| 1)
+                && actual.array_extent == 0 && actual.storage == formal.storage,
         _ ->
             actual.projection.position <= actual.projection.owner_width && actual.access == |tags|::ACCESS_MUTABLE_BORROW && actual.count == 1
                 && actual.array_extent == 0 && field.tag != 0 && field.tag == expected.tag && field.sub_tag == expected.sub_tag && field.width_bits == expected.width_bits

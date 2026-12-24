@@ -1639,6 +1639,23 @@ machine retains_lifetime(
     }
 }
 
+machine array_retains_lifetime(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    input: @|canonical_publish|::CanonicalPublishInput,
+    ty: u32,
+    row: |canonical_publish|::PublishedStructuralTypeSpec
+) -> bool8 {
+    let element_ty: u32 = |typed_table|::type_data_a(@typed.pool, ty);
+    let element_id: u64 = row.target_type;
+    transition {
+        |typed_table|::type_kind(@typed.pool, ty) != |typed_table|::TY_KIND_ARRAY || row.shape_tag != |type_wire|::TAG_FIXED_ARRAY || row.has_erased_lifetimes ->
+            false,
+        element_id == 0 || element_id > input.structural_type_count || element_id > input.structural_types.length -> false,
+        _ -> retains_lifetime(resolved, typed, element_ty, input.structural_types[element_id - 1])
+    }
+}
+
 machine members(
     resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
@@ -1697,8 +1714,16 @@ machine members(
                             let value: |field_wire|::FieldType = match child > 0 {
                                 true -> {
                                     let row: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[child - 1];
-                                    match application.owner != 0 && |resolved_table|::stored_view_owner_at(resolved, index) == application.owner
-                                            && applied == field.type_id && row.id == child && retains_lifetime(resolved, typed, applied, row) {
+                                    match application.owner != 0 && applied == field.type_id && row.id == child && ((|resolved_table|::stored_view_owner_at(
+                                            resolved,
+                                            index
+                                        ) == application.owner && retains_lifetime(resolved, typed, applied, row)) || array_retains_lifetime(
+                                            resolved,
+                                            typed,
+                                            input,
+                                            applied,
+                                            row
+                                        )) {
                                         true -> {
                                             application.witnessed = true;
                                         },

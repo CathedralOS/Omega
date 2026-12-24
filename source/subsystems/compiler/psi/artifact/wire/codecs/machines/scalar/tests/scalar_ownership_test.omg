@@ -1093,3 +1093,38 @@ public machine test_copy_member_descends_sum_case_payload_using_width()
     path.segments[0].field_index = 9;
     |fixtures|::require_true(|homes|::copy_member(@locals, 1u64, @path).storage == 0);
 }
+
+public machine test_record_inputs_shared_borrow_element_projection_twins()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable table: |inputs|::Table;
+    // Actual at slot 0: shared borrow of a 2-slot element (e.g. [CopySum; 2][0]).
+    table.rows[0] = |inputs|::Input {
+        place: 1u64,
+        storage: 7u64,
+        count: 2u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        projection: |inputs|::Projection { position: 1u64, owner_width: 4u64, .. },
+        ..
+    };
+    // Formal at slot 1: whole 2-slot shared-borrow parameter of storage 7.
+    table.rows[1] = |inputs|::Input {
+        place: 2u64,
+        storage: 7u64,
+        count: 2u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    table.count = 2u64;
+    let actual_span: |inputs|::Span = |inputs|::Span { first: 0u16, count: 1u16, fields: 2u16, .. };
+    let formal_span: |inputs|::Span = |inputs|::Span { first: 1u16, count: 1u16, fields: 2u16, .. };
+    // Positive: matching storage and width inside owner_width passes.
+    |fixtures|::require_true(|inputs|::matches(@table, actual_span, formal_span));
+    // Negative twin 1: mismatched storage fails closed.
+    table.rows[1].storage = 8u64;
+    |fixtures|::require_true(!|inputs|::matches(@table, actual_span, formal_span));
+    table.rows[1].storage = 7u64;
+    // Negative twin 2: out-of-bounds projection width fails closed.
+    table.rows[0].projection.position = 4u64;
+    |fixtures|::require_true(!|inputs|::matches(@table, actual_span, formal_span));
+}

@@ -3750,15 +3750,15 @@ public machine push_structural_call(
     }
 }
 
-// A fixed array can take custody of complete affine records only when
+// A fixed array can take custody of complete affine records or sums only when
 // both layouts require no executable cleanup or live linear claims.
 machine affine_record_array(
     array: PublishedStructuralTypeSpec,
     element: PublishedStructuralTypeSpec
 ) -> bool8 {
-    array.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE && element.multiplicity == array.multiplicity && element.shape_tag == |stype|::TAG_RECORD_PACKED
-        && !array.owns_linear_claim && !element.owns_linear_claim && array.descriptor_cleanup && array.no_code_affine_cleanup && element.descriptor_cleanup
-        && element.no_code_affine_cleanup
+    array.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE && element.multiplicity == array.multiplicity && (element.shape_tag == |stype|::TAG_RECORD_PACKED
+        || element.shape_tag == |stype|::TAG_SUM) && !array.owns_linear_claim && !element.owns_linear_claim && array.descriptor_cleanup && array.no_code_affine_cleanup
+        && element.descriptor_cleanup && element.no_code_affine_cleanup
 }
 
 // Elements already occupy the ordered struct_ids slice. Return the place
