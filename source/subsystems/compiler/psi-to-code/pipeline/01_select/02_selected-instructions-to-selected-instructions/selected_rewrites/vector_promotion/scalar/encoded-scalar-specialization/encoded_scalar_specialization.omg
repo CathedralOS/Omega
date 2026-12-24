@@ -4,7 +4,7 @@
 // tracking and overlap invalidation, cross-call entry-view mutation fixpoint,
 // local slot safety, bounded-depth qword resolution, and inter-procedural
 // uniform codec propagation.
-// Mirrors `selected_rewrites/vector_promotion/encoded_scalar_specialization.rs`.
+// Mirrors `selected_rewrites/vector_promotion/scalar/encoded_scalar_specialization.rs` and `encoded_scalar_specialization/`.
 
 public const LATTICE_BOTTOM: u8 = 0u8;
 public const LATTICE_KNOWN: u8 = 1u8;
