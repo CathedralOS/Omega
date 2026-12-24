@@ -50,7 +50,7 @@ mod boundary_specializations;
 mod callback_dependencies;
 mod data_and_indexing;
 #[cfg(test)]
-#[path = "declarations/tests.rs"]
+#[path = "tests.rs"]
 mod decl_tests;
 mod positivity;
 mod providers_and_policies;

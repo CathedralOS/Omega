@@ -28,17 +28,27 @@
 // sibling `tests` submodule.
 
 pub(crate) mod access;
+#[path = "environment/activation.rs"]
 mod activation;
+#[path = "platform/authored_assembly.rs"]
 mod authored_assembly;
+#[path = "bodies/bodies.rs"]
 mod bodies;
+#[path = "environment/build_ops.rs"]
 mod build_ops;
+#[path = "context/context.rs"]
 mod context;
+#[path = "contracts/contracts.rs"]
 mod contracts;
 pub mod declaration_identities;
+#[path = "declarations/declarations.rs"]
 mod declarations;
+#[path = "platform/native_services.rs"]
 mod native_services;
+#[path = "environment/prelude_declarations.rs"]
 mod prelude_declarations;
 pub use prelude_declarations::BuildPreludeDeclarations;
+#[path = "platform/wasm_providers.rs"]
 mod wasm_providers;
 pub use native_services::complete_receiver;
 pub use native_services::{
@@ -48,8 +58,11 @@ pub use native_services::{
 };
 #[path = "indexed/indexed.rs"]
 mod indexed;
+#[path = "structural_laws/structural_laws.rs"]
 mod structural_laws;
+#[path = "platform/target.rs"]
 mod target;
+#[path = "views/views.rs"]
 mod views;
 pub use target::{SideTableOpaqueRepresentationInput, SideTableTarget};
 use terminal_check_tables::mathematics::MathematicalSignature;
