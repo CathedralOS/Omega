@@ -264,10 +264,12 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
                 .indexed
                 .records
                 .extend(snapshot.indexed_records.iter().cloned());
-            context
-                .indexed
-                .names
-                .extend(snapshot.indexed_names.iter().cloned());
+            context.indexed.names.extend(
+                snapshot
+                    .indexed_names
+                    .iter()
+                    .map(|name| name.as_ref().to_owned()),
+            );
         }
         skipped_data_symbols = snapshot.skipped_data_symbols.clone();
     } else {

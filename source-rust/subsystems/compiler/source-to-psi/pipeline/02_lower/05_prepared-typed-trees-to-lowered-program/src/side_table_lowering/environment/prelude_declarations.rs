@@ -80,12 +80,12 @@ pub struct BuildPreludeDeclarations {
     pub(super) default_boundary_items: Vec<(u32, ItemHandle)>,
     pub(super) prefix_root_nested_in_conformance: Vec<ItemHandle>,
     pub(super) default_nested_in_conformance: Vec<ItemHandle>,
-    pub(super) atomic_records: Vec<(u32, String, AtomicCellType)>,
+    pub(super) atomic_records: Vec<(u32, std::sync::Arc<str>, AtomicCellType)>,
     pub(super) builtin_atomic_generic_symbols: Vec<u32>,
     pub(super) builtin_unsigned_width_symbols: Vec<u32>,
     pub(super) builtin_signed_width_symbols: Vec<u32>,
     pub(super) indexed_records: Vec<FamilyRecord>,
-    pub(super) indexed_names: Vec<String>,
+    pub(super) indexed_names: Vec<std::sync::Arc<str>>,
     pub(super) skipped_data_symbols: Vec<u32>,
     pub(super) resident_generic_candidates: Vec<(ScalarType, TypeReferenceHandle)>,
     pub(super) resident_data_field_candidates: Vec<(ScalarType, TypeReferenceHandle)>,
@@ -356,7 +356,7 @@ impl BuildPreludeDeclarations {
             if let Some((symbol_id, name, cell)) =
                 preregister_builtin_atomic_in_type_ref(&mut context, type_ref)
             {
-                atomic_records.push((symbol_id, name, cell));
+                atomic_records.push((symbol_id, std::sync::Arc::from(name), cell));
             }
         }
         for &(owner, kind) in &resolved.intrinsics {
@@ -627,7 +627,12 @@ impl BuildPreludeDeclarations {
         let builtin_unsigned_width_symbols = context.export_builtin_unsigned_width_symbols();
         let builtin_signed_width_symbols = context.export_builtin_signed_width_symbols();
         let indexed_records = context.indexed.records.clone();
-        let indexed_names = context.indexed.names.clone();
+        let indexed_names = context
+            .indexed
+            .names
+            .iter()
+            .map(|name| std::sync::Arc::from(name.as_str()))
+            .collect();
         let prefix_math_def_count = resolved.mathematical_definitions.len();
         let prefix_non_scalar_math_defs = collect_prelude_non_scalar_math_defs(&context);
         let prefix_array_extent_symbols = collect_prelude_array_extent_machine_symbols(&context);
@@ -915,7 +920,7 @@ pub(super) fn preregister_appended_builtin_atomics(
     snapshot: &BuildPreludeDeclarations,
 ) {
     for (symbol_id, name, cell) in &snapshot.atomic_records {
-        context.register_preindexed_builtin_atomic_record(*symbol_id, name, *cell);
+        context.register_preindexed_builtin_atomic_record(*symbol_id, name.as_ref(), *cell);
     }
     for &symbol_id in &snapshot.builtin_atomic_generic_symbols {
         context.register_builtin_atomic_generic_symbol(symbol_id);

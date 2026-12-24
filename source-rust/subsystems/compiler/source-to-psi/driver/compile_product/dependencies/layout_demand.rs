@@ -378,7 +378,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
         }
         if let Some(target_name) = scope_target
             && !selection.target_name.is_empty()
-            && selection.target_name != target_name
+            && selection.target_name.as_ref() != target_name
         {
             continue;
         }

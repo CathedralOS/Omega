@@ -62,7 +62,7 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers_with_tail(
     for sel in prepared_provider_selections {
         for method in &sel.methods {
             let start = flat_params.len();
-            flat_params.extend(method.parameter_types.iter().map(String::as_str));
+            flat_params.extend(method.parameter_types.iter().map(std::sync::Arc::as_ref));
             method_param_ranges.push((start, flat_params.len()));
         }
         selection_method_param_offsets.push(method_param_ranges.len());
@@ -203,15 +203,15 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers_with_tail(
                 {
                     id_text.as_str()
                 } else {
-                    method.requirement_name.as_str()
+                    method.requirement_name.as_ref()
                 };
                 flat_method_inputs.push(SideTableProviderMethodInput {
                     physical_entry: sel
                         .physical_entry
                         .as_ref()
                         .filter(|entry| entry.method == method.requirement),
-                    method_name: method.method_name.as_str(),
-                    requirement_owner: method.requirement_owner.as_str(),
+                    method_name: method.method_name.as_ref(),
+                    requirement_owner: method.requirement_owner.as_ref(),
                     requirement_name,
                     candidate_machine: member.machine_id,
                     boundary_id: resolved_boundary,
@@ -227,12 +227,12 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers_with_tail(
         .zip(selection_method_input_ranges.iter())
         .filter(|&(_, &(start, end))| start < end)
         .map(|(sel, &(start, end))| SideTableProviderSelectionInput {
-            target_name: sel.target_name.as_str(),
+            target_name: sel.target_name.as_ref(),
             composition_mode: sel.composition_mode,
-            schema_name: sel.schema_name.as_str(),
+            schema_name: sel.schema_name.as_ref(),
             schema_application: sel.schema_application.as_deref(),
             trait_symbol_id: sel.trait_symbol_id,
-            provider_name: sel.provider_name.as_str(),
+            provider_name: sel.provider_name.as_ref(),
             provider_application: sel.provider_application.as_deref(),
             conformance_symbol_id: sel.conformance_symbol_id,
             package: sel.package,
@@ -337,16 +337,16 @@ pub(in crate::side_table_lowering) fn attach_side_table_fixed_image_providers(
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     for sel in prepared_provider_selections {
         if !sel.selected
-            || sel.target_name != FixedImageOperation::TARGET
-            || sel.schema_name != "ProgramImage"
-            || sel.provider_name != "ProgramImageNativeProvider"
+            || sel.target_name.as_ref() != FixedImageOperation::TARGET
+            || sel.schema_name.as_ref() != "ProgramImage"
+            || sel.provider_name.as_ref() != "ProgramImageNativeProvider"
         {
             continue;
         }
         let Some(method_decl) = sel
             .methods
             .iter()
-            .find(|m| m.requirement_name == "ProgramImage::retained_suffix_start")
+            .find(|m| m.requirement_name.as_ref() == "ProgramImage::retained_suffix_start")
         else {
             continue;
         };

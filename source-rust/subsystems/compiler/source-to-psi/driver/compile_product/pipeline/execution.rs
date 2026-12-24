@@ -1163,11 +1163,12 @@ pub(in super::super) fn compile_product_for_extent_target(
                 });
             if prepared_provider_selections.iter().any(|row| {
                 row.selected == selected_for_static_slot
-                    && row.target_name == target_name
+                    && row.target_name.as_ref() == target_name
                     && row.trait_symbol_id == selection.subject.symbol.raw()
-                    && row.schema_application == selection.subject.application
+                    && row.schema_application.as_deref() == selection.subject.application.as_deref()
                     && row.conformance_symbol_id == conf_sym
-                    && row.provider_application == selection.provider.application
+                    && row.provider_application.as_deref()
+                        == selection.provider.application.as_deref()
             }) {
                 continue;
             }
@@ -1191,12 +1192,20 @@ pub(in super::super) fn compile_product_for_extent_target(
                 .unwrap_or_default();
             prepared_provider_selections.push(PreparedProviderSelection {
                 composition_mode: selection.composition_mode,
-                target_name: target_name.to_owned(),
-                schema_name: schema_name.clone(),
-                schema_application: selection.subject.application.clone(),
+                target_name: std::sync::Arc::from(target_name),
+                schema_name: std::sync::Arc::from(schema_name.as_str()),
+                schema_application: selection
+                    .subject
+                    .application
+                    .as_deref()
+                    .map(std::sync::Arc::from),
                 trait_symbol_id: selection.subject.symbol.raw(),
-                provider_name: provider_name.clone(),
-                provider_application: selection.provider.application.clone(),
+                provider_name: std::sync::Arc::from(provider_name.as_str()),
+                provider_application: selection
+                    .provider
+                    .application
+                    .as_deref()
+                    .map(std::sync::Arc::from),
                 conformance_symbol_id: conf_sym,
                 subject_type_args,
                 subject_type_arg_domains,
@@ -1208,7 +1217,10 @@ pub(in super::super) fn compile_product_for_extent_target(
                 physical_entry,
                 exported,
                 methods: methods.clone(),
-                member_overrides: member_overrides.clone(),
+                member_overrides: member_overrides
+                    .iter()
+                    .map(|(name, sym)| (std::sync::Arc::from(name.as_str()), *sym))
+                    .collect(),
             });
         }
     }
@@ -1740,7 +1752,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                 physical_arrival_requirement: entry
                     .physical_entry
                     .as_ref()
-                    .map(|physical| physical.requirement.as_str()),
+                    .map(|physical| physical.requirement.as_ref()),
                 physical_parameters: &entry.physical_parameters,
                 physical_result: entry.physical_result.as_ref(),
                 physical_source_digest: entry.physical_source_digest,
@@ -1820,13 +1832,13 @@ pub(in super::super) fn compile_product_for_extent_target(
                 .is_some()
             && !selection_declarations
                 .iter()
-                .any(|row| row.identity == sel.schema_name)
+                .any(|row| row.identity == sel.schema_name.as_ref())
         {
             selection_declarations.push(
                 semantic_vocabulary::source_selections::SelectionDeclaration {
-                    identity: sel.schema_name.clone(),
+                    identity: sel.schema_name.as_ref().to_owned(),
                     callable_identity: None,
-                    name: sel.schema_name.clone(),
+                    name: sel.schema_name.as_ref().to_owned(),
                     custody: sel.custody,
                     purpose: semantic_vocabulary::source_selections::SelectionPurpose::Product,
                 },
@@ -2346,7 +2358,7 @@ fn validate_synchronization_progress_profile_admission(
         .iter()
         .filter(|sel| {
             sel.selected
-                && (sel.schema_name == "AtomicParking"
+                && (sel.schema_name.as_ref() == "AtomicParking"
                     || sel.schema_name.ends_with("::AtomicParking"))
         })
         .collect();

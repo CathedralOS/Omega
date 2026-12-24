@@ -140,8 +140,11 @@ impl SideTableEntryContractSchema {
                         .arrival
                         .replace(PhysicalEntry {
                             method: method.requirement,
-                            owner: format!("{prefix}{}", method.requirement_owner),
-                            requirement,
+                            owner: std::sync::Arc::from(format!(
+                                "{prefix}{}",
+                                method.requirement_owner
+                            )),
+                            requirement: std::sync::Arc::from(requirement),
                         })
                         .is_some()
                     {

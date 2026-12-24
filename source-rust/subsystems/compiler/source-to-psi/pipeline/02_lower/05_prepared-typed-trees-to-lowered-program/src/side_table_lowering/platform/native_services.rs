@@ -205,11 +205,11 @@ pub struct LoweredRequirement {
 #[derive(Clone)]
 pub struct DeclaredBoundaryMethod {
     pub requirement: BoundaryRequirement,
-    pub method_name: String,
-    pub requirement_owner: String,
-    pub requirement_name: String,
-    pub parameter_types: Vec<String>,
-    pub result_type: Option<String>,
+    pub method_name: Arc<str>,
+    pub requirement_owner: Arc<str>,
+    pub requirement_name: Arc<str>,
+    pub parameter_types: Vec<Arc<str>>,
+    pub result_type: Option<Arc<str>>,
 }
 
 impl DeclaredBoundaryMethod {
@@ -228,11 +228,11 @@ impl DeclaredBoundaryMethod {
         &'static str,
     > {
         let declaration = syntax.items.state_signature(self.requirement.signature);
-        let entry_type = |name: String, reference| {
+        let entry_type = |name: Arc<str>, reference| {
             dense
                 .type_reference_slot(reference)
                 .and_then(|slot| typed.type_reference_type(slot))
-                .map(|ty| (name, ty))
+                .map(|ty| (name.as_ref().to_owned(), ty))
                 .ok_or("physical arrival lost its declared type")
         };
         let parameters = runtime_parameters(syntax, declaration.parameters);
@@ -286,7 +286,7 @@ impl DeclaredBoundaryMethod {
         owner: SymbolId,
         definition: &syntax_trees::item::TraitDefinition,
     ) -> Result<Vec<Self>, &'static str> {
-        let owner_name = definition.name.as_str(syntax);
+        let owner_name: Arc<str> = Arc::from(definition.name.as_str(syntax));
         syntax
             .items
             .state_signatures(definition.machines)
@@ -305,11 +305,11 @@ impl DeclaredBoundaryMethod {
                 );
                 Ok(Self {
                     requirement,
-                    method_name: method_name.to_owned(),
-                    requirement_owner: owner_name.to_owned(),
-                    requirement_name,
-                    parameter_types,
-                    result_type,
+                    method_name: Arc::from(method_name),
+                    requirement_owner: owner_name.clone(),
+                    requirement_name: Arc::from(requirement_name),
+                    parameter_types: parameter_types.into_iter().map(Arc::from).collect(),
+                    result_type: result_type.map(Arc::from),
                 })
             })
             .collect()
@@ -362,14 +362,14 @@ impl DeclaredBoundaryMethod {
         } else {
             slot_owner
         };
-        let effective_owner_name = if definition.is_boundary {
+        let effective_owner_name: Arc<str> = Arc::from(if definition.is_boundary {
             definition.name.as_str(syntax)
         } else {
             slot_definition.name.as_str(syntax)
-        };
+        });
         for mut method in Self::for_trait(syntax, effective_owner, definition)? {
             if !definition.is_boundary {
-                method.requirement_owner = effective_owner_name.to_owned();
+                method.requirement_owner = effective_owner_name.clone();
             }
             if !methods
                 .iter()
@@ -446,7 +446,7 @@ impl DeclaredBoundaryMethod {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct NativeMethodDeclaration {
     signature: StateSignatureHandle,
-    path: String,
+    path: Arc<str>,
 }
 
 /// The receiver, complete method roster and commitment share one construction.
@@ -693,7 +693,7 @@ fn service_surface_for_declaration(
         service_reach.sort_unstable();
         service_reach.dedup();
         let completion = if owner == "ProcessExit"
-            && name == "exit_process"
+            && name.as_ref() == "exit_process"
             && resolved.core_exit_sources.contains(&source_id)
         {
             semantic_vocabulary::BoundaryCompletion::External(
@@ -703,7 +703,7 @@ fn service_surface_for_declaration(
             semantic_vocabulary::BoundaryCompletion::NormalReturn
         };
         surface.methods.push(ServiceMethod {
-            name,
+            name: name.as_ref().to_owned(),
             requirement_owner: surface_owner_text.to_owned(),
             requirement_identity,
             parameter_count: parameters.len(),
@@ -1570,30 +1570,32 @@ pub fn attach_native_services(
                 let mut raw_operand_texts = Vec::with_capacity(operands.len());
                 for (kind, operand_text) in operands {
                     let operand_id = identities.intern(operand_text);
+                    let operand_owned = operand_text.as_ref().to_owned();
                     match kind {
                         semantic_vocabulary::CallingOperandKind::Const => {
-                            commitment_args
-                                .push(MachineOperandSelectionIdentity::Const(operand_text.clone()));
+                            commitment_args.push(MachineOperandSelectionIdentity::Const(
+                                operand_owned.clone(),
+                            ));
                             method_arguments
                                 .push(terminal_psi::ClosedReachArgument::Const(operand_id));
                             param_entries.push(compound(
                                 Tag::Parameter,
-                                [atom(Label::Kind, "const"), operand_text.clone()],
+                                [atom(Label::Kind, "const"), operand_owned.clone()],
                             ));
                         }
                         semantic_vocabulary::CallingOperandKind::Type => {
                             commitment_args
-                                .push(MachineOperandSelectionIdentity::Type(operand_text.clone()));
+                                .push(MachineOperandSelectionIdentity::Type(operand_owned.clone()));
                             method_arguments
                                 .push(terminal_psi::ClosedReachArgument::Type(operand_id));
                             param_entries.push(compound(
                                 Tag::Parameter,
-                                [atom(Label::Kind, "type"), operand_text.clone()],
+                                [atom(Label::Kind, "type"), operand_owned.clone()],
                             ));
                         }
                         _ => return Err("unsupported specialized native boundary operand"),
                     }
-                    raw_operand_texts.push(operand_text.clone());
+                    raw_operand_texts.push(operand_owned);
                 }
                 let commitment =
                     requirement_application_commitment(requirement_text, &commitment_args)
