@@ -271,14 +271,6 @@ public machine roots_are_strictly_sorted_slice(
     }
 }
 
-public machine roots_are_strictly_sorted(
-    roots: [u64; 8],
-    len: u64
-) -> bool8
-    requires len <= 8u64 {
-    roots_are_strictly_sorted_slice(@roots[0u64..len])
-}
-
 // =========================================================================
 // Shared-subtree-skipping Directory diff (`#20047`, `location_map/directory.rs`)
 // Mirrors `Directory::for_each_difference`, `diff_page_slices`, and
@@ -663,37 +655,6 @@ const DIFF_FRAME_EMIT_RIGHT: u8 = 4u8;
 // - Partitions `(Branch, Leaf)` and `(Leaf, Branch)` around `split`
 // - Falls back to ordered merge via caller-owned `left_scratch` / `right_scratch`
 //   only when two `Branch` nodes have different `split` points.
-public machine diff_directory_trees_into(
-    nodes: @[DirectoryTreeNode],
-    pages: @[DirectoryPageEntry],
-    left_root: u64,
-    right_root: u64,
-    left_scratch: @mutable [DirectoryPageEntry],
-    right_scratch: @mutable [DirectoryPageEntry],
-    out: @mutable [DirectoryPageDiff]
-) -> DirectoryDiffResult
-    ensures result.written <= out.length {
-    mutable wk_kind: [u8; 64];
-    mutable wk_a: [u64; 64];
-    mutable wk_b: [u64; 64];
-    mutable wk_c: [u64; 64];
-    mutable collect_stack: [u64; 64];
-    diff_directory_trees_with_scratch(
-        nodes,
-        pages,
-        left_root,
-        right_root,
-        @mutable wk_kind[..],
-        @mutable wk_a[..],
-        @mutable wk_b[..],
-        @mutable wk_c[..],
-        @mutable collect_stack[..],
-        left_scratch,
-        right_scratch,
-        out
-    )
-}
-
 public machine diff_directory_trees_with_scratch(
     nodes: @[DirectoryTreeNode],
     pages: @[DirectoryPageEntry],

@@ -75,84 +75,33 @@ public machine test_slot_kind_classification_and_keys()
 public machine test_write_targets_and_overwrites()
     satisfies DescriptorDataflowSlotInventoryTests::run
     crashes? Trap {
-    let t_root: |wto|::WriteTarget = |wto|::WriteTarget {
-        kind: 0u64,
-        id: 5u64,
-        path_len: 1u64,
-        segs: [2u64, 0u64, 0u64, 0u64]
-    };
-    let t_child: |wto|::WriteTarget = |wto|::WriteTarget {
-        kind: 0u64,
-        id: 5u64,
-        path_len: 2u64,
-        segs: [2u64, 9u64, 0u64, 0u64]
-    };
-    let t_native1: |wto|::WriteTarget = |wto|::WriteTarget {
-        kind: 1u64,
-        id: 42u64,
-        path_len: 0u64,
-        segs: [0u64, 0u64, 0u64, 0u64]
-    };
-    let t_unloc: |wto|::WriteTarget = |wto|::WriteTarget {
-        kind: 2u64,
-        id: 0u64,
-        path_len: 0u64,
-        segs: [0u64, 0u64, 0u64, 0u64]
-    };
+    let hdr_root: |wto|::WriteTargetHeader = |wto|::WriteTargetHeader { kind: 0u64, id: 5u64 };
+    let hdr_native1: |wto|::WriteTargetHeader = |wto|::WriteTargetHeader { kind: 1u64, id: 42u64 };
+    let hdr_unloc: |wto|::WriteTargetHeader = |wto|::WriteTargetHeader { kind: 2u64, id: 0u64 };
+    let segs_root: [u64; 1] = [2u64];
+    let segs_child: [u64; 2] = [2u64, 9u64];
+    let segs_empty: [u64; 0] = [];
 
-    assert_true(|wto|::write_target_contains(t_root, t_child));
-    assert_true(!|wto|::write_target_contains(t_child, t_root));
-    assert_true(|wto|::write_target_contains(t_native1, t_native1));
-    assert_true(!|wto|::write_target_contains(t_native1, t_unloc));
-    assert_true(|wto|::write_target_contains(t_unloc, t_unloc));
+    assert_true(|wto|::write_target_contains_slices(hdr_root, @segs_root[..], hdr_root, @segs_child[..]));
+    assert_true(!|wto|::write_target_contains_slices(hdr_root, @segs_child[..], hdr_root, @segs_root[..]));
+    assert_true(|wto|::write_target_contains_slices(hdr_native1, @segs_empty[..], hdr_native1, @segs_empty[..]));
+    assert_true(!|wto|::write_target_contains_slices(hdr_native1, @segs_empty[..], hdr_unloc, @segs_empty[..]));
+    assert_true(|wto|::write_target_contains_slices(hdr_unloc, @segs_empty[..], hdr_unloc, @segs_empty[..]));
 
-    let z: |wto|::StructSeg = |wto|::sseg_field(0u64);
     // Destination [Field(1), RuntimeIndex(7)] overlaps resident [Field(1), FixedIndex(3), Field(2)]
-    let dest: [|wto|::StructSeg; 8] = [
-        |wto|::sseg_field(1u64),
-        |wto|::sseg_runtime(7u64),
-        z,
-        z,
-        z,
-        z,
-        z,
-        z
-    ];
-    let res_hit: [|wto|::StructSeg; 8] = [
+    let dest: [|wto|::StructSeg; 2] = [|wto|::sseg_field(1u64), |wto|::sseg_runtime(7u64)];
+    let res_hit: [|wto|::StructSeg; 3] = [
         |wto|::sseg_field(1u64),
         |wto|::sseg_fixed(3u64),
-        |wto|::sseg_field(2u64),
-        z,
-        z,
-        z,
-        z,
-        z
+        |wto|::sseg_field(2u64)
     ];
-    let res_miss: [|wto|::StructSeg; 8] = [
-        |wto|::sseg_field(2u64),
-        |wto|::sseg_fixed(3u64),
-        z,
-        z,
-        z,
-        z,
-        z,
-        z
-    ];
-    assert_true(|wto|::destination_overwrites_resident(dest, 2u64, res_hit, 3u64));
-    assert_true(!|wto|::destination_overwrites_resident(dest, 2u64, res_miss, 2u64));
+    let res_miss: [|wto|::StructSeg; 2] = [|wto|::sseg_field(2u64), |wto|::sseg_fixed(3u64)];
+    assert_true(|wto|::destination_overwrites_resident_slices(@dest[..], @res_hit[..]));
+    assert_true(!|wto|::destination_overwrites_resident_slices(@dest[..], @res_miss[..]));
 
     // RepresentationView stops comparison early => overlaps any resident with matching prefix
-    let dest_rv: [|wto|::StructSeg; 8] = [
-        |wto|::sseg_field(1u64),
-        |wto|::sseg_repr_view(99u64),
-        z,
-        z,
-        z,
-        z,
-        z,
-        z
-    ];
-    assert_true(|wto|::destination_overwrites_resident(dest_rv, 2u64, res_hit, 3u64));
+    let dest_rv: [|wto|::StructSeg; 2] = [|wto|::sseg_field(1u64), |wto|::sseg_repr_view(99u64)];
+    assert_true(|wto|::destination_overwrites_resident_slices(@dest_rv[..], @res_hit[..]));
 }
 
 public machine test_writable_path_referent_crossings()
@@ -163,23 +112,23 @@ public machine test_writable_path_referent_crossings()
     let ref_shared: |wto|::PathAccessStep = |wto|::step_referent(1u64);
 
     // Owned root with no referent crossing is NOT external writable
-    let p_inline: [|wto|::PathAccessStep; 8] = [inl, inl, inl, inl, inl, inl, inl, inl];
-    assert_true(!|wto|::path_is_writable(0u64, p_inline, 2u64));
+    let p_inline: [|wto|::PathAccessStep; 2] = [inl, inl];
+    assert_true(!|wto|::path_is_writable_slice(0u64, @p_inline[..]));
     // MutableBorrow root with inline fields IS writable
-    assert_true(|wto|::path_is_writable(2u64, p_inline, 2u64));
+    assert_true(|wto|::path_is_writable_slice(2u64, @p_inline[..]));
     // SharedBorrow root is never writable
-    assert_true(!|wto|::path_is_writable(1u64, p_inline, 2u64));
+    assert_true(!|wto|::path_is_writable_slice(1u64, @p_inline[..]));
 
     // Owned root crossing a MutableBorrow referent becomes external & writable
-    let p_owned_mut: [|wto|::PathAccessStep; 8] = [inl, ref_mut, inl, inl, inl, inl, inl, inl];
-    assert_true(|wto|::path_is_writable(0u64, p_owned_mut, 3u64));
+    let p_owned_mut: [|wto|::PathAccessStep; 3] = [inl, ref_mut, inl];
+    assert_true(|wto|::path_is_writable_slice(0u64, @p_owned_mut[..]));
 
     // WriteOnlyBorrow root cannot cross a referent
-    assert_true(!|wto|::path_is_writable(3u64, p_owned_mut, 3u64));
+    assert_true(!|wto|::path_is_writable_slice(3u64, @p_owned_mut[..]));
 
     // Crossing a SharedBorrow referent blocks any subsequent referent crossing
-    let p_shared_then_mut: [|wto|::PathAccessStep; 8] = [ref_shared, ref_mut, inl, inl, inl, inl, inl, inl];
-    assert_true(!|wto|::path_is_writable(0u64, p_shared_then_mut, 2u64));
+    let p_shared_then_mut: [|wto|::PathAccessStep; 2] = [ref_shared, ref_mut];
+    assert_true(!|wto|::path_is_writable_slice(0u64, @p_shared_then_mut[..]));
 }
 
 public machine test_fail_closed_slot_inventory_and_writability()
@@ -190,21 +139,18 @@ public machine test_fail_closed_slot_inventory_and_writability()
     assert_true(bad_scope == 2u64 && !|sk|::slot_inventory_key(4u64, bad_scope).valid);
 
     // 2. Unknown StructSeg.kind >= 5 conservatively overlaps any resident slot so invalidation is never skipped.
-    let z: |wto|::StructSeg = |wto|::sseg_field(0u64);
-    let unk_seg: |wto|::StructSeg = |wto|::StructSeg { kind: 5u64, val: 1u64 };
-    let dest_unk: [|wto|::StructSeg; 8] = [unk_seg, z, z, z, z, z, z, z];
-    let res_field: [|wto|::StructSeg; 8] = [|wto|::sseg_field(1u64), z, z, z, z, z, z, z];
-    assert_true(|wto|::destination_overwrites_resident(dest_unk, 1u64, res_field, 1u64));
-    assert_true(|wto|::destination_overwrites_resident(res_field, 1u64, dest_unk, 1u64));
+    let dest_unk: [|wto|::StructSeg; 1] = [|wto|::StructSeg { kind: 5u64, val: 1u64 }];
+    let res_field: [|wto|::StructSeg; 1] = [|wto|::sseg_field(1u64)];
+    assert_true(|wto|::destination_overwrites_resident_slices(@dest_unk[..], @res_field[..]));
+    assert_true(|wto|::destination_overwrites_resident_slices(@res_field[..], @dest_unk[..]));
 
     // 3. Unknown root_access or ref_access >= 5 fails closed (not writable).
-    let inl: |wto|::PathAccessStep = |wto|::step_inline();
     let ref_mut: |wto|::PathAccessStep = |wto|::step_referent(2u64);
     let ref_unk: |wto|::PathAccessStep = |wto|::step_referent(99u64);
-    let p_ref_mut: [|wto|::PathAccessStep; 8] = [ref_mut, inl, inl, inl, inl, inl, inl, inl];
-    let p_unk_then_mut: [|wto|::PathAccessStep; 8] = [ref_unk, ref_mut, inl, inl, inl, inl, inl, inl];
-    assert_true(!|wto|::path_is_writable(99u64, p_ref_mut, 1u64));
-    assert_true(!|wto|::path_is_writable(0u64, p_unk_then_mut, 2u64));
+    let p_ref_mut: [|wto|::PathAccessStep; 1] = [ref_mut];
+    let p_unk_then_mut: [|wto|::PathAccessStep; 2] = [ref_unk, ref_mut];
+    assert_true(!|wto|::path_is_writable_slice(99u64, @p_ref_mut[..]));
+    assert_true(!|wto|::path_is_writable_slice(0u64, @p_unk_then_mut[..]));
 }
 
 public machine test_wired_all_slot_inventory_entrypoints()
@@ -224,13 +170,12 @@ public machine test_wired_all_slot_inventory_entrypoints()
     // write_targets_and_overwrites through facade
     let seg: |wto|::StructSeg = |ep|::sseg_field(7u64);
     assert_true(seg.val == 7u64);
-    let inl: |wto|::PathAccessStep = |ep|::step_inline();
     let ref_mut: |wto|::PathAccessStep = |ep|::step_referent(2u64);
     let ref_shared: |wto|::PathAccessStep = |ep|::step_referent(1u64);
-    let steps_ok: [|wto|::PathAccessStep; 8] = [ref_mut, inl, inl, inl, inl, inl, inl, inl];
-    let steps_bad: [|wto|::PathAccessStep; 8] = [ref_shared, inl, inl, inl, inl, inl, inl, inl];
-    assert_true(|ep|::path_is_writable(0u64, steps_ok, 1u64));
-    assert_true(!|ep|::path_is_writable(0u64, steps_bad, 1u64));
+    let steps_ok: [|wto|::PathAccessStep; 1] = [ref_mut];
+    let steps_bad: [|wto|::PathAccessStep; 1] = [ref_shared];
+    assert_true(|ep|::path_is_writable_slice(0u64, @steps_ok[..]));
+    assert_true(!|ep|::path_is_writable_slice(0u64, @steps_bad[..]));
 }
 
 public machine test_unbounded_slot_inventory_slices_past_caps()

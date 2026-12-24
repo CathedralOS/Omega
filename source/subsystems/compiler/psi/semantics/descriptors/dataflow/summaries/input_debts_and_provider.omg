@@ -19,12 +19,6 @@ public data InputDebtFlags [copy] {
     collect_borrowed_contents: bool8;
 }
 
-public data ProviderChain [copy] {
-    len: u64;
-    sites: [u64; 8];
-    dep_mask: u64;
-}
-
 // Mirrors `retained_input_debts_indexed` per-parameter debt selection.
 public machine retained_input_debt_flags(
     access: u64,
@@ -160,22 +154,5 @@ public machine union_dep_words_slices(
             union_dep_words_loop(dst, src, 0u64);
             true
         }
-    }
-}
-
-// Mirrors `substitute_provider_with_depth`: prepends caller site before callee
-// invocations and unions flattened substituted lifetime dependencies.
-public machine substitute_provider_chain(
-    caller_site: u64,
-    callee_chain: ProviderChain,
-    substituted_dep_mask: u64
-) -> ProviderChain
-    requires callee_chain.len <= 7u64 {
-    mutable merged: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let _res: ProviderChainSliceResult = substitute_provider_chain_slices(caller_site, @callee_chain.sites[0u64..callee_chain.len], @mutable merged[..]);
-    ProviderChain {
-        len: callee_chain.len + 1u64,
-        sites: merged,
-        dep_mask: substituted_dep_mask
     }
 }
