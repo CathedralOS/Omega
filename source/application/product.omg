@@ -48,7 +48,9 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/manifest-planner" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/settings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/publication" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/facade" }));
+    let facade_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../subsystems/compiler/facade" });
+    let facade_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, facade_dep, @facade_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/facade/build_entry" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/facade/installed_entry" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/arena" }));
@@ -85,7 +87,9 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/driver/compile_product/policy/product_declarations" })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project_build/source_to_native" }));
+    let source_to_native_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "project_build/source_to_native" });
+    let source_to_native_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, source_to_native_dep, @source_to_native_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/semantics/work" }));
     let interpreter: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/interpreter" }));
     let pkg_mgr: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager" }));

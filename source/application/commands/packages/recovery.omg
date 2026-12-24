@@ -20,7 +20,6 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {wire}/codec_bytes.omg as wire;
 use {wire}/hashes/blake3.omg;
@@ -32,15 +31,97 @@ const FILE_LIMIT: u64 = 1048576;
 const INTENT_LIMIT: u64 = 4 * FILE_LIMIT + 256;
 const REVIEW_DOC_BUFFER: u64 = |tx_driver|::ROOT_REVIEW_BYTES;
 
-data Workspace {
-    proposal: [u8; FILE_LIMIT];
-    declaration: [u8; FILE_LIMIT];
-    lock: [u8; FILE_LIMIT];
-    check: [u8; FILE_LIMIT];
-    proposed_build: [u8; FILE_LIMIT];
-    after_lock: [u8; FILE_LIMIT];
+data Workspace [linear] {
+    proposal: |db|::DynamicBuffer<u8>;
+    declaration: |db|::DynamicBuffer<u8>;
+    lock: |db|::DynamicBuffer<u8>;
+    check: |db|::DynamicBuffer<u8>;
+    proposed_build: |db|::DynamicBuffer<u8>;
     review_doc: [u8; REVIEW_DOC_BUFFER];
     review_rewritten: [u8; REVIEW_DOC_BUFFER];
+}
+
+data WorkspaceCreateOutcome {
+    case Ok(workspace: Workspace);
+    case Failed;
+}
+
+machine release_workspace(
+    workspace: Workspace
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        proposal,
+        declaration,
+        lock,
+        check,
+        proposed_build,
+        review_doc as _,
+        review_rewritten as _
+    } = move workspace;
+    |db|::release::<u8>(move proposed_build);
+    |db|::release::<u8>(move check);
+    |db|::release::<u8>(move lock);
+    |db|::release::<u8>(move declaration);
+    |db|::release::<u8>(move proposal);
+}
+
+machine allocate_workspace(
+) -> WorkspaceCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition allocate_bytes_buffer(FILE_LIMIT) {
+        |db|::CreateOutcome::Failed -> WorkspaceCreateOutcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as proposal } -> {
+            transition allocate_bytes_buffer(FILE_LIMIT) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u8>(move proposal);
+                    WorkspaceCreateOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as declaration } -> {
+                    transition allocate_bytes_buffer(FILE_LIMIT) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<u8>(move declaration);
+                            |db|::release::<u8>(move proposal);
+                            WorkspaceCreateOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as lock } -> {
+                            transition allocate_bytes_buffer(FILE_LIMIT) {
+                                |db|::CreateOutcome::Failed -> {
+                                    |db|::release::<u8>(move lock);
+                                    |db|::release::<u8>(move declaration);
+                                    |db|::release::<u8>(move proposal);
+                                    WorkspaceCreateOutcome::Failed
+                                },
+                                |db|::CreateOutcome::Ok { buffer as check } -> {
+                                    transition allocate_bytes_buffer(FILE_LIMIT) {
+                                        |db|::CreateOutcome::Failed -> {
+                                            |db|::release::<u8>(move check);
+                                            |db|::release::<u8>(move lock);
+                                            |db|::release::<u8>(move declaration);
+                                            |db|::release::<u8>(move proposal);
+                                            WorkspaceCreateOutcome::Failed
+                                        },
+                                        |db|::CreateOutcome::Ok { buffer as proposed_build } ->
+                                            WorkspaceCreateOutcome::Ok {
+                                                workspace: Workspace {
+                                                    proposal: move proposal,
+                                                    declaration: move declaration,
+                                                    lock: move lock,
+                                                    check: move check,
+                                                    proposed_build: move proposed_build,
+                                                    review_doc: zero_value::<[u8; REVIEW_DOC_BUFFER]>(),
+                                                    review_rewritten: zero_value::<[u8; REVIEW_DOC_BUFFER]>()
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine allocate_bytes_buffer(
@@ -159,26 +240,29 @@ machine inspect(
     blocks?
     terminates? {
     let pending: Observation = blocks? observe(@lease.root, "build/package-manager/pending", current_buf);
-    let build: Observation = blocks? observe(@lease.root, "build.omg", @mutable workspace.declaration[..]);
-    let lock: Observation = blocks? observe(@lease.root, "omega.lock", @mutable workspace.lock[..]);
-    let proposal: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", @mutable workspace.proposal[..]);
+    let build: Observation = blocks? observe(@lease.root, "build.omg", |db|::as_mut_slice::<u8>(@mutable workspace.declaration));
+    let lock: Observation = blocks? observe(@lease.root, "omega.lock", |db|::as_mut_slice::<u8>(@mutable workspace.lock));
+    let proposal: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", |db|::as_mut_slice::<u8>(@mutable workspace.proposal));
     let held: bool8 = blocks? still_held(lease);
+    let proposal_bytes: @[u8] = |db|::as_slice::<u8>(@workspace.proposal);
+    let declaration_bytes: @[u8] = |db|::as_slice::<u8>(@workspace.declaration);
+    let lock_bytes: @[u8] = |db|::as_slice::<u8>(@workspace.lock);
     match {
         !held || !pending.ok || !same(lease.pending, pending.info) || pending.length > current_buf.length || lease.pending.size_bytes > intent_buf.length ->
             |recovery|::Action::ChangedJournal,
-        !build.ok || !build.present || build.length > FILE_LIMIT -> |recovery|::Action::ChangedBuild,
-        !lock.ok || lock.length > FILE_LIMIT -> |recovery|::Action::ChangedLock,
-        !proposal.ok || proposal.length > FILE_LIMIT -> |recovery|::Action::ChangedProposal,
+        !build.ok || !build.present || build.length > FILE_LIMIT || build.length > declaration_bytes.length -> |recovery|::Action::ChangedBuild,
+        !lock.ok || lock.length > FILE_LIMIT || lock.length > lock_bytes.length -> |recovery|::Action::ChangedLock,
+        !proposal.ok || proposal.length > FILE_LIMIT || proposal.length > proposal_bytes.length -> |recovery|::Action::ChangedProposal,
         _ ->
             |recovery|::next_action(
                 lease.request,
                 @intent_buf[..lease.pending.size_bytes],
                 @current_buf[..pending.length],
                 proposal.present,
-                @workspace.proposal[..proposal.length],
-                @workspace.declaration[..build.length],
+                @proposal_bytes[..proposal.length],
+                @declaration_bytes[..build.length],
                 lock.present,
-                @workspace.lock[..lock.length],
+                @lock_bytes[..lock.length],
                 FILE_LIMIT,
                 INTENT_LIMIT
             )
@@ -345,12 +429,10 @@ machine install(
             !declaration && create == fresh && begin == offset && size == length,
         _ -> false
     };
-    let checked: Observation = blocks? observe(@lease.root, stage, @mutable workspace.check[..]);
-    transition !authorized || !checked.ok || !same(staged, checked.info) || checked.length != length || checked.length > FILE_LIMIT || !|views|::view_bytes_equal(
-            intent_buf,
-            |views|::FieldSpan { offset: offset, length: length },
-            @workspace.check[..checked.length]
-        ) {
+    let checked: Observation = blocks? observe(@lease.root, stage, |db|::as_mut_slice::<u8>(@mutable workspace.check));
+    let check_bytes: @[u8] = |db|::as_slice::<u8>(@workspace.check);
+    transition !authorized || !checked.ok || !same(staged, checked.info) || checked.length != length || checked.length > FILE_LIMIT || checked.length > check_bytes.length
+            || !|views|::view_bytes_equal(intent_buf, |views|::FieldSpan { offset: offset, length: length }, @check_bytes[..checked.length]) {
         true -> false,
         false -> {
             let published: bool8 = match create {
@@ -634,15 +716,17 @@ machine discard_proposal(
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
-    let before: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", @mutable work.proposal[..]);
-    let now: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", @mutable work.check[..]);
+    let before: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", |db|::as_mut_slice::<u8>(@mutable work.proposal));
+    let now: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", |db|::as_mut_slice::<u8>(@mutable work.check));
     let journal: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager/pending", false);
+    let before_bytes: @[u8] = |db|::as_slice::<u8>(@work.proposal);
+    let now_bytes: @[u8] = |db|::as_slice::<u8>(@work.check);
     transition {
         !before.ok || !now.ok || !missing(journal) || !blocks? still_held(lease) -> Outcome::Unavailable,
         !before.present && !now.present -> Outcome::NoReview,
         !before.present || !now.present || !same(before.info, now.info) || now.info.nlink != 1 -> Outcome::Conflict,
-        before.length > FILE_LIMIT || now.length > FILE_LIMIT -> Outcome::Unavailable,
-        |record|::verify_exact_replay_bytes(@work.proposal[..before.length], @work.check[..now.length], |record|::RecordFileLimits { maximum_bytes: FILE_LIMIT }) != |record|::REC_FILE_OK ->
+        before.length > FILE_LIMIT || now.length > FILE_LIMIT || before.length > before_bytes.length || now.length > now_bytes.length -> Outcome::Unavailable,
+        |record|::verify_exact_replay_bytes(@before_bytes[..before.length], @now_bytes[..now.length], |record|::RecordFileLimits { maximum_bytes: FILE_LIMIT }) != |record|::REC_FILE_OK ->
             Outcome::Conflict,
         _ -> {
             let removed: bool8 = blocks? remove_record(lease, "build/package-manager/proposal");
@@ -952,77 +1036,99 @@ machine execute_resume_transaction(
                         false -> |tx_driver|::CMD_RESUME_INSTALL
                     }
             };
-            let recovered: |proposal_codec|::RecoveredProposal = |proposal_codec|::recover(@work.proposal[0u64..proposal_len]);
-            transition !recovered.ok {
-                true -> Outcome::Review {
-                        state: |admission|::ReviewState::InvalidProposal { error: recovered.error }
-                    },
+            let proposal_bytes: @[u8] = |db|::as_slice::<u8>(@work.proposal);
+            transition proposal_len > proposal_bytes.length {
+                true -> Outcome::Unavailable,
                 false -> {
-                    let admit_status: u8 = match is_resume_request {
-                        false -> |tx_driver|::ADMIT_REVIEW,
-                        true ->
-                            |tx_driver|::admit_command(
-                                cmd_code,
-                                false,
-                                requested_profiles.length,
-                                false,
-                                recovered.command_kind,
-                                true,
-                                recovered.command_kind,
-                                false,
-                                false,
-                                false
-                            )
-                    };
-                    transition admit_status != |tx_driver|::ADMIT_REVIEW {
-                        true -> Outcome::AdmissionError { status: admit_status },
+                    let recovered: |proposal_codec|::RecoveredProposal = |proposal_codec|::recover(@proposal_bytes[0u64..proposal_len]);
+                    transition !recovered.ok {
+                        true -> Outcome::Review {
+                                state: |admission|::ReviewState::InvalidProposal { error: recovered.error }
+                            },
                         false -> {
-                            mutable target_ids: [u64; 32];
-                            let target_count: u64 = |tx_driver|::extract_proposal_target_ids(@work.proposal[0u64..proposal_len], @mutable target_ids[..]);
-                            let pb_off: u64 = recovered.proposed_build_offset;
-                            let pb_len: u64 = recovered.proposed_build_length;
-                            transition target_count == 0u64 || target_count > 8u64 || pb_off > proposal_len || pb_len > proposal_len - pb_off
-                                    || pb_len > FILE_LIMIT {
-                                true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_PROPOSAL_ENCODE },
+                            let admit_status: u8 = match is_resume_request {
+                                false -> |tx_driver|::ADMIT_REVIEW,
+                                true ->
+                                    |tx_driver|::admit_command(
+                                        cmd_code,
+                                        false,
+                                        requested_profiles.length,
+                                        false,
+                                        recovered.command_kind,
+                                        true,
+                                        recovered.command_kind,
+                                        false,
+                                        false,
+                                        false
+                                    )
+                            };
+                            transition admit_status != |tx_driver|::ADMIT_REVIEW {
+                                true -> Outcome::AdmissionError { status: admit_status },
                                 false -> {
-                                    copy_slice_bytes(@mutable work.proposed_build[..], @work.proposal[pb_off..pb_off + pb_len], 0u64);
-                                    let proposed_hash: |blake3|::Hash = |blake3|::hash(@work.proposed_build[0u64..pb_len]);
-                                    let base_hash: |blake3|::Hash = match has_lock {
-                                        true -> |blake3|::hash(@work.lock[0u64..lock_len]),
-                                        false -> |blake3|::Hash { bytes: zero_value::<[u8; 32]>() }
-                                    };
-                                    let init_acc: ReviewCollection = ReviewCollection {
-                                        ok: true,
-                                        error_code: |tx_driver|::TX_ERR_NONE,
-                                        accepted_count: 0u64,
-                                        ..
-                                    };
-                                    let reviews: ReviewCollection = blocks? collect_review_docs_loop(
-                                        lease,
-                                        @target_ids[0u64..target_count],
-                                        0u64,
-                                        selection.accept_all,
-                                        @proposed_hash.bytes,
-                                        has_lock,
-                                        @base_hash.bytes,
-                                        work,
-                                        init_acc
+                                    mutable target_ids: [u64; 32];
+                                    let target_count: u64 = |tx_driver|::extract_proposal_target_ids(
+                                        @proposal_bytes[0u64..proposal_len],
+                                        @mutable target_ids[..]
                                     );
-                                    transition !reviews.ok {
-                                        true -> Outcome::TransactionError { code: reviews.error_code },
-                                        false ->
-                                            match reviews.accepted_count < target_count {
-                                                true ->
-                                                    Outcome::ReviewRequired {
-                                                        target_count: target_count,
-                                                        resolved_targets: target_ids,
-                                                        accepted_count: reviews.accepted_count
-                                                    },
-                                                // Refuse publication instead of writing a synthetic omega.lock
-                                                // derived only from blake3(proposed_build). Real publication
-                                                // must supply compiler-verified rows via pm_publish_verified_lock_v4_with_scratch.
-                                                false -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_LOCK_ENCODE }
+                                    let pb_off: u64 = recovered.proposed_build_offset;
+                                    let pb_len: u64 = recovered.proposed_build_length;
+                                    transition target_count == 0u64 || target_count > 8u64 || pb_off > proposal_len || pb_len > proposal_len - pb_off
+                                            || pb_len > FILE_LIMIT {
+                                        true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_PROPOSAL_ENCODE },
+                                        false -> {
+                                            let proposed_dst: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable work.proposed_build);
+                                            transition pb_len <= proposed_dst.length {
+                                                false -> Outcome::Unavailable,
+                                                true -> {
+                                                    copy_slice_bytes(proposed_dst, @proposal_bytes[pb_off..pb_off + pb_len], 0u64);
+                                                    let proposed_bytes: @[u8] = |db|::as_slice::<u8>(@work.proposed_build);
+                                                    let lock_bytes: @[u8] = |db|::as_slice::<u8>(@work.lock);
+                                                    transition pb_len > proposed_bytes.length || lock_len > lock_bytes.length {
+                                                        true -> Outcome::Unavailable,
+                                                        false -> {
+                                                            let proposed_hash: |blake3|::Hash = |blake3|::hash(@proposed_bytes[0u64..pb_len]);
+                                                            let base_hash: |blake3|::Hash = match has_lock {
+                                                                true -> |blake3|::hash(@lock_bytes[0u64..lock_len]),
+                                                                false -> |blake3|::Hash { bytes: zero_value::<[u8; 32]>() }
+                                                            };
+                                                            let init_acc: ReviewCollection = ReviewCollection {
+                                                                ok: true,
+                                                                error_code: |tx_driver|::TX_ERR_NONE,
+                                                                accepted_count: 0u64,
+                                                                ..
+                                                            };
+                                                            let reviews: ReviewCollection = blocks? collect_review_docs_loop(
+                                                                lease,
+                                                                @target_ids[0u64..target_count],
+                                                                0u64,
+                                                                selection.accept_all,
+                                                                @proposed_hash.bytes,
+                                                                has_lock,
+                                                                @base_hash.bytes,
+                                                                work,
+                                                                init_acc
+                                                            );
+                                                            transition !reviews.ok {
+                                                                true -> Outcome::TransactionError { code: reviews.error_code },
+                                                                false ->
+                                                                    match reviews.accepted_count < target_count {
+                                                                        true ->
+                                                                            Outcome::ReviewRequired {
+                                                                                target_count: target_count,
+                                                                                resolved_targets: target_ids,
+                                                                                accepted_count: reviews.accepted_count
+                                                                            },
+                                                                        // Refuse publication instead of writing a synthetic omega.lock
+                                                                        // derived only from blake3(proposed_build). Real publication
+                                                                        // must supply compiler-verified rows via pm_publish_verified_lock_v4_with_scratch.
+                                                                        false -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_LOCK_ENCODE }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
+                                        }
                                     }
                                 }
                             }
@@ -1080,77 +1186,86 @@ machine execute_fresh_transaction(
                     mutable accepted_ids: [u64; 32];
                     mutable sorted_req: [u64; 32];
                     mutable target_ids: [u64; 32];
-                    let targets_out: |tx_driver|::TargetListOutcome = |tx_driver|::resolve_transaction_targets_with_scratch(
-                        @req_ids[0u64..req_count],
-                        has_lock,
-                        @work.lock[0u64..lock_len],
-                        host_target_id > 0u64,
-                        host_target_id,
-                        @mutable accepted_ids[..],
-                        @mutable sorted_req[..],
-                        @mutable target_ids[..]
-                    );
-                    transition !targets_out.ok || targets_out.count == 0u64 || targets_out.count > 8u64 {
-                        true -> Outcome::TargetResolveError { status: targets_out.status },
+                    let lock_bytes: @[u8] = |db|::as_slice::<u8>(@work.lock);
+                    let decl_bytes: @[u8] = |db|::as_slice::<u8>(@work.declaration);
+                    let proposed_bytes: @[u8] = |db|::as_slice::<u8>(@work.proposed_build);
+                    transition lock_len > lock_bytes.length || build_len > decl_bytes.length || proposed_build_len > proposed_bytes.length {
+                        true -> Outcome::Unavailable,
                         false -> {
-                            let prop_out: |tx_driver|::ProposalBuildOutcome = |tx_driver|::build_canonical_proposal(
-                                command_kind,
-                                @work.declaration[0u64..build_len],
-                                @work.proposed_build[0u64..proposed_build_len],
+                            let targets_out: |tx_driver|::TargetListOutcome = |tx_driver|::resolve_transaction_targets_with_scratch(
+                                @req_ids[0u64..req_count],
                                 has_lock,
-                                @work.lock[0u64..lock_len],
-                                @target_ids[0u64..targets_out.count],
-                                @mutable work.proposal[..]
+                                @lock_bytes[0u64..lock_len],
+                                host_target_id > 0u64,
+                                host_target_id,
+                                @mutable accepted_ids[..],
+                                @mutable sorted_req[..],
+                                @mutable target_ids[..]
                             );
-                            transition !prop_out.ok || prop_out.written == 0u64 || prop_out.written > FILE_LIMIT {
-                                true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_PROPOSAL_ENCODE },
+                            transition !targets_out.ok || targets_out.count == 0u64 || targets_out.count > 8u64 {
+                                true -> Outcome::TargetResolveError { status: targets_out.status },
                                 false -> {
-                                    let wrote_prop: bool8 = blocks? write_state_record(
-                                        lease,
-                                        "build/package-manager/proposal",
-                                        @work.proposal[0u64..prop_out.written],
-                                        0u64
+                                    let prop_out: |tx_driver|::ProposalBuildOutcome = |tx_driver|::build_canonical_proposal(
+                                        command_kind,
+                                        @decl_bytes[0u64..build_len],
+                                        @proposed_bytes[0u64..proposed_build_len],
+                                        has_lock,
+                                        @lock_bytes[0u64..lock_len],
+                                        @target_ids[0u64..targets_out.count],
+                                        |db|::as_mut_slice::<u8>(@mutable work.proposal)
                                     );
-                                    transition !wrote_prop {
-                                        true -> Outcome::Unavailable,
+                                    let prop_bytes: @[u8] = |db|::as_slice::<u8>(@work.proposal);
+                                    transition !prop_out.ok || prop_out.written == 0u64 || prop_out.written > FILE_LIMIT || prop_out.written > prop_bytes.length {
+                                        true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_PROPOSAL_ENCODE },
                                         false -> {
-                                            let proposed_hash: |blake3|::Hash = |blake3|::hash(@work.proposed_build[0u64..proposed_build_len]);
-                                            let base_hash: |blake3|::Hash = match has_lock {
-                                                true -> |blake3|::hash(@work.lock[0u64..lock_len]),
-                                                false -> |blake3|::Hash { bytes: zero_value::<[u8; 32]>() }
-                                            };
-                                            let wrote_reviews: bool8 = blocks? write_pending_reviews_loop(
+                                            let wrote_prop: bool8 = blocks? write_state_record(
                                                 lease,
-                                                @target_ids[0u64..targets_out.count],
-                                                0u64,
-                                                @proposed_hash.bytes,
-                                                has_lock,
-                                                @base_hash.bytes,
-                                                work
+                                                "build/package-manager/proposal",
+                                                @prop_bytes[0u64..prop_out.written],
+                                                0u64
                                             );
-                                            transition !wrote_reviews {
-                                                true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_REVIEW_FORMAT },
-                                                false ->
-                                                    match selection.accept_all {
-                                                        true ->
-                                                            blocks? execute_resume_transaction(
-                                                                lease,
-                                                                selection,
-                                                                requested_profiles,
-                                                                work,
-                                                                build_len,
-                                                                has_lock,
-                                                                lock_len,
-                                                                prop_out.written,
-                                                                false
-                                                            ),
+                                            transition !wrote_prop {
+                                                true -> Outcome::Unavailable,
+                                                false -> {
+                                                    let proposed_hash: |blake3|::Hash = |blake3|::hash(@proposed_bytes[0u64..proposed_build_len]);
+                                                    let base_hash: |blake3|::Hash = match has_lock {
+                                                        true -> |blake3|::hash(@lock_bytes[0u64..lock_len]),
+                                                        false -> |blake3|::Hash { bytes: zero_value::<[u8; 32]>() }
+                                                    };
+                                                    let wrote_reviews: bool8 = blocks? write_pending_reviews_loop(
+                                                        lease,
+                                                        @target_ids[0u64..targets_out.count],
+                                                        0u64,
+                                                        @proposed_hash.bytes,
+                                                        has_lock,
+                                                        @base_hash.bytes,
+                                                        work
+                                                    );
+                                                    transition !wrote_reviews {
+                                                        true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_REVIEW_FORMAT },
                                                         false ->
-                                                            Outcome::ReviewRequired {
-                                                                target_count: targets_out.count,
-                                                                resolved_targets: target_ids,
-                                                                accepted_count: 0u64
+                                                            match selection.accept_all {
+                                                                true ->
+                                                                    blocks? execute_resume_transaction(
+                                                                        lease,
+                                                                        selection,
+                                                                        requested_profiles,
+                                                                        work,
+                                                                        build_len,
+                                                                        has_lock,
+                                                                        lock_len,
+                                                                        prop_out.written,
+                                                                        false
+                                                                    ),
+                                                                false ->
+                                                                    Outcome::ReviewRequired {
+                                                                        target_count: targets_out.count,
+                                                                        resolved_targets: target_ids,
+                                                                        accepted_count: 0u64
+                                                                    }
                                                             }
                                                     }
+                                                }
                                             }
                                         }
                                     }
@@ -1181,7 +1296,9 @@ machine plan_build_edit_step(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition build_len > FILE_LIMIT || lock_len > FILE_LIMIT {
+    let decl_bytes: @[u8] = |db|::as_slice::<u8>(@work.declaration);
+    let lock_bytes: @[u8] = |db|::as_slice::<u8>(@work.lock);
+    transition build_len > FILE_LIMIT || lock_len > FILE_LIMIT || build_len > decl_bytes.length || lock_len > lock_bytes.length {
         true -> Outcome::Unavailable,
         false -> {
             transition planned {
@@ -1196,11 +1313,11 @@ machine plan_build_edit_step(
                         selection_package: |views|::FieldSpan { offset: 0u64, length: 0u64 }
                     };
                     let edit_res: |build_edit|::BuildEditResult = |build_edit|::plan_install_build_edit(
-                        @work.declaration[0u64..build_len],
+                        @decl_bytes[0u64..build_len],
                         @arguments.bytes[..],
                         @req,
                         manual_proposal_out,
-                        @mutable work.proposed_build[..]
+                        |db|::as_mut_slice::<u8>(@mutable work.proposed_build)
                     );
                     transition edit_res {
                         |build_edit|::BuildEditResult::Ready { replacement_length,.. } ->
@@ -1222,11 +1339,11 @@ machine plan_build_edit_step(
                         selection_package: selection.member
                     };
                     let edit_res: |build_edit|::BuildEditResult = |build_edit|::plan_install_build_edit(
-                        @work.declaration[0u64..build_len],
+                        @decl_bytes[0u64..build_len],
                         @arguments.bytes[..],
                         @req,
                         manual_proposal_out,
-                        @mutable work.proposed_build[..]
+                        |db|::as_mut_slice::<u8>(@mutable work.proposed_build)
                     );
                     transition edit_res {
                         |build_edit|::BuildEditResult::Ready { replacement_length,.. } ->
@@ -1239,18 +1356,24 @@ machine plan_build_edit_step(
                     let rev_length: u64 = selection.revision.length;
                     transition rev_length > 0u64 && rev_offset <= arguments.bytes.length && rev_length <= arguments.bytes.length - rev_offset {
                         false -> {
-                            copy_slice_bytes(@mutable work.proposed_build[..], @work.declaration[0u64..build_len], 0u64);
-                            blocks? execute_fresh_transaction(lease, selection, requested_profiles, work, build_len, has_lock, lock_len, build_len)
+                            let proposed_dst: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable work.proposed_build);
+                            transition build_len <= proposed_dst.length {
+                                false -> Outcome::Unavailable,
+                                true -> {
+                                    copy_slice_bytes(proposed_dst, @decl_bytes[0u64..build_len], 0u64);
+                                    blocks? execute_fresh_transaction(lease, selection, requested_profiles, work, build_len, has_lock, lock_len, build_len)
+                                }
+                            }
                         },
                         true -> {
                             let edit_res: |build_edit|::BuildEditResult = |build_edit|::plan_update_revision_build_edit(
-                                @work.declaration[0u64..build_len],
-                                @work.lock[0u64..lock_len],
+                                @decl_bytes[0u64..build_len],
+                                @lock_bytes[0u64..lock_len],
                                 arguments.spans[0],
                                 @arguments.bytes[..],
                                 @arguments.bytes[rev_offset..rev_offset + rev_length],
                                 manual_proposal_out,
-                                @mutable work.proposed_build[..]
+                                |db|::as_mut_slice::<u8>(@mutable work.proposed_build)
                             );
                             transition edit_res {
                                 |build_edit|::BuildEditResult::Ready { replacement_length,.. } ->
@@ -1270,8 +1393,14 @@ machine plan_build_edit_step(
                     }
                 },
                 |planning|::Plan::RefreshAll -> {
-                    copy_slice_bytes(@mutable work.proposed_build[..], @work.declaration[0u64..build_len], 0u64);
-                    blocks? execute_fresh_transaction(lease, selection, requested_profiles, work, build_len, has_lock, lock_len, build_len)
+                    let proposed_dst: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable work.proposed_build);
+                    transition build_len <= proposed_dst.length {
+                        false -> Outcome::Unavailable,
+                        true -> {
+                            copy_slice_bytes(proposed_dst, @decl_bytes[0u64..build_len], 0u64);
+                            blocks? execute_fresh_transaction(lease, selection, requested_profiles, work, build_len, has_lock, lock_len, build_len)
+                        }
+                    }
                 },
                 _ -> Outcome::Planned { result: planned }
             }
@@ -1295,26 +1424,30 @@ machine inspect_review(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let proposal: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", @mutable work.proposal[..]);
-    let build: Observation = blocks? observe(@lease.root, "build.omg", @mutable work.declaration[..]);
-    let lock: Observation = blocks? observe(@lease.root, "omega.lock", @mutable work.lock[..]);
+    let proposal: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", |db|::as_mut_slice::<u8>(@mutable work.proposal));
+    let build: Observation = blocks? observe(@lease.root, "build.omg", |db|::as_mut_slice::<u8>(@mutable work.declaration));
+    let lock: Observation = blocks? observe(@lease.root, "omega.lock", |db|::as_mut_slice::<u8>(@mutable work.lock));
     let journal: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager/pending", false);
+    let proposal_bytes: @[u8] = |db|::as_slice::<u8>(@work.proposal);
+    let decl_bytes: @[u8] = |db|::as_slice::<u8>(@work.declaration);
+    let lock_bytes: @[u8] = |db|::as_slice::<u8>(@work.lock);
     transition {
         !blocks? still_held(lease) || !missing(journal) -> Outcome::Unavailable,
         !proposal.ok || !build.ok || !lock.ok -> Outcome::Unavailable,
         (build.present && build.info.nlink != 1) || (lock.present && lock.info.nlink != 1) || (proposal.present && proposal.info.nlink != 1) ->
             Outcome::Unavailable,
-        build.length > FILE_LIMIT || lock.length > FILE_LIMIT || proposal.length > FILE_LIMIT -> Outcome::Unavailable,
+        build.length > FILE_LIMIT || lock.length > FILE_LIMIT || proposal.length > FILE_LIMIT || build.length > decl_bytes.length || lock.length > lock_bytes.length || proposal.length > proposal_bytes.length ->
+            Outcome::Unavailable,
         _ -> {
             let state: |admission|::ReviewState = |admission|::inspect(
                 !(lease.request in |recovery|::Request::Begin),
                 lease.request in |recovery|::Request::ResumeUpdate,
                 build.present,
-                @work.declaration[..build.length],
+                @decl_bytes[..build.length],
                 lock.present,
-                @work.lock[..lock.length],
+                @lock_bytes[..lock.length],
                 proposal.present,
-                @work.proposal[..proposal.length]
+                @proposal_bytes[..proposal.length]
             );
             transition state {
                 |admission|::ReviewState::NeedsPlanning -> {
@@ -1323,7 +1456,7 @@ machine inspect_review(
                         @arguments.spans[..],
                         @arguments.bytes[..],
                         lock.present,
-                        @work.lock[..lock.length]
+                        @lock_bytes[..lock.length]
                     );
                     blocks? plan_build_edit_step(
                         lease,
@@ -1486,7 +1619,7 @@ machine in_slots(
     selection: @|planning|::Selection,
     requested_profiles: @[u8],
     arguments: @|capture|::BuildArguments,
-    slots: @mutable [Workspace],
+    workspace: @mutable Workspace,
     manual_proposal_out: @mutable [u8]
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -1494,10 +1627,7 @@ machine in_slots(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition slots.length > 0 {
-        false -> Outcome::Unavailable,
-        true -> blocks? in_slots_with_intent(root, request, selection, requested_profiles, arguments, @mutable slots[0], manual_proposal_out)
-    }
+    blocks? in_slots_with_intent(root, request, selection, requested_profiles, arguments, workspace, manual_proposal_out)
 }
 
 public machine complete(
@@ -1517,20 +1647,12 @@ public machine complete(
     transition root.valid {
         false -> Outcome::Unavailable,
         true -> {
-            transition |vm_pages|::allocate_zeroed::<Workspace>(1u64) {
-                |vm_pages|::ZeroedAllocation::Failed -> Outcome::Unavailable,
-                |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
-                    mutable storage: |vm_pages|::PageBuffer<Workspace> = move owned;
-                    let result: Outcome = blocks? in_slots(
-                        @root,
-                        request,
-                        selection,
-                        requested_profiles,
-                        arguments,
-                        |vm_pages|::as_mut_slice::<Workspace>(@mutable storage),
-                        manual_proposal_out
-                    );
-                    |vm_pages|::release_plain::<Workspace>(move storage);
+            transition allocate_workspace() {
+                WorkspaceCreateOutcome::Failed -> Outcome::Unavailable,
+                WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+                    mutable workspace: Workspace = move owned;
+                    let result: Outcome = blocks? in_slots(@root, request, selection, requested_profiles, arguments, @mutable workspace, manual_proposal_out);
+                    release_workspace(move workspace);
                     result
                 }
             }
