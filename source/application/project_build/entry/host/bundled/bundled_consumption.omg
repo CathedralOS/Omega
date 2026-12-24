@@ -231,34 +231,41 @@ machine sift_down_rows(
     rows: @mutable [|sp|::ConsumedSourceUnitRow],
     names: @[u8],
     segments: @[|sp|::SegmentSpan],
-    heap_len: u64,
-    root: u64,
-    steps_left: u64
+    heap_length: u64,
+    root_index: u64
 )
-    requires heap_len <= rows.length
-    requires root < heap_len
-    terminates by steps_left {
-    match steps_left == 0 {
-        true -> {},
-        false -> {
-            let left: u64 = (root +| root) +| 1;
-            match left >= heap_len {
-                true -> {},
-                false -> {
-                    let right: u64 = left +| 1;
-                    let best: u64 = match right < heap_len && row_less(@rows[..], names, segments, left, right) {
-                        true -> right,
-                        false -> left
-                    };
-                    match row_less(@rows[..], names, segments, root, best) {
-                        false -> {},
-                        true -> {
-                            let tmp: |sp|::ConsumedSourceUnitRow = rows[root];
-                            rows[root] = rows[best];
-                            rows[best] = tmp;
-                            sift_down_rows(rows, names, segments, heap_len, best, steps_left - 1)
-                        }
+    requires heap_length <= rows.length
+    requires root_index < heap_length
+    terminates by heap_length - root_index {
+    let tail_count: u64 = heap_length - root_index;
+    transition tail_count > root_index + 1 {
+        false -> {},
+        true -> {
+            let remaining_after_left: u64 = tail_count - (root_index + 1);
+            let left_child_index: u64 = heap_length - remaining_after_left;
+            let best_child_index: u64 = match remaining_after_left > 1 {
+                true -> {
+                    let right_child_index: u64 = heap_length - (remaining_after_left - 1);
+                    match row_less(@rows[..], names, segments, left_child_index, right_child_index) {
+                        true -> right_child_index,
+                        false -> left_child_index
                     }
+                },
+                false -> left_child_index
+            };
+            transition best_child_index > root_index && heap_length - best_child_index < heap_length - root_index && row_less(
+                    @rows[..],
+                    names,
+                    segments,
+                    root_index,
+                    best_child_index
+                ) {
+                false -> {},
+                true -> {
+                    let saved_row: |sp|::ConsumedSourceUnitRow = rows[root_index];
+                    rows[root_index] = rows[best_child_index];
+                    rows[best_child_index] = saved_row;
+                    sift_down_rows(rows, names, segments, heap_length, best_child_index)
                 }
             }
         }
@@ -269,18 +276,18 @@ machine heapify_rows_loop(
     rows: @mutable [|sp|::ConsumedSourceUnitRow],
     names: @[u8],
     segments: @[|sp|::SegmentSpan],
-    heap_len: u64,
-    rem: u64
+    heap_length: u64,
+    remaining_roots: u64
 )
-    requires heap_len <= rows.length
-    requires rem <= heap_len
-    terminates by rem {
-    match rem == 0 {
+    requires heap_length <= rows.length
+    requires remaining_roots <= heap_length
+    terminates by remaining_roots {
+    match remaining_roots == 0 {
         true -> {},
         false -> {
-            let idx: u64 = rem - 1;
-            sift_down_rows(rows, names, segments, heap_len, idx, heap_len);
-            heapify_rows_loop(rows, names, segments, heap_len, idx)
+            let root_index: u64 = remaining_roots - 1;
+            sift_down_rows(rows, names, segments, heap_length, root_index);
+            heapify_rows_loop(rows, names, segments, heap_length, root_index)
         }
     }
 }
@@ -289,19 +296,19 @@ machine heapsort_rows_extract_loop(
     rows: @mutable [|sp|::ConsumedSourceUnitRow],
     names: @[u8],
     segments: @[|sp|::SegmentSpan],
-    end: u64
+    heap_end: u64
 )
-    requires end <= rows.length
-    terminates by end {
-    match end <= 1 {
+    requires heap_end <= rows.length
+    terminates by heap_end {
+    match heap_end <= 1 {
         true -> {},
         false -> {
-            let last: u64 = end - 1;
-            let top: |sp|::ConsumedSourceUnitRow = rows[0];
-            rows[0] = rows[last];
-            rows[last] = top;
-            sift_down_rows(rows, names, segments, last, 0, last);
-            heapsort_rows_extract_loop(rows, names, segments, last)
+            let last_index: u64 = heap_end - 1;
+            let top_row: |sp|::ConsumedSourceUnitRow = rows[0];
+            rows[0] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_rows(rows, names, segments, last_index, 0);
+            heapsort_rows_extract_loop(rows, names, segments, last_index)
         }
     }
 }

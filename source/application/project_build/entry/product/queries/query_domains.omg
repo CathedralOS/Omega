@@ -277,34 +277,40 @@ machine span_less(
 machine sift_down_spans(
     bytes: @[u8],
     spans: @mutable [|records|::ByteSpan],
-    heap_len: u64,
-    root: u64,
-    steps_left: u64
+    heap_length: u64,
+    root_index: u64
 )
-    requires heap_len <= spans.length
-    requires root < heap_len
-    terminates by steps_left {
-    match steps_left == 0 {
-        true -> {},
-        false -> {
-            let left: u64 = (root +| root) +| 1;
-            match left >= heap_len {
-                true -> {},
-                false -> {
-                    let right: u64 = left +| 1;
-                    let best: u64 = match right < heap_len && span_less(bytes, @spans[..], left, right) {
-                        true -> right,
-                        false -> left
-                    };
-                    match span_less(bytes, @spans[..], root, best) {
-                        false -> {},
-                        true -> {
-                            let tmp: |records|::ByteSpan = spans[root];
-                            spans[root] = spans[best];
-                            spans[best] = tmp;
-                            sift_down_spans(bytes, spans, heap_len, best, steps_left - 1)
-                        }
+    requires heap_length <= spans.length
+    requires root_index < heap_length
+    terminates by heap_length - root_index {
+    let tail_count: u64 = heap_length - root_index;
+    transition tail_count > root_index + 1 {
+        false -> {},
+        true -> {
+            let remaining_after_left: u64 = tail_count - (root_index + 1);
+            let left_child_index: u64 = heap_length - remaining_after_left;
+            let best_child_index: u64 = match remaining_after_left > 1 {
+                true -> {
+                    let right_child_index: u64 = heap_length - (remaining_after_left - 1);
+                    match span_less(bytes, @spans[..], left_child_index, right_child_index) {
+                        true -> right_child_index,
+                        false -> left_child_index
                     }
+                },
+                false -> left_child_index
+            };
+            transition best_child_index > root_index && heap_length - best_child_index < heap_length - root_index && span_less(
+                    bytes,
+                    @spans[..],
+                    root_index,
+                    best_child_index
+                ) {
+                false -> {},
+                true -> {
+                    let saved_span: |records|::ByteSpan = spans[root_index];
+                    spans[root_index] = spans[best_child_index];
+                    spans[best_child_index] = saved_span;
+                    sift_down_spans(bytes, spans, heap_length, best_child_index)
                 }
             }
         }
@@ -314,18 +320,18 @@ machine sift_down_spans(
 machine heapify_spans_loop(
     bytes: @[u8],
     spans: @mutable [|records|::ByteSpan],
-    heap_len: u64,
-    rem: u64
+    heap_length: u64,
+    remaining_roots: u64
 )
-    requires heap_len <= spans.length
-    requires rem <= heap_len
-    terminates by rem {
-    match rem == 0 {
+    requires heap_length <= spans.length
+    requires remaining_roots <= heap_length
+    terminates by remaining_roots {
+    match remaining_roots == 0 {
         true -> {},
         false -> {
-            let idx: u64 = rem - 1;
-            sift_down_spans(bytes, spans, heap_len, idx, heap_len);
-            heapify_spans_loop(bytes, spans, heap_len, idx)
+            let root_index: u64 = remaining_roots - 1;
+            sift_down_spans(bytes, spans, heap_length, root_index);
+            heapify_spans_loop(bytes, spans, heap_length, root_index)
         }
     }
 }
@@ -333,19 +339,19 @@ machine heapify_spans_loop(
 machine heapsort_spans_extract_loop(
     bytes: @[u8],
     spans: @mutable [|records|::ByteSpan],
-    end: u64
+    heap_end: u64
 )
-    requires end <= spans.length
-    terminates by end {
-    match end <= 1 {
+    requires heap_end <= spans.length
+    terminates by heap_end {
+    match heap_end <= 1 {
         true -> {},
         false -> {
-            let last: u64 = end - 1;
-            let top: |records|::ByteSpan = spans[0];
-            spans[0] = spans[last];
-            spans[last] = top;
-            sift_down_spans(bytes, spans, last, 0, last);
-            heapsort_spans_extract_loop(bytes, spans, last)
+            let last_index: u64 = heap_end - 1;
+            let top_span: |records|::ByteSpan = spans[0];
+            spans[0] = spans[last_index];
+            spans[last_index] = top_span;
+            sift_down_spans(bytes, spans, last_index, 0);
+            heapsort_spans_extract_loop(bytes, spans, last_index)
         }
     }
 }
