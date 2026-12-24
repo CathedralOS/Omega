@@ -292,7 +292,7 @@ public machine test_content_projection_embedding_is_not_an_ordinary_call()
     mutable typed: |typed_side|::TypedSyntaxSideTable;
     mutable output: [|type_batch|::TypedPage; 2];
     let outcome: |type_batch|::ModuleResult = type_foundation(bytes, 133, @mutable symbols, @mutable typed, @mutable output[..]);
-    check(outcome in |type_batch|::ModuleResult::Refused && typed.refusal.kind == |typed_side|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
+    check(outcome in |type_batch|::ModuleResult::Refused && typed.refusal.kind == |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
 }
 
 public machine test_content_sums_require_two_proof_integers_and_the_selected_machine()
@@ -985,7 +985,7 @@ public machine test_identity_checks_later_machine_signatures()
     let valid: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; data Pair { left: u64; right: u64; } let same(pair: Pair): |proof|::Type<0> = |proof|::Identity::<u64>(choose(pair.left, pair.right), pair.right); machine choose(first: u64, second: u64) -> u64 { first }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
     check(type_foundation(valid, 260, @mutable symbols, @mutable typed, @mutable output[..]) in |type_batch|::ModuleResult::Complete);
     let invalid: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; data Pair { left: u64; right: u64; } let same(pair: Pair): |proof|::Type<0> = |proof|::Identity::<u64>(choose(pair.left, pair.right), pair.right); machine choose(first: u64, second: bool8) -> u64 { first }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
-    match type_foundation(invalid, 261, @mutable symbols, @mutable typed, @mutable output[..]) {
+    match type_foundation(invalid, 262, @mutable symbols, @mutable typed, @mutable output[..]) {
         |type_batch|::ModuleResult::Refused { source_id, refusal } ->
             check(source_id == 0 && refusal.kind == |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS),
         _ -> {

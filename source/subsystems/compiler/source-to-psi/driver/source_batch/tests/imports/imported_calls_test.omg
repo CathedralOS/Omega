@@ -513,7 +513,7 @@ public machine test_inferred_imported_type_arguments_obey_declared_multiplicity(
         109,
         true
     ) in Result::Mismatch);
-    check(call("use other.omg as src; machine direct() -> bool8 { |src|::take(true) }public machine take<T [copy]>(v: T) -> T { v }", 69, true) in Result::Typed);
+    check(call("use other.omg as src; machine direct(flag: bool8) -> bool8 { |src|::take(flag) }public machine take<T [copy]>(v: T) -> T { v }", 80, true) in Result::Typed);
     check(call(
         "use other.omg as src; data Box [copy] { value: bool8; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
         116,
@@ -524,7 +524,7 @@ public machine test_inferred_imported_type_arguments_obey_declared_multiplicity(
         118,
         true
     ) in Result::Typed);
-    check(call("use other.omg as src; machine direct() -> bool8 { |src|::take(true) }public machine take<T [linear]>(v: T) -> T { v }", 69, true) in Result::Mismatch);
+    check(call("use other.omg as src; machine direct(flag: bool8) -> bool8 { |src|::take(flag) }public machine take<T [linear]>(v: T) -> T { v }", 80, true) in Result::Mismatch);
     check(call(
         "use other.omg as src; data Box [linear] { value: bool8; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
         118,
@@ -676,7 +676,7 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
 
         // Reuse the publication workspace. A stale filename must never
         // silently fall back to an ambiguous root name.
-        symbols.module_filename[0] = symbols.names.count +| 1;
+        program.types.publication.module_filename[0] = program.types.publication.names.count +| 1;
         let stale: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
             @program,
             @verdict,
