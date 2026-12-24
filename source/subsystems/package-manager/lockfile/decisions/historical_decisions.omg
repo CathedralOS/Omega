@@ -334,17 +334,6 @@ public machine canonical_text_length_in_slice(
     }
 }
 
-public machine canonical_text_length(
-    record_source_fp: u64,
-    expected_source_fp: u64,
-    has_baseline: bool8,
-    decisions: @[PolicyDecisionRow; 16],
-    decision_count: u64,
-    limits: PolicyLimits
-) -> LengthCheckOutcome {
-    canonical_text_length_in_slice(record_source_fp, expected_source_fp, has_baseline, @decisions[..], decision_count, limits)
-}
-
 public machine capture_policy_decisions_in_slice(
     source_fp: u64,
     changes_candidate_fp: u64,
@@ -425,28 +414,6 @@ public machine capture_policy_decisions_in_slice(
             }
         }
     }
-}
-
-public machine capture_policy_decisions(
-    source_fp: u64,
-    changes_candidate_fp: u64,
-    changes_fp: u64,
-    resolution_comparison_fp: u64,
-    has_baseline: bool8,
-    supplied: @[PolicyDecisionRow; 16],
-    supplied_count: u64,
-    limits: PolicyLimits
-) -> CapturePolicyOutcome {
-    capture_policy_decisions_in_slice(
-        source_fp,
-        changes_candidate_fp,
-        changes_fp,
-        resolution_comparison_fp,
-        has_baseline,
-        @supplied[..],
-        supplied_count,
-        limits
-    )
 }
 
 public machine recovery_usage_for_decisions(
@@ -581,32 +548,6 @@ public machine recover_decisions_framing_in_slice(
     }
 }
 
-public machine recover_decisions_framing(
-    text_len: u64,
-    header_version: u64,
-    parsed_source_fp: u64,
-    expected_source_fp: u64,
-    remaining_body_bytes: u64,
-    declared_count: u64,
-    decisions: @[PolicyDecisionRow; 16],
-    has_exact_end_marker: bool8,
-    limits: PolicyLimits,
-    maximum_owned_bytes: u64
-) -> RecoveryOutcome {
-    recover_decisions_framing_in_slice(
-        text_len,
-        header_version,
-        parsed_source_fp,
-        expected_source_fp,
-        remaining_body_bytes,
-        declared_count,
-        @decisions[..],
-        has_exact_end_marker,
-        limits,
-        maximum_owned_bytes
-    )
-}
-
 machine parse_decimal_slice_loop(
     bytes: @[u8],
     idx: u64,
@@ -647,15 +588,5 @@ public machine parse_canonical_decimal_slice(
                 false -> parse_decimal_slice_loop(bytes, 0u64, 0u64)
             }
         }
-    }
-}
-
-public machine parse_canonical_decimal(
-    bytes: @[u8; 16],
-    len: u64
-) -> DecimalParseOutcome {
-    transition (len == 0u64 || len > 16u64) {
-        true -> DecimalParseOutcome { status: ERR_INVALID_FRAMING, value: 0u64 },
-        false -> parse_canonical_decimal_slice(@bytes[0u64..len])
     }
 }

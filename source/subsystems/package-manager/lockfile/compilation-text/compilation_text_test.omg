@@ -49,110 +49,9 @@ public machine test_compiler_identity_and_occurrence_coordinate_binding()
     assert_true(|ct|::validate_compiler_identity(0u64, 0u64) == |ct|::ERR_COMPILER_IDENTITY);
     assert_true(|ct|::validate_compiler_identity(1u64, 0u64) == |ct|::COMP_OK);
 
-    let b0: |ct|::SemanticBindingRow = empty_binding();
-    let p0: |ct|::PermissionRow = empty_perm();
-    let bindings: [|ct|::SemanticBindingRow; 16] = [b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0];
-    let perms: [|ct|::PermissionRow; 16] = [p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0];
-    let hex_empty: [u8; 64] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    mutable out_bytes: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
+    let bindings: [|ct|::SemanticBindingRow; 1] = [empty_binding()];
+    let perms: [|ct|::PermissionRow; 1] = [empty_perm()];
+    mutable out_bytes: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     let expected: |ct|::CompCoordinates = |ct|::CompCoordinates {
         package_id: 10u64,
         purpose: 0u64,
@@ -170,56 +69,53 @@ public machine test_compiler_identity_and_occurrence_coordinate_binding()
 
     // Zero compiler identity rejected.
     mutable bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 2048u64, remaining_elements: 64u64 };
-    assert_true(|ct|::validate_compilation_record(
+    assert_true(|ct|::validate_compilation_record_in_slice(
         128u64,
         0u64,
         0u64,
         expected,
         expected,
-        @bindings,
+        @bindings[..],
         0u64,
-        @perms,
+        @perms[..],
         false,
-        @hex_empty,
-        0u64,
+        "",
         false,
-        @mutable out_bytes,
+        @mutable out_bytes[..],
         @mutable bud
     ).status == |ct|::ERR_COMPILER_IDENTITY);
 
     // Mismatched target rejected with ERR_OCCURRENCE_COVERAGE.
-    assert_true(|ct|::validate_compilation_record(
+    assert_true(|ct|::validate_compilation_record_in_slice(
         128u64,
         5u64,
         6u64,
         wrong_target,
         expected,
-        @bindings,
+        @bindings[..],
         0u64,
-        @perms,
+        @perms[..],
         false,
-        @hex_empty,
-        0u64,
+        "",
         false,
-        @mutable out_bytes,
+        @mutable out_bytes[..],
         @mutable bud
     ).status == |ct|::ERR_OCCURRENCE_COVERAGE);
 
     // Exact coordinates with absent native_bindings_v1 accepted.
-    let ok_res: |ct|::CompReadOutcome = |ct|::validate_compilation_record(
+    let ok_res: |ct|::CompReadOutcome = |ct|::validate_compilation_record_in_slice(
         128u64,
         5u64,
         6u64,
         expected,
         expected,
-        @bindings,
+        @bindings[..],
         0u64,
-        @perms,
+        @perms[..],
         false,
-        @hex_empty,
-        0u64,
+        "",
         false,
-        @mutable out_bytes,
+        @mutable out_bytes[..],
         @mutable bud
     );
     assert_true(ok_res.status == |ct|::COMP_OK && ok_res.native_byte_count == 0u64);
@@ -228,8 +124,6 @@ public machine test_compiler_identity_and_occurrence_coordinate_binding()
 public machine test_semantic_bindings_permissions_and_budget_bounds()
     satisfies CompilationTextTests::run
     crashes? Trap {
-    let b0: |ct|::SemanticBindingRow = empty_binding();
-    let p0: |ct|::PermissionRow = empty_perm();
     let coords: |ct|::CompCoordinates = |ct|::CompCoordinates {
         package_id: 10u64,
         purpose: 0u64,
@@ -237,32 +131,8 @@ public machine test_semantic_bindings_permissions_and_budget_bounds()
         has_exec_profile: false,
         exec_profile_id: 0u64
     };
-    let bindings: [|ct|::SemanticBindingRow; 16] = [
-        |ct|::SemanticBindingRow {
-            role_tag: 1u64,
-            owner_hi: 7u64,
-            owner_lo: 8u64,
-            has_plan: true,
-            perm_offset: 0u64,
-            perm_count: 2u64
-        },
-        b0,
-        b0,
-        b0,
-        b0,
-        b0,
-        b0,
-        b0,
-        b0,
-        b0,
-        b0,
-        b0,
-        b0,
-        b0,
-        b0,
-        b0
-    ];
-    let good_perms: [|ct|::PermissionRow; 16] = [
+    let bindings: [|ct|::SemanticBindingRow; 1] = [|ct|::SemanticBindingRow { role_tag: 1u64, owner_hi: 7u64, owner_lo: 8u64, has_plan: true, perm_offset: 0u64, perm_count: 2u64 }];
+    let good_perms: [|ct|::PermissionRow; 2] = [
         |ct|::PermissionRow {
             requirement_id: 10u64,
             class_count: 2u64,
@@ -276,159 +146,28 @@ public machine test_semantic_bindings_permissions_and_budget_bounds()
             class0: 4u64,
             class1: 0u64,
             class2: 0u64
-        },
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0
+        }
     ];
-    let bad_order_perms: [|ct|::PermissionRow; 16] = [
-        good_perms[1],
-        good_perms[0],
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0
-    ];
-    let hex_empty: [u8; 64] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    mutable out_bytes: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
+    let bad_order_perms: [|ct|::PermissionRow; 2] = [good_perms[1], good_perms[0]];
+    mutable out_bytes: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
 
     // Valid binding + 2 ordered permissions + 3 total classes:
     // elements charged: 1 (binding) + 2 (perms) + 3 (classes) = 6
     // owned charged: 256 (text) + 128 (binding) + 128 (2 perms) + 24 (3 classes) = 536
     mutable bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 1000u64, remaining_elements: 20u64 };
-    let r_ok: |ct|::CompReadOutcome = |ct|::validate_compilation_record(
+    let r_ok: |ct|::CompReadOutcome = |ct|::validate_compilation_record_in_slice(
         256u64,
         5u64,
         6u64,
         coords,
         coords,
-        @bindings,
+        @bindings[..],
         1u64,
-        @good_perms,
+        @good_perms[..],
         false,
-        @hex_empty,
-        0u64,
+        "",
         false,
-        @mutable out_bytes,
+        @mutable out_bytes[..],
         @mutable bud
     );
     assert_true(r_ok.status == |ct|::COMP_OK && r_ok.binding_count == 1u64);
@@ -437,39 +176,37 @@ public machine test_semantic_bindings_permissions_and_budget_bounds()
 
     // Reversed permission requirement order rejected.
     mutable bud2: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 1000u64, remaining_elements: 20u64 };
-    assert_true(|ct|::validate_compilation_record(
+    assert_true(|ct|::validate_compilation_record_in_slice(
         256u64,
         5u64,
         6u64,
         coords,
         coords,
-        @bindings,
+        @bindings[..],
         1u64,
-        @bad_order_perms,
+        @bad_order_perms[..],
         false,
-        @hex_empty,
-        0u64,
+        "",
         false,
-        @mutable out_bytes,
+        @mutable out_bytes[..],
         @mutable bud2
     ).status == |ct|::ERR_INVALID_FRAMING);
 
     // Framing pre-check rejects when binding_count > text_len / 32 (text_len=16 -> 16/32=0 < 1).
     mutable bud3: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 1000u64, remaining_elements: 20u64 };
-    assert_true(|ct|::validate_compilation_record(
+    assert_true(|ct|::validate_compilation_record_in_slice(
         16u64,
         5u64,
         6u64,
         coords,
         coords,
-        @bindings,
+        @bindings[..],
         1u64,
-        @good_perms,
+        @good_perms[..],
         false,
-        @hex_empty,
-        0u64,
+        "",
         false,
-        @mutable out_bytes,
+        @mutable out_bytes[..],
         @mutable bud3
     ).status == |ct|::ERR_INVALID_FRAMING);
 }
@@ -478,190 +215,23 @@ public machine test_native_bindings_v1_hex_decode_and_absent_contract()
     satisfies CompilationTextTests::run
     crashes? Trap {
     // "0a1bff" -> [0x0a, 0x1b, 0xff]
-    let valid_hex: [u8; 64] = [
-        48u8,
-        97u8,
-        49u8,
-        98u8,
-        102u8,
-        102u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    // Uppercase 'A' (65) rejected before budget charge.
-    let upper_hex: [u8; 64] = [
-        48u8,
-        65u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    mutable out_bytes: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
+    mutable out_bytes: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     mutable tight_bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 0u64, remaining_elements: 0u64 };
-    assert_true(|ct|::decode_lower_hex_bytes(@upper_hex, 2u64, @mutable out_bytes, @mutable tight_bud).status == |ct|::ERR_INVALID_FRAMING);
-    assert_true(|ct|::decode_lower_hex_bytes(@valid_hex, 5u64, @mutable out_bytes, @mutable tight_bud).status == |ct|::ERR_INVALID_FRAMING);
+    // Uppercase 'A' rejected before budget charge.
+    assert_true(|ct|::decode_lower_hex_bytes_into("0A", @mutable out_bytes[..], @mutable tight_bud).status == |ct|::ERR_INVALID_FRAMING);
+    assert_true(|ct|::decode_lower_hex_bytes_into("0a1bf", @mutable out_bytes[..], @mutable tight_bud).status == |ct|::ERR_INVALID_FRAMING);
     // Valid lowercase hex with exhausted budget returns ERR_ALLOC_LIMIT.
-    assert_true(|ct|::decode_lower_hex_bytes(@valid_hex, 6u64, @mutable out_bytes, @mutable tight_bud).status == |ct|::ERR_ALLOC_LIMIT);
+    assert_true(|ct|::decode_lower_hex_bytes_into("0a1bff", @mutable out_bytes[..], @mutable tight_bud).status == |ct|::ERR_ALLOC_LIMIT);
 
     // Invalid mid-buffer hex within budget leaves out_bytes and budget untouched.
     out_bytes[0] = 0x77u8;
     mutable ok_bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 64u64, remaining_elements: 16u64 };
-    assert_true(|ct|::decode_lower_hex_bytes(@upper_hex, 2u64, @mutable out_bytes, @mutable ok_bud).status == |ct|::ERR_INVALID_FRAMING);
+    assert_true(|ct|::decode_lower_hex_bytes_into("0A", @mutable out_bytes[..], @mutable ok_bud).status == |ct|::ERR_INVALID_FRAMING);
     assert_true(out_bytes[0] == 0x77u8 && ok_bud.remaining_owned_bytes == 64u64);
 
     mutable bud: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 1024u64, remaining_elements: 16u64 };
-    let b0: |ct|::SemanticBindingRow = empty_binding();
-    let p0: |ct|::PermissionRow = empty_perm();
-    let bindings: [|ct|::SemanticBindingRow; 16] = [b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0];
-    let perms: [|ct|::PermissionRow; 16] = [p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0, p0];
+    let bindings: [|ct|::SemanticBindingRow; 1] = [empty_binding()];
+    let perms: [|ct|::PermissionRow; 2] = [empty_perm(), empty_perm()];
     let coords: |ct|::CompCoordinates = |ct|::CompCoordinates {
         package_id: 1u64,
         purpose: 0u64,
@@ -670,69 +240,58 @@ public machine test_native_bindings_v1_hex_decode_and_absent_contract()
         exec_profile_id: 0u64
     };
 
-    // Out-of-bounds permission slice (`perm_offset = 15, perm_count = 2` and `perm_offset = 20, perm_count = 1`)
+    // Out-of-bounds permission slice (`perm_offset = 1, perm_count = 2` and `perm_offset = 5, perm_count = 1`)
     // must fail closed with ERR_INVALID_FRAMING and restore budget.
-    mutable oob_bindings: [|ct|::SemanticBindingRow; 16] = [b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0, b0];
-    oob_bindings[0] = |ct|::SemanticBindingRow {
-        role_tag: 0u64,
-        owner_hi: 1u64,
-        owner_lo: 1u64,
-        has_plan: false,
-        perm_offset: 15u64,
-        perm_count: 2u64
-    };
-    let oob_res1: |ct|::CompReadOutcome = |ct|::validate_compilation_record(
+    mutable oob_bindings: [|ct|::SemanticBindingRow; 1] = [|ct|::SemanticBindingRow { role_tag: 0u64, owner_hi: 1u64, owner_lo: 1u64, has_plan: false, perm_offset: 1u64, perm_count: 2u64 }];
+    let oob_res1: |ct|::CompReadOutcome = |ct|::validate_compilation_record_in_slice(
         128u64,
         9u64,
         1u64,
         coords,
         coords,
-        @oob_bindings,
+        @oob_bindings[..],
         1u64,
-        @perms,
+        @perms[..],
         false,
-        @valid_hex,
-        0u64,
+        "",
         false,
-        @mutable out_bytes,
+        @mutable out_bytes[..],
         @mutable bud
     );
     assert_true(oob_res1.status == |ct|::ERR_INVALID_FRAMING && bud.remaining_owned_bytes == 1024u64 && bud.remaining_elements == 16u64);
-    oob_bindings[0].perm_offset = 20u64;
+    oob_bindings[0].perm_offset = 5u64;
     oob_bindings[0].perm_count = 1u64;
-    let oob_res2: |ct|::CompReadOutcome = |ct|::validate_compilation_record(
+    let oob_res2: |ct|::CompReadOutcome = |ct|::validate_compilation_record_in_slice(
         128u64,
         9u64,
         1u64,
         coords,
         coords,
-        @oob_bindings,
+        @oob_bindings[..],
         1u64,
-        @perms,
+        @perms[..],
         false,
-        @valid_hex,
-        0u64,
+        "",
         false,
-        @mutable out_bytes,
+        @mutable out_bytes[..],
         @mutable bud
     );
     assert_true(oob_res2.status == |ct|::ERR_INVALID_FRAMING && bud.remaining_owned_bytes == 1024u64 && bud.remaining_elements == 16u64);
 
     // Valid native_bindings_v1 decodes exact bytes.
-    let r_nat: |ct|::CompReadOutcome = |ct|::validate_compilation_record(
+    let r_nat: |ct|::CompReadOutcome = |ct|::validate_compilation_record_in_slice(
         128u64,
         9u64,
         1u64,
         coords,
         coords,
-        @bindings,
+        @bindings[..],
         0u64,
-        @perms,
+        @perms[..],
         true,
-        @valid_hex,
-        6u64,
+        "0a1bff",
         true,
-        @mutable out_bytes,
+        @mutable out_bytes[..],
         @mutable bud
     );
     assert_true(r_nat.status == |ct|::COMP_OK && r_nat.native_byte_count == 3u64);
@@ -742,20 +301,19 @@ public machine test_native_bindings_v1_hex_decode_and_absent_contract()
     let bud_before_fail_owned: u64 = bud.remaining_owned_bytes;
     let bud_before_fail_elems: u64 = bud.remaining_elements;
     out_bytes[0] = 0x55u8;
-    assert_true(|ct|::validate_compilation_record(
+    assert_true(|ct|::validate_compilation_record_in_slice(
         128u64,
         9u64,
         1u64,
         coords,
         coords,
-        @bindings,
+        @bindings[..],
         0u64,
-        @perms,
+        @perms[..],
         true,
-        @valid_hex,
-        6u64,
+        "0a1bff",
         false,
-        @mutable out_bytes,
+        @mutable out_bytes[..],
         @mutable bud
     ).status == |ct|::ERR_INVALID_FRAMING);
     assert_true(out_bytes[0] == 0x55u8 && bud.remaining_owned_bytes == bud_before_fail_owned && bud.remaining_elements == bud_before_fail_elems);
