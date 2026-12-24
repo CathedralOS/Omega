@@ -46,10 +46,10 @@ fn whole_memberships_allow_restoration(
 ) -> bool {
     let simple = |row: &terminal_psi::StructuralDomainDeclaration| {
         row.content_projection.is_none()
-            && row
+            && !row
                 .access_policy
                 .as_ref()
-                .is_none_or(|plan| !plan.has_operation_rules())
+                .is_some_and(|plan| plan.has_operation_rules())
     };
     domains.iter().all(|id| {
         module.is_some_and(|module| {

@@ -29,12 +29,12 @@ pub fn resident_reference_plan(
         return Err("resident interpretation cannot increase source borrow access");
     }
     if resident.granted == resident.resident
-        || module
+        || !module
             .structural_domain(resident.granted)
-            .is_none_or(|domain| domain.carrier != source_type)
-        || module
+            .is_some_and(|domain| domain.carrier == source_type)
+        || !module
             .structural_domain(resident.resident)
-            .is_none_or(|domain| domain.carrier != source_type)
+            .is_some_and(|domain| domain.carrier == source_type)
     {
         return Err("resident interpretation lost distinct source-owner qualification roles");
     }

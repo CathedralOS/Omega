@@ -174,9 +174,9 @@ fn partition_slices(
         return Some(Vec::new());
     }
     let regions = regions.filter(|paths| {
-        paths
+        !paths
             .first()
-            .is_none_or(|path| path.len() != root_path.len())
+            .is_some_and(|path| path.len() == root_path.len())
     });
     if moved.is_empty() && regions.is_none() {
         return (max_residuals != 0).then(|| vec![(root_path.to_vec(), root_type)]);
@@ -365,7 +365,7 @@ fn visit(
             let (payload_moves, common_moves) = moved.split_at(moved.partition_point(is_payload));
             let common = declaration.shape.direct_fields();
             // A common-field-only cleanup needs no case evidence.
-            if regions.is_none_or(|paths| paths.first().is_some_and(is_payload)) {
+            if !regions.is_some_and(|paths| !paths.first().is_some_and(is_payload)) {
                 let selected_case = match payload_moves.first().and_then(|path| path.get(depth)) {
                     Some(StructuralPathSegment::Case(case)) => *case,
                     _ => {

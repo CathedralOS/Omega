@@ -178,7 +178,7 @@ pub(super) fn same_storage_version(
     // Field replacement preserves the package association, while an independently
     // materialized reference must also survive as its own unchanged storage.
     preserved(subject_location, true)
-        && materialized_location.is_none_or(|location| preserved(location, false))
+        && !materialized_location.is_some_and(|location| !preserved(location, false))
 }
 
 /// Updating one member keeps the witness. Whole-package writes, indirect selectors

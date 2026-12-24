@@ -93,12 +93,12 @@ pub(crate) fn validate_quotient_representation_identities(
             .ok_or("absent quotient carrier")?;
         if quotient.identity != row.quotient_storage_identity
             || carrier.identity != row.carrier_storage_identity
-            || identities
+            || !identities
                 .text(row.quotient_storage_identity)
-                .is_none_or(str::is_empty)
-            || identities
+                .is_some_and(|text| !text.is_empty())
+            || !identities
                 .text(row.carrier_storage_identity)
-                .is_none_or(str::is_empty)
+                .is_some_and(|text| !text.is_empty())
         {
             return Err("quotient nominal identity drifted");
         }

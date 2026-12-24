@@ -486,14 +486,14 @@ fn validate_access_callers(
             read_machine_caller_declaration(module, description, declaration, *machine_identity)?;
         }
         if description.0 != !matches!(route, StructuralEstablishmentRoute::ExactMachine { .. })
-            || module
+            || !module
                 .identities
                 .text(route.identity())
-                .is_none_or(str::is_empty)
-            || module
+                .is_some_and(|text| !text.is_empty())
+            || !module
                 .identities
                 .text(route.declaration().identity())
-                .is_none_or(str::is_empty)
+                .is_some_and(|text| !text.is_empty())
         {
             return Err(error(
                 "domain access caller lost its complete declared route",

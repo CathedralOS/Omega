@@ -191,15 +191,15 @@ pub fn selected_candidate_positions(
                             obligations: &terminal_psi::ProviderInstanceRequirements|
      -> Result<(), String> {
         let matches_selector =
-            obligations
+            !obligations
                 .selecting_declaration
                 .as_ref()
-                .is_none_or(|declaration| {
-                    module.identities.text(declaration.identity()) == Some(owner)
-                        && module
+                .is_some_and(|declaration| {
+                    module.identities.text(declaration.identity()) != Some(owner)
+                        || module
                             .identities
                             .text(obligations.source_candidate_identity)
-                            == Some(row.machine)
+                            != Some(row.machine)
                 });
         if !matches_selector {
             return Ok(());

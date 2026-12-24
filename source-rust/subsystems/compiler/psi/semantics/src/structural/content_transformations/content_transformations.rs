@@ -383,8 +383,8 @@ pub(crate) fn validate_contract(
         }
     }
     let source_type = carrier_of(source.place).ok_or("content payload has no carrier")?;
-    if runtime_structural_path_tip(types.iter(), source_type, &source.path)
-        .is_none_or(|carrier| carrier.id != result.structural_type)
+    if !runtime_structural_path_tip(types.iter(), source_type, &source.path)
+        .is_some_and(|carrier| carrier.id == result.structural_type)
     {
         return Err("content transformation changes payload carrier");
     }

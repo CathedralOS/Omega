@@ -406,10 +406,10 @@ pub(super) fn verify_schedule(machine: &TerminalMachine, plan: Plan) -> Result<P
             let mut agrees = true;
             for action in actions {
                 let root = action.place();
-                if machine
+                if !machine
                     .structural_places
                     .get(index(root.get())?)
-                    .is_none_or(|place| place.id != root)
+                    .is_some_and(|place| place.id == root)
                 {
                     return Err(Error::malformed("cleanup root is outside the machine"));
                 }

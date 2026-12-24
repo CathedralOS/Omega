@@ -8,8 +8,8 @@ pub(crate) fn scalar_declaration_accepts_zero(declaration: &StructuralTypeDeclar
         return false;
     };
     !matches!(scalar, semantic_vocabulary::ScalarType::Callable(_))
-        && declaration
+        && !declaration
             .scalar_restriction
             .as_ref()
-            .is_none_or(crate::scalar_field_accepts_zero)
+            .is_some_and(|restriction| !crate::scalar_field_accepts_zero(restriction))
 }

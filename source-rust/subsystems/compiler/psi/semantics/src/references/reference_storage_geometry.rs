@@ -320,9 +320,9 @@ pub fn authored_field_storage_extent<'types>(
         }
     };
     if extent.is_some_and(|extent| {
-        offset
+        !offset
             .checked_add(extent)
-            .is_none_or(|end| end > record_size)
+            .is_some_and(|end| end <= record_size)
     }) {
         return Err("authored field extent exceeds its record storage");
     }
@@ -1161,9 +1161,9 @@ where
         };
         let width = match stored {
             Some(stored) => {
-                if region
+                if !region
                     .scalar
-                    .is_none_or(|scalar| scalar.stored_scalar != stored)
+                    .is_some_and(|scalar| scalar.stored_scalar == stored)
                 {
                     return false;
                 }

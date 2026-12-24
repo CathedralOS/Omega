@@ -139,7 +139,7 @@ pub fn float_declaration(
         .find(|declaration| {
             declaration.owner == owner
                 && declaration.conversion_source == conversion_source
-                && member.is_none_or(|name| name == declaration.member)
+                && !member.is_some_and(|name| name != declaration.member)
         })
         .ok_or("numeric primitive is outside the authored Core operation roster")
 }

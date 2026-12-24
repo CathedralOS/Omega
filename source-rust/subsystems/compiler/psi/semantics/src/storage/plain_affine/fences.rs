@@ -273,10 +273,10 @@ fn requirement(
 fn bodyless(module: &TerminalModule, machine: &TerminalMachine) -> Option<CallFence> {
     let contract = &machine.contract;
     let types = &module.types.structural_types;
-    if contract
+    if !contract
         .declared_synchronous_entries
         .as_ref()
-        .is_none_or(|entries| !entries.is_empty())
+        .is_some_and(Vec::is_empty)
         || !contract.published_synchronous_entries.is_empty()
         || contract
             .parameters
@@ -287,10 +287,10 @@ fn bodyless(module: &TerminalModule, machine: &TerminalMachine) -> Option<CallFe
     {
         return Some(CallFence::Callback);
     }
-    if contract
+    if !contract
         .declared_service_reach
         .as_ref()
-        .is_none_or(|reach| !reach.is_empty())
+        .is_some_and(Vec::is_empty)
         || !contract.published_service_ceiling.is_empty()
     {
         return Some(CallFence::ServiceReach);

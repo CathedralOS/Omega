@@ -1254,12 +1254,12 @@ fn routed_domain_flags(domains: &[StructuralDomainDeclaration]) -> Vec<bool> {
     let mut any = false;
     for domain in domains {
         let is_routed = domain.establishment_routes.is_some()
-            || domain
+            || !domain
                 .required_domain_closure(domains)
-                .is_none_or(|closure| {
+                .is_some_and(|closure| {
                     closure
                         .into_iter()
-                        .any(|required| required.establishment_routes.is_some())
+                        .all(|required| required.establishment_routes.is_none())
                 });
         if is_routed && let Ok(idx) = usize::try_from(domain.id.get()) {
             flags[idx] = true;

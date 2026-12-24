@@ -2,38 +2,3 @@
 # `_ -> {}` and `_ -> *OK`/`PROVED`/`Admitted` in Omega compiler) per non-test file.
 # Counts may only fall: match every valid variant exhaustively and fail closed (AGENTS.md).
 # Written by `./target/release/xtask check-rules --update-fail-open-silent-drops`.
-1 source-rust/subsystems/compiler/psi/semantics/src/references/declared_results/definition.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/references/reference_completion/loan_sources.rs
-3 source-rust/subsystems/compiler/psi/semantics/src/references/reference_completion/reference_completion.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/references/reference_storage_geometry.rs
-3 source-rust/subsystems/compiler/psi/semantics/src/references/reference_views.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/references/resident_references.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/scalars/bytes/byte_sequence_predicates.rs
-9 source-rust/subsystems/compiler/psi/semantics/src/scalars/conditions/scalar_qualifications.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/scalars/conditions/scalar_target_ranges/guards.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/scalars/numeric_primitives.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/scalars/proof_bearing_scalar/canonical_goal.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/claims.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/fences.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/machine.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/regions/regions.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/walk/flow.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/walk/walk.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/storage/regions/borrowed_storage/borrowed_storage.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/storage/regions/native_borrows/native_borrows.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/storage/zero_valid_storage.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/structural/content_transformations/content_transformations.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/structural/content_transformations/entry_claims.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/structural/content_transformations/partition/partition.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/structural/content_transformations/partition/returns/returns.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/structural/content_transformations/quotients/representations.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/access_policies.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/default_operations.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/structural/ownership/nominal_cleanup/nominal_cleanup.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/structural/ownership/owned_structure/complete_claims.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/structural/ownership/owned_structure/owned_structure.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/structural/ownership/partial_affine.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/structural/projections/primitive_place.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/supply/packages/restoration.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/supply/packages/versions.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/supply/provider_candidates/provider_candidates.rs

@@ -216,9 +216,9 @@ impl<'a> Analysis<'a> {
             .and_then(|at| {
                 self.residences.iter().find_map(|(raw, capture)| {
                     (capture.live.binary_search(&at).is_ok()
-                        && state.regions[*raw]
+                        && !state.regions[*raw]
                             .as_ref()
-                            .is_none_or(|region| !region.available(&capture.path)))
+                            .is_some_and(|region| region.available(&capture.path)))
                     .then_some(*raw)
                 })
             })
@@ -1188,7 +1188,7 @@ impl<'a> Analysis<'a> {
                     let still_owed = checked_need.unwrap_or(false);
                     if !explicit
                         && (read_there || still_owed)
-                        && there.is_none_or(|there| there.is_some())
+                        && !there.is_some_and(|there| there.is_none())
                     {
                         if let Some(Some(there)) = there
                             && there != region

@@ -335,7 +335,7 @@ impl<K: Ord, V> SortedMap<K, V> {
     }
 
     fn insert(&mut self, key: K, value: V) -> Option<V> {
-        if self.0.last().is_none_or(|(last_key, _)| *last_key < key) {
+        if !self.0.last().is_some_and(|(last_key, _)| *last_key >= key) {
             self.0.push((key, value));
             return None;
         }

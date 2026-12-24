@@ -505,9 +505,9 @@ fn unchanged_shared_view_predicates(
             }) => (DescriptorLocation::whole(source), Some(projection)),
             _ => return None,
         };
-        let whole = projection
+        let whole = !projection
             .as_ref()
-            .is_none_or(|projection| *projection == Projection::new(&[]));
+            .is_some_and(|projection| *projection != Projection::new(&[]));
         if !whole && !projection.as_ref()?.is_captured_whole_descriptor_window() {
             return None;
         }

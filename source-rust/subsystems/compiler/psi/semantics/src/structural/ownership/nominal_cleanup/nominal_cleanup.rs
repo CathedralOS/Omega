@@ -114,10 +114,10 @@ pub fn validate_selections(module: &terminal_psi::TerminalModule) -> Result<(), 
             continue;
         };
         if selection.declaration.identity() != declaration.identity
-            || module
+            || !module
                 .identities
                 .text(selection.declaration.identity())
-                .is_none_or(str::is_empty)
+                .is_some_and(|text| !text.is_empty())
         {
             return Err("nominal cleanup lost its exact carrier declaration or disposition");
         }

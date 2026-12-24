@@ -872,11 +872,11 @@ pub fn precise_call_write_regions(
         }
         callee
     };
-    if callee
+    if !callee
         .contract
         .published_writes
         .as_ref()
-        .is_none_or(Vec::is_empty)
+        .is_some_and(|writes| !writes.is_empty())
         || callee.blocks.is_empty()
         || !published_writes_may_reach_sum(analysis.type_index(), callee)
     {
@@ -2335,7 +2335,9 @@ impl Projection {
                 true
             }
             AddressStep::ErasedElement { captured: true } if presentation_index_allowed => true,
-            AddressStep::Path(segments, captured) if captured.is_none_or(&mut position_exists) => {
+            AddressStep::Path(segments, captured)
+                if !captured.is_some_and(|position| !position_exists(position)) =>
+            {
                 segments.iter().all(|segment| match segment {
                     StructuralPathSegment::RepresentationView {
                         structural_type,

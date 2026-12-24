@@ -356,9 +356,9 @@ impl GroundRange<'_, '_, '_> {
             for source in entering {
                 // A back edge re-enters a merge some forward edge already
                 // entered under its own conditions.
-                if self
+                if !self
                     .tree()
-                    .is_none_or(|tree| tree.dominates(merge.id, source.id))
+                    .is_some_and(|tree| !tree.dominates(merge.id, source.id))
                 {
                     continue;
                 }

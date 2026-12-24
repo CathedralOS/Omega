@@ -37,7 +37,7 @@ pub use loan_sources::{
 use crate::descriptor_lifetimes::{
     DescriptorFlowStep, DescriptorLifetime, DescriptorPosition, StructuralTypeIndex,
 };
-use crate::descriptor_results::{FlatIdMap, FlatIdSet};
+use crate::descriptor_results::FlatIdMap;
 #[cfg(test)]
 use semantic_vocabulary::StructuralTypeId;
 use semantic_vocabulary::{BlockId, PlaceId};
@@ -103,18 +103,18 @@ pub fn disposed_reference_on_return(
     // nothing later demands it.
     let ended = |position: DescriptorPosition| {
         !lifetime.live.contains(&position)
-            && lifetime
+            && !lifetime
                 .surviving
                 .get(&position)
-                .is_none_or(FlatIdSet::is_empty)
-            && lifetime
+                .is_some_and(|set| !set.is_empty())
+            && !lifetime
                 .authorized
                 .get(&position)
-                .is_none_or(FlatIdSet::is_empty)
-            && lifetime
+                .is_some_and(|set| !set.is_empty())
+            && !lifetime
                 .demanded
                 .get(&position)
-                .is_none_or(FlatIdSet::is_empty)
+                .is_some_and(|set| !set.is_empty())
     };
     let Some(flow) = flow else { return false };
     if formed_in == at.0 {
