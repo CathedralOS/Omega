@@ -862,18 +862,10 @@ public machine fast_integer_operand_leaf(
         false -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32),
         true -> {
             let span_len: u64 = end_offset - start_offset;
-            let max_digit_end: u64 = match span_len <= 18u64 {
-                true -> end_offset,
-                false -> start_offset + 18u64
-            };
-            let digit_end: u64 = match start_offset <= max_digit_end && max_digit_end <= source.length {
-                true -> |st|::fast_decimal_end(source, start_offset, max_digit_end),
-                false -> start_offset
-            };
-            let digit_count: u64 = digit_end - start_offset;
+            let first_byte: u8 = source[start_offset];
             transition {
-                !has_suffix && digit_count > 0u64 && digit_end == end_offset -> {
-                    let val: u64 = |st|::fast_scan_decimal(source, start_offset, digit_end, 0u64);
+                !has_suffix && span_len == 1u64 && first_byte >= 48u8 && first_byte <= 57u8 -> {
+                    let val: u64 = (first_byte - 48u8) as u64;
                     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                         source_id: source_id as u32,
                         span: |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 }
@@ -891,7 +883,7 @@ public machine fast_integer_operand_leaf(
                                 domain: |domain|::ARITH_EXACT
                             }
                         },
-                        |rel|::SyntaxSpan { start: tok_start_u32, end: digit_end as u32 },
+                        |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 },
                         end_offset
                     );
                     transition int_slot == 4294967295u32 {
@@ -909,11 +901,18 @@ public machine fast_integer_operand_leaf(
                         }
                     }
                 },
-                has_suffix && digit_count > 0u64 && digit_end < end_offset && source[digit_end] != 95u8 && !(source[digit_end] >= 48u8 && source[digit_end] <= 57u8) -> {
-                    let common_carrier: |numbers|::LandedIntegerType = |st|::fast_common_int_suffix(@source[digit_end..end_offset]);
-                    transition common_carrier.kind == |numbers|::LANDED_FIXED {
-                        false -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32),
-                        true -> {
+                _ -> {
+                    let max_digit_end: u64 = match span_len <= 18u64 {
+                        true -> end_offset,
+                        false -> start_offset + 18u64
+                    };
+                    let digit_end: u64 = match start_offset <= max_digit_end && max_digit_end <= source.length {
+                        true -> |st|::fast_decimal_end(source, start_offset, max_digit_end),
+                        false -> start_offset
+                    };
+                    let digit_count: u64 = digit_end - start_offset;
+                    transition {
+                        !has_suffix && digit_count > 0u64 && digit_end == end_offset -> {
                             let val: u64 = |st|::fast_scan_decimal(source, start_offset, digit_end, 0u64);
                             let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                                 source_id: source_id as u32,
@@ -926,8 +925,11 @@ public machine fast_integer_operand_leaf(
                                     magnitude: val,
                                     radix: |numbers|::RADIX_DECIMAL,
                                     negative: false,
-                                    has_landing: true,
-                                    landing: |numbers|::IntegerLanding { landed_type: common_carrier, domain: |domain|::ARITH_EXACT }
+                                    has_landing: false,
+                                    landing: |numbers|::IntegerLanding {
+                                        landed_type: |numbers|::landed_none(),
+                                        domain: |domain|::ARITH_EXACT
+                                    }
                                 },
                                 |rel|::SyntaxSpan { start: tok_start_u32, end: digit_end as u32 },
                                 end_offset
@@ -946,10 +948,50 @@ public machine fast_integer_operand_leaf(
                                     |st|::FAST_LEAF_VALUE
                                 }
                             }
-                        }
+                        },
+                        has_suffix && digit_count > 0u64 && digit_end < end_offset && source[digit_end] != 95u8 && !(source[digit_end] >= 48u8 && source[digit_end] <= 57u8) -> {
+                            let common_carrier: |numbers|::LandedIntegerType = |st|::fast_common_int_suffix(@source[digit_end..end_offset]);
+                            transition common_carrier.kind == |numbers|::LANDED_FIXED {
+                                false -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32),
+                                true -> {
+                                    let val: u64 = |st|::fast_scan_decimal(source, start_offset, digit_end, 0u64);
+                                    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                        source_id: source_id as u32,
+                                        span: |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 }
+                                    };
+                                    let int_slot: u32 = |values|::store_integer(
+                                        table,
+                                        |numbers|::IntegerLiteral {
+                                            is_large: false,
+                                            magnitude: val,
+                                            radix: |numbers|::RADIX_DECIMAL,
+                                            negative: false,
+                                            has_landing: true,
+                                            landing: |numbers|::IntegerLanding { landed_type: common_carrier, domain: |domain|::ARITH_EXACT }
+                                        },
+                                        |rel|::SyntaxSpan { start: tok_start_u32, end: digit_end as u32 },
+                                        end_offset
+                                    );
+                                    transition int_slot == 4294967295u32 {
+                                        true -> |st|::FAST_LEAF_FALLBACK,
+                                        false -> {
+                                            table.nodes[expr_slot] = |values|::ExpressionNode::Integer { slot: int_slot };
+                                            table.spans[expr_slot] = location;
+                                            table.count = expr_slot + 1u64;
+                                            stack.fast_handle = |rel|::PageHandle {
+                                                arena_index: (expr_slot + 1u64) as u32,
+                                                generation: generation
+                                            };
+                                            stack.fast_pos = next_pos;
+                                            |st|::FAST_LEAF_VALUE
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32)
                     }
-                },
-                _ -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32)
+                }
             }
         }
     }
