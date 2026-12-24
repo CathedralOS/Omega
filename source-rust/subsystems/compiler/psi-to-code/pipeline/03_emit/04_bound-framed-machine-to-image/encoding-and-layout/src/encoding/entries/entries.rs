@@ -11,17 +11,27 @@
 // decisions are already settled in physical planning, and we fail closed if any
 // operation or register falls outside the target architecture's encodable set.
 
+#[path = "bridges/adapters.rs"]
 pub(crate) mod adapters;
+#[path = "bridges/callable_entry.rs"]
 pub(crate) mod callable_entry;
 #[path = "fixed_activation/fixed_activation.rs"]
 pub(crate) mod fixed_activation;
+#[path = "hosted/hosted_entry.rs"]
 pub(crate) mod hosted_entry;
+#[path = "hosted/hosted_program.rs"]
 pub(crate) mod hosted_program;
+#[path = "bridges/imports.rs"]
 pub(crate) mod imports;
+#[path = "bridges/native_entry_bridge.rs"]
 pub(crate) mod native_entry_bridge;
+#[path = "bridges/native_foreign_bridge.rs"]
 pub(crate) mod native_foreign_bridge;
+#[path = "physical/physical_entry.rs"]
 pub(crate) mod physical_entry;
+#[path = "physical/physical_stack_switch.rs"]
 pub(crate) mod physical_stack_switch;
+#[path = "hosted/windows_internet.rs"]
 pub(crate) mod windows_internet;
 
 use crate::encoding::{BoundForm, sealed::BoundFormSealed};
