@@ -61,7 +61,7 @@ public data Successors {
 
 // A target may finish on a different stage, even on a failed build.
 // Preserve the root input before the first handoff reuses its storage.
-data RootInput {
+public data RootInput {
     extent: u64;
     length: u64;
     used: u64;

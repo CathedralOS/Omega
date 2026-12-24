@@ -137,7 +137,7 @@ machine parse_path_handle_span_general(
     result
 }
 
-data Head [copy] {
+public data Head [copy] {
     case Full;
     case Found(cursor: |input|::ParserCursor, head_tokens: u64, alias: |rel|::SyntaxSpan);
     case Expected(expected: u8, site: |input|::ParserCursor);

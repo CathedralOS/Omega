@@ -198,13 +198,13 @@ public data Span [copy] {
     domain_count: u64;
 }
 
-data Place [copy] {
+public data Place [copy] {
     first: u16;
     element: |scalar|::ScalarType;
     frame: bool8;
 }
 
-data Field [copy] {
+public data Field [copy] {
     ty: |scalar|::ScalarType;
     key: |homes|::FieldKey;
     source: u16;

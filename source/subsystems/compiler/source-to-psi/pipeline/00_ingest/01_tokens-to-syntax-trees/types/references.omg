@@ -127,7 +127,7 @@ public data TypeFrame [copy] {
     case BracketElement;
 }
 
-data SmallFrame [copy] {
+public data SmallFrame [copy] {
     case CastTarget(site: |casts|::Site);
     case SelectedReceiver(post_check: |args|::NamedPostCheck);
     case ZeroValue(base: u64, level: u64);

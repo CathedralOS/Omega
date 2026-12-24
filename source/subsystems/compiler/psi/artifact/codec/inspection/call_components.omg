@@ -9,7 +9,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use inspection/scalar_inspection.omg as program;
 
 // Machine references are one-based here. Zero means none.
-data Visit [copy] {
+public data Visit [copy] {
     discovery: u64;
     earliest: u64;
     parent: u64;

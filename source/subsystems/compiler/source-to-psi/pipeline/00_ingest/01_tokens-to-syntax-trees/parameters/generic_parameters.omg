@@ -160,7 +160,7 @@ machine parse_list(
     }
 }
 
-data Binder [copy] {
+public data Binder [copy] {
     case Taken(rest: |input|::ParserCursor);
     case Refused(error: Error, site: |input|::ParserCursor);
     case Incomplete;

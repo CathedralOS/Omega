@@ -36,7 +36,7 @@ use {target_lowering_control_flow_and_calls}/lowering/terminator.omg as tl_term;
 const MAX_TRACKED_VREGS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
 const X86_IMM32_MAX: u64 = 2147483647u64;
 
-data BlockSelectionState {
+public data BlockSelectionState {
     selections: |selections|::OptimizationSelections;
     entry_block: u64;
     result_pointer: u64;
@@ -54,7 +54,7 @@ data BlockSelectionState {
     highest_vreg: u64;
 }
 
-data BlockFusionScratch {
+public data BlockFusionScratch {
     shift_rows: [|shifted_alu|::SelectedInstRow; 64];
     shift_defs: [u64; MAX_TRACKED_VREGS];
     shift_uses: [u64; MAX_TRACKED_VREGS];
