@@ -528,7 +528,8 @@ public machine review_terminal_authority_closure(
     permission_policy: |ar|::OptPermissionPolicy,
     leaves: @mutable [|ar|::TerminalAuthorityClosureLeaf],
     id_spans: @[|ar|::IdentitySpan],
-    id_text_pool: @[u8]
+    id_text_pool: @[u8],
+    intrinsic_pool: @[u8]
 ) -> |ar|::ReviewReceiptResult {
     |ar|::review_closure_leaves(
         enc,
@@ -539,6 +540,7 @@ public machine review_terminal_authority_closure(
         permission_policy,
         leaves,
         id_spans,
-        id_text_pool
+        id_text_pool,
+        intrinsic_pool
     )
 }

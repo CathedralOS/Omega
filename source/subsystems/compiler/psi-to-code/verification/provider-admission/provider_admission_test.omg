@@ -697,9 +697,11 @@ public machine test_wired_same_stack_cohorts_and_authority_subpackages(
     let port_io: |auth|::TerminalAuthorityDisposition = |auth|::disposition_from_tags(@port_io_tags[..]);
     let some_port_io: |auth|::OptDisposition = |auth|::OptDisposition { some: true, disposition: port_io };
     let no_disp: |auth|::OptDisposition = |auth|::OptDisposition { some: false, disposition: |auth|::disposition_empty() };
+    let empty_intr_pool: [u8; 0] = [];
     let leaf: |ar|::TerminalAuthorityClosureLeaf = |ar|::TerminalAuthorityClosureLeaf {
         custody: |ar|::custody_selected_requirement(pa_fill32(1u8), 1u32, 1u32, pa_fill32(2u8)),
         mechanism: |mech|::mechanism_checked_physical_port_write(|tp|::PROFILE_LINUX_X64, 1016u16),
+        intrinsic_span: |ar|::empty_intrinsic_span(),
         origin: |ar|::origin_checked_physical(1u64, 2u64),
         exercised: some_port_io,
         permitted: no_disp
@@ -719,7 +721,8 @@ public machine test_wired_same_stack_cohorts_and_authority_subpackages(
         no_perm,
         @mutable one_leaf[..],
         @spans[..],
-        @text_pool[..]
+        @text_pool[..],
+        @empty_intr_pool[..]
     );
     require_ok(ok_receipt.error == |ar|::REVIEW_ERR_OK && !|ssc|::digest_is_zero(@ok_receipt.identity));
 
@@ -733,7 +736,8 @@ public machine test_wired_same_stack_cohorts_and_authority_subpackages(
         no_perm,
         @mutable dup_leaves[..],
         @spans[..],
-        @text_pool[..]
+        @text_pool[..],
+        @empty_intr_pool[..]
     );
     require_ok(dup_receipt.error == |ar|::REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF);
 }

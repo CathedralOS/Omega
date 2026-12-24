@@ -22,33 +22,6 @@ public const PHYS_OP_PORT_WRITE: u8 = 0u8;
 public const TABLE_AUTH_PROVIDER: u8 = 0u8;
 public const TABLE_AUTH_BUILD: u8 = 1u8;
 
-public const MAX_INTRINSIC_IDENTITY_BYTES: u64 = 76u64;
-public const MAX_MECHANISM_IDENTITY_BYTES: u64 = 160u64;
-
-public data TerminalMechanismIdentity [copy] {
-    kind: u8;
-    target_profile: u8;
-    // CompilerIntrinsic payload (encoded bytes from `native_intrinsics`).
-    intrinsic_len: u8;
-    intrinsic_bytes: [u8; 76];
-    // NormalizedForeign / Table / Syscall digest payloads.
-    primary_digest: [u8; 32];
-    secondary_digest: [u8; 32];
-    contract_digest: [u8; 32];
-    // Variant subtags and scalar operands.
-    sub_kind: u8;
-    port: u16;
-    number_or_offset: u32;
-    table_operand: u32;
-    dispatch_only: bool8;
-}
-
-public data EncodedMechanismBytes [copy] {
-    ok: bool8;
-    len: u64;
-    bytes: [u8; 160];
-}
-
 public data TerminalMechanismHeader [copy] {
     kind: u8;
     target_profile: u8;
@@ -73,44 +46,6 @@ public machine zero_digest32(
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
         0u8, 0u8
     ]
-}
-
-machine zero_intrinsic_buf(
-) -> [u8; 76] {
-    [
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-    ]
-}
-
-machine zero_mech_buf(
-) -> [u8; 160] {
-    [
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-    ]
-}
-
-public machine mechanism_header_from_identity(
-    mech: TerminalMechanismIdentity
-) -> TerminalMechanismHeader {
-    TerminalMechanismHeader {
-        kind: mech.kind,
-        target_profile: mech.target_profile,
-        primary_digest: mech.primary_digest,
-        secondary_digest: mech.secondary_digest,
-        contract_digest: mech.contract_digest,
-        sub_kind: mech.sub_kind,
-        port: mech.port,
-        number_or_offset: mech.number_or_offset,
-        table_operand: mech.table_operand,
-        dispatch_only: mech.dispatch_only
-    }
 }
 
 public machine mechanism_header_compiler_intrinsic(
@@ -249,38 +184,14 @@ machine copy_bytes_at(
     }
 }
 
-public machine mechanism_compiler_intrinsic(
-    encoded_intrinsic: @[u8]
-) -> TerminalMechanismIdentity
-    requires encoded_intrinsic.length <= MAX_INTRINSIC_IDENTITY_BYTES {
-    mutable buf: [u8; 76] = zero_intrinsic_buf();
-    _ = copy_bytes_at(@mutable buf[..], 0u64, encoded_intrinsic, 0u64);
-    TerminalMechanismIdentity {
-        kind: MECH_KIND_COMPILER_INTRINSIC,
-        target_profile: 0u8,
-        intrinsic_len: encoded_intrinsic.length as u8,
-        intrinsic_bytes: buf,
-        primary_digest: zero_digest32(),
-        secondary_digest: zero_digest32(),
-        contract_digest: zero_digest32(),
-        sub_kind: 0u8,
-        port: 0u16,
-        number_or_offset: 0u32,
-        table_operand: 0u32,
-        dispatch_only: false
-    }
-}
-
 public machine mechanism_normalized_foreign(
     target_profile: u8,
     locator_identity: [u8; 32],
     implementation_contract: [u8; 32]
-) -> TerminalMechanismIdentity {
-    TerminalMechanismIdentity {
+) -> TerminalMechanismHeader {
+    TerminalMechanismHeader {
         kind: MECH_KIND_NORMALIZED_FOREIGN,
         target_profile: target_profile,
-        intrinsic_len: 0u8,
-        intrinsic_bytes: zero_intrinsic_buf(),
         primary_digest: locator_identity,
         secondary_digest: implementation_contract,
         contract_digest: zero_digest32(),
@@ -293,14 +204,12 @@ public machine mechanism_normalized_foreign(
 }
 
 public machine mechanism_with_checked_argument_contract(
-    mech: TerminalMechanismIdentity,
+    mech: TerminalMechanismHeader,
     checked_contract: [u8; 32]
-) -> TerminalMechanismIdentity {
-    TerminalMechanismIdentity {
+) -> TerminalMechanismHeader {
+    TerminalMechanismHeader {
         kind: mech.kind,
         target_profile: mech.target_profile,
-        intrinsic_len: mech.intrinsic_len,
-        intrinsic_bytes: mech.intrinsic_bytes,
         primary_digest: mech.primary_digest,
         secondary_digest: mech.secondary_digest,
         contract_digest: checked_contract,
@@ -315,12 +224,10 @@ public machine mechanism_with_checked_argument_contract(
 public machine mechanism_checked_physical_port_write(
     target_profile: u8,
     port: u16
-) -> TerminalMechanismIdentity {
-    TerminalMechanismIdentity {
+) -> TerminalMechanismHeader {
+    TerminalMechanismHeader {
         kind: MECH_KIND_CHECKED_PHYSICAL,
         target_profile: target_profile,
-        intrinsic_len: 0u8,
-        intrinsic_bytes: zero_intrinsic_buf(),
         primary_digest: zero_digest32(),
         secondary_digest: zero_digest32(),
         contract_digest: zero_digest32(),
@@ -336,12 +243,10 @@ public machine mechanism_syscall(
     target_profile: u8,
     number: u32,
     checked_argument_contract: [u8; 32]
-) -> TerminalMechanismIdentity {
-    TerminalMechanismIdentity {
+) -> TerminalMechanismHeader {
+    TerminalMechanismHeader {
         kind: MECH_KIND_SYSCALL,
         target_profile: target_profile,
-        intrinsic_len: 0u8,
-        intrinsic_bytes: zero_intrinsic_buf(),
         primary_digest: zero_digest32(),
         secondary_digest: zero_digest32(),
         contract_digest: checked_argument_contract,
@@ -361,12 +266,10 @@ public machine mechanism_table(
     byte_offset: u32,
     table_operand: u32,
     dispatch_only: bool8
-) -> TerminalMechanismIdentity {
-    TerminalMechanismIdentity {
+) -> TerminalMechanismHeader {
+    TerminalMechanismHeader {
         kind: MECH_KIND_TABLE,
         target_profile: target_profile,
-        intrinsic_len: 0u8,
-        intrinsic_bytes: zero_intrinsic_buf(),
         primary_digest: authority_commitment,
         secondary_digest: calling,
         contract_digest: zero_digest32(),
@@ -554,34 +457,49 @@ public machine encode_terminal_mechanism_identity_into(
     }
 }
 
-// Encodes `mech` into a stack-allocated canonical byte buffer matching Rust
-// `terminal_mechanism_identity_bytes` byte-for-byte.
-public machine encode_terminal_mechanism_identity(
-    mech: TerminalMechanismIdentity
-) -> EncodedMechanismBytes {
-    mutable out: [u8; 160] = zero_mech_buf();
-    let header: TerminalMechanismHeader = mechanism_header_from_identity(mech);
-    let ilen: u64 = mech.intrinsic_len as u64;
-    transition mech.kind == 0u8 {
-        true -> {
-            transition ilen <= MAX_INTRINSIC_IDENTITY_BYTES {
-                true -> {
-                    let res: EncodedMechanismSlice = encode_terminal_mechanism_identity_into(header, @mech.intrinsic_bytes[0u64..ilen], @mutable out[..]);
-                    EncodedMechanismBytes { ok: res.ok, len: res.len, bytes: out }
-                },
-                false -> EncodedMechanismBytes { ok: false, len: 0u64, bytes: out }
-            }
+public machine mechanism_header_is_valid(
+    mech: TerminalMechanismHeader
+) -> bool8 {
+    transition mech.kind {
+        0u8 -> true,
+        1u8 -> {
+            let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
+            (mech.sub_kind == FOREIGN_ARG_ADMITTED_PLAN || mech.sub_kind == FOREIGN_ARG_CHECKED) && target_id.length > 0u64 && target_id.length <= 4294967295u64
         },
-        false -> {
-            let res: EncodedMechanismSlice = encode_terminal_mechanism_identity_into(header, @mech.intrinsic_bytes[0u64..0u64], @mutable out[..]);
-            EncodedMechanismBytes { ok: res.ok, len: res.len, bytes: out }
-        }
+        2u8 -> {
+            let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
+            mech.sub_kind == PHYS_OP_PORT_WRITE && target_id.length > 0u64 && target_id.length <= 4294967295u64
+        },
+        3u8 -> {
+            let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
+            target_id.length > 0u64 && target_id.length <= 4294967295u64
+        },
+        4u8 -> {
+            let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
+            (mech.sub_kind == TABLE_AUTH_PROVIDER || mech.sub_kind == TABLE_AUTH_BUILD) && target_id.length > 0u64 && target_id.length <= 4294967295u64
+        },
+        _ -> false
     }
 }
 
 machine cmp_u8_local(
     a: u8,
     b: u8
+) -> i8 {
+    transition a < b {
+        true -> -1i8,
+        false -> {
+            transition a > b {
+                true -> 1i8,
+                false -> 0i8
+            }
+        }
+    }
+}
+
+machine cmp_u16_local(
+    a: u16,
+    b: u16
 ) -> i8 {
     transition a < b {
         true -> -1i8,
@@ -604,6 +522,23 @@ machine cmp_u32_local(
             transition a > b {
                 true -> 1i8,
                 false -> 0i8
+            }
+        }
+    }
+}
+
+machine cmp_target_id_wire(
+    left_profile: u8,
+    right_profile: u8
+) -> i8 {
+    let ltid: @[u8] = |tp|::profile_identity(left_profile);
+    let rtid: @[u8] = |tp|::profile_identity(right_profile);
+    transition ltid.length < rtid.length {
+        true -> -1i8,
+        false -> {
+            transition ltid.length > rtid.length {
+                true -> 1i8,
+                false -> bytes_cmp(ltid, rtid)
             }
         }
     }
@@ -632,6 +567,148 @@ machine compare_invalid_mechanism_headers(
     }
 }
 
+// Compares two mechanism headers + intrinsic payloads directly in canonical
+// wire-byte lexicographic order with zero scratch buffer and no length ceiling.
+public machine compare_mechanism_headers(
+    left: TerminalMechanismHeader,
+    left_intrinsic: @[u8],
+    right: TerminalMechanismHeader,
+    right_intrinsic: @[u8]
+) -> i8 {
+    let l_ok: bool8 = mechanism_header_is_valid(left);
+    let r_ok: bool8 = mechanism_header_is_valid(right);
+    transition l_ok && r_ok {
+        false -> {
+            transition !l_ok && !r_ok {
+                true -> compare_invalid_mechanism_headers(left, right),
+                false -> {
+                    transition !l_ok {
+                        true -> -1i8,
+                        false -> 1i8
+                    }
+                }
+            }
+        },
+        true -> {
+            let ck: i8 = cmp_u8_local(left.kind, right.kind);
+            transition ck != 0i8 {
+                true -> ck,
+                false -> {
+                    transition left.kind {
+                        0u8 -> bytes_cmp(left_intrinsic, right_intrinsic),
+                        1u8 -> {
+                            let c0: i8 = cmp_target_id_wire(left.target_profile, right.target_profile);
+                            transition c0 != 0i8 {
+                                true -> c0,
+                                false -> {
+                                    let c1: i8 = digest32_cmp(@left.primary_digest, @right.primary_digest);
+                                    transition c1 != 0i8 {
+                                        true -> c1,
+                                        false -> {
+                                            let c2: i8 = digest32_cmp(@left.secondary_digest, @right.secondary_digest);
+                                            transition c2 != 0i8 {
+                                                true -> c2,
+                                                false -> {
+                                                    let c3: i8 = cmp_u8_local(left.sub_kind, right.sub_kind);
+                                                    transition c3 != 0i8 {
+                                                        true -> c3,
+                                                        false -> {
+                                                            transition left.sub_kind == FOREIGN_ARG_CHECKED {
+                                                                true -> digest32_cmp(@left.contract_digest, @right.contract_digest),
+                                                                false -> 0i8
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        2u8 -> {
+                            let c0: i8 = cmp_target_id_wire(left.target_profile, right.target_profile);
+                            transition c0 != 0i8 {
+                                true -> c0,
+                                false -> cmp_u16_local(left.port, right.port)
+                            }
+                        },
+                        3u8 -> {
+                            let c0: i8 = cmp_target_id_wire(left.target_profile, right.target_profile);
+                            transition c0 != 0i8 {
+                                true -> c0,
+                                false -> {
+                                    let c1: i8 = cmp_u32_local(left.number_or_offset, right.number_or_offset);
+                                    transition c1 != 0i8 {
+                                        true -> c1,
+                                        false -> digest32_cmp(@left.contract_digest, @right.contract_digest)
+                                    }
+                                }
+                            }
+                        },
+                        4u8 -> {
+                            let c0: i8 = cmp_target_id_wire(left.target_profile, right.target_profile);
+                            transition c0 != 0i8 {
+                                true -> c0,
+                                false -> {
+                                    let l_auth: u8 = match left.sub_kind == TABLE_AUTH_BUILD {
+                                        true -> 1u8,
+                                        false -> 0u8
+                                    };
+                                    let r_auth: u8 = match right.sub_kind == TABLE_AUTH_BUILD {
+                                        true -> 1u8,
+                                        false -> 0u8
+                                    };
+                                    let c1: i8 = cmp_u8_local(l_auth, r_auth);
+                                    transition c1 != 0i8 {
+                                        true -> c1,
+                                        false -> {
+                                            let c2: i8 = digest32_cmp(@left.primary_digest, @right.primary_digest);
+                                            transition c2 != 0i8 {
+                                                true -> c2,
+                                                false -> {
+                                                    let c3: i8 = digest32_cmp(@left.secondary_digest, @right.secondary_digest);
+                                                    transition c3 != 0i8 {
+                                                        true -> c3,
+                                                        false -> {
+                                                            let c4: i8 = cmp_u32_local(left.number_or_offset, right.number_or_offset);
+                                                            transition c4 != 0i8 {
+                                                                true -> c4,
+                                                                false -> {
+                                                                    let c5: i8 = cmp_u32_local(left.table_operand, right.table_operand);
+                                                                    transition c5 != 0i8 {
+                                                                        true -> c5,
+                                                                        false -> {
+                                                                            let l_disp: u8 = match left.dispatch_only {
+                                                                                true -> 1u8,
+                                                                                false -> 0u8
+                                                                            };
+                                                                            let r_disp: u8 = match right.dispatch_only {
+                                                                                true -> 1u8,
+                                                                                false -> 0u8
+                                                                            };
+                                                                            cmp_u8_local(l_disp, r_disp)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> 0i8
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Compares two mechanism identities using caller-owned encoding scratch slices,
 // supporting arbitrary intrinsic payload lengths without stack buffer caps.
 public machine compare_mechanism_identities_slices(
@@ -651,30 +728,6 @@ public machine compare_mechanism_identities_slices(
                 true -> compare_invalid_mechanism_headers(left, right),
                 false -> {
                     transition !le.ok {
-                        true -> -1i8,
-                        false -> 1i8
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine compare_mechanism_identities(
-    left: TerminalMechanismIdentity,
-    right: TerminalMechanismIdentity
-) -> i8 {
-    let le: EncodedMechanismBytes = encode_terminal_mechanism_identity(left);
-    let re: EncodedMechanismBytes = encode_terminal_mechanism_identity(right);
-    let l_ok: bool8 = le.ok && le.len <= MAX_MECHANISM_IDENTITY_BYTES;
-    let r_ok: bool8 = re.ok && re.len <= MAX_MECHANISM_IDENTITY_BYTES;
-    transition l_ok && r_ok {
-        true -> bytes_cmp(@le.bytes[0u64..le.len], @re.bytes[0u64..re.len]),
-        false -> {
-            transition !l_ok && !r_ok {
-                true -> compare_invalid_mechanism_headers(mechanism_header_from_identity(left), mechanism_header_from_identity(right)),
-                false -> {
-                    transition !l_ok {
                         true -> -1i8,
                         false -> 1i8
                     }
@@ -795,22 +848,5 @@ public machine encode_mechanism_to_digest_slices(
             }
         },
         _ -> false
-    }
-}
-
-public machine encode_mechanism_to_digest_checked(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    mech: TerminalMechanismIdentity
-) -> bool8 {
-    let header: TerminalMechanismHeader = mechanism_header_from_identity(mech);
-    let ilen: u64 = mech.intrinsic_len as u64;
-    transition mech.kind == 0u8 {
-        true -> {
-            transition ilen <= MAX_INTRINSIC_IDENTITY_BYTES {
-                true -> encode_mechanism_to_digest_slices(enc, header, @mech.intrinsic_bytes[0u64..ilen]),
-                false -> false
-            }
-        },
-        false -> encode_mechanism_to_digest_slices(enc, header, @mech.intrinsic_bytes[0u64..0u64])
     }
 }
