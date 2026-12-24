@@ -314,9 +314,9 @@ impl<'a> DescriptorDataflow<'a> {
         // Only a direct dereference of an access-view or lease-mut carrier writes
         // exclusively into external/resident/paused-activation backing; a nested
         // dereference could still reach caller-owned storage and must fail closed.
-        if self
+        if !self
             .inline_layout(machine, query)
-            .is_none_or(|layout| layout.tail_start > first_indirection + 1)
+            .is_some_and(|layout| layout.tail_start <= first_indirection + 1)
         {
             return false;
         }
@@ -402,9 +402,9 @@ impl<'a> DescriptorDataflow<'a> {
         }) {
             return Ok(None);
         }
-        if self
+        if !self
             .inline_layout(machine, query)
-            .is_none_or(|layout| layout.tail_start > prefix.path.len())
+            .is_some_and(|layout| layout.tail_start <= prefix.path.len())
             || !self
                 .inline_layout(callee, &DescriptorContentsQuery::from_location(written))
                 .is_some_and(|layout| layout.is_inline())
@@ -961,9 +961,9 @@ impl<'a> DescriptorDataflow<'a> {
                     // Coarsening a fixed-array element write may discard
                     // inline fields and indices, but never a dereference into
                     // an element's reference or view backing.
-                    if self
+                    if !self
                         .inline_layout(machine, query)
-                        .is_none_or(|layout| layout.tail_start > prefix.path.len())
+                        .is_some_and(|layout| layout.tail_start <= prefix.path.len())
                     {
                         return Ok(None);
                     }
@@ -972,9 +972,9 @@ impl<'a> DescriptorDataflow<'a> {
                     // resolve the view's backing targets via `contents_targets(query)`
                     // instead of treating the view descriptor itself as the write target.
                     if !self.slot_kind.tracks_views()
-                        || self
+                        || !self
                             .inline_layout(machine, query)
-                            .is_none_or(|layout| layout.tail_start > prefix.path.len() + 1)
+                            .is_some_and(|layout| layout.tail_start <= prefix.path.len() + 1)
                     {
                         return Ok(None);
                     }
@@ -1642,11 +1642,11 @@ impl<'a> DescriptorDataflow<'a> {
                 let inline = self
                     .inline_layout(machine, &DescriptorContentsQuery::from_location(&location))
                     .is_some_and(|layout| layout.is_inline());
-                let has_indirect = self
+                let has_indirect = !self
                     .type_index
                     .descriptor_location_type(structural_type, &location.path)
-                    .is_none_or(|tip| {
-                        terminal_psi::structural_type_contains_reference_by(
+                    .is_some_and(|tip| {
+                        !terminal_psi::structural_type_contains_reference_by(
                             |id| self.type_index.unique(id),
                             tip,
                         )

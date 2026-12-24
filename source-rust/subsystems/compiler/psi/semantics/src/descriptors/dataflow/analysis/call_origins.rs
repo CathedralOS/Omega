@@ -93,19 +93,18 @@ impl DescriptorAnalysis<'_> {
             None
         };
         let requested = |path: &[DescriptorPathSegment]| {
-            views.is_none_or(|inventory| {
-                if path.is_empty()
+            !views.is_some_and(|inventory| {
+                !(path.is_empty()
                     && inventory
                         .sorted_slot_indices
                         .first()
-                        .is_some_and(|&index| inventory.slots[index as usize].is_empty())
-                {
-                    return true;
-                }
-                inventory
-                    .sorted_slot_indices
-                    .binary_search_by(|&index| inventory.slots[index as usize].as_slice().cmp(path))
-                    .is_ok()
+                        .is_some_and(|&index| inventory.slots[index as usize].is_empty()))
+                    && inventory
+                        .sorted_slot_indices
+                        .binary_search_by(|&index| {
+                            inventory.slots[index as usize].as_slice().cmp(path)
+                        })
+                        .is_err()
             })
         };
         if summary.result.unknown().iter().any(|path| requested(path)) {

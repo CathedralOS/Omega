@@ -294,7 +294,7 @@ impl<Value> PageData<Value> {
         let before_seg = |key: &DescriptorLocation| match key.root.cmp(&root) {
             Ordering::Less => true,
             Ordering::Greater => false,
-            Ordering::Equal => key.path.first().is_none_or(|seg| *seg < first_seg),
+            Ordering::Equal => !key.path.first().is_some_and(|seg| *seg >= first_seg),
         };
         match self {
             Self::Flat(rows) => {
@@ -2052,12 +2052,12 @@ fn replace_slice_already_matches<Value: PartialEq>(
     incoming.iter().all(|update| {
         rows.find(|(key, _)| cmp_stored(key, &update.0) != Ordering::Less)
             .is_some_and(|(key, value)| eq_stored(key, &update.0) && value == &update.1)
-            && rows
+            && !rows
                 .as_slice()
                 .first()
                 .map(|(key, _)| key)
                 .or(next_chunk_first)
-                .is_none_or(|next| !update.0.contains(next))
+                .is_some_and(|next| update.0.contains(next))
     })
 }
 
@@ -2126,7 +2126,7 @@ pub(super) fn merge_sorted_owned<Value>(
     let Some((first, _)) = incoming.peek() else {
         return existing;
     };
-    if existing.last().is_none_or(|(last, _)| last < first) {
+    if !existing.last().is_some_and(|(last, _)| last >= first) {
         existing.extend(incoming);
         return existing;
     }
@@ -2155,9 +2155,9 @@ fn merge_sorted_owned_rows<Value>(
     let Some((first, _)) = incoming.peek() else {
         return existing;
     };
-    if existing
+    if !existing
         .last()
-        .is_none_or(|(last, _)| cmp_stored(last, first).is_lt())
+        .is_some_and(|(last, _)| !cmp_stored(last, first).is_lt())
     {
         existing.extend(incoming);
         return existing;

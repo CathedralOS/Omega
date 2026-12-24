@@ -93,7 +93,11 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
             plan.policy_plan_machine_identity,
             plan.schema_identity,
         ] {
-            if module.identities.text(identity).is_none_or(str::is_empty) {
+            if !module
+                .identities
+                .text(identity)
+                .is_some_and(|text| !text.is_empty())
+            {
                 return Err("access lifecycle declaration identity is absent");
             }
         }
@@ -143,12 +147,12 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
                                     &supply.owner,
                                     &module.identities,
                                 )
-                                || module
+                                || !module
                                     .identities
                                     .text(requirement.callable)
                                     .filter(|identity| !identity.is_empty())
-                                    .is_none_or(|identity| {
-                                        module.identities.text(supply.identity) != Some(identity)
+                                    .is_some_and(|identity| {
+                                        module.identities.text(supply.identity) == Some(identity)
                                     })
                                 || !supply.scalar_parameters.is_empty()
                                 || storage.structural_type != plan.storage.carrier
@@ -168,8 +172,8 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
                                 );
                             }
                         }
-                        if type_index.find(*profile_type).is_none_or(|declaration| {
-                            !matches!(declaration.shape, StructuralTypeShape::Record { .. })
+                        if !type_index.find(*profile_type).is_some_and(|declaration| {
+                            matches!(declaration.shape, StructuralTypeShape::Record { .. })
                         }) {
                             return Err(
                                 "placement primitive profile is not a retained record type",

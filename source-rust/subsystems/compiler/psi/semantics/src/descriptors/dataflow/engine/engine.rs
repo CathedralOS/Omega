@@ -255,7 +255,7 @@ impl<T> MachineTable<T> {
     }
 
     pub(crate) fn insert(&mut self, id: MachineId, value: T) -> Option<T> {
-        if self.rows.last().is_none_or(|(last, _)| *last < id) {
+        if !self.rows.last().is_some_and(|(last, _)| *last >= id) {
             self.rows.push((id, value));
             return None;
         }

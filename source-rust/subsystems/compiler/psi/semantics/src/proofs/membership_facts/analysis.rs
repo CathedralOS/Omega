@@ -1108,9 +1108,9 @@ pub(super) fn analyze_observations(
                 && !event.required.is_empty()
             {
                 let missing = event.required.iter().find_map(|(site, goal)| {
-                    observe(module, machine, &mut storage, position, goal.clone())
-                        .is_none_or(|(goal, _)| !incoming.proves(module, &goal))
-                        .then_some(*site)
+                    (!observe(module, machine, &mut storage, position, goal.clone())
+                        .is_some_and(|(goal, _)| incoming.proves(module, &goal)))
+                    .then_some(*site)
                 });
                 unsatisfied_calls.insert(position, missing);
             }
@@ -1121,9 +1121,9 @@ pub(super) fn analyze_observations(
             if terminates
                 && let Some(event) = events.get(&position)
                 && let Some(site) = event.premises.iter().find_map(|(site, goal)| {
-                    observe(module, machine, &mut storage, position, goal.clone())
-                        .is_none_or(|(goal, _)| !incoming.proves(module, &goal))
-                        .then_some(*site)
+                    (!observe(module, machine, &mut storage, position, goal.clone())
+                        .is_some_and(|(goal, _)| incoming.proves(module, &goal)))
+                    .then_some(*site)
                 })
             {
                 uncovered.get_or_insert(site);

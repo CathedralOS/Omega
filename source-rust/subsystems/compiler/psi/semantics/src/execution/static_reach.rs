@@ -677,14 +677,14 @@ pub fn derive<'bounds>(
         let mut calls = Vec::new();
         for invocation in machine.module_invocations() {
             if projections.binary_search(&invocation.inputs.callee).is_ok()
-                && invocation.static_reach_binding.is_none_or(|parameter| {
+                && !invocation.static_reach_binding.is_some_and(|parameter| {
                     parameters
                         .binary_search(&StaticReachParameter {
                             owner: machine.id,
                             parameter,
                             requirement: invocation.inputs.callee,
                         })
-                        .is_err()
+                        .is_ok()
                 })
             {
                 return Err(DerivationError {

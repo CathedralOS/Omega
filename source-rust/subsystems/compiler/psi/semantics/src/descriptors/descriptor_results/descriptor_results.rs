@@ -954,7 +954,7 @@ pub fn insert_invocation(
     {
         return None;
     }
-    if calls.last().is_none_or(|last| last.owner < call.owner) {
+    if !calls.last().is_some_and(|last| last.owner >= call.owner) {
         calls.push(call);
         return Some(());
     }

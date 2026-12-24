@@ -178,14 +178,14 @@ fn failure_cases<'module>(
         };
         for field in [first, second] {
             if field.relevance.is_erased()
-                || field
+                || !field
                     .field_type
                     .scalar_type()
                     .and_then(|scalar| scalar.as_integer())
-                    .is_none_or(|integer| {
-                        integer.is_address()
-                            || integer.sign() != IntegerSign::Unsigned
-                            || integer.bits() != Some(64)
+                    .is_some_and(|integer| {
+                        !integer.is_address()
+                            && integer.sign() == IntegerSign::Unsigned
+                            && integer.bits() == Some(64)
                     })
             {
                 return Err("placement failure coordinate is not a represented u64");

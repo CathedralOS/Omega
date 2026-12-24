@@ -670,10 +670,10 @@ fn selection(
     };
     if truth {
         if state.cases.copies.is_empty() {
-            let feasible = state
+            let feasible = !state
                 .cases
                 .lookup_case(&*dataflow.type_index, &storage)
-                .is_none_or(|known| known.contains(&predicate.case));
+                .is_some_and(|known| !known.contains(&predicate.case));
             return Some(Selection::ExactSingle {
                 subject: storage,
                 possible: if feasible {
@@ -688,10 +688,10 @@ fn selection(
             .copies
             .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
         let feasible = subjects.iter().all(|subject| {
-            state
+            !state
                 .cases
                 .lookup_case(&*dataflow.type_index, subject)
-                .is_none_or(|known| known.contains(&predicate.case))
+                .is_some_and(|known| !known.contains(&predicate.case))
         });
         return Some(Selection::Exact {
             subjects,
@@ -1078,7 +1078,7 @@ pub(super) fn slice_ancestor_zeroed<'a>(
     }
     if let Some(whole) = map.get_whole(target.root)
         && let Some(sliced) = whole.slice_descendant(types.clone(), &target.path)
-        && expected_type.is_none_or(|ty| ty == sliced.structural_type)
+        && !expected_type.is_some_and(|ty| ty != sliced.structural_type)
     {
         return Some(sliced);
     }
@@ -1086,7 +1086,7 @@ pub(super) fn slice_ancestor_zeroed<'a>(
         if root_loc.path.len() < target.path.len() && root_loc.contains(target) {
             let rel = &target.path[root_loc.path.len()..];
             if let Some(sliced) = subtree.slice_descendant(types.clone(), rel)
-                && expected_type.is_none_or(|ty| ty == sliced.structural_type)
+                && !expected_type.is_some_and(|ty| ty != sliced.structural_type)
             {
                 return Some(sliced);
             }

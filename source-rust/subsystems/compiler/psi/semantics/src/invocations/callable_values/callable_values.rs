@@ -65,7 +65,7 @@ pub use terminal_psi::execution::callable_reach::{
 };
 
 fn insert_ordered<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
-    if values.last().is_none_or(|last| *last < value) {
+    if !values.last().is_some_and(|last| *last >= value) {
         values.push(value);
         return true;
     }
@@ -172,10 +172,10 @@ impl CallableValueBody {
         edge: EdgeId,
         actions: Vec<terminal_psi::TerminalAffineCleanupAction>,
     ) -> Option<Vec<terminal_psi::TerminalAffineCleanupAction>> {
-        if self
+        if !self
             .cleanup_actions
             .last()
-            .is_none_or(|(last_edge, _)| *last_edge < edge)
+            .is_some_and(|(last_edge, _)| *last_edge >= edge)
         {
             self.cleanup_actions.push((edge, actions));
             return None;
@@ -196,10 +196,10 @@ impl CallableValueBody {
     }
 
     pub fn retain_structural_result(&mut self, position: DescriptorPosition, place: PlaceId) {
-        if self
+        if !self
             .structural_results
             .last()
-            .is_none_or(|(last_position, _)| *last_position < position)
+            .is_some_and(|(last_position, _)| *last_position >= position)
         {
             self.structural_results.push((position, place));
             return;
@@ -232,10 +232,10 @@ impl CallableValueBody {
         {
             return Err("callable invocation changed its source occurrence identity");
         }
-        if self
+        if !self
             .invocations
             .last()
-            .is_none_or(|last_row| last_row.site < site)
+            .is_some_and(|last_row| last_row.site >= site)
         {
             self.invocations.push(CallableInvocationRecord {
                 site,
@@ -313,10 +313,10 @@ impl CallableValueBody {
         definition: CallableDefinition,
         entry_parameter: bool,
     ) -> CallableValueResult<()> {
-        if self
+        if !self
             .values
             .last()
-            .is_none_or(|last_row| last_row.value < value)
+            .is_some_and(|last_row| last_row.value >= value)
         {
             self.values.push(CallableValueDefinition {
                 value,

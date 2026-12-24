@@ -659,9 +659,9 @@ impl DescriptorSlotKind {
             matches!(
                 segment,
                 StructuralPathSegment::RuntimeIndex { .. } | StructuralPathSegment::FixedIndex(_)
-            ) && runtime_structural_path_tip(types.iter(), root_type, &argument.path[..position])
-                .is_none_or(|prefix| {
-                    matches!(prefix.shape, StructuralTypeShape::ElementView { .. })
+            ) && !runtime_structural_path_tip(types.iter(), root_type, &argument.path[..position])
+                .is_some_and(|prefix| {
+                    !matches!(prefix.shape, StructuralTypeShape::ElementView { .. })
                 })
         });
         indirect_contents_contain_slot(
@@ -1643,9 +1643,9 @@ impl DescriptorSlotKind {
             matches!(
                 segment,
                 StructuralPathSegment::RuntimeIndex { .. } | StructuralPathSegment::FixedIndex(_)
-            ) && runtime_structural_path_tip(types, root_type, &argument.path[..position])
-                .is_none_or(|prefix| {
-                    matches!(prefix.shape, StructuralTypeShape::ElementView { .. })
+            ) && !runtime_structural_path_tip(types, root_type, &argument.path[..position])
+                .is_some_and(|prefix| {
+                    !matches!(prefix.shape, StructuralTypeShape::ElementView { .. })
                 })
         });
         indirect_contents_contain_slot(self, types, selected.id, behind_view, &mut Vec::new())

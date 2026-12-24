@@ -572,20 +572,20 @@ impl<'p> CallableValueView<'p> {
                     || step.definitions.iter().any(overlaps)
                     || !body.unexposed_inputs.preserves(*producer, &arrival)
                         && flow.payload_invalidations.get(producer).into_iter().flatten().any(|query| {
-                        query.as_ref().and_then(|query| analysis.payload_targets(machine, *producer, query))
-                            .is_none_or(|targets| targets.iter().any(|target| match target {
+                        !query.as_ref().and_then(|query| analysis.payload_targets(machine, *producer, query))
+                            .is_some_and(|targets| targets.iter().all(|target| match target {
                                 crate::descriptor_results::DescriptorPayloadTarget::Storage {
                                     location,
                                     completed: None,
-                                } => overlaps(location),
+                                } => !overlaps(location),
                                 // A completed constructor is an immutable
                                 // captured value, not current writable storage.
                                 // An unresolved write to it supplies no fact
                                 // that the stored code survived unchanged.
                                 crate::descriptor_results::DescriptorPayloadTarget::Storage {
                                     completed: Some(_), ..
-                                } => true,
-                                crate::descriptor_results::DescriptorPayloadTarget::Incoming(_) => true,
+                                } => false,
+                                crate::descriptor_results::DescriptorPayloadTarget::Incoming(_) => false,
                             }))
                     });
                 result.push(if invalidated {

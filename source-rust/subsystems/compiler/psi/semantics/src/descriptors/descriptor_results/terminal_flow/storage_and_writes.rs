@@ -624,9 +624,9 @@ impl FlowAdapter<'_> {
                 // A later reference/view step names backing
                 // outside this array. Preserve that full query
                 // rather than turning it into an array write.
-                if query
+                if !query
                     .inline_layout_indexed(types, root_type)
-                    .is_none_or(|layout| layout.tail_start > index)
+                    .is_some_and(|layout| layout.tail_start <= index)
                 {
                     return Some(query);
                 }

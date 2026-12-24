@@ -2,44 +2,6 @@
 # `_ -> {}` and `_ -> *OK`/`PROVED`/`Admitted` in Omega compiler) per non-test file.
 # Counts may only fall: match every valid variant exhaustively and fail closed (AGENTS.md).
 # Written by `./target/release/xtask check-rules --update-fail-open-silent-drops`.
-3 source-rust/subsystems/compiler/psi/semantics/src/access/access_lifecycles/access_lifecycles.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/access/access_lifecycles/result_contract.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/analysis/call_origins.rs
-4 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/case_flow/case_flow.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/case_flow/result.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/case_flow/values.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/contents_queries.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/dataflow.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/engine.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/origin_set.rs
-6 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/state.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/storage_resolution.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/transfer.rs
-5 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/engine/write_frames.rs
-3 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/location_map.rs
-3 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/locations.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/contents/contents.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/descriptor_results.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/invocation/invocation.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/invocation/private_parameters.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/history/retirement.rs
-5 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/terminal_flow/calls.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/terminal_flow/storage_and_writes.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/terminal_flow/terminal_flow.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/terminal_flow/terminators.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/execution/control_graph/control_graph.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/execution/static_reach.rs
-5 source-rust/subsystems/compiler/psi/semantics/src/invocations/callable_values/callable_values.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/invocations/callable_values/private_inputs.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/invocations/callable_values/sources.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls.rs
-4 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/callable_refinement.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/closed_conformances.rs
-3 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/closed_reach.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/evidence_calls/terminal_inputs.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/owned_activation/preparation.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/owned_activation/step.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/proofs/membership_facts/analysis.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/references/declared_results/definition.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/references/reference_completion/loan_sources.rs
 3 source-rust/subsystems/compiler/psi/semantics/src/references/reference_completion/reference_completion.rs

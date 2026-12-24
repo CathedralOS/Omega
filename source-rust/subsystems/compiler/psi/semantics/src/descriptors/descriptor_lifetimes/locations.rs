@@ -887,8 +887,8 @@ fn descriptor_location_with<'a, L: crate::StructuralDeclarations<'a>>(
         {
             if case_fields.is_some()
                 || tip.is_some_and(|root| {
-                    types.unique(root).is_none_or(|declaration| {
-                        matches!(
+                    !types.unique(root).is_some_and(|declaration| {
+                        !matches!(
                             declaration.shape,
                             StructuralTypeShape::Opaque
                                 | StructuralTypeShape::BorrowingOpaque { .. }
@@ -1272,8 +1272,8 @@ fn resolved_path_with<'a, L: crate::StructuralDeclarations<'a>>(
         {
             if case_fields.is_some()
                 || tip.is_some_and(|root| {
-                    types.unique(root).is_none_or(|declaration| {
-                        matches!(
+                    !types.unique(root).is_some_and(|declaration| {
+                        !matches!(
                             declaration.shape,
                             StructuralTypeShape::Opaque
                                 | StructuralTypeShape::BorrowingOpaque { .. }
@@ -1395,8 +1395,8 @@ fn resolved_tip_with<'a, L: crate::StructuralDeclarations<'a>>(
         {
             if case_fields.is_some()
                 || tip.is_some_and(|root| {
-                    types.unique(root).is_none_or(|declaration| {
-                        matches!(
+                    !types.unique(root).is_some_and(|declaration| {
+                        !matches!(
                             declaration.shape,
                             StructuralTypeShape::Opaque
                                 | StructuralTypeShape::BorrowingOpaque { .. }

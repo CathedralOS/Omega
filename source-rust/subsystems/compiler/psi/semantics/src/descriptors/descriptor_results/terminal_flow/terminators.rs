@@ -521,9 +521,9 @@ impl FlowAdapter<'_> {
         } else {
             None
         };
-        if call.as_ref().is_none_or(|call| {
-            !call.arguments.iter().all(Option::is_some)
-                || matches!(
+        if !call.as_ref().is_some_and(|call| {
+            call.arguments.iter().all(Option::is_some)
+                && !matches!(
                     call.target,
                     DescriptorInvocationTarget::Public {
                         invalidates_contents: true,

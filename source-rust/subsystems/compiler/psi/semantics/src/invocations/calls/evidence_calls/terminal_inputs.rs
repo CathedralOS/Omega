@@ -34,8 +34,8 @@ pub(crate) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Result<(), &'stati
             let mut calls = caller
                 .module_invocations()
                 .filter(|call| call.site == retained.site);
-            if calls.next().is_none_or(|call| {
-                retained.target != EvidenceCallableTarget::Machine(call.inputs.callee)
+            if !calls.next().is_some_and(|call| {
+                retained.target == EvidenceCallableTarget::Machine(call.inputs.callee)
             }) || calls.next().is_some()
             {
                 return Err("nonreturning evidence invocation has no exact executable edge");

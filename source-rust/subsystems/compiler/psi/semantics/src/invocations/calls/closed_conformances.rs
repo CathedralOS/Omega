@@ -220,9 +220,9 @@ pub fn hosted_primitive_requirement(
         || boundary.reference_outputs != canonical.reference_outputs
         || boundary.content_guarantees != canonical.content_guarantees
         || boundary.program_local_root_introductions != canonical.program_local_root_introductions
-        || canonical.owning_service.is_none_or(|service| {
-            canonical.fixed_service_reach != [service]
-                || canonical.published_service_ceiling != [service]
+        || !canonical.owning_service.is_some_and(|service| {
+            canonical.fixed_service_reach == [service]
+                && canonical.published_service_ceiling == [service]
         })
         || !boundary.published_synchronous_entries.is_empty()
         || !boundary.crash_routes.is_empty()
