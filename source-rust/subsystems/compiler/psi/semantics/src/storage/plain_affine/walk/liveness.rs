@@ -94,9 +94,7 @@ pub(super) fn reference_backing_uses(
     candidates: Option<&crate::reference_ends::Candidates>,
 ) -> Result<ReferenceBackingUses, Error> {
     use crate::descriptor_lifetimes::{DescriptorLocation, DescriptorPathSegment};
-    use crate::descriptor_results::{
-        DescriptorCallOrigin, DescriptorSlotKind, DescriptorSourceOrigin, FlowFeasibility,
-    };
+    use crate::descriptor_results::{DescriptorSlotKind, DescriptorSourceOrigin, FlowFeasibility};
     // A placed view has a distinct access origin even when interpreting local
     // RAM. A use of that descriptor also observes its original lender.
     let mut local_formations: Vec<(semantic_vocabulary::OperationId, PlaceId)> = Vec::new();
@@ -144,9 +142,86 @@ pub(super) fn reference_backing_uses(
     let mut templates_by_root: Vec<
         Option<Option<&crate::descriptor_lifetimes::locations::SlotInventoryTemplate>>,
     > = Vec::new();
+    let mut position_roots: Vec<PlaceId> = Vec::new();
+    let mut slot_buf = DescriptorLocation {
+        root: PlaceId::new(1).ok_or(Error::malformed("zero place identity"))?,
+        path: Vec::new(),
+    };
+    let mut subject_buf: Vec<DescriptorPathSegment> = Vec::new();
+    let mut origins_buf: Vec<DescriptorSourceOrigin> = Vec::new();
+    enum PendingInput<'a> {
+        Observed(&'a DescriptorLocation),
+        Candidate(usize),
+    }
+    let mut pending_inputs: Vec<(
+        PendingInput<'_>,
+        &crate::descriptor_lifetimes::locations::SlotInventoryTemplate,
+    )> = Vec::new();
+    let mut candidate_locations: Vec<DescriptorLocation> = Vec::new();
+    let mut deferred_fallbacks: Vec<(PlaceId, Vec<DescriptorPathSegment>)> = Vec::new();
+    // Prepare snapshots once per machine lazily on the first non-empty slot.
+    let mut backing_ready = false;
+    let mut backing_prepared = false;
     for (at, step) in &graph.flow {
-        let mut position_roots: Vec<PlaceId> = Vec::new();
-        let mut observe_input = |input: &DescriptorLocation| -> Result<(), Error> {
+        position_roots.clear();
+        pending_inputs.clear();
+        candidate_locations.clear();
+        for candidate in candidates
+            .and_then(|candidates| candidates.get(at))
+            .into_iter()
+            .flatten()
+        {
+            let argument = &candidate.argument;
+            let ty = *graph
+                .place_types
+                .get(&argument.place)
+                .ok_or(Error::malformed(
+                    "reference disposition lost its source type",
+                ))?;
+            let location = type_index
+                .descriptor_location(argument.place, ty, &argument.path, None)
+                .ok_or(Error::unsupported(
+                    "reference disposition has no exact source path",
+                ))?;
+            candidate_locations.push(location);
+        }
+        for input in step.observed_inputs() {
+            if !graph.place_types.contains_key(&input.root)
+                || graph.place_definition(input.root).is_none()
+            {
+                return Err(Error::malformed(
+                    "reference observation lost its place declaration",
+                ));
+            }
+            let root_slot = index(input.root.get())?;
+            if root_slot >= templates_by_root.len() {
+                templates_by_root.resize_with(root_slot + 1, || None);
+            }
+            let template = *templates_by_root[root_slot]
+                .get_or_insert_with(|| {
+                    DescriptorSlotKind::BorrowedStorage
+                        .entry_inventory_template_indexed(type_index, graph, input.root)
+                })
+                .as_ref()
+                .ok_or(Error::unsupported(
+                    "reference observation has no owned contents inventory",
+                ))?;
+            for (unknown_path, _) in &template.unknown_contents {
+                let carrier_path =
+                    if unknown_path.last() == Some(&DescriptorPathSegment::UnknownContents) {
+                        &unknown_path[..unknown_path.len() - 1]
+                    } else {
+                        &unknown_path[..]
+                    };
+                if input.path.starts_with(carrier_path) || carrier_path.starts_with(&input.path) {
+                    position_roots.push(input.root);
+                }
+            }
+            if !template.slots.is_empty() {
+                pending_inputs.push((PendingInput::Observed(input), template));
+            }
+        }
+        for (candidate_index, input) in candidate_locations.iter().enumerate() {
             if !graph.place_types.contains_key(&input.root)
                 || graph.place_definition(input.root).is_none()
             {
@@ -181,104 +256,210 @@ pub(super) fn reference_backing_uses(
                     position_roots.push(input.root);
                 }
             }
-            if template.slots.is_empty() {
-                return Ok(());
+            if !template.slots.is_empty() {
+                pending_inputs.push((PendingInput::Candidate(candidate_index), template));
             }
-            let mut impossible_prefix: Option<&[DescriptorPathSegment]> = None;
-            let mut last_feasible_case: Option<(
-                &[DescriptorPathSegment],
-                semantic_vocabulary::StructuralCaseId,
-            )> = None;
-            let mut observe_slot = |slot_index: usize| -> Result<(), Error> {
-                let slot_path = template.slots[slot_index].as_slice();
-                if impossible_prefix.is_some_and(|prefix| slot_path.starts_with(prefix)) {
-                    return Ok(());
+        }
+        if !pending_inputs.is_empty() {
+            deferred_fallbacks.clear();
+            let mut use_fallback_session = false;
+            if !backing_prepared || backing_ready {
+                let session = references.prepare_backing_state(graph.id);
+                if !backing_prepared {
+                    backing_prepared = true;
+                    backing_ready = session.is_some();
                 }
-                for (position, segment) in slot_path.iter().enumerate() {
-                    let DescriptorPathSegment::Case(case) = *segment else {
-                        continue;
-                    };
-                    let subject_path = &slot_path[..position];
-                    if last_feasible_case == Some((subject_path, case)) {
-                        continue;
-                    }
-                    let predicate = crate::descriptor_results::DescriptorCasePredicate {
-                        subject: DescriptorLocation {
-                            root: input.root,
-                            path: subject_path.to_vec(),
-                        }
-                        .into(),
-                        case,
-                    };
-                    if references.case_feasibility(graph.id, *at, &predicate)
-                        == FlowFeasibility::ProvedImpossible
-                    {
-                        impossible_prefix = Some(&slot_path[..=position]);
-                        return Ok(());
-                    }
-                    last_feasible_case = Some((subject_path, case));
-                }
-                let slot = DescriptorLocation {
-                    root: input.root,
-                    path: slot_path.to_vec(),
-                };
-                let roots = &mut position_roots;
-                if let Some(mut origins) = references.symbolic_source_origins(graph.id, *at, &slot)
+                if let Some(session) = session
+                    && let Some(backing_state) = session.state_at(*at)
                 {
-                    // The descriptor may name provider storage. Its declared input
-                    // loans still keep each actual lender alive until this use.
-                    while let Some(origin) = origins.pop() {
-                        match origin {
-                            DescriptorSourceOrigin::Provider(provider) => {
-                                origins.extend(
-                                    provider
-                                        .lifetime_dependencies
-                                        .into_iter()
-                                        .map(|debt| debt.origin),
-                                );
+                    for &(ref pending, template) in &pending_inputs {
+                        let input = match *pending {
+                            PendingInput::Observed(input) => input,
+                            PendingInput::Candidate(candidate_index) => {
+                                &candidate_locations[candidate_index]
                             }
-                            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
-                                source,
-                                ..
-                            }) => roots.push(source),
-                            DescriptorSourceOrigin::OwnerBacking(held) => origins.push(*held.owner),
-                            DescriptorSourceOrigin::IncomingSlot(source) => roots.push(source.root),
-                            DescriptorSourceOrigin::IncomingContents { query, .. } => {
-                                roots.push(query.root)
+                        };
+                        let mut impossible_prefix: Option<&[DescriptorPathSegment]> = None;
+                        let mut last_feasible_case: Option<(
+                            &[DescriptorPathSegment],
+                            semantic_vocabulary::StructuralCaseId,
+                        )> = None;
+                        let mut observe_slot = |slot_index: usize| -> Result<(), Error> {
+                            let slot_path = template.slots[slot_index].as_slice();
+                            if impossible_prefix.is_some_and(|prefix| slot_path.starts_with(prefix))
+                            {
+                                return Ok(());
                             }
-                            DescriptorSourceOrigin::Backing(
-                                DescriptorCallOrigin::AccessFormation {
-                                    machine,
-                                    operation,
-                                    place,
-                                    ..
-                                },
-                            ) if machine == graph.id => {
-                                roots.push(place);
-                                if let Ok(pos) = local_formations
-                                    .binary_search_by_key(&operation, |(op_id, _)| *op_id)
+                            for (position, segment) in slot_path.iter().enumerate() {
+                                let DescriptorPathSegment::Case(case) = *segment else {
+                                    continue;
+                                };
+                                let subject_path = &slot_path[..position];
+                                if last_feasible_case == Some((subject_path, case)) {
+                                    continue;
+                                }
+                                if backing_state.case_is_impossible(
+                                    input.root,
+                                    subject_path,
+                                    case,
+                                    &mut subject_buf,
+                                ) {
+                                    impossible_prefix = Some(&slot_path[..=position]);
+                                    return Ok(());
+                                }
+                                last_feasible_case = Some((subject_path, case));
+                            }
+                            slot_buf.root = input.root;
+                            slot_buf.path.clear();
+                            slot_buf.path.extend_from_slice(slot_path);
+                            match backing_state.collect_slot_roots(
+                                graph.id,
+                                &local_formations,
+                                &mut slot_buf,
+                                &mut origins_buf,
+                                &mut position_roots,
+                            ) {
+                                Ok(true) => Ok(()),
+                                Ok(false) => {
+                                    deferred_fallbacks.push((slot_buf.root, slot_buf.path.clone()));
+                                    Ok(())
+                                }
+                                Err(()) => Err(Error::malformed(
+                                    "reference backing is outside its machine",
+                                )),
+                            }
+                        };
+                        let sorted = &template.sorted_slot_indices;
+                        if sorted.len() <= 8 {
+                            for &slot_index in sorted {
+                                let slot_path = template.slots[slot_index as usize].as_slice();
+                                if slot_path.starts_with(&input.path)
+                                    || input.path.starts_with(slot_path)
                                 {
-                                    roots.push(local_formations[pos].1);
+                                    observe_slot(slot_index as usize)?;
                                 }
                             }
-                            DescriptorSourceOrigin::Backing(_) => {}
+                        } else {
+                            for len in 0..input.path.len() {
+                                let prefix = &input.path[..len];
+                                let mut k = sorted.partition_point(|&i| {
+                                    template.slots[i as usize].as_slice() < prefix
+                                });
+                                while k < sorted.len()
+                                    && template.slots[sorted[k] as usize].as_slice() == prefix
+                                {
+                                    observe_slot(sorted[k] as usize)?;
+                                    k += 1;
+                                }
+                            }
+                            let mut k = sorted.partition_point(|&i| {
+                                template.slots[i as usize].as_slice() < input.path.as_slice()
+                            });
+                            while k < sorted.len()
+                                && template.slots[sorted[k] as usize].starts_with(&input.path)
+                            {
+                                observe_slot(sorted[k] as usize)?;
+                                k += 1;
+                            }
                         }
                     }
-                    return Ok(());
+                } else {
+                    use_fallback_session = true;
                 }
-                let mut referent = slot;
-                referent.path.push(DescriptorPathSegment::Referent);
-                if let Some(source) = references.location(graph.id, *at, &referent) {
-                    if !graph.place_types.contains_key(&source.root) {
-                        return Err(Error::malformed("reference backing is outside its machine"));
+            } else {
+                use_fallback_session = true;
+            }
+            if use_fallback_session {
+                for &(ref pending, template) in &pending_inputs {
+                    let input = match *pending {
+                        PendingInput::Observed(input) => input,
+                        PendingInput::Candidate(candidate_index) => {
+                            &candidate_locations[candidate_index]
+                        }
+                    };
+                    let mut impossible_prefix: Option<&[DescriptorPathSegment]> = None;
+                    let mut last_feasible_case: Option<(
+                        &[DescriptorPathSegment],
+                        semantic_vocabulary::StructuralCaseId,
+                    )> = None;
+                    let mut observe_slot = |slot_index: usize| -> Result<(), Error> {
+                        let slot_path = template.slots[slot_index].as_slice();
+                        if impossible_prefix.is_some_and(|prefix| slot_path.starts_with(prefix)) {
+                            return Ok(());
+                        }
+                        for (position, segment) in slot_path.iter().enumerate() {
+                            let DescriptorPathSegment::Case(case) = *segment else {
+                                continue;
+                            };
+                            let subject_path = &slot_path[..position];
+                            if last_feasible_case == Some((subject_path, case)) {
+                                continue;
+                            }
+                            let predicate = crate::descriptor_results::DescriptorCasePredicate {
+                                subject: DescriptorLocation {
+                                    root: input.root,
+                                    path: subject_path.to_vec(),
+                                }
+                                .into(),
+                                case,
+                            };
+                            if references.case_feasibility(graph.id, *at, &predicate)
+                                == FlowFeasibility::ProvedImpossible
+                            {
+                                impossible_prefix = Some(&slot_path[..=position]);
+                                return Ok(());
+                            }
+                            last_feasible_case = Some((subject_path, case));
+                        }
+                        slot_buf.root = input.root;
+                        slot_buf.path.clear();
+                        slot_buf.path.extend_from_slice(slot_path);
+                        slot_buf.path.push(DescriptorPathSegment::Referent);
+                        deferred_fallbacks.push((slot_buf.root, slot_buf.path.clone()));
+                        Ok(())
+                    };
+                    let sorted = &template.sorted_slot_indices;
+                    if sorted.len() <= 8 {
+                        for &slot_index in sorted {
+                            let slot_path = template.slots[slot_index as usize].as_slice();
+                            if slot_path.starts_with(&input.path)
+                                || input.path.starts_with(slot_path)
+                            {
+                                observe_slot(slot_index as usize)?;
+                            }
+                        }
+                    } else {
+                        for len in 0..input.path.len() {
+                            let prefix = &input.path[..len];
+                            let mut k = sorted.partition_point(|&i| {
+                                template.slots[i as usize].as_slice() < prefix
+                            });
+                            while k < sorted.len()
+                                && template.slots[sorted[k] as usize].as_slice() == prefix
+                            {
+                                observe_slot(sorted[k] as usize)?;
+                                k += 1;
+                            }
+                        }
+                        let mut k = sorted.partition_point(|&i| {
+                            template.slots[i as usize].as_slice() < input.path.as_slice()
+                        });
+                        while k < sorted.len()
+                            && template.slots[sorted[k] as usize].starts_with(&input.path)
+                        {
+                            observe_slot(sorted[k] as usize)?;
+                            k += 1;
+                        }
                     }
-                    roots.push(source.root);
-                    return Ok(());
                 }
+            }
+            for (root, path) in deferred_fallbacks.drain(..) {
+                slot_buf.root = root;
+                slot_buf.path = path;
                 // Liveness must keep every address the reference can select.
                 // The loan checker separately judges access to its referent.
                 let family = references
-                    .captured_storage_family(graph.id, *at, &referent)
+                    .captured_storage_family(graph.id, *at, &slot_buf)
                     .map_err(|_| {
                         Error::unsupported("reference observation has no exact live backing")
                     })?;
@@ -291,53 +472,9 @@ pub(super) fn reference_backing_uses(
                             "reference observation has no exact live backing",
                         ));
                     };
-                    roots.push(source);
-                }
-                Ok(())
-            };
-            // Strict prefixes of `input.path` and the contiguous descendant
-            // range starting with `input.path` partition every slot that
-            // overlaps `input.path`.
-            let sorted = &template.sorted_slot_indices;
-            for len in 0..input.path.len() {
-                let prefix = &input.path[..len];
-                let mut k =
-                    sorted.partition_point(|&i| template.slots[i as usize].as_slice() < prefix);
-                while k < sorted.len() && template.slots[sorted[k] as usize].as_slice() == prefix {
-                    observe_slot(sorted[k] as usize)?;
-                    k += 1;
+                    position_roots.push(source);
                 }
             }
-            let mut k = sorted.partition_point(|&i| {
-                template.slots[i as usize].as_slice() < input.path.as_slice()
-            });
-            while k < sorted.len() && template.slots[sorted[k] as usize].starts_with(&input.path) {
-                observe_slot(sorted[k] as usize)?;
-                k += 1;
-            }
-            Ok(())
-        };
-        for input in step.observed_inputs() {
-            observe_input(input)?;
-        }
-        for candidate in candidates
-            .and_then(|candidates| candidates.get(at))
-            .into_iter()
-            .flatten()
-        {
-            let argument = &candidate.argument;
-            let ty = *graph
-                .place_types
-                .get(&argument.place)
-                .ok_or(Error::malformed(
-                    "reference disposition lost its source type",
-                ))?;
-            let location = type_index
-                .descriptor_location(argument.place, ty, &argument.path, None)
-                .ok_or(Error::unsupported(
-                    "reference disposition has no exact source path",
-                ))?;
-            observe_input(&location)?;
         }
         if !position_roots.is_empty() {
             if position_roots.len() > 1 && !position_roots.windows(2).all(|pair| pair[0] < pair[1])
@@ -345,7 +482,7 @@ pub(super) fn reference_backing_uses(
                 position_roots.sort_unstable();
                 position_roots.dedup();
             }
-            entries.push((*at, position_roots));
+            entries.push((*at, position_roots.clone()));
         }
     }
     if !entries.windows(2).all(|pair| pair[0].0 < pair[1].0) {
