@@ -832,17 +832,17 @@ public data ProgramExtent [copy] {
 // Keys store one-based IDs (`slot + 1u64`). Each table tracks `entry_buckets`
 // for O(count) clearing without faulting unused pages, and sets `overflowed`
 // on saturation (checked fail-closed via `record_refusal`).
-public const MAX_RANK_COMPONENTS: u64 = 8192u64;
-public const MAX_SPARSE_CALLABLE_BOUNDS: u64 = 8192u64;
-public const CALLABLE_BOUND_BUCKETS: u64 = 16384u64;
-public const MAX_SPARSE_ATOMIC_DOMAINS: u64 = 4096u64;
-public const ATOMIC_DOMAIN_BUCKETS: u64 = 8192u64;
-public const MAX_SPARSE_ZEROABLE_APPS: u64 = 4096u64;
-public const ZEROABLE_APP_BUCKETS: u64 = 8192u64;
-public const MAX_SPARSE_DEREF_ENSURES: u64 = 4096u64;
-public const DEREF_ENSURE_BUCKETS: u64 = 8192u64;
-public const MAX_SPARSE_RECORD_FLAGS: u64 = 4096u64;
-public const RECORD_FLAG_BUCKETS: u64 = 8192u64;
+public const MAX_RANK_COMPONENTS: u64 = 32768u64;
+public const MAX_SPARSE_CALLABLE_BOUNDS: u64 = 16384u64;
+public const CALLABLE_BOUND_BUCKETS: u64 = 32768u64;
+public const MAX_SPARSE_ATOMIC_DOMAINS: u64 = 8192u64;
+public const ATOMIC_DOMAIN_BUCKETS: u64 = 16384u64;
+public const MAX_SPARSE_ZEROABLE_APPS: u64 = 16384u64;
+public const ZEROABLE_APP_BUCKETS: u64 = 32768u64;
+public const MAX_SPARSE_DEREF_ENSURES: u64 = 8192u64;
+public const DEREF_ENSURE_BUCKETS: u64 = 16384u64;
+public const MAX_SPARSE_RECORD_FLAGS: u64 = 32768u64;
+public const RECORD_FLAG_BUCKETS: u64 = 65536u64;
 
 public data SparseCallableBoundTable {
     count: u64;
