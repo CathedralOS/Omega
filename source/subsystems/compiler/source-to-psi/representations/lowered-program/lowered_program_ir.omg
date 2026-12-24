@@ -698,11 +698,17 @@ public data BoundaryResultRange [copy] {
 // sorted boundary symbols until the artifact assigns service IDs.
 public const MAX_SERVICE_REACH: u64 = 32;
 public const MAX_SERVICE_CLOSURES: u64 = 128;
+public const MAX_SERVICE_ROW_SLOTS: u64 = 2048u64;
+public const SERVICE_ROW_SLAB_CAPACITY: u64 = MAX_SERVICE_ROW_SLOTS * MAX_SERVICE_REACH;
 public const SERVICE_ROW_CAPACITY: u64 = MAX_LOWERED_MACHINES * MAX_SERVICE_REACH;
 public data ServiceRows {
     authored: [bool8; MAX_LOWERED_MACHINES];
-    symbols: [u64; SERVICE_ROW_CAPACITY];
     counts: [u64; MAX_LOWERED_MACHINES];
+    row_slot: [u16; MAX_LOWERED_MACHINES];
+    row_owners: [u32; MAX_SERVICE_ROW_SLOTS];
+    row_count: u64;
+    overflowed: bool8;
+    symbols: [u64; SERVICE_ROW_SLAB_CAPACITY];
 }
 
 // Sorted source symbols, including the owner. Artifact service IDs are
@@ -2110,6 +2116,9 @@ machine init_lowered_program_with_extents(
     program.crash_route_all_unconditional = true;
     program.local_count = 0u32;
     clear_program_sparse_tables(program);
+    clear_service_row_table(@mutable program.requirement_reach);
+    clear_service_row_table(@mutable program.reach);
+    clear_service_row_table(@mutable program.entries);
     program.rank_component_count = 0u32;
     program.field_prefix_count = 0;
     program.block_count = 0u32;
@@ -4949,6 +4958,160 @@ public machine set_local_restoration(
                 false -> {
                     program.local_restorations.overflowed = true;
                     record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine clear_service_row_table(
+    rows: @mutable ServiceRows
+) {
+    let limit: u64 = match rows.row_count <= MAX_SERVICE_ROW_SLOTS {
+        true -> rows.row_count,
+        false -> MAX_SERVICE_ROW_SLOTS
+    };
+    clear_slots(rows, 0u64, limit);
+    rows.row_count = 0u64;
+    rows.overflowed = false;
+
+    machine clear_slots(
+        rows: @mutable ServiceRows,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit
+        terminates by limit - index {
+        transition index < limit && index < rows.row_owners.length {
+            true -> {
+                let owner: u64 = rows.row_owners[index] as u64;
+                match owner < rows.row_slot.length {
+                    true -> {
+                        rows.row_slot[owner] = 0u16;
+                    },
+                    false -> {}
+                };
+                rows.row_owners[index] = 0u32;
+                clear_slots(rows, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine service_row_base(
+    rows: @ServiceRows,
+    slot: u64
+) -> u64 {
+    transition slot >= rows.row_slot.length {
+        true -> 0u64,
+        false -> {
+            let one_based: u64 = rows.row_slot[slot] as u64;
+            transition one_based > 0u64 && one_based <= MAX_SERVICE_ROW_SLOTS {
+                true -> (one_based - 1u64) * MAX_SERVICE_REACH,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine ensure_service_row_slot(
+    rows: @mutable ServiceRows,
+    slot: u64
+) -> u64 {
+    transition slot >= rows.row_slot.length {
+        true -> {
+            rows.overflowed = true;
+            SERVICE_ROW_SLAB_CAPACITY
+        },
+        false -> {
+            let existing: u64 = rows.row_slot[slot] as u64;
+            transition existing > 0u64 && existing <= MAX_SERVICE_ROW_SLOTS {
+                true -> (existing - 1u64) * MAX_SERVICE_REACH,
+                false -> {
+                    transition rows.row_count < MAX_SERVICE_ROW_SLOTS && rows.row_count < rows.row_owners.length && slot <= 4294967295u64 {
+                        true -> {
+                            let idx: u64 = rows.row_count;
+                            rows.row_owners[idx] = slot as u32;
+                            rows.row_slot[slot] = (idx + 1u64) as u16;
+                            rows.row_count = idx + 1u64;
+                            idx * MAX_SERVICE_REACH
+                        },
+                        false -> {
+                            rows.overflowed = true;
+                            SERVICE_ROW_SLAB_CAPACITY
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine set_service_row_symbol(
+    rows: @mutable ServiceRows,
+    slot: u64,
+    index: u64,
+    value: u64
+) -> bool8 {
+    transition index >= MAX_SERVICE_REACH {
+        true -> false,
+        false -> {
+            let base: u64 = ensure_service_row_slot(rows, slot);
+            transition base < SERVICE_ROW_SLAB_CAPACITY && index < SERVICE_ROW_SLAB_CAPACITY - base && base + index < rows.symbols.length {
+                true -> {
+                    rows.symbols[base + index] = value;
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public machine copy_service_row(
+    rows: @ServiceRows,
+    slot: u64,
+    out: @mutable [u64]
+) -> bool8 {
+    transition slot >= rows.counts.length || slot >= rows.row_slot.length {
+        true -> false,
+        false -> {
+            let count: u64 = rows.counts[slot];
+            transition count == 0u64 {
+                true -> true,
+                false -> {
+                    let one_based: u64 = rows.row_slot[slot] as u64;
+                    transition count > MAX_SERVICE_REACH || count > out.length || one_based == 0u64 || one_based > MAX_SERVICE_ROW_SLOTS {
+                        true -> false,
+                        false -> {
+                            let base: u64 = (one_based - 1u64) * MAX_SERVICE_REACH;
+                            copy_loop(@rows.symbols[..], base, out, 0u64, count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_loop(
+        src: @[u64],
+        base: u64,
+        out: @mutable [u64],
+        index: u64,
+        count: u64
+    ) -> bool8
+        requires index <= count && count <= out.length
+        terminates by count - index {
+        transition index == count {
+            true -> true,
+            false -> {
+                transition base < src.length && index < src.length - base {
+                    true -> {
+                        out[index] = src[base + index];
+                        copy_loop(src, base, out, index + 1u64, count)
+                    },
+                    false -> false
                 }
             }
         }

@@ -79,8 +79,8 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     program.machine_count = 3;
     program.reach.counts[0] = 1;
     program.reach.counts[1] = 1;
-    program.reach.symbols[0] = service as u64;
-    program.reach.symbols[|ir|::MAX_SERVICE_REACH] = service as u64;
+    _ = |ir|::set_service_row_symbol(@mutable program.reach, 0u64, 0u64, service as u64);
+    _ = |ir|::set_service_row_symbol(@mutable program.reach, 1u64, 0u64, service as u64);
     verdict.admitted = true;
     verdict.checked_machine_count = 3;
     verdict.calls.count = 2;
@@ -156,7 +156,7 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     program.requirement_members[0] = imported;
     program.requirement_count = 1;
     program.requirement_reach.counts[0] = 1;
-    program.requirement_reach.symbols[0] = service as u64;
+    _ = |ir|::set_service_row_symbol(@mutable program.requirement_reach, 0u64, 0u64, service as u64);
     expect(|reach|::check(@graph, hosted, @program, @verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     graph.ceilings.count = 1;
     graph.ceilings.bound = 1;

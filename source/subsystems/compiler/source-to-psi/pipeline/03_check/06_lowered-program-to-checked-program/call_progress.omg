@@ -2274,20 +2274,25 @@ machine permits(
         targets.counts[callee] == 0 -> true,
         rows.counts[caller] > |ir|::MAX_SERVICE_REACH || targets.counts[callee] > |ir|::MAX_SERVICE_REACH -> false,
         _ -> {
-            let start: u64 = caller * |ir|::MAX_SERVICE_REACH;
-            let other: u64 = callee * |ir|::MAX_SERVICE_REACH;
-            mutable outside: [u64; |ir|::MAX_SERVICE_REACH];
-            let checked_row: |ceilings|::CeilingCheckOut = |ceilings|::check_ceiling_excess(
-                axis,
-                false,
-                false,
-                @rows.symbols[start..start + |ir|::MAX_SERVICE_REACH],
-                rows.counts[caller],
-                @targets.symbols[other..other + |ir|::MAX_SERVICE_REACH],
-                targets.counts[callee],
-                @mutable outside[..]
-            );
-            checked_row.ok
+            mutable caller_row: [u64; |ir|::MAX_SERVICE_REACH];
+            mutable callee_row: [u64; |ir|::MAX_SERVICE_REACH];
+            transition |ir|::copy_service_row(rows, caller, @mutable caller_row[..]) && |ir|::copy_service_row(targets, callee, @mutable callee_row[..]) {
+                false -> false,
+                true -> {
+                    mutable outside: [u64; |ir|::MAX_SERVICE_REACH];
+                    let checked_row: |ceilings|::CeilingCheckOut = |ceilings|::check_ceiling_excess(
+                        axis,
+                        false,
+                        false,
+                        @caller_row[..],
+                        rows.counts[caller],
+                        @callee_row[..],
+                        targets.counts[callee],
+                        @mutable outside[..]
+                    );
+                    checked_row.ok
+                }
+            }
         }
     }
 }
