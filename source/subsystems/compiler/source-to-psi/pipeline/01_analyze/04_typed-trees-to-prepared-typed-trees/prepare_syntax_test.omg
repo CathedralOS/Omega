@@ -1,4 +1,5 @@
 use prepare_syntax.omg as prep;
+use prepare_syntax_const_and_calls.omg as ps_cc;
 use static_arguments.omg as static_args;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
@@ -5469,4 +5470,39 @@ public machine test_canonical_type_symbol_unwraps_type_aliases()
         require_ok(symbol > 0 && slot < |rside|::MAX_SYMBOLS);
         slot
     }
+}
+
+public trait NestedGenericStateEntryTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_nested_generic_state_enters_itself_while_plain_state_enters_parent()
+    satisfies NestedGenericStateEntryTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let outer_name: u32 = |rside|::intern_name(@mutable resolved.names, "copy_range");
+    let gen_inner_name: u32 = |rside|::intern_name(@mutable resolved.names, "copy_elements");
+    let plain_inner_name: u32 = |rside|::intern_name(@mutable resolved.names, "loop_step");
+    let local_name: u32 = |rside|::intern_name(@mutable resolved.names, "index");
+    let outer_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, outer_name, true, 0u32, 0u64, 10u64);
+    let gen_inner_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, outer_sym, gen_inner_name, false, 1u32, 11u64, 24u64);
+    let plain_inner_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, outer_sym, plain_inner_name, false, 2u32, 25u64, 34u64);
+    let local_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, outer_sym, local_name, false, 3u32, 35u64, 40u64);
+    require_ok(outer_sym > 0u32 && (outer_sym as u64) <= |rside|::MAX_SYMBOLS && gen_inner_sym > 0u32 && (gen_inner_sym as u64) <= |rside|::MAX_SYMBOLS);
+    resolved.type_parameters[(outer_sym - 1u32) as u64] = make_span(0u64, 1u64);
+    resolved.type_parameters[(gen_inner_sym - 1u32) as u64] = make_span(1u64, 1u64);
+
+    // Positive twin: nested KIND_STATE declaring its own generic parameters enters itself.
+    let gen_res: |call_sites|::EnteredMachineResult = |ps_cc|::resolve_entered_machine(@resolved, gen_inner_sym);
+    require_ok(gen_res.found && gen_res.machine_symbol == (gen_inner_sym as u64) && !gen_res.entered_via_state);
+
+    // Contrast twin: plain nested KIND_STATE without own generics still enters its parent machine.
+    let plain_res: |call_sites|::EnteredMachineResult = |ps_cc|::resolve_entered_machine(@resolved, plain_inner_sym);
+    require_ok(plain_res.found && plain_res.machine_symbol == (outer_sym as u64) && plain_res.entered_via_state);
+
+    // Negative twin: non-machine local symbol fails closed with found == false.
+    let local_res: |call_sites|::EnteredMachineResult = |ps_cc|::resolve_entered_machine(@resolved, local_sym);
+    require_ok(!local_res.found && local_res.machine_symbol == 0u64);
 }
