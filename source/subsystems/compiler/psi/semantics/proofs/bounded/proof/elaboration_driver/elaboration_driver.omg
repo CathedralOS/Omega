@@ -372,18 +372,6 @@ machine props_equal_ok(
     res.ok && res.equal
 }
 
-public machine props_equal(
-    props: @[PropDesc],
-    prop_lists: @[u32],
-    a: u32,
-    b: u32
-) -> bool8
-    reaches none {
-    mutable stack_a: [u32; 16];
-    mutable stack_b: [u32; 16];
-    props_equal_ok(props, prop_lists, a, b, 64u32, @mutable stack_a[..], @mutable stack_b[..])
-}
-
 public machine check_equality_symmetry_conclusion(
     props: @[PropDesc],
     premise_prop_id: u32,
@@ -2996,44 +2984,4 @@ public machine elaborate_proof_dag_slice(
             }
         }
     }
-}
-
-public machine elaborate_proof_dag(
-    props: @[PropDesc],
-    prop_lists: @[u32],
-    nodes: @[ProofNodeDesc],
-    child_lists: @[u32],
-    ambient_assumptions: @[u32],
-    axioms: @[u32],
-    root_node: u32,
-    terms: @mutable [TermNode],
-    pending: @mutable [PendingFrame],
-    local_roster: @mutable [u32],
-    local_positions: @mutable [u32],
-    scoped_cache: @mutable [ScopedCacheRow],
-    ambient_cache: @mutable [AmbientCacheRow]
-) -> ElaborationOutcome
-    reaches none {
-    mutable eq_stack_a: [u32; 16];
-    mutable eq_stack_b: [u32; 16];
-    elaborate_proof_dag_slice(
-        props,
-        prop_lists,
-        nodes,
-        child_lists,
-        ambient_assumptions,
-        axioms,
-        root_node,
-        terms,
-        pending,
-        local_roster,
-        local_positions,
-        scoped_cache,
-        ambient_cache,
-        MAX_ELABORATION_STEPS,
-        16384u64,
-        64u32,
-        @mutable eq_stack_a[..],
-        @mutable eq_stack_b[..]
-    )
 }

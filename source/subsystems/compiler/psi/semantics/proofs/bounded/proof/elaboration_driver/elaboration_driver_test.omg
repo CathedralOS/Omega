@@ -18,6 +18,45 @@ machine require_true(
     }
 }
 
+machine elaborate_small(
+    props: @[|ed|::PropDesc],
+    prop_lists: @[u32],
+    nodes: @[|ed|::ProofNodeDesc],
+    child_lists: @[u32],
+    ambient_assumptions: @[u32],
+    axioms: @[u32],
+    root_node: u32,
+    terms: @mutable [|ed|::TermNode],
+    pending: @mutable [|ed|::PendingFrame],
+    local_roster: @mutable [u32],
+    local_positions: @mutable [u32],
+    scoped_cache: @mutable [|ed|::ScopedCacheRow],
+    ambient_cache: @mutable [|ed|::AmbientCacheRow]
+) -> |ed|::ElaborationOutcome {
+    mutable eq_stack_a: [u32; 16];
+    mutable eq_stack_b: [u32; 16];
+    |ed|::elaborate_proof_dag_slice(
+        props,
+        prop_lists,
+        nodes,
+        child_lists,
+        ambient_assumptions,
+        axioms,
+        root_node,
+        terms,
+        pending,
+        local_roster,
+        local_positions,
+        scoped_cache,
+        ambient_cache,
+        |ed|::MAX_ELABORATION_STEPS,
+        16384u64,
+        64u32,
+        @mutable eq_stack_a[..],
+        @mutable eq_stack_b[..]
+    )
+}
+
 public machine test_disjunction_intro_and_conjunction_elim_shapes()
     satisfies ElaborationDriverTests::run
     crashes? Trap {
@@ -212,7 +251,7 @@ public machine test_implication_intro_and_ambient_shift_reuse()
     mutable scoped_cache: [|ed|::ScopedCacheRow; 32];
     mutable ambient_cache: [|ed|::AmbientCacheRow; 16];
 
-    let out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+    let out: |ed|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -359,7 +398,7 @@ public machine test_disjunction_elimination_three_way_and_equality_symmetry()
     mutable scoped_cache: [|ed|::ScopedCacheRow; 32];
     mutable ambient_cache: [|ed|::AmbientCacheRow; 16];
 
-    let out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+    let out: |ed|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -425,11 +464,26 @@ public machine test_props_equal_rejects_unknown_kind_and_out_of_range_handles()
     let prop_lists: [u32; 1] = [0u32];
 
     // Valid equal atoms pass; unknown proposition kinds (distinct or reflexive) and out-of-range handles fail closed.
-    require_true(|ed|::props_equal(@props[..], @prop_lists[..], 0u32, 1u32));
-    require_true(|ed|::props_equal(@props[..], @prop_lists[..], 0u32, 0u32));
-    require_true(!|ed|::props_equal(@props[..], @prop_lists[..], 2u32, 3u32));
-    require_true(!|ed|::props_equal(@props[..], @prop_lists[..], 2u32, 2u32));
-    require_true(!|ed|::props_equal(@props[..], @prop_lists[..], 99u32, 99u32));
+    mutable eq_stack_a: [u32; 8];
+    mutable eq_stack_b: [u32; 8];
+    let r01: |ed|::PropsEqualResult = |ed|::props_equal_slice(@props[..], @prop_lists[..], 0u32, 1u32, 16u32, @mutable eq_stack_a[..], @mutable eq_stack_b[..]);
+    require_true(r01.ok && r01.equal);
+    let r00: |ed|::PropsEqualResult = |ed|::props_equal_slice(@props[..], @prop_lists[..], 0u32, 0u32, 16u32, @mutable eq_stack_a[..], @mutable eq_stack_b[..]);
+    require_true(r00.ok && r00.equal);
+    let r23: |ed|::PropsEqualResult = |ed|::props_equal_slice(@props[..], @prop_lists[..], 2u32, 3u32, 16u32, @mutable eq_stack_a[..], @mutable eq_stack_b[..]);
+    require_true(!r23.equal);
+    let r22: |ed|::PropsEqualResult = |ed|::props_equal_slice(@props[..], @prop_lists[..], 2u32, 2u32, 16u32, @mutable eq_stack_a[..], @mutable eq_stack_b[..]);
+    require_true(!r22.equal);
+    let r99: |ed|::PropsEqualResult = |ed|::props_equal_slice(
+        @props[..],
+        @prop_lists[..],
+        99u32,
+        99u32,
+        16u32,
+        @mutable eq_stack_a[..],
+        @mutable eq_stack_b[..]
+    );
+    require_true(!r99.equal);
 }
 
 machine init_wide_conj_atoms(
@@ -555,8 +609,7 @@ public machine test_elaboration_driver_unbounded_slices()
     mutable eq_stack_a: [u32; 128];
     mutable eq_stack_b: [u32; 128];
 
-    // 1. 24-way conjunction exceeds legacy 16-entry stack cap, succeeds with caller slice.
-    require_true(!|ed|::props_equal(@props[..], @prop_lists[..], 48u32, 49u32));
+    // 1. 24-way conjunction succeeds with caller slice and fails closed on undersized 16-entry or empty stack.
     let conj_ok: |ed|::PropsEqualResult = |ed|::props_equal_slice(
         @props[..],
         @prop_lists[..],
@@ -624,7 +677,7 @@ public machine test_elaboration_driver_unbounded_slices()
     );
     require_true(imp_neq.ok && !imp_neq.equal);
 
-    // 3. elaborate_proof_dag_slice succeeds on 24-way conjunction assumption where legacy elaborate_proof_dag fails.
+    // 3. elaborate_proof_dag_slice succeeds on 24-way conjunction assumption with sized stack and fails closed on undersized 16-entry stack.
     let nodes: [|ed|::ProofNodeDesc; 1] = [|ed|::ProofNodeDesc { rule: |ed|::RULE_ASSUMPTION, conclusion: 49u32, index_param: 0u32, child0: 0u32, child1: 0u32, child2: 0u32, child_slice_start: 0u32, child_slice_len: 0u32 }];
     let child_lists: [u32; 1] = [0u32];
     let ambient_assumptions: [u32; 1] = [48u32];
@@ -636,7 +689,7 @@ public machine test_elaboration_driver_unbounded_slices()
     mutable scoped_cache: [|ed|::ScopedCacheRow; 8];
     mutable ambient_cache: [|ed|::AmbientCacheRow; 8];
 
-    let legacy_fail: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+    let small_stack_fail: |ed|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -651,7 +704,7 @@ public machine test_elaboration_driver_unbounded_slices()
         @mutable scoped_cache[..],
         @mutable ambient_cache[..]
     );
-    require_true(legacy_fail.status == |ed|::ELAB_ERR_ASSUMPTION_MISMATCH);
+    require_true(small_stack_fail.status == |ed|::ELAB_ERR_ASSUMPTION_MISMATCH);
 
     let slice_ok: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag_slice(
         @props[..],
@@ -923,7 +976,7 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
     mutable ambient_cache: [|ed|::AmbientCacheRow; 16];
 
     // Positive 1: 0-premise constant multiple `16 % 8 == 0` elaborates to TERM_MATH_REMAINDER_ZERO.
-    let closed_out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+    let closed_out: |ed|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -947,7 +1000,7 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
     require_true(root_is_math_rem_zero);
 
     // Positive 2: multi-premise divisor refinement + equality transport + ambient cache shift reuse!
-    let reuse_out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+    let reuse_out: |ed|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -965,7 +1018,7 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
     require_true(reuse_out.status == |ed|::ELAB_OK && reuse_out.ambient_hits == 1u32);
 
     // Negative twin 1: bad zero modulus fails closed.
-    let zero_mod_out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+    let zero_mod_out: |ed|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -983,7 +1036,7 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
     require_true(zero_mod_out.status == |ed|::ELAB_ERR_RULE_PREMISE_MISMATCH);
 
     // Negative twin 2: non-refining divisor (`base % 6 == 0 |- base % 4 == 0`) fails closed.
-    let non_ref_out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+    let non_ref_out: |ed|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -1001,7 +1054,7 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
     require_true(non_ref_out.status == |ed|::ELAB_ERR_RULE_PREMISE_MISMATCH);
 
     // Negative twin 3: wrong conclusion kind fails closed.
-    let bad_conc_out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+    let bad_conc_out: |ed|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],
@@ -1019,7 +1072,7 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
     require_true(bad_conc_out.status == |ed|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
 
     // Negative twin 4: non-multiple without premise (`11 % 4 == 0`) fails closed.
-    let non_mul_out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+    let non_mul_out: |ed|::ElaborationOutcome = elaborate_small(
         @props[..],
         @prop_lists[..],
         @nodes[..],

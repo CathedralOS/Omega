@@ -144,17 +144,6 @@ public machine eval_boolean_expr_slice(
     }
 }
 
-public machine eval_boolean_expr(
-    kinds: [u64; 8],
-    lefts: [u64; 8],
-    rights: [u64; 8],
-    root: u64
-) -> BoolEvalResult {
-    mutable res_kinds: [u64; 8] = zero_value::<[u64; 8]>();
-    mutable res_blks: [u64; 8] = zero_value::<[u64; 8]>();
-    eval_boolean_expr_slice(@kinds[..], @lefts[..], @rights[..], root, @mutable res_kinds[..], @mutable res_blks[..])
-}
-
 // 1:1 with `booleans.rs::boolean_negation_to_complement` classification.
 public machine classify_negation_to_complement(
     codomain_is_falsehood: bool8,
