@@ -7,7 +7,7 @@ use terminal_codec::TerminalArtifactView;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallingAbiStorageDemand {
     terminal: terminal_psi::TerminalPsiIdentity, // Pins this demand to the exact artifact it was derived from.
-    target: String,
+    target: std::sync::Arc<str>,
     declaration: CallingAbiIdentity,
     applications: Vec<ScalarApplicationId>, // Canonical extent application roster required by `declaration` on `target`.
 }
@@ -29,7 +29,7 @@ impl CallingAbiStorageDemand {
             terminal_semantics::calling_abi_extent_dependencies(module, retained.id, target)?;
         Ok(Self {
             terminal: artifact.identity(),
-            target: target.to_owned(),
+            target: std::sync::Arc::from(target),
             declaration: declaration.clone(),
             applications,
         })

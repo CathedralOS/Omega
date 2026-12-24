@@ -279,9 +279,9 @@ fn native_value_identity_bytes(
 
 pub struct ScalarApplicationClosure<'artifact> {
     artifact: terminal_codec::TerminalExecutionView<'artifact>,
-    primary: Option<String>,
-    scopes: Vec<(Option<String>, bool)>, // `(target_name, completed)` for each requested authored scope.
-    ranges: Vec<bool>,                   // Discharged flags indexed 1:1 with `conditions.ranges()`.
+    primary: Option<std::sync::Arc<str>>,
+    scopes: Vec<(Option<std::sync::Arc<str>>, bool)>, // `(target_name, completed)` for each requested authored scope.
+    ranges: Vec<bool>, // Discharged flags indexed 1:1 with `conditions.ranges()`.
     predicates: Vec<bool>, // Discharged flags indexed 1:1 with `conditions.predicates()`.
     completions: Vec<bool>, // Discharged flags indexed 1:1 with `conditions.completions()`.
     primary_result: Option<CompletedScalarScope>,
@@ -308,20 +308,20 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
         artifact: terminal_codec::TerminalExecutionView<'artifact>,
         primary: Option<&str>,
     ) -> Self {
-        let scopes = vec![(primary.map(str::to_owned), false)];
+        let scopes = vec![(primary.map(std::sync::Arc::from), false)];
         Self::with_scopes(artifact, primary, scopes, ScalarClosureKind::Source)
     }
 
     fn with_scopes(
         artifact: terminal_codec::TerminalExecutionView<'artifact>,
         primary: Option<&str>,
-        scopes: Vec<(Option<String>, bool)>,
+        scopes: Vec<(Option<std::sync::Arc<str>>, bool)>,
         kind: ScalarClosureKind,
     ) -> Self {
         let conditions = &artifact.module().scalars.scalar_applications.conditions;
         Self {
             artifact,
-            primary: primary.map(str::to_owned),
+            primary: primary.map(std::sync::Arc::from),
             scopes,
             ranges: vec![false; conditions.ranges().len()],
             predicates: vec![false; conditions.predicates().len()],
@@ -347,7 +347,7 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
         Self::with_scopes(
             artifact,
             primary,
-            vec![(primary.map(str::to_owned), false)],
+            vec![(primary.map(std::sync::Arc::from), false)],
             ScalarClosureKind::Invocation(declarations.into_vec()),
         )
     }
@@ -360,7 +360,7 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
         Ok(Self::with_scopes(
             artifact.into(),
             Some(demand.target()),
-            vec![(Some(demand.target().to_owned()), false)],
+            vec![(Some(std::sync::Arc::from(demand.target())), false)],
             ScalarClosureKind::AbiStorage(demand.into()),
         ))
     }
@@ -377,9 +377,10 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
             if !self
                 .scopes
                 .iter()
-                .any(|(target, _)| target.as_ref() == Some(scope))
+                .any(|(target, _)| target.as_deref() == Some(scope.as_str()))
             {
-                self.scopes.push((Some(scope.clone()), false));
+                self.scopes
+                    .push((Some(std::sync::Arc::from(scope.as_str())), false));
             }
         }
         self

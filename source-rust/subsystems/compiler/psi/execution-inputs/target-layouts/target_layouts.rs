@@ -151,10 +151,10 @@ pub enum TargetLayoutSelectionError {
     ArtifactIdentityMismatch,
     MissingMember {
         application: LayoutApplicationId,
-        target: String,
+        target: std::sync::Arc<str>,
     },
     StaleApplication(LayoutApplicationId),
-    InvalidTargetInput(String),
+    InvalidTargetInput(std::borrow::Cow<'static, str>),
     InvalidLifecycle {
         boundary: semantic_vocabulary::BoundaryMachineId,
         reason: &'static str,

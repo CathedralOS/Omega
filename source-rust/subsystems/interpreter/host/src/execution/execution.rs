@@ -969,7 +969,9 @@ fn layout_target_facts(
 ) -> Result<psi_target_layouts::LayoutTargetFacts, psi_target_layouts::TargetLayoutSelectionError> {
     target::TargetProfile::from_canonical_target_name(name)
         .map_err(|reason| {
-            psi_target_layouts::TargetLayoutSelectionError::InvalidTargetInput(reason.to_string())
+            psi_target_layouts::TargetLayoutSelectionError::InvalidTargetInput(
+                reason.to_string().into(),
+            )
         })?
         .layout_target_facts()
         .ok_or_else(|| {

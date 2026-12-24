@@ -55,7 +55,7 @@ pub struct ProviderInstallationSelection {
 pub struct AdmittedProviderSelections {
     code_identity: terminal_codec::TerminalExecutionIdentity,
     providers: Vec<(BoundaryMachineId, AdmittedProviderSelection)>, // Strictly sorted by `BoundaryMachineId`; unique per boundary.
-    folded_constant_target: Option<String>, // Set once `admit_folded_constant_closure` validates target constants.
+    folded_constant_target: Option<std::sync::Arc<str>>, // Set once `admit_folded_constant_closure` validates target constants.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,7 +223,7 @@ impl AdmittedProviderSelections {
             &historical,
         )
         .map_err(|error| format!("folded constant catalog admission rejected: {error:?}"))?;
-        self.folded_constant_target = Some(target.to_owned());
+        self.folded_constant_target = Some(std::sync::Arc::from(target));
         Ok(self)
     }
 

@@ -29,7 +29,7 @@ pub(super) fn invocation_membership(
 pub struct ScalarConditionSelection<'artifact> {
     proof_scope: &'artifact ProofApplicationScope,
     conditions: &'artifact ScalarConditions,
-    target: Option<String>,
+    target: Option<std::sync::Arc<str>>,
     primary: bool,
     providers: Vec<(BoundaryMachineId, MachineId)>,
     ranges: Vec<usize>,      // Selected row indices into `conditions.ranges()`.
@@ -103,7 +103,7 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
         Ok(Self {
             proof_scope: scope,
             conditions,
-            target: target.map(str::to_owned),
+            target: target.map(std::sync::Arc::from),
             primary,
             providers,
             ranges,
