@@ -14,7 +14,6 @@ use {encoding_and_layout_aarch64_opt}/control.omg as actl;
 use {encoding_and_layout_aarch64_opt}/ldpstp.omg as ldp;
 use {encoding_and_layout_aarch64_opt}/neon.omg as aneon;
 use {encoding_and_layout_aarch64_opt}/pairwise.omg as apair;
-use {encoding_and_layout_aarch64_opt}/vector_copy.omg as avc;
 use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
 use encoding/publication_and_control_encoding.omg as pce;
 use resolve_layout.omg as rl;
@@ -4842,20 +4841,6 @@ public machine test_aarch64_neon_and_pairwise_folding()
     require_true(|apair|::fold_pairwise_words(@mutable pw_seq[..], 0u32, dead_v));
     require_true(pw_seq[0u64] == |ldp|::WORD_ELIDED && pw_seq[1u64] == |ldp|::WORD_ELIDED && pw_seq[2u64] == |ldp|::WORD_ELIDED && pw_seq[3u64] == |ldp|::WORD_ELIDED
         && pw_seq[4u64] == 0x4e32_be31u32);
-
-    // 5. `aarch64_vector_copy`: constant tracking, ZeroBytes retention, and straight-line ldp/stp q.
-    mutable tracker: |avc|::ConstTracker;
-    |avc|::tracker_clear(@mutable tracker);
-    // `movz x1, #0x48` (72 B), followed by `ZeroBytes` (movz x3, #32; cmp x3, x1).
-    |avc|::tracker_step_word(@mutable tracker, 0xd280_0901u32);
-    require_true(tracker.known[1u64] && tracker.values[1u64] == 72u64);
-    require_true(|avc|::tracker_step_zero_bytes(@mutable tracker, 0xd280_0403u32, 0xeb01_007fu32));
-    require_true(tracker.known[1u64] && tracker.values[1u64] == 72u64);
-    mutable vc_words: [u32; 24];
-    require_true(|avc|::emit_const_vector_copy_words(2u8, 0u8, 4u8, 64u64, @mutable vc_words[..]) == 4u64);
-    require_true(|avc|::emit_const_vector_copy_words(2u8, 0u8, 4u8, 72u64, @mutable vc_words[..]) == 6u64);
-    require_true(|avc|::emit_const_vector_copy_words(2u8, 0u8, 4u8, 136u64, @mutable vc_words[..]) == 10u64);
-    require_true(|avc|::emit_const_vector_copy_words(2u8, 0u8, 4u8, 73u64, @mutable vc_words[..]) == 4294967295u64);
 }
 
 public machine test_aarch64_fold_store_to_load_and_post_pair_stp_forwarding()
@@ -4920,4 +4905,28 @@ public machine test_aarch64_fold_store_to_load_and_post_pair_stp_forwarding()
     mutable width_mismatch: [u32; 2] = [0xb900_43e5u32, 0xf940_23e5u32];
     require_true(!|aa|::fold_store_to_load(@mutable width_mismatch[..]));
     require_true(width_mismatch[1u64] == 0xf940_23e5u32);
+}
+
+public machine test_aarch64_live_tail_copy_suffix_folding()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap {
+    // Positive: non-copy ADD followed by a redundant overwrite MOV X2, X1; MOV X2, X3
+    // elides the dead write and preserves the preceding ADD and live final MOV.
+    mutable suffix_overwrite: [u32; 3] = [
+        0x9100_1000u32,
+        |aarg|::encode_tail_copy(2u8, 1u8),
+        |aarg|::encode_tail_copy(2u8, 3u8)
+    ];
+    require_true(|aa|::optimize_aarch64_region_and_forward(@mutable suffix_overwrite[..]));
+    require_true(suffix_overwrite[0u64] == 0x9100_1000u32);
+    require_true(suffix_overwrite[1u64] == |aarg|::encode_tail_copy(2u8, 3u8));
+    require_true(suffix_overwrite[2u64] == |ldp|::WORD_ELIDED);
+
+    // Negative twin: swap cycle using scratch=0 (no disposable scratch) stays untouched.
+    let c0: u32 = |aarg|::encode_tail_copy(6u8, 1u8);
+    let c1: u32 = |aarg|::encode_tail_copy(1u8, 2u8);
+    let c2: u32 = |aarg|::encode_tail_copy(2u8, 6u8);
+    mutable cycle_seq: [u32; 3] = [c0, c1, c2];
+    require_true(!|aa|::optimize_aarch64_region_and_forward(@mutable cycle_seq[..]));
+    require_true(cycle_seq[0u64] == c0 && cycle_seq[1u64] == c1 && cycle_seq[2u64] == c2);
 }

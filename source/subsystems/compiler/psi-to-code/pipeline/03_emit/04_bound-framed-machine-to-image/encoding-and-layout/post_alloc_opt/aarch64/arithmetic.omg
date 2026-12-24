@@ -7,6 +7,7 @@
 //   shifted `ADD`/`SUB`/`AND`/`ORR`/`EOR` when widths match and the temporary is
 //   overwritten by the consumer.
 
+use arguments.omg as arg;
 use control.omg as ctl;
 use ldpstp.omg as ldp;
 use neon.omg;
@@ -453,6 +454,59 @@ machine fold_sub_cmp_pairs(
     }
 }
 
+machine find_tail_copy_start(
+    words: @[u32],
+    cursor: u64,
+    copy_count: u64
+) -> u64
+    requires cursor <= words.length
+    ensures result <= words.length
+    terminates by cursor {
+    transition cursor == 0u64 {
+        true -> {
+            match copy_count >= 2u64 {
+                true -> 0u64,
+                false -> words.length
+            }
+        },
+        false -> {
+            let prev: u64 = cursor - 1u64;
+            let w: u32 = words[prev];
+            match w == |ldp|::WORD_ELIDED {
+                true -> find_tail_copy_start(words, prev, copy_count),
+                false -> {
+                    let cp: |arg|::A64CopyPair = |arg|::decode_tail_copy(w);
+                    match cp.matched {
+                        true -> {
+                            let next_count: u64 = match copy_count < 2u64 {
+                                true -> copy_count + 1u64,
+                                false -> 2u64
+                            };
+                            find_tail_copy_start(words, prev, next_count)
+                        },
+                        false -> {
+                            match copy_count >= 2u64 {
+                                true -> cursor,
+                                false -> words.length
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fold_tail_copy_suffix(
+    words: @mutable [u32]
+) -> bool8 {
+    let start: u64 = find_tail_copy_start(@words[..], words.length, 0u64);
+    transition start < words.length {
+        false -> false,
+        true -> |arg|::reschedule_tail_copies(@mutable words[start..], 0u32)
+    }
+}
+
 public machine optimize_aarch64_region_and_forward(
     words: @mutable [u32]
 ) -> bool8 {
@@ -464,5 +518,6 @@ public machine optimize_aarch64_region_and_forward(
         true -> fold_store_to_load(words),
         false -> false
     };
-    folded || neon_folded || sub_cmp_folded || paired || post_s2l
+    let tail_folded: bool8 = fold_tail_copy_suffix(words);
+    folded || neon_folded || sub_cmp_folded || paired || post_s2l || tail_folded
 }
