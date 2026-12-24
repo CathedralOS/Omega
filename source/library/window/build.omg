@@ -2,7 +2,6 @@ use {system}/window/desktop.omg;
 use platforms/windows/windows.omg;
 use platforms/darwin/darwin.omg;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process/external_binding.omg as native;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
 use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;

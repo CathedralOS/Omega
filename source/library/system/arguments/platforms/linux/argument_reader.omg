@@ -33,26 +33,7 @@ machine open_command_line<const File: ArgumentFile>(
     reaches |process|::ProcessArguments {
     // /proc/self/cmdline
     let path: [u8; 20] = [
-        47,
-        112,
-        114,
-        111,
-        99,
-        47,
-        115,
-        101,
-        108,
-        102,
-        47,
-        99,
-        109,
-        100,
-        108,
-        105,
-        110,
-        101,
-        0,
-        0
+        47, 112, 114, 111, 99, 47, 115, 101, 108, 102, 47, 99, 109, 100, 108, 105, 110, 101, 0, 0
     ];
     File::open(@path)
 }
@@ -189,10 +170,7 @@ machine read_and_format<const File: ArgumentFile>(
     reaches |process|::ProcessArguments {
     let total: u64 = read_loop::<File>(fd, out_line, 0, cap, cap);
     _ = File::close(fd);
-    transition total <= out_line.length {
-        true -> format_read(out_line, total),
-        false -> 0
-    }
+    format_read(out_line, total)
 }
 
 machine format_read(
@@ -203,10 +181,7 @@ machine format_read(
     ensures result <= out_line.length {
     let trimmed: u64 = trim_trailing_nuls(out_line, total, out_line.length);
     replace_nuls(out_line, 0, trimmed, out_line.length);
-    transition trimmed <= out_line.length {
-        true -> trimmed,
-        false -> out_line.length
-    }
+    trimmed
 }
 
 machine read_loop<const File: ArgumentFile>(

@@ -18,12 +18,6 @@ public boundary trait Wasm64WasiArgumentsIo: |abi|::Calling<|wasm64_abi|::Wasm64
         reaches |process|::ProcessArguments;
 }
 
-machine wasi64_arg_in_range(
-    raw: u64
-) -> bool8 {
-    raw != 0u64 && raw <= 4294967295u64
-}
-
 machine wasi64_read_command_line_slice(
     out_line: @mutable [u8]
 ) -> u64
