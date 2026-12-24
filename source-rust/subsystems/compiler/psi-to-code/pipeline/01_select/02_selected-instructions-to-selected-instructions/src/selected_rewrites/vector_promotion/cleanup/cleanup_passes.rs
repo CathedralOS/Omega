@@ -5736,7 +5736,7 @@ mod tests {
                     kind: SelectedInstructionKind::CompareI64Zero,
                     constraint: keys.compare_i64_zero,
                     operands: make_operands(
-                        env.constraint(keys.compare_i64_zero).unwrap().into(),
+                        env.constraint(keys.compare_i64_zero).unwrap(),
                         &[v_lo],
                     )
                     .into(),
