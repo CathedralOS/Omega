@@ -15,7 +15,6 @@ public const CLOSED_SCALAR_FLOAT32: u8 = 1u8;
 public const CLOSED_SCALAR_FLOAT64: u8 = 2u8;
 public const CLOSED_SCALAR_OTHER: u8 = 3u8;
 
-public const MAX_REP_LEAVES: u64 = 8u64;
 public const U64_MAX_REP: u64 = 18446744073709551615u64;
 
 public data RepLeaf [copy] {
@@ -25,19 +24,6 @@ public data RepLeaf [copy] {
     offset: u64;
     closed_kind: u8;
     closed_is_address: bool8;
-}
-
-public data RepresentationViewMeta [copy] {
-    storage_kind: u8;
-    allocation_id: u64;
-    storage_offset: u64;
-    storage_byte_len: u64;
-    // Byte offset in storage, followed by the number of elements.
-    start: u64;
-    length: u64;
-    stride: u64;
-    leaf_count: u64;
-    leaves: [RepLeaf; 8];
 }
 
 public data ProviderByteWindow [copy] {
@@ -141,44 +127,6 @@ public machine rep_scalar_width(
     }
 }
 
-// Mirrors `RepresentationView::of_provider_bytes`.
-public machine of_provider_bytes(
-    allocation_id: u64,
-    offset: u64,
-    byte_length: u64,
-    stride: u64,
-    leaves: [RepLeaf; 8],
-    leaf_count: u64
-) -> RepresentationViewMeta
-    requires leaf_count <= MAX_REP_LEAVES {
-    transition (stride == 0u64 || byte_length % stride != 0u64) {
-        true ->
-            RepresentationViewMeta {
-                storage_kind: REP_STORAGE_EMPTY,
-                allocation_id: 0u64,
-                storage_offset: 0u64,
-                storage_byte_len: 0u64,
-                start: 0u64,
-                length: 0u64,
-                stride: 0u64,
-                leaf_count: 0u64,
-                leaves: leaves
-            },
-        false ->
-            RepresentationViewMeta {
-                storage_kind: REP_STORAGE_PROVIDER,
-                allocation_id: allocation_id,
-                storage_offset: offset,
-                storage_byte_len: byte_length,
-                start: 0u64,
-                length: byte_length / stride,
-                stride: stride,
-                leaf_count: leaf_count,
-                leaves: leaves
-            }
-    }
-}
-
 machine fail_provider_window(
 ) -> ProviderByteWindow {
     ProviderByteWindow {
@@ -190,141 +138,9 @@ machine fail_provider_window(
     }
 }
 
-// Mirrors `RepresentationView::provider_byte_window`.
-public machine provider_byte_window(
-    rep: RepresentationViewMeta,
-    window_start: u64,
-    window_end: u64
-) -> ProviderByteWindow {
-    transition (rep.storage_kind != REP_STORAGE_PROVIDER) {
-        true -> ProviderByteWindow {
-                ok: true,
-                has_window: false,
-                allocation_id: 0u64,
-                byte_offset: 0u64,
-                byte_len: 0u64
-            },
-        false -> {
-            transition (window_end < window_start || window_end > rep.length || rep.stride == 0u64) {
-                true -> fail_provider_window(),
-                false -> {
-                    // The accumulator holds the byte base. Only the indices scale.
-                    let first: CheckedMulRep = checked_mul_rep_loop(rep.stride, window_start, rep.start);
-                    let end: CheckedMulRep = checked_mul_rep_loop(rep.stride, window_end, rep.start);
-                    transition (!first.ok || !end.ok || end.value < first.value || end.value > rep.storage_byte_len || rep.storage_offset > U64_MAX_REP - first.value
-                            || rep.storage_offset > U64_MAX_REP - end.value) {
-                        true -> fail_provider_window(),
-                        false ->
-                            ProviderByteWindow {
-                                ok: true,
-                                has_window: true,
-                                allocation_id: rep.allocation_id,
-                                byte_offset: rep.storage_offset + first.value,
-                                byte_len: end.value - first.value
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine find_rep_leaf_loop(
-    leaves: [RepLeaf; 8],
-    count: u64,
-    idx: u64,
-    path_tag: u64,
-    expected_scalar_tag: u64
-) -> u64
-    requires count <= MAX_REP_LEAVES && idx <= count
-    ensures result <= MAX_REP_LEAVES
-    terminates by count - idx {
-    transition (idx == count) {
-        true -> MAX_REP_LEAVES,
-        false -> {
-            let leaf: RepLeaf = leaves[idx];
-            transition (leaf.scalar_type_tag == expected_scalar_tag && leaf.path_tag == path_tag) {
-                true -> idx,
-                false -> find_rep_leaf_loop(leaves, count, idx + 1u64, path_tag, expected_scalar_tag)
-            }
-        }
-    }
-}
-
 machine fail_scalar_pos(
 ) -> ScalarPositionResult {
-    ScalarPositionResult {
-        ok: false,
-        byte_position: 0u64,
-        width: 0u64,
-        leaf_idx: MAX_REP_LEAVES
-    }
-}
-
-// Mirrors `RepresentationView::scalar_position`.
-public machine rep_scalar_position(
-    rep: RepresentationViewMeta,
-    window_start: u64,
-    window_end: u64,
-    index: u64,
-    path_tag: u64,
-    expected_scalar_tag: u64,
-    closed_kind: u8,
-    closed_bits: u64,
-    closed_is_address: bool8
-) -> ScalarPositionResult {
-    let pos: ScalarPositionResult = leaf_position(rep, window_start, window_end, index, path_tag, expected_scalar_tag);
-    match !pos.ok || pos.leaf_idx >= MAX_REP_LEAVES {
-        true -> fail_scalar_pos(),
-        false -> {
-            let leaf: RepLeaf = rep.leaves[pos.leaf_idx];
-            match leaf.closed_kind == closed_kind && leaf.closed_bits == closed_bits && leaf.closed_is_address == closed_is_address {
-                true -> pos,
-                false -> fail_scalar_pos()
-            }
-        }
-    }
-}
-
-// Resolve the width from the selected layout leaf for both reads and writes.
-machine leaf_position(
-    rep: RepresentationViewMeta,
-    window_start: u64,
-    window_end: u64,
-    index: u64,
-    path_tag: u64,
-    scalar_tag: u64
-) -> ScalarPositionResult {
-    let count: u64 = rep.leaf_count;
-    match count > MAX_REP_LEAVES || window_end < window_start || window_end > rep.length || index >= window_end - window_start || window_start > U64_MAX_REP - index {
-        true -> fail_scalar_pos(),
-        false -> {
-            let slot: u64 = find_rep_leaf_loop(rep.leaves, count, 0u64, path_tag, scalar_tag);
-            match slot >= count {
-                true -> fail_scalar_pos(),
-                false -> {
-                    let leaf: RepLeaf = rep.leaves[slot];
-                    let width: u64 = rep_scalar_width(leaf.closed_kind, leaf.closed_bits, leaf.closed_is_address);
-                    let offset: u64 = leaf.offset;
-                    match width == 0u64 || offset > rep.stride || width > rep.stride - offset {
-                        true -> fail_scalar_pos(),
-                        false -> {
-                            let base: CheckedMulRep = checked_mul_rep_loop(rep.stride, window_start + index, rep.start);
-                            match !base.ok || base.value > U64_MAX_REP - offset {
-                                true -> fail_scalar_pos(),
-                                false -> ScalarPositionResult {
-                                        ok: true,
-                                        byte_position: base.value + offset,
-                                        width: width,
-                                        leaf_idx: slot
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    ScalarPositionResult { ok: false, byte_position: 0u64, width: 0u64, leaf_idx: 0u64 }
 }
 
 // The provider owner supplies the current allocation identity and a borrow
@@ -332,138 +148,6 @@ machine leaf_position(
 public data ProviderAllocation [copy] {
     allocation_id: u64;
     live: bool8;
-}
-
-machine provider_scalar_position(
-    view: |ev|::ElementViewMeta,
-    rep: RepresentationViewMeta,
-    allocation: ProviderAllocation,
-    index: u64,
-    path_tag: u64,
-    scalar_tag: u64,
-    writing: bool8
-) -> ScalarPositionResult {
-    let allowed: bool8 = match writing {
-        true -> view.access == |ev|::ACCESS_MUTABLE_BORROW,
-        false -> view.access == |ev|::ACCESS_OWNED || |ev|::access_admits_referent(|ev|::ACCESS_SHARED_BORROW, view.access)
-    };
-    match !allowed || view.backing_kind != |ev|::BACKING_REPRESENTATION || rep.storage_kind != REP_STORAGE_PROVIDER || !allocation.live || allocation.allocation_id != rep.allocation_id {
-        true -> fail_scalar_pos(),
-        false -> {
-            let pos: ScalarPositionResult = leaf_position(rep, view.window_start, view.window_end, index, path_tag, scalar_tag);
-            let start: u64 = pos.byte_position;
-            match !pos.ok || start > rep.storage_byte_len || pos.width > rep.storage_byte_len - start || rep.storage_offset > U64_MAX_REP - start
-                    || rep.storage_offset + start > U64_MAX_REP - pos.width {
-                true -> fail_scalar_pos(),
-                false -> ScalarPositionResult {
-                        ok: true,
-                        byte_position: rep.storage_offset + start,
-                        width: pos.width,
-                        leaf_idx: pos.leaf_idx
-                    }
-            }
-        }
-    }
-}
-
-// Provider branch of read_representation_element. Signed integers and IEEE
-// floats keep their exact bit patterns in the unsigned carrier.
-public machine read_provider_element(
-    view: |ev|::ElementViewMeta,
-    rep: RepresentationViewMeta,
-    allocation: ProviderAllocation,
-    bytes: @[u8],
-    index: u64,
-    path_tag: u64,
-    scalar_tag: u64
-) -> |codec|::OptU64 {
-    let pos: ScalarPositionResult = provider_scalar_position(view, rep, allocation, index, path_tag, scalar_tag, false);
-    let offset: u64 = pos.byte_position;
-    let invalid: |codec|::OptU64 = |codec|::OptU64 { some: false, value: 0u64 };
-    match !pos.ok {
-        true -> invalid,
-        false ->
-            match pos.width {
-                1u64 ->
-                    match offset < bytes.length {
-                        true -> |codec|::OptU64 { some: true, value: bytes[offset] as u64 },
-                        false -> invalid
-                    },
-                2u64 -> {
-                    let word: |codec|::OptU16 = |codec|::u16_at(bytes, offset);
-                    |codec|::OptU64 { some: word.some, value: word.value as u64 }
-                },
-                4u64 -> {
-                    let word: |codec|::OptU32 = |codec|::u32_at(bytes, offset);
-                    |codec|::OptU64 { some: word.some, value: word.value as u64 }
-                },
-                8u64 -> |codec|::u64_at(bytes, offset),
-                _ -> invalid
-            }
-    }
-}
-
-// Provider branch of write_representation_element. Each codec checks the
-// entire destination range before writing the first byte.
-public machine write_provider_element(
-    view: |ev|::ElementViewMeta,
-    rep: RepresentationViewMeta,
-    allocation: ProviderAllocation,
-    bytes: @mutable [u8],
-    index: u64,
-    path_tag: u64,
-    scalar_tag: u64,
-    bits: u64
-) -> bool8 {
-    let pos: ScalarPositionResult = provider_scalar_position(view, rep, allocation, index, path_tag, scalar_tag, true);
-    let offset: u64 = pos.byte_position;
-    match !pos.ok {
-        true -> false,
-        false ->
-            match pos.width {
-                1u64 ->
-                    match bits <= 255u64 {
-                        true -> |codec|::write_byte(bytes, offset, bits as u8).ok,
-                        false -> false
-                    },
-                2u64 ->
-                    match bits <= 65535u64 {
-                        true -> |codec|::write_u16(bytes, offset, bits as u16).ok,
-                        false -> false
-                    },
-                4u64 ->
-                    match bits <= 4294967295u64 {
-                        true -> |codec|::write_u32(bytes, offset, bits as u32).ok,
-                        false -> false
-                    },
-                8u64 -> |codec|::write_u64(bytes, offset, bits).ok,
-                _ -> false
-            }
-    }
-}
-
-// Mirrors `representation_scalar_leaf`: locates the leaf covering byte `offset`.
-public machine find_leaf_at_offset_loop(
-    leaves: [RepLeaf; 8],
-    count: u64,
-    idx: u64,
-    offset: u64
-) -> u64
-    requires count <= MAX_REP_LEAVES && idx <= count
-    ensures result <= MAX_REP_LEAVES
-    terminates by count - idx {
-    transition (idx == count) {
-        true -> MAX_REP_LEAVES,
-        false -> {
-            let leaf: RepLeaf = leaves[idx];
-            let width: u64 = rep_scalar_width(leaf.closed_kind, leaf.closed_bits, leaf.closed_is_address);
-            let start: u64 = leaf.offset;
-            transition (width > 0u64 && offset >= start && offset - start < width) {
-                true -> idx,
-                false -> find_leaf_at_offset_loop(leaves, count, idx + 1u64, offset)
-            }
-        }
-    }
 }
 
 // Mirrors `whole_representation_view` element count scaling.
@@ -483,7 +167,7 @@ public machine whole_rep_view_length(
 }
 
 // =========================================================================
-// Unbounded slice-backed representation views (removes MAX_REP_LEAVES = 8)
+// Unbounded slice-backed representation views
 // =========================================================================
 
 public data RepresentationViewHeader [copy] {
