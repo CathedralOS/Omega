@@ -1,6 +1,6 @@
 // A query owns the dense prefix [0, used). Each slot also holds one
 // bucket head. A miss in a full table costs only the matching chain.
-use handles.omg;
+use core/handles.omg;
 
 public const RM_OK: u8 = 0;
 public const RM_ERR_FULL: u8 = 1;

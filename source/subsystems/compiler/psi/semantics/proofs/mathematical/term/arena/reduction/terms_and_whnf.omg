@@ -1,14 +1,14 @@
-use syntax.omg;
-use inductive_rules.omg as rules;
+use core/syntax.omg;
+use declarations/inductive_rules.omg as rules;
 // Mathematical-kernel flat Term arena, de Bruijn shifting/substitution/relocation,
 // weak-head normalization, signature declarations,
 // assumption-closure traversal, and context binding positions.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
 // {term/term.rs, term/substitution.rs, conversion.rs, signature.rs, typing/typing.rs}` 1:1.
 
-use levels.omg as lv;
-use handles.omg;
-use remap_memo.omg as remap;
+use core/levels.omg as lv;
+use core/handles.omg;
+use reduction/remap_memo.omg as remap;
 
 // Term tags matching `Term` variants 1:1.
 public const TERM_DUMMY: u8 = 0u8;

@@ -1,6 +1,6 @@
-use {psi_mathematical_term_arena}/levels.omg as lv;
-use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/term_summaries.omg as summary;
+use {psi_mathematical_term_arena}/core/levels.omg as lv;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/term_summaries.omg as summary;
 use term/quotient_and_levels/quotient_family_laws.omg as qfl;
 
 public trait QuotientAndLevelsTests {

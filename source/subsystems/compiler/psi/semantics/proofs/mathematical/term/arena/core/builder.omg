@@ -1,6 +1,6 @@
 // Constructors for terms in the initialized prefix of a kernel arena.
-use terms_and_whnf.omg as tw;
-use levels.omg;
+use reduction/terms_and_whnf.omg as tw;
+use core/levels.omg;
 
 public data State [copy] {
     term_count: u64;

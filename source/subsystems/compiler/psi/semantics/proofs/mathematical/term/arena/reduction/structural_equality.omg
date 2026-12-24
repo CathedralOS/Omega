@@ -1,8 +1,8 @@
 // Ordinary and shifted comparisons share a depth-first walk. Checked DAGs
 // may skip identical handles. Unchecked terms must visit them to detect
 // cycles, and shifts must also distinguish occurrences at different depths.
-use levels.omg as lv;
-use terms_and_whnf.omg as tw;
+use core/levels.omg as lv;
+use reduction/terms_and_whnf.omg as tw;
 
 public data Comparison [copy] {
     case CheckedDag;

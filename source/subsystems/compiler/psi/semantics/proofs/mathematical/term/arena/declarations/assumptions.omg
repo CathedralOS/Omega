@@ -1,6 +1,6 @@
 // Both term and declaration roots use zero-based arena handles. A checked
 // prefix is closed, so only rows beyond its two lengths need a visit bit.
-use terms_and_whnf.omg as tw;
+use reduction/terms_and_whnf.omg as tw;
 
 public data Prefix [copy] {
     terms: u64;

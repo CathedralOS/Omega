@@ -1,11 +1,11 @@
 // Integer theory handles and shared proof-term constructors.
 use plain_data.omg as plain;
-use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
-use {psi_mathematical_term_arena}/signature_shape.omg as shape;
-use {psi_mathematical_term_arena}/prefix.omg;
-use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/remap_memo.omg as rm;
-use {psi_mathematical_term_arena}/levels.omg as lv;
+use {psi_mathematical_term_arena}/declarations/inductive_rules.omg as rules;
+use {psi_mathematical_term_arena}/declarations/signature_shape.omg as shape;
+use {psi_mathematical_term_arena}/core/prefix.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/core/levels.omg as lv;
 
 public const ARITH_STATUS_OK: u8 = 0u8;
 public const ARITH_STATUS_ARENA_FULL: u8 = 1u8;

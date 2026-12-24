@@ -1,10 +1,10 @@
-use {psi_mathematical_term_arena}/declaration_groups.omg as groups;
-use {psi_mathematical_term_arena}/assumptions.omg;
-use {psi_mathematical_term_arena}/syntax.omg;
-use {psi_mathematical_term_arena}/remap_memo.omg as rm;
-use {psi_mathematical_term_arena}/levels.omg as lv;
-use {psi_mathematical_term_arena}/term_summaries.omg as summary;
-use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/declarations/declaration_groups.omg as groups;
+use {psi_mathematical_term_arena}/declarations/assumptions.omg;
+use {psi_mathematical_term_arena}/core/syntax.omg;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/core/levels.omg as lv;
+use {psi_mathematical_term_arena}/reduction/term_summaries.omg as summary;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
 
 public trait TermRemapTests {
     machine run()

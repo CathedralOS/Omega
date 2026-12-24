@@ -1,8 +1,8 @@
 // A signature is a sequence of single declarations or atomic blocks
 // [mutual heads..., constructors..., recursors...]. These ranges describe
 // the declaration layout. Type checking and positivity are separate.
-use terms_and_whnf.omg as tw;
-use levels.omg as lv;
+use reduction/terms_and_whnf.omg as tw;
+use core/levels.omg as lv;
 
 public data Group [copy] {
     valid: bool8;
