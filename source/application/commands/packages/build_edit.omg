@@ -451,8 +451,8 @@ machine translate_statements_loop(
                             out_stmt.expr = call_idx;
                             out_stmt.discards_result = value.discards_result == true;
                         },
-                        |flow|::StatementNode::LocalData { slot as stmt_slot } if (stmt_slot as u64) < parsed.roots.tables.statements.local_data.length -> {
-                            let value: @|flow|::TableLocalData = @parsed.roots.tables.statements.local_data[stmt_slot as u64];
+                        |flow|::StatementNode::LocalData { slot as local_data_slot } if (local_data_slot as u64) < parsed.roots.tables.statements.local_data.length -> {
+                            let value: @|flow|::TableLocalData = @parsed.roots.tables.statements.local_data[local_data_slot as u64];
                             out_stmt.kind = |projection|::STMT_LOCAL;
                             out_stmt.local_name = append_identifier(target, source, @parsed.roots.tables.statements.generated_names, value.name);
                             out_stmt.local_is_mutable = value.is_mutable == true;

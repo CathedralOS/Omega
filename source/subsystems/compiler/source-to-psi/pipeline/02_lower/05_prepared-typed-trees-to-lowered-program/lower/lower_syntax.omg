@@ -5649,7 +5649,8 @@ machine drain_lower_worklist(
                                                     match header_status != |s5_trans|::TRANS_OK {
                                                         true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, 0u64, 0u64, 0u32),
                                                         false -> {
-                                                            match value.guard {
+                                                            let guard: |flow|::TransitionGuardNode = value.guard;
+                                                            match guard {
                                                                 |flow|::TransitionGuardNode::When { condition } -> {
                                                                     _ = |s5_trans|::transition_arm_label(true, pattern_count, false, false);
                                                                     push_work(stack, WORK_TRANSITION_BRANCH, work.handle, work.local_id, program);
@@ -5856,7 +5857,8 @@ machine drain_lower_worklist(
                                             match stmt {
                                                 |flow|::StatementNode::Transition { slot as trans_slot } if (trans_slot as u64) < tables.statements.transitions.length -> {
                                                     let value: @|flow|::TableTransition = @tables.statements.transitions[trans_slot as u64];
-                                                    match value.guard {
+                                                    let guard: |flow|::TransitionGuardNode = value.guard;
+                                                    match guard {
                                                         |flow|::TransitionGuardNode::When { condition } -> {
                                                             let cond_val: u32 = get_expr_val(val_map, condition);
                                                             let taken_block: u32 = |lpir|::append_block(program);
@@ -5912,7 +5914,8 @@ machine drain_lower_worklist(
                                                 |flow|::StatementNode::Transition { slot as trans_slot } if (trans_slot as u64) < tables.statements.transitions.length -> {
                                                     let value: @|flow|::TableTransition = @tables.statements.transitions[trans_slot as u64];
                                                     let target_index: u32 = value.target.arena_index;
-                                                    match value.exit {
+                                                    let exit: |flow|::TransitionExit = value.exit;
+                                                    match exit {
                                                         |flow|::TransitionExit::Crash { cause } -> {
                                                             // Stage 01 assigns Trap = 1, Abort = 2. Stage 07 consumes the same tags.
                                                             let t: u64 = target_index as u64;
