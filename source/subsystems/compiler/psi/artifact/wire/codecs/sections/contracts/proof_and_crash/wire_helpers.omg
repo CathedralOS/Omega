@@ -1,0 +1,315 @@
+// Failure constructors and shared primitive wire helpers for proof_and_crash_catalog.
+
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/declarations/places.omg;
+use codecs/sections/contracts/proof_and_crash_catalog.omg as cat_root;
+
+// ============================================================================
+// Failure constructors and shared primitive helpers
+// ============================================================================
+
+public machine failed_proof_declarations_result(
+    status: u8,
+    offset: u64
+) -> |cat_root|::ProofDeclarationsAndEvidenceResult {
+    |cat_root|::ProofDeclarationsAndEvidenceResult {
+        status: status,
+        proposition_declaration_count: 0u64,
+        scalar_predicate_count: 0u64,
+        proposition_application_count: 0u64,
+        evidence_term_count: 0u64,
+        evidence_contract_lane_count: 0u64,
+        next_offset: offset
+    }
+}
+
+public machine failed_suspension_catalogs_result(
+    status: u8,
+    offset: u64
+) -> |cat_root|::SuspensionCatalogsResult {
+    |cat_root|::SuspensionCatalogsResult {
+        status: status,
+        declared_plan_count: 0u32,
+        call_site_count: 0u64,
+        call_plan_count: 0u64,
+        next_offset: offset
+    }
+}
+
+public machine failed_combined_result(
+    status: u8,
+    offset: u64,
+    scalar_invariant_max_owner: u64
+) -> |cat_root|::ProofAndCrashCatalogsResult {
+    |cat_root|::ProofAndCrashCatalogsResult {
+        status: status,
+        float_meaning_projection_count: 0u64,
+        float_meaning_equality_count: 0u64,
+        proposition_declaration_count: 0u64,
+        scalar_predicate_count: 0u64,
+        proposition_application_count: 0u64,
+        evidence_term_count: 0u64,
+        evidence_contract_lane_count: 0u64,
+        proof_output_call_count: 0u64,
+        proof_recursive_component_count: 0u64,
+        closed_conformance_count: 0u64,
+        suspension_call_plan_declared_count: 0u32,
+        suspension_call_site_count: 0u64,
+        suspension_call_plan_count: 0u64,
+        scalar_block_invariant_count: 0u64,
+        scalar_invariant_max_owner: scalar_invariant_max_owner,
+        operation_crash_contract_count: 0u64,
+        next_offset: offset
+    }
+}
+
+public machine empty_closed_conformance_row(
+) -> |cat_root|::ClosedConformanceApplicationRow {
+    |cat_root|::ClosedConformanceApplicationRow {
+        start_offset: 0u64,
+        end_offset: 0u64,
+        owner: 0u64,
+        declaration_identity: 0u32,
+        trait_identity: 0u32,
+        report_fingerprint: 0u64,
+        realization_callable_count: 0u64,
+        schema_count: 0u64,
+        static_application_count: 0u64,
+        row_count: 0u64
+    }
+}
+
+public machine skip_fixed_bytes(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    byte_count: u64
+) -> u8 {
+    match reader.offset <= bytes.length && byte_count <= bytes.length - reader.offset {
+        false -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        true -> {
+            reader.offset = reader.offset + byte_count;
+            |codec|::CODEC_OK
+        }
+    }
+}
+
+public machine decode_access_mode(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        tag_result.status != |codec|::CODEC_OK -> tag_result.status,
+        tag_result.value >= |cat_root|::TAG_ACCESS_OWNED && tag_result.value <= |cat_root|::TAG_ACCESS_WRITE_ONLY_BORROW -> |codec|::CODEC_OK,
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+public machine decode_target_machine_callable(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        tag_result.status != |codec|::CODEC_OK -> tag_result.status,
+        tag_result.value == |cat_root|::TAG_TARGET_CALLABLE_MACHINE || tag_result.value == |cat_root|::TAG_TARGET_CALLABLE_BOUNDARY ->
+            |wire|::read_id(reader, bytes).status,
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+public machine skip_string_list(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    minimum_element_bytes: u64
+) -> u8
+    requires minimum_element_bytes >= 1u64 {
+    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, minimum_element_bytes);
+    match count_result.status != |codec|::CODEC_OK {
+        true -> count_result.status,
+        false -> skip_string_items(reader, bytes, 0u64, count_result.value)
+    }
+}
+
+machine skip_string_items(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    item_index: u64,
+    item_count: u64
+) -> u8
+    requires item_index <= item_count
+    terminates by item_count - item_index {
+    match item_index == item_count {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let text_result: |wire|::ReadSpanResult = |wire|::read_string_span(reader, bytes);
+            match text_result.status != |codec|::CODEC_OK {
+                true -> text_result.status,
+                false -> skip_string_items(reader, bytes, item_index + 1u64, item_count)
+            }
+        }
+    }
+}
+
+public machine skip_u32_list(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+    match count_result.status != |codec|::CODEC_OK {
+        true -> count_result.status,
+        false -> skip_u32_items(reader, bytes, 0u64, count_result.value)
+    }
+}
+
+machine skip_u32_items(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    item_index: u64,
+    item_count: u64
+) -> u8
+    requires item_index <= item_count
+    terminates by item_count - item_index {
+    match item_index == item_count {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let value_result: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            match value_result.status != |codec|::CODEC_OK {
+                true -> value_result.status,
+                false -> skip_u32_items(reader, bytes, item_index + 1u64, item_count)
+            }
+        }
+    }
+}
+
+public machine skip_optional_u32(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let present: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+    transition {
+        present.status != |codec|::CODEC_OK -> present.status,
+        !present.value -> |codec|::CODEC_OK,
+        _ -> |wire|::read_u32(reader, bytes).status
+    }
+}
+
+public machine skip_optional_id_boolean(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let present: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+    transition {
+        present.status != |codec|::CODEC_OK -> present.status,
+        !present.value -> |codec|::CODEC_OK,
+        _ -> |wire|::read_id(reader, bytes).status
+    }
+}
+
+// Streaming operand/owned structural path reader (`places.rs::decode_structural_path`).
+// Refuses RepresentationView (8) and AllElements (10) after decoding all segments so
+// earlier tag or truncation errors preserve exact Rust precedence.
+public machine decode_operand_structural_path(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |wire|::ReadU64Result {
+    let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+    match segment_count.status != |codec|::CODEC_OK {
+        true -> |wire|::ReadU64Result { status: segment_count.status, value: 0u64 },
+        false -> {
+            let status: u8 = decode_operand_path_segments(reader, bytes, 0u64, segment_count.value, false);
+            match status != |codec|::CODEC_OK {
+                true -> |wire|::ReadU64Result { status: status, value: 0u64 },
+                false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: segment_count.value }
+            }
+        }
+    }
+}
+
+machine decode_operand_path_segments(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    segment_index: u64,
+    segment_count: u64,
+    saw_disallowed_segment: bool8
+) -> u8
+    requires segment_index <= segment_count
+    terminates by segment_count - segment_index {
+    match segment_index == segment_count {
+        true ->
+            match saw_disallowed_segment {
+                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                false -> |codec|::CODEC_OK
+            },
+        false -> {
+            let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            match tag_result.status != |codec|::CODEC_OK {
+                true -> tag_result.status,
+                false -> {
+                    let segment_result: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(reader, bytes, tag_result.value);
+                    match segment_result.status != |codec|::CODEC_OK {
+                        true -> segment_result.status,
+                        false -> {
+                            let is_disallowed: bool8 = tag_result.value == |places|::SEG_REPRESENTATION_VIEW || tag_result.value == |places|::SEG_ALL_ELEMENTS;
+                            decode_operand_path_segments(reader, bytes, segment_index + 1u64, segment_count, saw_disallowed_segment || is_disallowed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_structural_argument(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let place_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    transition {
+        place_result.status != |codec|::CODEC_OK -> place_result.status,
+        _ -> {
+            let access_status: u8 = decode_access_mode(reader, bytes);
+            match access_status != |codec|::CODEC_OK {
+                true -> access_status,
+                false -> decode_operand_structural_path(reader, bytes).status
+            }
+        }
+    }
+}
+
+public machine pair_u64_strictly_greater(
+    current_first: u64,
+    current_second: u64,
+    previous_first: u64,
+    previous_second: u64
+) -> bool8 {
+    current_first > previous_first || (current_first == previous_first && current_second > previous_second)
+}
+
+public machine pair_u64_u32_strictly_greater(
+    current_first: u64,
+    current_second: u32,
+    previous_first: u64,
+    previous_second: u32
+) -> bool8 {
+    current_first > previous_first || (current_first == previous_first && current_second > previous_second)
+}
+
+public machine lane_key_strictly_greater(
+    current_owner_tag: u8,
+    current_owner_id: u64,
+    current_lane_kind: u8,
+    current_position: u32,
+    previous_owner_tag: u8,
+    previous_owner_id: u64,
+    previous_lane_kind: u8,
+    previous_position: u32
+) -> bool8 {
+    transition {
+        current_owner_tag != previous_owner_tag -> (current_owner_tag > previous_owner_tag),
+        current_owner_id != previous_owner_id -> (current_owner_id > previous_owner_id),
+        current_lane_kind != previous_lane_kind -> (current_lane_kind > previous_lane_kind),
+        _ -> (current_position > previous_position)
+    }
+}
