@@ -1,7 +1,7 @@
 // declarations.rs::admit_test_groups. A Build and a Product have separate
 // symbol tables. Only registrations from this returned activation may use
 // the author symbol from Build and the requirement symbol from Product.
-use product_pages.omg;
+use admission/product_pages.omg;
 use {build_entry}/product/group_imports.omg;
 use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg;

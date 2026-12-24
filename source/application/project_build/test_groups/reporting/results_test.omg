@@ -1,7 +1,7 @@
-use results.omg;
-use comparison_diagnostic.omg as diagnostic;
-use engine_plan.omg;
-use engine_results.omg as engines;
+use reporting/results.omg;
+use reporting/comparison_diagnostic.omg as diagnostic;
+use planning/engine_plan.omg;
+use reporting/engine_results.omg as engines;
 
 public trait ReportTests {
     machine run()

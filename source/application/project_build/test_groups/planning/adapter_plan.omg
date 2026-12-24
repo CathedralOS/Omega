@@ -1,6 +1,6 @@
 // The second compiler pass needs exactly one request for each adapted
 // satisfier in the selected roster, in execution order.
-use roster.omg;
+use planning/roster.omg;
 use {compiler_source_to_psi}/driver/source_batch/adapter_requests.omg;
 
 // A count greater than the output capacity invalidates the entire result.

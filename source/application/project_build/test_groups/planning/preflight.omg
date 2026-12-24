@@ -1,7 +1,7 @@
 // Validate registration inputs before starting any engine. Missing engines are
 // per-test outcomes. They never discard another registration's roster.
-use engine_plan.omg;
-use roster.omg;
+use planning/engine_plan.omg;
+use planning/roster.omg;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use {compiler_facade}/test_discovery.omg as tests;

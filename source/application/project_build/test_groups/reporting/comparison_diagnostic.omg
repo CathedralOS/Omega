@@ -3,7 +3,7 @@
 use {build_registered_tests_observations}/result_assessment.omg as assess;
 use {omega_source_text}/source_text.omg as text;
 
-use stream_difference.omg as streams;
+use reporting/stream_difference.omg as streams;
 
 public data Failure [copy] {
     case None;

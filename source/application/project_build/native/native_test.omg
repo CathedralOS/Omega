@@ -4,7 +4,7 @@ use project_build/inputs/host_target.omg as hosted;
 use project_build/native/native_capture.omg;
 use read_file.omg as input;
 use {application_source_to_native}/application_image.omg as executable;
-use {application_test_groups}/engine_results.omg as results;
+use {application_test_groups}/reporting/engine_results.omg as results;
 use {backend_target}/target_profile.omg as targets;
 use {build_registered_tests_observations}/plan_and_wasm.omg as planner;
 use {build_registered_tests_observations}/result_assessment.omg as assess;

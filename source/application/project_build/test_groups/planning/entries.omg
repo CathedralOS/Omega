@@ -1,15 +1,15 @@
-use product_pages.omg;
-use registered_sources.omg;
+use admission/product_pages.omg;
+use admission/registered_sources.omg;
 // collect_candidates retains symbols until the adapter pass checks all entries.
 // execute_plan consumes a prepared plan on the Psi interpreter. Only the
 // command layer owns console output and host capture storage.
-use results.omg as outcomes;
-use stream_expectations.omg;
-use comparison_diagnostic.omg as diagnostic;
-use counts.omg;
-use roster.omg;
-use preflight.omg;
-use admission.omg;
+use reporting/results.omg as outcomes;
+use reporting/stream_expectations.omg;
+use reporting/comparison_diagnostic.omg as diagnostic;
+use reporting/counts.omg;
+use planning/roster.omg;
+use planning/preflight.omg;
+use admission/admission.omg;
 use {backend_target}/target_profile.omg as targets;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;

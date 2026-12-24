@@ -1,6 +1,6 @@
 use {backend_target}/target_profile.omg as targets;
-use {application_test_groups}/engine_plan.omg;
-use {application_test_groups}/preflight.omg;
+use {application_test_groups}/planning/engine_plan.omg;
+use {application_test_groups}/planning/preflight.omg;
 // Print the original qualified name in registration order. Empty, selected
 // groups are recorded by the runners even when other groups did run tests.
 use {build_entry}/activation/group_catalog.omg;

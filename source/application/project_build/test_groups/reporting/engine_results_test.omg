@@ -1,7 +1,7 @@
-use comparison_diagnostic_test.omg as messages;
-use engine_results.omg as results;
-use comparison_diagnostic.omg as diagnostic;
-use engine_plan.omg;
+use reporting/comparison_diagnostic_test.omg as messages;
+use reporting/engine_results.omg as results;
+use reporting/comparison_diagnostic.omg as diagnostic;
+use planning/engine_plan.omg;
 use {omega_interpreter}/engine.omg;
 use {build_registered_tests_observations}/result_assessment.omg as assess;
 use {backend_target}/target_profile.omg as targets;

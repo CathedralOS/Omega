@@ -1,6 +1,6 @@
-use preflight.omg;
-use roster.omg;
-use comparison_diagnostic.omg as diagnostic;
+use planning/preflight.omg;
+use planning/roster.omg;
+use reporting/comparison_diagnostic.omg as diagnostic;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use {compiler_facade}/test_discovery.omg as tests;

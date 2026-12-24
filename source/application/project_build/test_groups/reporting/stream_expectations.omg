@@ -6,8 +6,8 @@ use {build_registered_tests_observations}/file_observations.omg as file_obs;
 use {build_registered_tests_observations}/plan_and_wasm.omg as plan_wasm;
 use {build_registered_tests_observations}/result_assessment.omg as assess;
 use {psi_declaration_encoding}/tags.omg;
-use comparison_diagnostic.omg as diagnostic;
-use stream_difference.omg as diff;
+use reporting/comparison_diagnostic.omg as diagnostic;
+use reporting/stream_difference.omg as diff;
 
 machine independent(
     psi: |diff|::Report,

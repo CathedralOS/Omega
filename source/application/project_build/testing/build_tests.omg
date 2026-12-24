@@ -1,5 +1,5 @@
-use {application_test_groups}/registered_sources.omg;
-use {application_test_groups}/product_pages.omg;
+use {application_test_groups}/admission/registered_sources.omg;
+use {application_test_groups}/admission/product_pages.omg;
 // Both Build modes share discovery and publication. Ordinary builds run
 // each scheduled engine. Explicit comparison requires both observations.
 // The interpreter-only run command enters through psi_tests.omg.
@@ -10,13 +10,13 @@ use project_build/inputs/build_sources.omg;
 use project_build/inputs/host_target.omg as hosted;
 use project_build/native/native_test.omg;
 use {application_source_to_native}/application_image.omg as executable;
-use {application_test_groups}/comparison_diagnostic.omg as diagnostic;
-use {application_test_groups}/engine_plan.omg;
-use {application_test_groups}/engine_results.omg as results;
-use {application_test_groups}/entries.omg as test_entries;
-use {application_test_groups}/native_admission.omg;
-use {application_test_groups}/results.omg as outcomes;
-use {application_test_groups}/roster.omg;
+use {application_test_groups}/reporting/comparison_diagnostic.omg as diagnostic;
+use {application_test_groups}/planning/engine_plan.omg;
+use {application_test_groups}/reporting/engine_results.omg as results;
+use {application_test_groups}/planning/entries.omg as test_entries;
+use {application_test_groups}/admission/native_admission.omg;
+use {application_test_groups}/reporting/results.omg as outcomes;
+use {application_test_groups}/planning/roster.omg;
 use {backend_target}/target_profile.omg as targets;
 use {build_planning}/observations.omg as limits;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;

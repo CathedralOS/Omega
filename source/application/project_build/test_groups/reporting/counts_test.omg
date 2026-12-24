@@ -1,4 +1,4 @@
-use counts.omg;
+use reporting/counts.omg;
 
 public trait GroupCountsTests {
     machine run()
