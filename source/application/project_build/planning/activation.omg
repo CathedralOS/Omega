@@ -56,7 +56,7 @@ public machine start(
     workspace.published_length = 0;
     |installed|::clear(@mutable workspace.dependencies);
     transition {
-        written == 0 || written > artifact.length || machine_id == 0 -> |receiver|::Invocation::InvalidPublication,
+        written == 0 || written > artifact.length || machine_id == 0 -> |receiver|::Invocation::InvalidPublication { reason: 30u8 },
         count > arguments.spans.length || used > arguments.bytes.length -> |receiver|::Invocation::Capacity,
         _ -> {
             workspace.published_entry = machine_id as u64;
@@ -123,7 +123,46 @@ public machine diagnostic(
                 false -> "Build changed the product that issued an earlier declaration description"
             },
         |receiver|::Invocation::Query { .. } -> "Build query requires an admitted Product declaration",
-        |receiver|::Invocation::InvalidPublication -> "invalid checked Build publication",
+        |receiver|::Invocation::InvalidPublication { reason } ->
+            match reason {
+                1u8 -> "invalid checked Build publication (companion refused)",
+                2u8 -> "invalid checked Build publication (entry mismatch)",
+                3u8 -> "invalid checked Build publication (fingerprint mismatch)",
+                4u8 -> "invalid checked Build publication (call count overflow)",
+                5u8 -> "invalid checked Build publication (root count overflow)",
+                6u8 -> "invalid checked Build publication (provider count overflow)",
+                7u8 -> "invalid checked Build publication (group count overflow)",
+                8u8 -> "invalid checked Build publication (site pair overflow)",
+                9u8 -> "invalid checked Build publication (activation id exhausted)",
+                10u8 -> "invalid checked Build publication (call table invalid)",
+                11u8 -> "invalid checked Build publication (service prepare/describe mismatch)",
+                12u8 -> "invalid checked Build publication (native prepare/commit mismatch)",
+                13u8 -> "invalid checked Build publication (unsafe prepare/enable mismatch)",
+                14u8 -> "invalid checked Build publication (root bindings invalid)",
+                15u8 -> "invalid checked Build publication (provider bindings invalid)",
+                16u8 -> "invalid checked Build publication (group bindings invalid)",
+                20u8 -> "invalid checked Build publication (artifact section bounds)",
+                21u8 -> "invalid checked Build publication (module fingerprint mismatch)",
+                22u8 -> "invalid checked Build publication (module table count overflow)",
+                23u8 -> "invalid checked Build publication (read_for_execution failed)",
+                24u8 -> "invalid checked Build publication (advance bounds)",
+                25u8 -> "invalid checked Build publication (retained providers invalid)",
+                26u8 -> "invalid checked Build publication (retained groups invalid)",
+                27u8 -> "invalid checked Build publication (retained native invalid)",
+                28u8 -> "invalid checked Build publication (after_query invalid)",
+                30u8 -> "invalid checked Build publication (empty artifact or machine id)",
+                40u8 -> "invalid checked Build publication (query resume invalid)",
+                41u8 -> "invalid checked Build publication (bundled_query: not Query)",
+                42u8 -> "invalid checked Build publication (local_query: refused)",
+                43u8 -> "invalid checked Build publication (standalone: resume bounds)",
+                44u8 -> "invalid checked Build publication (standalone_query: name bounds)",
+                45u8 -> "invalid checked Build publication (standalone_query: check_once refused)",
+                46u8 -> "invalid checked Build publication (standalone_query: select_query invalid)",
+                47u8 -> "invalid checked Build publication (standalone_query: reply serial)",
+                48u8 -> "invalid checked Build publication (standalone_query: reply not Query)",
+                49u8 -> "invalid checked Build publication (standalone_query: reply_from_additional)",
+                _ -> "invalid checked Build publication"
+            },
         |receiver|::Invocation::InvalidReceiver -> "invalid Build receiver or proof policy",
         |receiver|::Invocation::MissingArguments -> "Build receiver has no arguments field",
         |receiver|::Invocation::InvalidArgument { .. } -> "Build arguments must be NUL-free UTF-8",

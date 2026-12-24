@@ -28,7 +28,7 @@ use {checked_program_to_psi}/production/build_requests.omg as source;
 use host/bindings/installed_requests.omg as installed;
 
 public data Invocation [copy] {
-    case InvalidPublication;
+    case InvalidPublication(reason: u8);
     case InvalidReceiver;
     case MissingArguments;
     case InvalidArgument(index: u64);
@@ -206,8 +206,9 @@ public machine invoke_compiled_build(
     product_text: @mutable [u8]
 ) -> Invocation
     terminates? {
-    transition |installed|::install(companion, selected, @fingerprint, session) {
-        false -> Invocation::InvalidPublication,
+    let install_code: u8 = |installed|::install_reason(companion, selected, @fingerprint, session);
+    transition install_code == 0u8 {
+        false -> Invocation::InvalidPublication { reason: install_code },
         true -> {
             let result: Invocation = launch(
                 artifact,
@@ -259,9 +260,10 @@ machine launch(
                 _ -> false
             };
             transition {
-                !bound || start > artifact.length || size > artifact.length - start -> Invocation::InvalidPublication,
-                !|closed|::digest32_eq(@summary.identity.program_fingerprint, @fingerprint) -> Invocation::InvalidPublication,
-                count > tables.machines.length || types > tables.structural_types.length || names > identities.length -> Invocation::InvalidPublication,
+                !bound || start > artifact.length || size > artifact.length - start -> Invocation::InvalidPublication { reason: 20u8 },
+                !|closed|::digest32_eq(@summary.identity.program_fingerprint, @fingerprint) -> Invocation::InvalidPublication { reason: 21u8 },
+                count > tables.machines.length || types > tables.structural_types.length || names > identities.length ->
+                    Invocation::InvalidPublication { reason: 22u8 },
                 _ -> {
                     session.program = summary.identity;
                     session.work_budget = work_budget;
@@ -338,7 +340,7 @@ machine launch(
                 }
             }
         },
-        _ -> Invocation::InvalidPublication
+        _ -> Invocation::InvalidPublication { reason: 23u8 }
     }
 }
 
@@ -364,7 +366,7 @@ machine advance(
     let receiver: u64 = session.host.receiver_type;
     transition {
         start > artifact.length || length > artifact.length - start || names > identities.length || types > tables.structural_types.length ->
-            Invocation::InvalidPublication,
+            Invocation::InvalidPublication { reason: 24u8 },
         count > session.calls.length || receiver == 0 -> Invocation::InvalidReceiver,
         _ -> {
             let semantic: @[u8] = @artifact[start..start + length];
@@ -396,12 +398,12 @@ machine advance(
                     transition {
                         !(completed in Invocation::Completed) -> completed,
                         !|providers|::retain(companion, @session.host.roots, session.last_activation, invocation.root_id, receiver, @mutable session.providers) ->
-                            Invocation::InvalidPublication,
+                            Invocation::InvalidPublication { reason: 25u8 },
                         !|groups|::retain(companion, @session.host.roots, session.last_activation, invocation.root_id, receiver, @mutable session.groups) ->
-                            Invocation::InvalidPublication,
+                            Invocation::InvalidPublication { reason: 26u8 },
                         !|native|::retain(companion, @session.host.roots, @session.host.native_bindings, session.last_activation, invocation.root_id, receiver, @mutable session.native) -> {
                             |installed|::clear(session);
-                            Invocation::InvalidPublication
+                            Invocation::InvalidPublication { reason: 27u8 }
                         },
                         _ -> completed
                     }
@@ -531,7 +533,7 @@ public machine after_query(
     let outcome: Invocation = match valid && consumed {
         false -> {
             vm.waiting.call.available = false;
-            Invocation::InvalidPublication
+            Invocation::InvalidPublication { reason: 28u8 }
         },
         true -> advance(artifact, companion, session, next, summary, identities, tables, vm, product_text)
     };

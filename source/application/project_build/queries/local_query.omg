@@ -41,7 +41,7 @@ machine refuse(
 ) -> |receiver|::Invocation {
     execution.vm.waiting.call.available = false;
     |installed|::clear(@mutable execution.dependencies);
-    |receiver|::Invocation::InvalidPublication
+    |receiver|::Invocation::InvalidPublication { reason: 42u8 }
 }
 
 // The only local Product entry available to this planner is the captured

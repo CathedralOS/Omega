@@ -114,7 +114,7 @@ public machine drive<'bytes, 'members>(
                     transition {
                         name.len == 0 || name.start > inputs.pool.length || name.len > inputs.pool.length - name.start ->
                             Progress::Finished {
-                                result: stop(execution, |receiver|::Invocation::InvalidPublication)
+                                result: stop(execution, |receiver|::Invocation::InvalidPublication { reason: 44u8 })
                             },
                         _ -> {
                             transition check_once(
@@ -128,7 +128,7 @@ public machine drive<'bytes, 'members>(
                                 ) {
                                 Attempt::Capacity -> Progress::Grow { paused: paused },
                                 Attempt::Refused -> Progress::Finished {
-                                        result: stop(execution, |receiver|::Invocation::InvalidPublication)
+                                        result: stop(execution, |receiver|::Invocation::InvalidPublication { reason: 45u8 })
                                     },
                                 Attempt::Complete -> {
                                     let next: |receiver|::Invocation = reply_checked(
@@ -175,7 +175,9 @@ machine select_query<'bytes, 'members>(
     execution: @|activation|::InterpreterWorkspace,
     work: @mutable Workspace
 ) -> Selection {
-    let invalid: Selection = Selection::Failed { reason: |receiver|::Invocation::InvalidPublication };
+    let invalid: Selection = Selection::Failed {
+        reason: |receiver|::Invocation::InvalidPublication { reason: 46u8 }
+    };
     transition {
         serial == 0 || serial != execution.dependencies.query_serial || owner == 0 || owner != execution.dependencies.last_activation -> invalid,
         length == 0 || length > execution.dependencies.query_name.length || length != execution.dependencies.query_length || variant != execution.dependencies.query_variant ->
@@ -249,9 +251,9 @@ machine reply_checked(
                 |receiver|::Invocation::Query { activation as prior, serial as consumed,.. } ->
                     match issued == prior && serial > consumed {
                         true -> next,
-                        false -> stop(execution, |receiver|::Invocation::InvalidPublication)
+                        false -> stop(execution, |receiver|::Invocation::InvalidPublication { reason: 47u8 })
                     },
-                _ -> stop(execution, |receiver|::Invocation::InvalidPublication)
+                _ -> stop(execution, |receiver|::Invocation::InvalidPublication { reason: 48u8 })
             },
         _ -> next
     }
@@ -272,7 +274,7 @@ machine reply_from_additional(
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
     terminates? {
-    let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication;
+    let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
     mutable restored: |syntax|::ParsedText;
     transition id == 0 || !|packed|::read(input_additional, id - 1, @mutable restored) {
         true -> stop(execution, invalid),
