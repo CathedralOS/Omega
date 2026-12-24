@@ -1993,6 +1993,36 @@ public machine test_direct_application_packs_owned_record_operands()
     require_ok(publication.publication.input.struct_ids[0] != publication.publication.input.struct_ids[1]);
 }
 
+public machine test_direct_application_reads_byte_sequence_field_and_length()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let found_source: @[u8] = "data Found<'input> { position: u64; bytes: @'input [u8]; } machine main() crashes? Trap { let buf: [u8; 4] = [1, 2, 3, 4]; let f: Found = Found { position: 1, bytes: @buf[1..3] }; transition f.position == 1 && f.bytes.length == 2 && f.bytes[0] == 2 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(found_source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let found_result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
+        "main",
+        2,
+        @workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    require_ok(found_result.ok && found_result.written > 0 && found_result.written <= bytes.length);
+    let sum_source: @[u8] = "data Seg { case Missing; case Bytes(val: u8); } machine main() crashes? Trap { let arr: [Seg; 2] = [Seg::Bytes { val: 7 }, Seg::Missing]; transition arr.length == 2 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(sum_source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let sum_result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
+        "main",
+        2,
+        @workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    require_ok(sum_result.ok && sum_result.written > 0 && sum_result.written <= bytes.length);
+    let missing_field: @[u8] = "data Found<'input> { position: u64; bytes: @'input [u8]; } machine main() crashes? Trap { let buf: [u8; 4] = [1, 2, 3, 4]; let f: Found = Found { position: 1, bytes: @buf[1..3] }; transition f.absent == 2 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(!(|envelope|::parse_through_check_text(missing_field, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 public machine test_direct_application_projects_a_call_result()
     satisfies ResolvePipelineTests::run
     crashes? Trap {

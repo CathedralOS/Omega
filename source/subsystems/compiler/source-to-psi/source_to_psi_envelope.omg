@@ -1889,8 +1889,8 @@ machine direct_field(
     let scalar: bool8 = |application|::scalar_field(typed, ty) || |application|::float_scalar(typed, ty);
     transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
             && (scalar || (allow_aggregate && (|application|::nominal_value(typed, ty) || |application|::fixed_nested_scalar_array(typed, ty)
-            || record_reference(typed, ty)))) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length
-            && id <= typed.expr_types.length {
+            || record_reference(typed, ty) || |application|::shared_bytes(@typed.pool, ty)))) && id > 0 && id <= roots.tables.expressions.count
+            && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
         false -> false,
         true -> {
             let receiver: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
@@ -2560,7 +2560,8 @@ machine argument_length(
             let ty: u32 = typed.expr_types[id - 1];
             let receiver: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
             (receiver in |values|::ExpressionNode::Name && |application|::shared_byte_list(@typed.pool, ty)) || ((receiver in |values|::ExpressionNode::Name
-                || receiver in |values|::ExpressionNode::Indexed) && |application|::shared_bytes(@typed.pool, ty))
+                || receiver in |values|::ExpressionNode::Indexed || receiver in |values|::ExpressionNode::Member || receiver in |values|::ExpressionNode::SavedSubject)
+                && |application|::shared_bytes(@typed.pool, ty))
         }
     }
 }

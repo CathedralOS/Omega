@@ -94,7 +94,7 @@ machine projected_loans(
             let row: |inputs|::Input = table.rows[index];
             let projection: |inputs|::Projection = row.projection;
             transition {
-                projection.position == 0 -> projected_loans(bytes, caller, callee, table, actual, recursive, remaining - 1),
+                projection.position == 0 || !|inputs|::writable(row.access) -> projected_loans(bytes, caller, callee, table, actual, recursive, remaining - 1),
                 row.place == 0 || row.place > caller.layout.first.length || callee.record_result.reference -> false,
                 _ -> {
                     let field: u64 = projection.position - 1;

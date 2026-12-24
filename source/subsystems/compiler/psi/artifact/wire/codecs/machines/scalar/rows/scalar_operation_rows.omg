@@ -349,11 +349,11 @@ public machine read_operands(
                 false -> |element_views|::read_collection(bytes, pos, op, locals, runtime_indices)
             } && (op.left == 0 || (|local_records|::is_open_view(locals, op.left) && !|local_records|::has_child_view(locals, op.left, true))
                 || !|local_records|::open_view_aliases(locals, op.left, true)),
-        (locals.open_reference != 0 || |local_records|::has_open_views(locals)) && ((storage_operation(op.kind) && !|call_operands|::returns_record(op.kind) && !(locals.open_reference == 0 && op.kind == |structural|::OP_ESTABLISH_RECORD)) || (unit_operation(op.kind) && op.kind != |scalar|::UNIT_CALL)) ->
+        (locals.open_reference != 0 || |local_records|::has_open_views(locals)) && ((storage_operation(op.kind) && !|call_operands|::returns_record(op.kind) && !(locals.open_reference == 0 && (op.kind == |structural|::OP_ESTABLISH_RECORD || |scalar|::local_constructor(op.kind) || op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY))) || (unit_operation(op.kind) && op.kind != |scalar|::UNIT_CALL)) ->
             false,
         locals.open_reference != 0 && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (|scalar|::local_record_operation(op.kind) || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
             false,
-        |local_records|::has_open_views(locals) && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && op.kind != |structural|::OP_ESTABLISH_RECORD && |scalar|::local_record_operation(op.kind) ->
+        |local_records|::has_open_views(locals) && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_BOOLEAN_STRUCTURAL_FIELD && !|scalar|::local_constructor(op.kind) && op.kind != |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY && |scalar|::local_record_operation(op.kind) ->
             false,
         produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].byte_view && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY ->
             false,
@@ -512,7 +512,7 @@ public machine read_operands(
                                 && |byte_views|::view_copy_fields_match(locals, layout, src_home, op.left, 0)
                         },
                         !home.byte_view && |local_records|::open_view_aliases(locals, source_id, true) -> false,
-                        home.byte_view && path.len != 0 -> false,
+                        home.byte_view && path.len != 0 && !field -> false,
                         path.len == 0 && home.element.tag != 0 -> {
                             op.constant = home.extent;
                             source_id > 0 && source_id <= locals.slots.length && |local_records|::pass_array(locals, source_id, |tags|::ACCESS_SHARED_BORROW)

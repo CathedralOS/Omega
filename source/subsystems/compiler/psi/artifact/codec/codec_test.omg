@@ -11486,6 +11486,54 @@ public machine test_program_interfaces_unbounded_slices(
 }
 
 // Only the full dispatch block needs an artifact as large as the semantic budget.
+public machine test_affine_sum_fixed_array_publication_and_refusal(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap {
+    |canon|::reset_publish_input(@mutable bufs.input);
+    let elem_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::Seg");
+    let arr_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "array(named(name(root::Seg)),literal(1))");
+    bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        name_start: elem_name,
+        name_len: 9u64,
+        shape_tag: |stype|::TAG_SUM,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        case_count: 1u64,
+        ..
+    };
+    bufs.input.structural_types[1] = |canon|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        name_start: arr_name,
+        name_len: 41u64,
+        has_type_coordinate: true,
+        shape_tag: |stype|::TAG_FIXED_ARRAY,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        target_type: 1u64,
+        array_length: 1u64,
+        ..
+    };
+    bufs.input.structural_type_count = 2u64;
+    bufs.input.struct_ids[0] = 1u64;
+    bufs.input.struct_id_count = 1u64;
+    // Positive: plain affine TAG_SUM fixed array is admitted.
+    require_ok(|canon|::push_fixed_array(@mutable bufs.input, 1u64, 2u64, 0u64, 1u64) != 0u64);
+    // Negative twin 1: linear claim sum element is refused.
+    bufs.input.structural_types[0].owns_linear_claim = true;
+    require_ok(|canon|::push_fixed_array(@mutable bufs.input, 2u64, 2u64, 0u64, 1u64) == 0u64);
+    bufs.input.structural_types[0].owns_linear_claim = false;
+    // Negative twin 2: non-descriptor cleanup sum element is refused.
+    bufs.input.structural_types[0].descriptor_cleanup = false;
+    require_ok(|canon|::push_fixed_array(@mutable bufs.input, 3u64, 2u64, 0u64, 1u64) == 0u64);
+}
+
 public data DispatchTestBufs {
     publication: PublishTestBufs;
     artifact: [u8; |canon|::CANONICAL_MAX_ARTIFACT_BYTES];

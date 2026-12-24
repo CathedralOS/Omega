@@ -248,7 +248,7 @@ machine inventory_rows(
                 !extent.ok || element >= index -> false,
                 records[element].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR || (extent.length > 0 && records[element].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY) ->
                     inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
-                extent.length == 0 || record_index(records, row.target_type, true) != element -> false,
+                extent.length == 0 || (record_index(records, row.target_type, true) != element && sum_index(records, row.target_type, true) != element) -> false,
                 _ -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1)
             }
         },
@@ -1393,6 +1393,19 @@ machine record_index(
     }
 }
 
+machine sum_index(
+    records: @[|catalog|::StructuralRow],
+    id: u64,
+    allow_affine: bool8
+) -> u64 {
+    let index: u64 = storage_index(records, id, 0);
+    transition {
+        index >= records.length -> records.length,
+        plain_sum(@records[index]) && (allow_affine || records[index].header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED) -> index,
+        _ -> records.length
+    }
+}
+
 machine local_reference(
     records: @[|catalog|::StructuralRow],
     index: u64,
@@ -1449,23 +1462,7 @@ machine read_storage(
             place.requirements = requirements(@row);
             place.first_case = locals.case_count;
             place.case_count = row.case_count;
-            transition {
-                row.clause_count != 0 && (row.payload_end >= row.end || row.end > bytes.length) -> false,
-                !reserve_discriminant(locals, true) || row.payload_end > bytes.length || row.header.shape.offset > row.payload_end -> false,
-                _ -> {
-                    let input: @[u8] = @bytes[..row.payload_end];
-                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
-                    let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
-                    count.status == |codec|::CODEC_OK && (count.value as u64) == row.case_count && read_cases(
-                        bytes,
-                        records,
-                        input,
-                        @mutable reader,
-                        locals,
-                        row.case_count
-                    )
-                }
-            }
+            read_sum_body(bytes, @row, records, locals, true)
         },
         records[index].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE -> {
             place.element_storage = byte_storage(bytes, records, 0);
@@ -1497,9 +1494,10 @@ machine read_storage(
             let extent: ArrayExtent = array_extent(bytes, @records[index], anonymous);
             place.extent = extent.length;
             let target: u64 = record_index(records, element, true);
+            let sum_target: u64 = sum_index(records, element, true);
             let row: u64 = storage_index(records, element, 0);
             transition {
-                !extent.ok || (target < records.length && place.extent == 0) -> false,
+                !extent.ok || ((target < records.length || sum_target < records.length) && place.extent == 0) -> false,
                 row < records.length && records[row].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
                     place.record_element = element;
                     place.dimensions[0] = place.extent;
@@ -1523,6 +1521,17 @@ machine read_storage(
                     place.fields_per_element = width;
                     ok_elem && locals.case_count == start_cases && locals.domains.count == start_domains && width > 0 && place.extent <= locals.scalars.length / width
                         && total <= locals.scalars.length -| start_scalars && repeat_fields(locals, width, total -| width)
+                },
+                sum_target < records.length -> {
+                    let start_scalars: u64 = locals.total;
+                    let start_domains: u64 = locals.domains.count;
+                    let ok_sum: bool8 = read_sum_body(bytes, @records[sum_target], records, locals, false);
+                    let width: u64 = locals.total -| start_scalars;
+                    let total: u64 = place.extent *| width;
+                    place.record_element = element;
+                    place.fields_per_element = width;
+                    ok_sum && locals.domains.count == start_domains && width > 0 && place.extent <= locals.scalars.length / width && total <= locals.scalars.length -| start_scalars
+                        && repeat_fields(locals, width, total -| width)
                 },
                 _ -> {
                     place.element_storage = element;
@@ -1759,6 +1768,158 @@ machine reserve_unit_leaf(
             };
             locals.total = index + 1;
             true
+        }
+    }
+}
+
+machine read_flat_sum_body(
+    bytes: @[u8],
+    row: @|catalog|::StructuralRow,
+    records: @[|catalog|::StructuralRow],
+    locals: @mutable Locals,
+    key: FieldKey
+) -> bool8 {
+    transition {
+        row.clause_count != 0 && (row.payload_end >= row.end || row.end > bytes.length) -> false,
+        !reserve_discriminant(locals, false) || row.payload_end > bytes.length || row.header.shape.offset > row.payload_end -> false,
+        _ -> {
+            let input: @[u8] = @bytes[..row.payload_end];
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
+            count.status == |codec|::CODEC_OK && (count.value as u64) == row.case_count && flat_cases(
+                bytes,
+                records,
+                input,
+                @mutable reader,
+                locals,
+                key,
+                row.case_count
+            )
+        }
+    }
+
+    machine flat_cases(
+        module_bytes: @[u8],
+        records: @[|catalog|::StructuralRow],
+        input: @[u8],
+        reader: @mutable |wire|::WireReader,
+        locals: @mutable Locals,
+        key: FieldKey,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let index: u64 = locals.case_count;
+        transition {
+            remaining == 0 -> reader.offset == input.length,
+            index >= locals.cases.length -> false,
+            _ -> {
+                mutable crow: CaseFields = case_header(reader, input);
+                transition crow.case_id == 0 {
+                    true -> false,
+                    false -> {
+                        let start: u64 = locals.total;
+                        crow.bit = 1u64 <<% index;
+                        crow.place_start = start;
+                        locals.cases[index] = crow;
+                        locals.case_count = index + 1;
+                        transition flat_fields(module_bytes, records, input, reader, locals, key, crow.count, 0u64) {
+                            false -> false,
+                            true -> {
+                                locals.cases[index].width = locals.total -| start;
+                                flat_cases(module_bytes, records, input, reader, locals, key, remaining - 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine flat_fields(
+        module_bytes: @[u8],
+        records: @[|catalog|::StructuralRow],
+        input: @[u8],
+        reader: @mutable |wire|::WireReader,
+        locals: @mutable Locals,
+        key: FieldKey,
+        remaining: u64,
+        previous: u64
+    ) -> bool8
+        terminates by remaining {
+        let first: u64 = locals.total;
+        let slot: u64 = locals.member_count;
+        mutable field: |fields|::FieldDeclaration;
+        transition {
+            remaining == 0 -> true,
+            reader.offset > input.length || slot >= locals.members.length || first >= locals.scalars.length || first >= locals.keys.length -> false,
+            |fields|::decode_field(input, reader.offset, @mutable field) != |codec|::CODEC_OK -> false,
+            field.header.field_id <= previous -> false,
+            field.header.relevance == |fields|::TAG_RELEVANCE_ERASED -> {
+                reader.offset = field.end;
+                flat_fields(module_bytes, records, input, reader, locals, key, remaining - 1, field.header.field_id)
+            },
+            field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> false,
+            _ -> {
+                reader.offset = field.end;
+                locals.members[slot] = Member {
+                    id: field.header.field_id,
+                    identity: field.header.identity as u64,
+                    first: first,
+                    next: slot + 1,
+                    child: slot + 1,
+                    ..
+                };
+                locals.member_count = slot + 1;
+                let ok: bool8 = match field.field_type {
+                    |fields|::FieldType::Scalar { value } -> {
+                        let carrier: |places|::ScalarTypeWire = match field.header.has_inline_carrier {
+                            true -> scalar_carrier(module_bytes, records, field.header.inline_carrier, true),
+                            false -> value
+                        };
+                        locals.scalars[first] = value;
+                        locals.total = first + 1;
+                        locals.keys[first] = key;
+                        local_scalar(value) && carrier.tag == value.tag && carrier.sub_tag == value.sub_tag && carrier.width_bits == value.width_bits
+                    },
+                    |fields|::FieldType::ByteSequence { carrier } ->
+                        valid_byte_view_field(module_bytes, records, @field, carrier) && reserve_byte_view_field(locals, @field, key, first, slot),
+                    |fields|::FieldType::PredicateByteSequence { value } ->
+                        |fields|::is_valid_nonempty_predicate_bits(value.predicate_bits) && valid_byte_view_field(module_bytes, records, @field, value.carrier)
+                            && reserve_byte_view_field(locals, @field, key, first, slot),
+                    _ -> false
+                };
+                locals.members[slot].width = locals.total -| first;
+                transition ok {
+                    false -> false,
+                    true -> flat_fields(module_bytes, records, input, reader, locals, key, remaining - 1, field.header.field_id)
+                }
+            }
+        }
+    }
+}
+
+machine read_sum_body(
+    bytes: @[u8],
+    row: @|catalog|::StructuralRow,
+    records: @[|catalog|::StructuralRow],
+    locals: @mutable Locals,
+    root: bool8
+) -> bool8 {
+    transition {
+        row.clause_count != 0 && (row.payload_end >= row.end || row.end > bytes.length) -> false,
+        !reserve_discriminant(locals, root) || row.payload_end > bytes.length || row.header.shape.offset > row.payload_end -> false,
+        _ -> {
+            let input: @[u8] = @bytes[..row.payload_end];
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
+            count.status == |codec|::CODEC_OK && (count.value as u64) == row.case_count && read_cases(
+                bytes,
+                records,
+                input,
+                @mutable reader,
+                locals,
+                row.case_count
+            )
         }
     }
 }
@@ -2000,11 +2161,24 @@ machine reserve_array_field(
             let anonymous: bool8 = row.header.declaration_identity == 0;
             let extent: u64 = array_extent(bytes, @row, anonymous).length;
             let inner: u64 = storage_index(records, row.target_type, 0);
+            let sum_target: u64 = sum_index(records, row.target_type, true);
             transition {
                 extent == 0 || extent > locals.scalars.length - first -> false,
                 inner < records.length && records[inner].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
                     locals.members[member_slot].array_dims[0] = extent as u16;
                     reserve_nested_array_field(bytes, records, locals, inner, key, member_slot, first, extent, 1)
+                },
+                sum_target < records.length -> {
+                    let start_domains: u64 = locals.domains.count;
+                    let ok_sum: bool8 = read_flat_sum_body(bytes, @records[sum_target], records, locals, key);
+                    let width: u64 = locals.total -| first;
+                    let total: u64 = extent *| width;
+                    locals.members[member_slot].array_rank = 1u8;
+                    locals.members[member_slot].array_dims[0] = extent as u16;
+                    locals.members[member_slot].storage = row.header.type_id;
+                    locals.members[member_slot].nested = true;
+                    ok_sum && locals.domains.count == start_domains && width > 0 && extent <= locals.scalars.length / width && total <= locals.scalars.length -| first
+                        && repeat_fields(locals, width, total -| width)
                 },
                 _ -> {
                     let scalar: |places|::ScalarTypeWire = scalar_carrier(bytes, records, row.target_type, anonymous);
@@ -2332,6 +2506,11 @@ machine read_fields(
                                 locals.keys[first] = key;
                                 local_scalar(value) && carrier.tag == value.tag && carrier.sub_tag == value.sub_tag && carrier.width_bits == value.width_bits
                             },
+                            |fields|::FieldType::ByteSequence { carrier } ->
+                                valid_byte_view_field(bytes, records, @field, carrier) && reserve_byte_view_field(locals, @field, key, first, slot),
+                            |fields|::FieldType::PredicateByteSequence { value } ->
+                                |fields|::is_valid_nonempty_predicate_bits(value.predicate_bits) && valid_byte_view_field(bytes, records, @field, value.carrier)
+                                    && reserve_byte_view_field(locals, @field, key, first, slot),
                             _ -> false
                         };
                         locals.members[slot].width = locals.total -| first;
@@ -2358,6 +2537,62 @@ machine scalar_carrier(
     transition index < records.length {
         true -> scalar_type(bytes, @records[index], anonymous),
         false -> |places|::ScalarTypeWire { .. }
+    }
+}
+
+machine valid_byte_view_field(
+    bytes: @[u8],
+    records: @[|catalog|::StructuralRow],
+    field: @|fields|::FieldDeclaration,
+    carrier: |fields|::ByteSequenceCarrierRecord
+) -> bool8 {
+    let carrier_ok: bool8 = carrier.tag == |fields|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |fields|::TAG_ACCESS_SHARED_BORROW;
+    transition {
+        !carrier_ok -> false,
+        !field.header.has_inline_carrier -> true,
+        _ -> {
+            let row_idx: u64 = storage_index(records, field.header.inline_carrier, 0);
+            row_idx < records.length && shared_bytes(bytes, @records[row_idx])
+        }
+    }
+}
+
+machine reserve_byte_view_field(
+    locals: @mutable Locals,
+    field: @|fields|::FieldDeclaration,
+    key: FieldKey,
+    first: u64,
+    member_slot: u64
+) -> bool8 {
+    let second: u64 = first +| 1;
+    transition {
+        first >= locals.scalars.length || first >= locals.keys.length || second >= locals.scalars.length || second >= locals.keys.length || member_slot >= locals.members.length ->
+            false,
+        _ -> {
+            locals.scalars[first] = |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_ADDRESS,
+                width_bits: 64,
+                ..
+            };
+            locals.scalars[second] = |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_UNSIGNED,
+                width_bits: 64,
+                ..
+            };
+            locals.keys[first] = key;
+            locals.keys[second] = key;
+            locals.total = second + 1;
+            match field.header.has_inline_carrier {
+                true -> {
+                    locals.members[member_slot].storage = field.header.inline_carrier;
+                    locals.members[member_slot].nested = true;
+                },
+                false -> {}
+            };
+            true
+        }
     }
 }
 
@@ -2704,10 +2939,13 @@ public machine read_record_elements(
             false,
         _ -> {
             let source_row: Place = locals.slots[source.place - 1];
+            let sum_ok: bool8 = source_row.requirements.end == 0 && live_sum(locals, source.place);
             let affine_element: bool8 = !is_write_only(locals, source.place) && source_row.live && !source_row.byte_literal && source_row.multiplicity == |tags|::MULTIPLICITY_AFFINE
-                && home.multiplicity == |tags|::MULTIPLICITY_AFFINE && source_row.case_count == 0 && source_row.extent == 0 && source_row.count > 0
+                && home.multiplicity == |tags|::MULTIPLICITY_AFFINE && (source_row.case_count == 0 || sum_ok) && source_row.extent == 0 && source_row.count > 0
                 && owns_root(locals, source.place);
-            transition !affine_element && !stable_record(locals, source.place) && !(home.rank > 1 && live_array(locals, source.place)) {
+            let copyable_sum: bool8 = !is_write_only(locals, source.place) && source_row.live && !source_row.byte_literal && source_row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+                && source_row.case_count != 0 && source_row.extent == 0 && source_row.count > 0 && sum_ok;
+            transition !affine_element && !copyable_sum && !stable_record(locals, source.place) && !(home.rank > 1 && live_array(locals, source.place)) {
                 true -> false,
                 false -> {
                     match affine_element {
