@@ -1314,7 +1314,20 @@ machine mrz_collect_premises_loop(
 
 machine mrz_empty_monomial(
 ) -> MrzMonomial {
-    zero_value::<MrzMonomial>()
+    let zero_key: MrzVarKey = MrzVarKey { carrier_id: 0u32, value_id: 0u32 };
+    MrzMonomial {
+        len: 0u64,
+        factors: [
+            zero_key,
+            zero_key,
+            zero_key,
+            zero_key,
+            zero_key,
+            zero_key,
+            zero_key,
+            zero_key
+        ]
+    }
 }
 
 machine mrz_monomial_cmp(
@@ -1469,11 +1482,6 @@ machine mrz_poly_copy_active(
             }
         }
     }
-}
-
-machine mrz_poly_fail(
-) -> MrzPolynomial {
-    zero_value::<MrzPolynomial>()
 }
 
 machine mrz_poly_add_term(
@@ -1999,21 +2007,21 @@ machine mrz_step_eval_scalar(
     }
 }
 
-// Single explicit-stack polynomial expander (zero `zero_value` on the 122 KiB workspace!).
-machine mrz_expand_dividend(
+// Single explicit-stack polynomial expander (zero `zero_value` anywhere in `proofs/`!).
+machine mrz_expand_dividend_into(
     math_terms: @[MrzMathTerm],
     scalar_terms: @[MrzScalarTerm],
     defs: @[MrzSelectedDef],
     def_count: u64,
-    dividend_index: u32
-) -> MrzPolynomial
+    dividend_index: u32,
+    delivered: @mutable MrzPolynomial
+) -> bool8
     requires def_count <= MRZ_MAX_PREMISES && def_count <= defs.length {
     mutable frames: [MrzEvalFrame; 48];
     mutable frame_polys: [MrzPolynomial; 48];
     mutable active_defs: [bool8; 32];
-    mutable delivered: MrzPolynomial = zero_value::<MrzPolynomial>();
-    mutable combine_scratch: MrzPolynomial = zero_value::<MrzPolynomial>();
-    mrz_poly_set_zero(@mutable delivered);
+    mutable combine_buf: [MrzPolynomial; 1];
+    mrz_poly_set_zero(delivered);
     clear_active_defs(@mutable active_defs[..], def_count, 0u64);
     frames[0u64] = MrzEvalFrame {
         frame_kind: MRZ_FRAME_EVAL_MATH,
@@ -2033,13 +2041,16 @@ machine mrz_expand_dividend(
         @mutable active_defs[..],
         1u64,
         false,
-        @mutable delivered,
-        @mutable combine_scratch,
+        delivered,
+        @mutable combine_buf[0u64],
         MRZ_MAX_EVAL_STEPS
     );
     transition ok {
-        true -> delivered,
-        false -> mrz_poly_fail()
+        true -> delivered.ok && delivered.len <= MRZ_MAX_MONOMIALS,
+        false -> {
+            mrz_poly_set_fail(delivered);
+            false
+        }
     }
 
     machine clear_active_defs(
@@ -2201,11 +2212,19 @@ machine mrz_verify_collected(
     transition state.overflowed || state.selected_def_len > MRZ_MAX_PREMISES || state.divisible_len > MRZ_MAX_PREMISES {
         true -> mrz_refuse(MRZ_CAPACITY_EXCEEDED),
         false -> {
-            let poly: MrzPolynomial = mrz_expand_dividend(math_terms, scalar_terms, @state.selected_defs[..], state.selected_def_len, dividend_index);
-            transition !poly.ok || poly.len > MRZ_MAX_MONOMIALS {
+            mutable poly_buf: [MrzPolynomial; 1];
+            let expanded_ok: bool8 = mrz_expand_dividend_into(
+                math_terms,
+                scalar_terms,
+                @state.selected_defs[..],
+                state.selected_def_len,
+                dividend_index,
+                @mutable poly_buf[0u64]
+            );
+            transition !expanded_ok || !poly_buf[0u64].ok || poly_buf[0u64].len > MRZ_MAX_MONOMIALS {
                 true -> mrz_refuse(MRZ_POLYNOMIAL_MISMATCH),
                 false ->
-                    match mrz_poly_divisible(@poly, poly.len, divisor_value, @state.divisible_vars[..], state.divisible_len, 0u64) {
+                    match mrz_poly_divisible(@poly_buf[0u64], poly_buf[0u64].len, divisor_value, @state.divisible_vars[..], state.divisible_len, 0u64) {
                         false -> mrz_refuse(MRZ_DIVISIBILITY_MISMATCH),
                         true ->
                             MathRemainderZeroProofResult {
@@ -2241,13 +2260,20 @@ public machine prove_math_remainder_zero(
             transition !resolved.found {
                 true -> mrz_refuse(MRZ_DIVISOR_MISMATCH),
                 false -> {
-                    mutable state: MrzCollectState = zero_value::<MrzCollectState>();
+                    mutable state_buf: [MrzCollectState; 1];
+                    state_buf[0u64].worklist_len = 0u64;
+                    state_buf[0u64].processed_len = 0u64;
+                    state_buf[0u64].divisible_len = 0u64;
+                    state_buf[0u64].selected_def_len = 0u64;
+                    state_buf[0u64].overflowed = false;
                     match resolved.has_fact_index {
                         true -> {
-                            state.premise_fact_indices[0u64] = resolved.fact_index;
-                            state.premise_count = 1u64;
+                            state_buf[0u64].premise_fact_indices[0u64] = resolved.fact_index;
+                            state_buf[0u64].premise_count = 1u64;
                         },
-                        false -> {}
+                        false -> {
+                            state_buf[0u64].premise_count = 0u64;
+                        }
                     };
                     let zero_key: MrzVarKey = MrzVarKey { carrier_id: 0u32, value_id: 0u32 };
                     let seed: MrzExpandCheckResult = mrz_check_and_collect_vars(
@@ -2257,15 +2283,15 @@ public machine prove_math_remainder_zero(
                         parts.dividend_index,
                         false,
                         zero_key,
-                        @mutable state.worklist[..],
+                        @mutable state_buf[0u64].worklist[..],
                         0u64
                     );
                     transition !seed.expandable {
                         true -> mrz_refuse(MRZ_POLYNOMIAL_MISMATCH),
                         false -> {
-                            state.worklist_len = seed.var_count;
-                            mrz_collect_premises_loop(math_terms, scalar_terms, facts, resolved.divisor_value, @mutable state, 0u64, MRZ_MAX_WORKLIST);
-                            mrz_verify_collected(math_terms, scalar_terms, @state, parts.dividend_index, resolved.divisor_value)
+                            state_buf[0u64].worklist_len = seed.var_count;
+                            mrz_collect_premises_loop(math_terms, scalar_terms, facts, resolved.divisor_value, @mutable state_buf[0u64], 0u64, MRZ_MAX_WORKLIST);
+                            mrz_verify_collected(math_terms, scalar_terms, @state_buf[0u64], parts.dividend_index, resolved.divisor_value)
                         }
                     }
                 }
