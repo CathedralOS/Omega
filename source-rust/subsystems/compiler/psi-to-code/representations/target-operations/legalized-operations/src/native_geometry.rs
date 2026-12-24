@@ -280,6 +280,10 @@ pub struct NativeInput<'a, T> {
     source: &'a T,
     geometry: &'a NativeGeometry<'a>,
     structural_results: std::sync::OnceLock<Vec<StructuralProducer>>, // Lazily populated and sorted by `place` on first `structural_result_instructions` call.
+    operation_index: std::sync::OnceLock<Vec<OperationProducer>>, // Lazily populated and sorted by `operation` on first `instructions_by_operation` call.
+    structural_places_index: std::sync::OnceLock<Vec<(semantic_vocabulary::PlaceId, usize)>>, // Sorted `(place, index into signature.structural_places)`.
+    structural_params_index: std::sync::OnceLock<Vec<StructuralParamEntry>>, // Sorted by `place`.
+    descriptor_use_candidates: std::sync::OnceLock<Vec<semantic_vocabulary::PlaceId>>, // Sorted superset of places that may require a materialized descriptor.
 }
 
 struct StructuralProducer {
@@ -288,17 +292,37 @@ struct StructuralProducer {
     position: usize, // Index into `source.blocks[block].instructions`.
 }
 
+struct OperationProducer {
+    operation: semantic_vocabulary::OperationId,
+    block: usize,
+    position: usize,
+}
+
+struct StructuralParamEntry {
+    place: semantic_vocabulary::PlaceId,
+    block: Option<usize>, // `None` for entry `signature.parameters`, `Some(idx)` for `source.blocks[idx].structural_parameters`.
+    position: usize,
+}
+
 impl<'a, T> NativeInput<'a, T> {
     pub fn new(source: &'a T, geometry: &'a NativeGeometry<'a>) -> Self {
         Self {
             source,
             geometry,
             structural_results: std::sync::OnceLock::new(),
+            operation_index: std::sync::OnceLock::new(),
+            structural_places_index: std::sync::OnceLock::new(),
+            structural_params_index: std::sync::OnceLock::new(),
+            descriptor_use_candidates: std::sync::OnceLock::new(),
         }
     }
 
     pub const fn geometry(&self) -> &'a NativeGeometry<'a> {
         self.geometry
+    }
+
+    pub const fn declarations(&self) -> NativeDeclarations<'a> {
+        NativeDeclarations(self.geometry)
     }
 }
 
@@ -342,6 +366,421 @@ impl<'a> NativeFunction<'a> {
             .iter()
             .take_while(move |row| row.place == place)
             .map(move |row| &source.blocks[row.block].instructions[row.position])
+    }
+
+    /// Every instruction with this `OperationId`, in block/instruction order, including duplicates.
+    pub fn instructions_by_operation(
+        &self,
+        operation: semantic_vocabulary::OperationId,
+    ) -> impl Iterator<Item = &'a crate::LegalizedScalarInstruction> + '_ {
+        let rows = self.operation_index.get_or_init(|| {
+            let mut rows = Vec::new();
+            for (block, body) in self.source.blocks.iter().enumerate() {
+                for (position, row) in body.instructions.iter().enumerate() {
+                    rows.push(OperationProducer {
+                        operation: row.operation,
+                        block,
+                        position,
+                    });
+                }
+            }
+            if !rows.is_sorted_by_key(|row| (row.operation, row.block, row.position)) {
+                rows.sort_unstable_by_key(|row| (row.operation, row.block, row.position));
+            }
+            rows
+        });
+        let first = rows.partition_point(|row| row.operation < operation);
+        let source = self.source;
+        rows[first..]
+            .iter()
+            .take_while(move |row| row.operation == operation)
+            .map(move |row| &source.blocks[row.block].instructions[row.position])
+    }
+
+    /// Every `StructuralPlaceDeclaration` for `place`, preserving duplicates for fail-closed checks.
+    pub fn structural_place_declarations(
+        &self,
+        place: semantic_vocabulary::PlaceId,
+    ) -> impl Iterator<Item = &'a terminal_psi::StructuralPlaceDeclaration> + '_ {
+        let rows = self.structural_places_index.get_or_init(|| {
+            let Some(signature) = self.source.structural.as_ref() else {
+                return Vec::new();
+            };
+            let mut rows: Vec<_> = signature
+                .structural_places
+                .iter()
+                .enumerate()
+                .map(|(index, declaration)| (declaration.id, index))
+                .collect();
+            if !rows.is_sorted_by_key(|&(id, index)| (id, index)) {
+                rows.sort_unstable_by_key(|&(id, index)| (id, index));
+            }
+            rows
+        });
+        let first = rows.partition_point(|&(id, _)| id < place);
+        let structural = self.source.structural.as_ref();
+        rows[first..]
+            .iter()
+            .take_while(move |&(id, _)| *id == place)
+            .filter_map(move |&(_, index)| structural.map(|sig| &sig.structural_places[index]))
+    }
+
+    /// Every entry or block structural parameter declaring `place`, preserving duplicates for fail-closed checks.
+    pub fn structural_parameters_for_place(
+        &self,
+        place: semantic_vocabulary::PlaceId,
+    ) -> impl Iterator<
+        Item = (
+            Option<semantic_vocabulary::BlockId>,
+            &'a terminal_psi::StructuralParameterDeclaration,
+        ),
+    > + '_ {
+        let rows = self.structural_params_index.get_or_init(|| {
+            let mut rows = Vec::new();
+            if let Some(signature) = self.source.structural.as_ref() {
+                for (position, parameter) in signature.parameters.iter().enumerate() {
+                    rows.push(StructuralParamEntry {
+                        place: parameter.semantic.place,
+                        block: None,
+                        position,
+                    });
+                }
+            }
+            for (block, body) in self.source.blocks.iter().enumerate() {
+                for (position, parameter) in body.structural_parameters.iter().enumerate() {
+                    rows.push(StructuralParamEntry {
+                        place: parameter.place,
+                        block: Some(block),
+                        position,
+                    });
+                }
+            }
+            if !rows.is_sorted_by_key(|row| row.place) {
+                rows.sort_unstable_by_key(|row| row.place);
+            }
+            rows
+        });
+        let first = rows.partition_point(|row| row.place < place);
+        let source = self.source;
+        rows[first..]
+            .iter()
+            .take_while(move |row| row.place == place)
+            .filter_map(move |entry| match entry.block {
+                None => source
+                    .structural
+                    .as_ref()
+                    .map(|sig| (None, &sig.parameters[entry.position].semantic)),
+                Some(block_idx) => {
+                    let body = &source.blocks[block_idx];
+                    Some((Some(body.id), &body.structural_parameters[entry.position]))
+                }
+            })
+    }
+
+    /// Conservative sorted superset of places that may require a materialized
+    /// view descriptor (matches every arm of `established_view_input::requires_descriptor`).
+    pub fn may_require_descriptor(&self, place: semantic_vocabulary::PlaceId) -> bool {
+        let places = self.descriptor_use_candidates.get_or_init(|| {
+            let mut out = Vec::new();
+            let push_arg = |out: &mut Vec<semantic_vocabulary::PlaceId>,
+                            argument: &crate::LegalizedScalarArgument| {
+                if let crate::LegalizedScalarArgument::Structural {
+                    semantic, target, ..
+                } = argument
+                    && (!semantic.path.is_empty() || target.shape == target.destination.shape)
+                {
+                    out.push(semantic.place);
+                }
+            };
+            for block in &self.source.blocks {
+                match &block.terminator {
+                    crate::LegalizedScalarTerminator::Jump { successor, .. } => {
+                        for binding in &successor.structural_bindings {
+                            out.push(binding.semantic.argument.place);
+                        }
+                    }
+                    crate::LegalizedScalarTerminator::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    } => {
+                        for binding in when_true
+                            .structural_bindings
+                            .iter()
+                            .chain(when_false.structural_bindings.iter())
+                        {
+                            out.push(binding.semantic.argument.place);
+                        }
+                    }
+                    crate::LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
+                        for argument in &call.arguments {
+                            push_arg(&mut out, argument);
+                        }
+                    }
+                    crate::LegalizedScalarTerminator::Return(returned)
+                    | crate::LegalizedScalarTerminator::ReturnCleanup { returned, .. } => {
+                        #[allow(
+                            clippy::wildcard_enum_match_arm,
+                            reason = "only SharedDescriptor and OperationResult variants require a descriptor"
+                        )]
+                        match &returned.value {
+                            crate::LegalizedScalarReturnValue::SharedDescriptor { place } => {
+                                out.push(*place);
+                            }
+                            crate::LegalizedScalarReturnValue::Structural {
+                                source:
+                                    crate::LegalizedStructuralCaseSource::OperationResult {
+                                        result, ..
+                                    },
+                            } => {
+                                out.push(result.place);
+                            }
+                            _ => {}
+                        }
+                    }
+                    crate::LegalizedScalarTerminator::EliminateEmpty { .. }
+                    | crate::LegalizedScalarTerminator::Crash { .. }
+                    | crate::LegalizedScalarTerminator::PrivilegeExit { .. }
+                    | crate::LegalizedScalarTerminator::ExternalCompletion { .. }
+                    | crate::LegalizedScalarTerminator::StructuralCase { .. } => {}
+                }
+                for row in &block.instructions {
+                    #[allow(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "subset query over full 110+ variant LegalizedScalarInstructionKind catalog for view descriptor uses"
+                    )]
+                    match &row.kind {
+                        crate::LegalizedScalarInstructionKind::Call(call) => {
+                            for argument in &call.arguments {
+                                push_arg(&mut out, argument);
+                            }
+                        }
+                        crate::LegalizedScalarInstructionKind::NormalizedForeignCall(call) => {
+                            for argument in &call.structural_arguments {
+                                out.push(argument.place);
+                            }
+                        }
+                        crate::LegalizedScalarInstructionKind::EstablishReference {
+                            source: argument,
+                            ..
+                        }
+                        | crate::LegalizedScalarInstructionKind::UpgradeMutability {
+                            source: argument,
+                            ..
+                        }
+                        | crate::LegalizedScalarInstructionKind::EstablishAccessReference {
+                            source: argument,
+                            ..
+                        } => out.push(argument.place),
+                        crate::LegalizedScalarInstructionKind::ByteSequenceLength {
+                            source, ..
+                        }
+                        | crate::LegalizedScalarInstructionKind::ElementViewLength {
+                            source, ..
+                        }
+                        | crate::LegalizedScalarInstructionKind::ByteSequenceSubslice {
+                            source,
+                            ..
+                        }
+                        | crate::LegalizedScalarInstructionKind::ElementViewSubslice {
+                            source,
+                            ..
+                        }
+                        | crate::LegalizedScalarInstructionKind::StructuralScalarFieldRead {
+                            source,
+                            ..
+                        }
+                        | crate::LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength {
+                            source,
+                            ..
+                        }
+                        | crate::LegalizedScalarInstructionKind::StructuralByteSequenceFieldRead {
+                            source,
+                            ..
+                        } => {
+                            if !source.path.is_empty() {
+                                out.push(source.place);
+                            }
+                        }
+                        crate::LegalizedScalarInstructionKind::ActivateTaskRegister {
+                            gdt,
+                            task_state,
+                            scratch,
+                            ..
+                        } => {
+                            for argument in [gdt, task_state, scratch] {
+                                if !argument.path.is_empty() {
+                                    out.push(argument.place);
+                                }
+                            }
+                        }
+                        crate::LegalizedScalarInstructionKind::ReloadSegmentDescriptors {
+                            gdt,
+                            scratch,
+                            ..
+                        } => {
+                            for argument in [gdt, scratch] {
+                                if !argument.path.is_empty() {
+                                    out.push(argument.place);
+                                }
+                            }
+                        }
+                        crate::LegalizedScalarInstructionKind::ObserveStorageLocation {
+                            source,
+                            path,
+                            ..
+                        }
+                        | crate::LegalizedScalarInstructionKind::GlobalDescriptorTable {
+                            source,
+                            path,
+                            ..
+                        }
+                        | crate::LegalizedScalarInstructionKind::FxState {
+                            source,
+                            path,
+                            ..
+                        }
+                        | crate::LegalizedScalarInstructionKind::PrimitiveScalarRead {
+                            source,
+                            path,
+                            ..
+                        } => {
+                            if !path.is_empty() {
+                                out.push(*source);
+                            }
+                        }
+                        crate::LegalizedScalarInstructionKind::EstablishRecord { fields, .. }
+                        | crate::LegalizedScalarInstructionKind::EstablishCase { fields, .. } => {
+                            for field in fields {
+                                if let terminal_psi::RecordFieldValue::Structural(argument) =
+                                    &field.value
+                                {
+                                    out.push(argument.place);
+                                }
+                            }
+                        }
+                        crate::LegalizedScalarInstructionKind::EstablishStructuralArray {
+                            elements,
+                            ..
+                        } => {
+                            for argument in elements {
+                                out.push(argument.place);
+                            }
+                        }
+                        crate::LegalizedScalarInstructionKind::StructuralByteViewFieldStore {
+                            source,
+                            ..
+                        }
+                        | crate::LegalizedScalarInstructionKind::StructuralLeafCopy {
+                            source,
+                            ..
+                        } => out.push(*source),
+                        crate::LegalizedScalarInstructionKind::PackedIntegerUnary {
+                            source, ..
+                        }
+                        | crate::LegalizedScalarInstructionKind::PackedFloatUnary {
+                            source, ..
+                        } => out.push(source.place),
+                        crate::LegalizedScalarInstructionKind::PackedIntegerBinary {
+                            left,
+                            right,
+                            ..
+                        }
+                        | crate::LegalizedScalarInstructionKind::PackedFloatBinary {
+                            left,
+                            right,
+                            ..
+                        } => {
+                            out.push(left.place);
+                            out.push(right.place);
+                        }
+                        crate::LegalizedScalarInstructionKind::PackedIntegerTernary {
+                            a,
+                            b,
+                            c,
+                            ..
+                        }
+                        | crate::LegalizedScalarInstructionKind::PackedFloatTernary {
+                            a,
+                            b,
+                            c,
+                            ..
+                        } => {
+                            out.push(a.place);
+                            out.push(b.place);
+                            out.push(c.place);
+                        }
+                        crate::LegalizedScalarInstructionKind::StoreStructuralField {
+                            value,
+                            ..
+                        } => out.push(*value),
+                        _ => {}
+                    }
+                }
+            }
+            if !out.is_sorted() {
+                out.sort_unstable();
+            }
+            out.dedup();
+            out
+        });
+        places.binary_search(&place).is_ok()
+    }
+}
+
+/// O(1) `StructuralDeclarations` adapter backed by `NativeGeometry::declaration`.
+#[derive(Clone, Copy)]
+pub struct NativeDeclarations<'a>(pub &'a NativeGeometry<'a>);
+
+impl<'a> terminal_semantics::StructuralDeclarations<'a> for NativeDeclarations<'a> {
+    fn find_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        self.0.declaration(id).ok()
+    }
+
+    fn any_with_id(
+        &self,
+        id: StructuralTypeId,
+        predicate: impl Fn(&StructuralTypeDeclaration) -> bool,
+    ) -> bool {
+        self.0.declaration(id).ok().is_some_and(predicate)
+    }
+
+    fn unique(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        self.0.declaration(id).ok()
+    }
+
+    fn representation_view(
+        &self,
+        view: StructuralTypeId,
+        stored: Option<ScalarType>,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        let declaration = self.0.declaration(view).ok()?;
+        terminal_semantics::representation_view_declaration(
+            std::iter::once(declaration),
+            view,
+            stored,
+        )
+    }
+
+    fn inline_carrier(
+        &self,
+        field: &terminal_psi::StructuralFieldDeclaration,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        if field.relevance.is_erased() {
+            return None;
+        }
+        let carrier = self.0.declaration(field.inline_carrier?).ok()?;
+        terminal_semantics::inline_carrier_declaration(std::iter::once(carrier), field)
+    }
+
+    fn leaf_declaration(
+        &self,
+        field_type: &StructuralFieldType,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        if let StructuralFieldType::Structural(id) = field_type {
+            return self.0.declaration(*id).ok();
+        }
+        field_type.leaf_declaration(self.0.iter())
     }
 }
 

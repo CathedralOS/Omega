@@ -686,13 +686,14 @@ pub(crate) fn call_result<'a>(
         | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. } => {
             owned_storage_shape(result.structural_type, source.geometry())?
         }
-        _ if terminal_semantics::descriptor_results::is_descriptor(
-            source.structural.as_ref()?.structural_types.iter(),
-            result.structural_type,
-        ) && matches!(
-            result.multiplicity,
-            terminal_psi::nonlinear_multiplicity_pair_pattern!()
-        ) =>
+        _ if source
+            .geometry()
+            .declaration(result.structural_type)
+            .is_ok_and(|d| d.shape.is_view_descriptor())
+            && matches!(
+                result.multiplicity,
+                terminal_psi::nonlinear_multiplicity_pair_pattern!()
+            ) =>
         {
             crate::instruction_selection::structural_inputs::structural_reference_input::shape(
                 result.structural_type,
@@ -833,14 +834,14 @@ pub(crate) fn returned_descriptor<'a>(
             terminal_psi::nonlinear_multiplicity_pair_pattern!()
         )
         || !terminal_semantics::view_descriptor_projected_qualifications(
-            signature.structural_types.iter(),
+            source.declarations(),
             declared.structural_type,
             &declared.projected_qualifications,
         )
-        || !terminal_semantics::descriptor_results::is_descriptor(
-            signature.structural_types.iter(),
-            identity,
-        )
+        || !source
+            .geometry()
+            .declaration(identity)
+            .is_ok_and(|d| d.shape.is_view_descriptor())
         || placement.shape != calling_conventions::ValueShape::integer(16, 8)
         || !(direct_fragments(placement) || indirect_result(placement).is_some())
     {

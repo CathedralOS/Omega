@@ -12,7 +12,7 @@ use semantic_vocabulary::{PlaceId, StructuralTypeId};
 use terminal_psi::{
     StructuralAccess, StructuralMultiplicity, StructuralPathSegment, StructuralTypeShape,
 };
-use terminal_semantics::descriptor_results::{descriptor_value_access, is_descriptor};
+use terminal_semantics::descriptor_results::descriptor_value_access_in;
 
 pub(crate) struct ReferenceAddress {
     pub(crate) place: PlaceId, // Root place holding the backing storage or source reference.
@@ -40,10 +40,13 @@ pub(crate) fn source_access(
         crate::instruction_selection::selection::arrival_parameter_input::parameter(function, place)
     {
         let access = if parameter.access == StructuralAccess::Owned
-            && is_descriptor(signature.structural_types.iter(), parameter.structural_type)
+            && function
+                .geometry()
+                .declaration(parameter.structural_type)
+                .is_ok_and(|d| d.shape.is_view_descriptor())
         {
-            descriptor_value_access(
-                signature.structural_types.iter(),
+            descriptor_value_access_in(
+                function.declarations(),
                 parameter.structural_type,
                 parameter.multiplicity,
             )?
@@ -61,7 +64,11 @@ pub(crate) fn source_access(
             function, place,
         )
     {
-        let access = if is_descriptor(signature.structural_types.iter(), result.structural_type) {
+        let access = if function
+            .geometry()
+            .declaration(result.structural_type)
+            .is_ok_and(|d| d.shape.is_view_descriptor())
+        {
             crate::instruction_selection::selection::established_view_input::view_access(
                 function, place,
             )?

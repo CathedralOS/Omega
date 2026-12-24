@@ -58,7 +58,7 @@ pub(crate) fn projection(
     byte_views: &[crate::instruction_selection::selection::byte_view_homes::ByteViewHomes],
 ) -> Option<crate::instruction_selection::selection::aggregate_result_input::BlockParameterProjection>
 {
-    let signature = source.structural.as_ref()?;
+    let _signature = source.structural.as_ref()?;
     if argument.access != parameter.access
         || !structural_storage_queries::address_joins::is_address_projection(&argument.path)
         || join(source, parameter.place)?.0 != target
@@ -90,7 +90,7 @@ pub(crate) fn projection(
     )?;
     if supplied.structural_type != root
         || !terminal_semantics::reference_source_projection_accessible(
-            signature.structural_types.iter(),
+            source.declarations(),
             root,
             supplied.multiplicity,
             supplied.access,
@@ -101,7 +101,7 @@ pub(crate) fn projection(
         return None;
     }
     if structural_storage_queries::address_joins::borrowed_referent_type(
-        signature.structural_types.iter(),
+        source.declarations(),
         root,
         &argument.path,
         argument.access,

@@ -461,9 +461,9 @@ fn shared_parameter_alias<'input>(
     {
         return None;
     }
-    let signature = function.structural.as_ref()?;
-    let copied = terminal_semantics::descriptor_results::descriptor_value_access(
-        signature.structural_types.iter(),
+    let _signature = function.structural.as_ref()?;
+    let copied = terminal_semantics::descriptor_results::descriptor_value_access_in(
+        function.declarations(),
         result.structural_type,
         result.multiplicity,
     )?;

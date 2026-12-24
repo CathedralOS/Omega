@@ -20,6 +20,7 @@ use terminal_psi::{
 pub(crate) fn shared_owner_view(
     argument: &StructuralArgument,
     declaration: &StructuralParameterDeclaration,
+    declaration_has_projected_qualifications: bool,
     destination: &TargetStructuralParameter,
     function: &optimization_unit::PsiOptimizationFunction,
     prepared: &PreparedFunctionSignature,
@@ -117,7 +118,7 @@ pub(crate) fn shared_owner_view(
     ) || multiplicity != StructuralMultiplicity::Unrestricted
         || !projected.is_empty()
         || declaration.multiplicity != StructuralMultiplicity::Unrestricted
-        || !declaration.projected_qualifications.is_empty()
+        || declaration_has_projected_qualifications
         || destination.shape != ValueShape::borrowed_reference(16, 8)
         || (destination.placement.shape != destination.shape && destination.placement.shape != ValueShape::integer(16, 8))
         // A bounded owned byte sequence stores an 8-byte length prefix before

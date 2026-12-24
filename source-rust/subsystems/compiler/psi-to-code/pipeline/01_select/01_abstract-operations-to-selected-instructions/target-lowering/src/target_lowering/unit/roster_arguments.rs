@@ -23,6 +23,8 @@ fn argument_type_mismatch(callee: MachineId, place: PlaceId) -> LoweringError {
 pub(crate) fn lower_structural_argument(
     argument: &terminal_psi::StructuralArgument,
     callee_parameter: &terminal_psi::StructuralParameterDeclaration,
+    callee_has_qualifications: bool,
+    callee_has_projected_qualifications: bool,
     shape: ValueShape,
     destination: &ValuePlacement,
     callee: MachineId,
@@ -280,8 +282,8 @@ pub(crate) fn lower_structural_argument(
                     | StructuralAccess::WriteOnlyBorrow
             )
             || callee_parameter.multiplicity != StructuralMultiplicity::Unrestricted
-            || (!presented_is_owner && !callee_parameter.qualifications.is_empty())
-            || !callee_parameter.projected_qualifications.is_empty()
+            || (!presented_is_owner && callee_has_qualifications)
+            || callee_has_projected_qualifications
             || !source_is_subloan
             || (!presented_is_owner && argument.access == StructuralAccess::WriteOnlyBorrow)
             || shape != expected_shape

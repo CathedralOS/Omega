@@ -77,13 +77,8 @@ pub(crate) fn parameter<'input>(
     if places.next().is_some() {
         return None;
     }
-    let mut parameters = signature
-        .parameters
-        .iter()
-        .map(|row| &row.semantic)
-        .chain(source.block_structural_parameters())
-        .filter(|parameter| parameter.place == place);
-    let parameter = parameters.next()?;
+    let mut parameters = source.structural_parameters_for_place(place);
+    let (_, parameter) = parameters.next()?;
     if parameters.next().is_some() {
         return None;
     }

@@ -155,7 +155,7 @@ pub(crate) fn validate_borrowed_argument(
             (target.root_structural_type == root
                 && matches!(
                     terminal_semantics::borrowed_referent_presentation(
-                        signature.structural_types.iter(),
+                        source.declarations(),
                         selected,
                         target.structural_type,
                     ),
@@ -204,9 +204,11 @@ pub(crate) fn validate_borrowed_argument(
             .or(aggregate_block_home.map(|(_, declaration)| declaration))
             .or(address_join.map(|(_, joined)| joined))
             .or_else(|| {
-                source.block_structural_parameters().find(|parameter| {
-                    parameter.place == semantic.place
-                        && source
+                source
+                    .structural_parameters_for_place(semantic.place)
+                    .filter_map(|(block, parameter)| block.map(|_| parameter))
+                    .find(|parameter| {
+                        source
                             .geometry()
                             .declaration(parameter.structural_type)
                             .ok()
@@ -218,7 +220,7 @@ pub(crate) fn validate_borrowed_argument(
                                     )
                                 )
                             })
-                })
+                    })
             })
     } else {
         None
@@ -272,12 +274,10 @@ pub(crate) fn validate_borrowed_argument(
             )
         })
         .and_then(|view_type| {
-            let formal = signature
-                .parameters
-                .iter()
-                .map(|parameter| &parameter.semantic)
-                .chain(source.block_structural_parameters())
-                .find(|parameter| parameter.place == semantic.place);
+            let formal = source
+                .structural_parameters_for_place(semantic.place)
+                .next()
+                .map(|(_, parameter)| parameter);
             let (selected, offset, elements) = runtime_borrowed_projection_at(
                 view_type,
                 formal,
@@ -288,7 +288,7 @@ pub(crate) fn validate_borrowed_argument(
             )?;
             if target.root_structural_type != view_type
                 || !terminal_semantics::borrowed_referent_matches(
-                    signature.structural_types.iter(),
+                    source.declarations(),
                     selected,
                     target.structural_type,
                 )
@@ -312,7 +312,7 @@ pub(crate) fn validate_borrowed_argument(
         .or_else(|| internal_borrow_shape(target.structural_type, source.geometry()))?;
     let block_forward = semantic.path.is_empty()
         && terminal_semantics::borrowed_referent_presentation(
-            signature.structural_types.iter(),
+            source.declarations(),
             target.root_structural_type,
             target.structural_type,
         ) == Some(terminal_semantics::BorrowedReferentPresentation::Unchanged)
@@ -346,7 +346,7 @@ pub(crate) fn validate_borrowed_argument(
             )?;
             if target.root_structural_type != joined.structural_type
                 || !terminal_semantics::borrowed_referent_matches(
-                    signature.structural_types.iter(),
+                    source.declarations(),
                     selected,
                     target.structural_type,
                 )
@@ -363,11 +363,8 @@ pub(crate) fn validate_borrowed_argument(
         shape
     } else if block_forward
         && aggregate_block_home.is_none_or(|(_, declaration)| {
-            terminal_semantics::descriptor_parameter_access(
-                declaration,
-                signature.structural_types.iter(),
-            )
-            .is_some()
+            terminal_semantics::descriptor_parameter_access(declaration, source.declarations())
+                .is_some()
         })
     {
         destination_shape
@@ -592,7 +589,7 @@ fn projected_loan_shape(
     if semantic.path.is_empty()
         && (root.structural_type == target.structural_type
             || terminal_semantics::descriptor_reborrow_matches(
-                signature.structural_types.iter(),
+                source.declarations(),
                 root.structural_type,
                 root.access,
                 Some(root.access),

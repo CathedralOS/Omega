@@ -163,6 +163,7 @@ pub(crate) struct LiveStructuralHome<'a> {
     pub(crate) origin: LiveStructuralHomeOrigin<'a>,
     pub(crate) shape: calling_conventions::ValueShape,
     pub(crate) layout: LiveHomeLayout,
+    pub(crate) primitive_local: bool,
 }
 
 impl<'a> LiveStructuralHome<'a> {
@@ -176,6 +177,21 @@ impl<'a> LiveStructuralHome<'a> {
             origin: LiveStructuralHomeOrigin::OperationResult { operation, result },
             shape,
             layout: LiveHomeLayout::Standard,
+            primitive_local: false,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn primitive_local(
+        operation: OperationId,
+        result: &'a terminal_psi::StructuralOperationResult,
+        shape: calling_conventions::ValueShape,
+    ) -> Self {
+        Self {
+            origin: LiveStructuralHomeOrigin::OperationResult { operation, result },
+            shape,
+            layout: LiveHomeLayout::Standard,
+            primitive_local: true,
         }
     }
 
@@ -189,6 +205,7 @@ impl<'a> LiveStructuralHome<'a> {
             origin: LiveStructuralHomeOrigin::OwnedOperationResult { operation, result },
             shape,
             layout: LiveHomeLayout::Standard,
+            primitive_local: false,
         }
     }
 
@@ -203,6 +220,7 @@ impl<'a> LiveStructuralHome<'a> {
             origin: LiveStructuralHomeOrigin::OperationResult { operation, result },
             shape,
             layout: LiveHomeLayout::Custom(layout),
+            primitive_local: false,
         }
     }
 
@@ -216,6 +234,7 @@ impl<'a> LiveStructuralHome<'a> {
             origin: LiveStructuralHomeOrigin::BlockParameter { block, declaration },
             shape,
             layout: LiveHomeLayout::Standard,
+            primitive_local: false,
         }
     }
 
