@@ -2606,6 +2606,25 @@ public machine sum_bounded_by(
     )
 }
 
+machine field_or_operand_subject(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    value: u32
+) -> |ir|::GuardSubject {
+    let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
+    let row: |ir|::LoweredInst = instruction(program, unwrapped);
+    match unwrapped != 0u32 && row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b < 4294967295u32 {
+        true -> {
+            let root: u32 = |record_limits|::stable_record(program, facts, row.arg_a);
+            match root != 0u32 {
+                true -> |ir|::GuardSubject { local: root, field: row.arg_b + 1u32, is_length: false },
+                false -> |ir|::GuardSubject { .. }
+            }
+        },
+        false -> operand_subject(program, facts, value)
+    }
+}
+
 public machine difference_bound_fits_sum(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -2614,8 +2633,8 @@ public machine difference_bound_fits_sum(
     a_val: u32,
     b_val: u32
 ) -> bool8 {
-    let a_subj: |ir|::GuardSubject = operand_subject(program, facts, a_val);
-    let b_subj: |ir|::GuardSubject = operand_subject(program, facts, b_val);
+    let a_subj: |ir|::GuardSubject = field_or_operand_subject(program, facts, a_val);
+    let b_subj: |ir|::GuardSubject = field_or_operand_subject(program, facts, b_val);
     guard_fits(program, machine_idx, carrier, a_subj, b_subj, program.guard_count)
 
     machine guard_fits(
@@ -2633,12 +2652,13 @@ public machine difference_bound_fits_sum(
                 let guard: |ir|::EntryGuard = program.guards[remaining - 1u64];
                 let matched: bool8 = guard.machine_id == machine_idx && guard.carrier == carrier && match guard.predicate {
                     |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
-                        value.field == 0 && lower.field == 0 && upper.field == 0 && upper.local != 0u32 && ((value.local == b_subj.local && value.is_length == b_subj.is_length
-                            && lower.local == a_subj.local && lower.is_length == a_subj.is_length) || (value.local == a_subj.local && value.is_length == a_subj.is_length
-                            && lower.local == b_subj.local && lower.is_length == b_subj.is_length)),
+                        upper.field == 0 && upper.local != 0u32 && ((value.local == b_subj.local && value.field == b_subj.field && value.is_length == b_subj.is_length
+                            && lower.local == a_subj.local && lower.field == a_subj.field && lower.is_length == a_subj.is_length) || (value.local == a_subj.local
+                            && value.field == a_subj.field && value.is_length == a_subj.is_length && lower.local == b_subj.local && lower.field == b_subj.field
+                            && lower.is_length == b_subj.is_length)),
                     |ir|::ScalarGuard::NoWrap { base, length, strict_u64 } ->
-                        strict_u64 && base.field == 0 && length.field == 0 && !a_subj.is_length && !b_subj.is_length && ((base.local == a_subj.local
-                            && length.local == b_subj.local) || (base.local == b_subj.local && length.local == a_subj.local)),
+                        strict_u64 && base.field == 0 && length.field == 0 && a_subj.field == 0 && b_subj.field == 0 && !a_subj.is_length && !b_subj.is_length
+                            && ((base.local == a_subj.local && length.local == b_subj.local) || (base.local == b_subj.local && length.local == a_subj.local)),
                     _ -> false
                 };
                 transition matched {
