@@ -41,8 +41,7 @@ pub use build_recheck::{
 
 use diagnostics::Diagnostic;
 use package_compilation::source_assembly::{
-    AssembledSyntax, DeferredProductSources, ImmutableSourceParseCheckpoint, PreparedSyntaxClosure,
-    ProductEntrySources,
+    AssembledSyntax, DeferredProductSources, ImmutableSourceParseCheckpoint, ProductEntrySources,
 };
 use package_compilation::source_imports::SuppliedBuildLibrary;
 use package_compilation::{BuildExecutionInputs, CapturedLocalSource, PackageCompilationInputs};
@@ -1113,28 +1112,11 @@ impl PlanningSource {
     }
 
     pub(super) fn open_unchecked(
-        self,
-        evaluated: EvaluatedBuild,
-        inputs: Option<&PackageCompilationInputs>,
-        exclude_product_subject: bool,
-        observe_file_imports: bool,
-    ) -> Result<PlannedProduct, CompileFailure> {
-        self.open_unchecked_with_prepared_closure(
-            evaluated,
-            inputs,
-            exclude_product_subject,
-            observe_file_imports,
-            None,
-        )
-    }
-
-    fn open_unchecked_with_prepared_closure(
         mut self,
         evaluated: EvaluatedBuild,
         inputs: Option<&PackageCompilationInputs>,
         exclude_product_subject: bool,
         observe_file_imports: bool,
-        prepared_closure: Option<PreparedSyntaxClosure>,
     ) -> Result<PlannedProduct, CompileFailure> {
         for library in self.supplied_libraries.iter() {
             let joined = inputs.ok_or_else(|| {
@@ -1144,7 +1126,7 @@ impl PlanningSource {
         }
         let source = self
             .deferred
-            .assemble_with_prepared_closure(
+            .assemble(
                 inputs,
                 ProductEntrySources {
                     bindings: &evaluated.configuration.root_binding_requests,
@@ -1157,7 +1139,6 @@ impl PlanningSource {
                 &evaluated.interpreter_providers,
                 &mut self.timings,
                 &mut *self.preparation.catalogue()?,
-                prepared_closure,
             )
             .map_err(|diagnostics| {
                 CompileFailure::source_completion(

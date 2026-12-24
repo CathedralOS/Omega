@@ -625,19 +625,19 @@ fn cold_dependency_fixture(
     directory
 }
 #[test]
-fn cold_dependency_open() {
+fn cold_dependency_open_reproduces_the_product() {
     let directory = cold_dependency_fixture(100);
     let root = directory.path().canonicalize().unwrap();
-    let open = |run_id| measure_cold_dependency_open(&root, run_id);
-    assert_same_product(&open(1), &open(16));
+    let first = measure_cold_dependency_open(&root);
+    assert_same_product(&first, &measure_cold_dependency_open(&root));
 }
 
 #[test]
-fn compiler_foundation_open_preserves_product_across_worker_counts() {
+fn compiler_foundation_open_reproduces_the_product() {
     configure_library();
     let entry = fixture_repository::root().join("source/subsystems/compiler/foundation/build.omg");
     let profile = TargetProfile::WindowsX64;
-    let open = |workers| {
+    let open = || {
         let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
             "foundation-open",
             false,
@@ -652,19 +652,18 @@ fn compiler_foundation_open_preserves_product_across_worker_counts() {
             Default::default(),
         )
         .unwrap();
-        let _ = workers;
         products.into_single().unwrap().0
     };
-    let serial = open(1);
+    let first = open();
     assert!(
-        serial
+        first
             .package_inputs()
             .unwrap()
             .dependency_build_handoffs()
             .next()
             .is_some()
     );
-    assert_same_product(&serial, &open(16));
+    assert_same_product(&first, &open());
 }
 
 fn assert_same_product(
@@ -691,10 +690,7 @@ fn assert_same_product(
     );
 }
 
-fn measure_cold_dependency_open(
-    root: &std::path::Path,
-    workers: usize,
-) -> project_build::PlannedProduct {
+fn measure_cold_dependency_open(root: &std::path::Path) -> project_build::PlannedProduct {
     use package_manager::project::{ProjectInput, open_products};
     let entry = root.join("build.omg");
     let profile = TargetProfile::WindowsX64;
@@ -746,7 +742,7 @@ fn measure_cold_dependency_open(
         .unwrap();
     assert_eq!(checked.measurements, 100);
     assert!(checked.output_units.unwrap() >= 100);
-    eprintln!("{workers} workers, Open {elapsed:?}");
+    eprintln!("Open {elapsed:?}");
     for phase in products
         .open_timings()
         .phases()

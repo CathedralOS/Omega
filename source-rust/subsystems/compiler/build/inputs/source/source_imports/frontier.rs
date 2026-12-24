@@ -702,7 +702,7 @@ impl SourceStorage {
         }
         // Single-pass owner metadata resolution for every Product-scope path in
         // `frontier`: collect unique unexpanded owners, batch-populate missing
-        // shared base inventories in parallel, then answer every owner in exact
+        // shared base inventories, then answer every owner in exact
         // canonical frontier order without repeating nested/mount lookups.
         struct OwnerPrep {
             root: PathBuf,
@@ -809,7 +809,7 @@ impl SourceStorage {
         let owner_preps: Vec<OwnerPrep> = unique_roots.into_iter().map(build_owner_prep).collect();
 
         // Batch-populate missing shared inventories for all unexpanded owners in
-        // one parallel pass when more than one owner needs discovery.
+        // one pass when more than one owner needs discovery.
         let mut pending = Vec::new();
         {
             let entries = self
