@@ -58,24 +58,15 @@ public machine test_call_frame_transfer_and_contract()
     };
 
     // Borrowed + Linear owned skips caller affine-frontier cloning, retires place 2.
-    let no_clone: |cf|::TransferPlan = |cf|::plan_transferred_call_sources([borrowed, linear_owned, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b], 2u64);
+    let no_clone_args: [|cf|::CallArgBinding; 2] = [borrowed, linear_owned];
+    mutable retired_buf: [u64; 4];
+    let no_clone: |cf|::TransferPlanSliceOutcome = |cf|::plan_transferred_call_sources_slices(@no_clone_args[..], 2u64, @mutable retired_buf[..]);
     assert_true(no_clone.status == |cf|::FRAME_OK && !no_clone.needs_frontier_clone);
-    assert_true(no_clone.retired_count == 1u64 && no_clone.retired_places[0u64] == 2u64);
+    assert_true(no_clone.retired_count == 1u64 && retired_buf[0u64] == 2u64);
 
     // Affine owned triggers frontier clone and deduplicates duplicate place IDs.
-    let with_aff: |cf|::TransferPlan = |cf|::plan_transferred_call_sources(
-        [
-            affine_owned,
-            affine_owned,
-            empty_b,
-            empty_b,
-            empty_b,
-            empty_b,
-            empty_b,
-            empty_b
-        ],
-        2u64
-    );
+    let aff_args: [|cf|::CallArgBinding; 2] = [affine_owned, affine_owned];
+    let with_aff: |cf|::TransferPlanSliceOutcome = |cf|::plan_transferred_call_sources_slices(@aff_args[..], 2u64, @mutable retired_buf[..]);
     assert_true(with_aff.status == |cf|::FRAME_OK && with_aff.needs_frontier_clone && with_aff.retired_count == 1u64);
 
     assert_true(|cf|::validate_structural_result_call(10u64, 10u64, |cf|::MULT_LINEAR, |cf|::MULT_LINEAR, true, true, false, false) == |cf|::FRAME_OK);
@@ -84,7 +75,8 @@ public machine test_call_frame_transfer_and_contract()
     assert_true(|cf|::validate_structural_result_call(10u64, 10u64, 99u64, 99u64, true, true, false, false) == |cf|::FRAME_CONTRACT_MISMATCH);
 
     // Over-capacity count and unknown access/multiplicity tags fail closed.
-    let too_many: |cf|::TransferPlan = |cf|::plan_transferred_call_sources([empty_b, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b], 9u64);
+    let one_empty: [|cf|::CallArgBinding; 1] = [empty_b];
+    let too_many: |cf|::TransferPlanSliceOutcome = |cf|::plan_transferred_call_sources_slices(@one_empty[..], 2u64, @mutable retired_buf[..]);
     assert_true(too_many.status == |cf|::FRAME_INVALID_INPUT);
     let bad_access: |cf|::CallArgBinding = |cf|::CallArgBinding {
         source_place: 4u64,
@@ -93,23 +85,13 @@ public machine test_call_frame_transfer_and_contract()
         param_multiplicity: |cf|::MULT_LINEAR,
         source_live: true
     };
-    assert_true(|cf|::plan_transferred_call_sources([bad_access, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b], 1u64).status == |cf|::FRAME_INVALID_INPUT);
+    let bad_args: [|cf|::CallArgBinding; 1] = [bad_access];
+    assert_true(|cf|::plan_transferred_call_sources_slices(@bad_args[..], 1u64, @mutable retired_buf[..]).status == |cf|::FRAME_INVALID_INPUT);
 }
 
 public machine test_component_contents_rehoming()
     satisfies InterpreterCallFramesTests::run
     crashes? Trap {
-    let z: |cc|::PathStepSpec = |cc|::PathStepSpec {
-        kind: |cc|::SEG_FIELD,
-        source_owner: 1u64,
-        dest_owner: 1u64,
-        identity_absent: false,
-        mapped_id: 0u64,
-        is_erased: false,
-        element_index: 0u64,
-        source_array_len: 0u64,
-        dest_array_len: 0u64
-    };
     let s_case: |cc|::PathStepSpec = |cc|::PathStepSpec {
         kind: |cc|::SEG_CASE,
         source_owner: 7u64,
@@ -156,14 +138,18 @@ public machine test_component_contents_rehoming()
     };
 
     // Case -> Field -> FixedIndex rehomes cleanly.
-    let ok: |cc|::RehomeResult = |cc|::rehome_component_path([s_case, s_field, s_idx, z, z, z, z, z], 3u64);
+    let ok_steps: [|cc|::PathStepSpec; 3] = [s_case, s_field, s_idx];
+    mutable mapped_ids: [u64; 4];
+    let ok: |cc|::RehomeSliceOutcome = |cc|::rehome_component_path_slices(@ok_steps[..], 3u64, @mutable mapped_ids[..]);
     assert_true(ok.status == |cc|::REHOME_OK && ok.out_len == 3u64);
-    assert_true(ok.mapped_ids[0u64] == 101u64 && ok.mapped_ids[1u64] == 202u64 && ok.mapped_ids[2u64] == 2u64);
+    assert_true(mapped_ids[0u64] == 101u64 && mapped_ids[1u64] == 202u64 && mapped_ids[2u64] == 2u64);
 
     // Dangling trailing Case fails malformed; Referent crossing fails explicitly.
-    let dangling: |cc|::RehomeResult = |cc|::rehome_component_path([s_case, z, z, z, z, z, z, z], 1u64);
+    let dangling_steps: [|cc|::PathStepSpec; 1] = [s_case];
+    let dangling: |cc|::RehomeSliceOutcome = |cc|::rehome_component_path_slices(@dangling_steps[..], 1u64, @mutable mapped_ids[..]);
     assert_true(dangling.status == |cc|::REHOME_MALFORMED);
-    let crossed: |cc|::RehomeResult = |cc|::rehome_component_path([s_ref, z, z, z, z, z, z, z], 1u64);
+    let crossed_steps: [|cc|::PathStepSpec; 1] = [s_ref];
+    let crossed: |cc|::RehomeSliceOutcome = |cc|::rehome_component_path_slices(@crossed_steps[..], 1u64, @mutable mapped_ids[..]);
     assert_true(crossed.status == |cc|::REHOME_REFERENT_CROSSING);
 }
 
@@ -176,16 +162,16 @@ public machine test_component_scalar_loans_and_addresses()
     assert_true(|csa|::loan_is_writable(|csa|::BORROW_SHARED, true));
     assert_true(!|csa|::loan_is_writable(|csa|::BORROW_SHARED, false));
 
-    let m0: |csa|::BorrowedAddrMap = |csa|::empty_addr_map();
-    let i1: |csa|::AddrInsertOutcome = |csa|::insert_borrowed_address(m0, 10u64, 4096u64);
-    assert_true(i1.status == |csa|::ADDR_OK && i1.cloned_address && i1.map.len == 1u64);
+    mutable addr_entries: [|csa|::BorrowedAddrEntry; 4];
+    let i1: |csa|::AddrInsertSliceOutcome = |csa|::insert_borrowed_address_slice(@mutable addr_entries[..], 0u64, 10u64, 4096u64);
+    assert_true(i1.status == |csa|::ADDR_OK && i1.cloned_address && i1.entry_count == 1u64);
 
     // Re-inserting same key+address succeeds with zero clone.
-    let i2: |csa|::AddrInsertOutcome = |csa|::insert_borrowed_address(i1.map, 10u64, 4096u64);
-    assert_true(i2.status == |csa|::ADDR_OK && !i2.cloned_address && i2.map.len == 1u64);
+    let i2: |csa|::AddrInsertSliceOutcome = |csa|::insert_borrowed_address_slice(@mutable addr_entries[..], i1.entry_count, 10u64, 4096u64);
+    assert_true(i2.status == |csa|::ADDR_OK && !i2.cloned_address && i2.entry_count == 1u64);
 
     // Conflicting address for existing key fails cleanly.
-    let bad: |csa|::AddrInsertOutcome = |csa|::insert_borrowed_address(i2.map, 10u64, 8192u64);
+    let bad: |csa|::AddrInsertSliceOutcome = |csa|::insert_borrowed_address_slice(@mutable addr_entries[..], i2.entry_count, 10u64, 8192u64);
     assert_true(bad.status == |csa|::ADDR_CONFLICT);
 
     // Aligned destination-leaf lookup hits in O(1); reordered falls back to binary search.
@@ -222,11 +208,11 @@ public machine test_component_scalar_loans_and_addresses()
     assert_true(!|csa|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 0u64, 50u64).matched);
 
     // Multi-entry tail hit and conflict fast paths.
-    let i3: |csa|::AddrInsertOutcome = |csa|::insert_borrowed_address(i2.map, 20u64, 8192u64);
-    assert_true(i3.status == |csa|::ADDR_OK && i3.cloned_address && i3.map.len == 2u64);
-    let i4: |csa|::AddrInsertOutcome = |csa|::insert_borrowed_address(i3.map, 20u64, 8192u64);
-    assert_true(i4.status == |csa|::ADDR_OK && !i4.cloned_address && i4.map.len == 2u64);
-    let tail_bad: |csa|::AddrInsertOutcome = |csa|::insert_borrowed_address(i4.map, 20u64, 12288u64);
+    let i3: |csa|::AddrInsertSliceOutcome = |csa|::insert_borrowed_address_slice(@mutable addr_entries[..], i2.entry_count, 20u64, 8192u64);
+    assert_true(i3.status == |csa|::ADDR_OK && i3.cloned_address && i3.entry_count == 2u64);
+    let i4: |csa|::AddrInsertSliceOutcome = |csa|::insert_borrowed_address_slice(@mutable addr_entries[..], i3.entry_count, 20u64, 8192u64);
+    assert_true(i4.status == |csa|::ADDR_OK && !i4.cloned_address && i4.entry_count == 2u64);
+    let tail_bad: |csa|::AddrInsertSliceOutcome = |csa|::insert_borrowed_address_slice(@mutable addr_entries[..], i4.entry_count, 20u64, 12288u64);
     assert_true(tail_bad.status == |csa|::ADDR_CONFLICT);
 }
 

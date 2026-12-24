@@ -326,24 +326,13 @@ public machine push_and_validate_call_frame(
                     let delta_start: |fdelta|::CleanupDeltaState = |fdelta|::CleanupDeltaState { base_mask: 0u64, added_mask: 0u64, removed_mask: 0u64 };
                     let delta_added: |fdelta|::DeltaEditResult = |fdelta|::delta_add(delta_start, cleanup_place);
                     let delta_active: bool8 = |fdelta|::delta_contains(delta_added.state, cleanup_place);
-                    let empty_binding: |cframes|::CallArgBinding = |cframes|::CallArgBinding {
-                        source_place: 0u64,
-                        arg_access: |cframes|::ACCESS_SHARED,
-                        param_multiplicity: |cframes|::MULT_UNRESTRICTED,
-                        path_empty: true,
-                        source_live: true
-                    };
-                    let arg_bindings: [|cframes|::CallArgBinding; 8] = [
-                        request.arg_binding,
-                        empty_binding,
-                        empty_binding,
-                        empty_binding,
-                        empty_binding,
-                        empty_binding,
-                        empty_binding,
-                        empty_binding
-                    ];
-                    let transfer_plan: |cframes|::TransferPlan = |cframes|::plan_transferred_call_sources(arg_bindings, 1u64);
+                    let arg_bindings: [|cframes|::CallArgBinding; 1] = [request.arg_binding];
+                    mutable retired_places: [u64; 1];
+                    let transfer_plan: |cframes|::TransferPlanSliceOutcome = |cframes|::plan_transferred_call_sources_slices(
+                        @arg_bindings[..],
+                        1u64,
+                        @mutable retired_places[..]
+                    );
                     match transfer_plan.status != |cframes|::FRAME_OK {
                         true ->
                             CallFrameLifecycleOutcome {

@@ -3,8 +3,6 @@
 // Borrowed scalar loan alias validation, aligned-hint sorted destination-leaf
 // lookup, and deduplicating flat sorted address-table insertion.
 
-public const MAX_ADDR_ENTRIES: u64 = 8u64;
-
 public const BORROW_SHARED: u64 = 1u64;
 public const BORROW_MUTABLE: u64 = 2u64;
 public const BORROW_WRITE_ONLY: u64 = 3u64;
@@ -17,51 +15,6 @@ public data BorrowedAddrEntry [copy] {
     present: bool8;
     key_id: u64;
     address: u64;
-}
-
-public data BorrowedAddrMap [copy] {
-    entries: [BorrowedAddrEntry; 8];
-    len: u64;
-}
-
-public data AddrInsertOutcome [copy] {
-    status: u64;
-    map: BorrowedAddrMap;
-    cloned_address: bool8;
-}
-
-machine pick_entry(
-    cond: bool8,
-    a: BorrowedAddrEntry,
-    b: BorrowedAddrEntry
-) -> BorrowedAddrEntry {
-    transition (cond) {
-        true -> a,
-        false -> b
-    }
-}
-
-machine set_entry_8(
-    arr: [BorrowedAddrEntry; 8],
-    idx: u64,
-    val: BorrowedAddrEntry
-) -> [BorrowedAddrEntry; 8] {
-    [
-        pick_entry(idx == 0u64, val, arr[0u64]),
-        pick_entry(idx == 1u64, val, arr[1u64]),
-        pick_entry(idx == 2u64, val, arr[2u64]),
-        pick_entry(idx == 3u64, val, arr[3u64]),
-        pick_entry(idx == 4u64, val, arr[4u64]),
-        pick_entry(idx == 5u64, val, arr[5u64]),
-        pick_entry(idx == 6u64, val, arr[6u64]),
-        pick_entry(idx == 7u64, val, arr[7u64])
-    ]
-}
-
-public machine empty_addr_map(
-) -> BorrowedAddrMap {
-    let e: BorrowedAddrEntry = BorrowedAddrEntry { present: false, key_id: 0u64, address: 0u64 };
-    BorrowedAddrMap { entries: [e, e, e, e, e, e, e, e], len: 0u64 }
 }
 
 // Mirrors `ScalarLoanAccess::writable` and `may_alias`:
@@ -83,82 +36,6 @@ public machine loans_may_alias(
         true -> true,
         false -> {
             borrow_a == BORROW_SHARED && borrow_b == BORROW_SHARED && !atomic_a && !atomic_b
-        }
-    }
-}
-
-// Mirrors `insert_address` over a flat sorted table:
-// checks empty/tail first in O(1), then scans for an existing entry;
-// matching existing entry returns OK without cloning; mismatching returns CONFLICT.
-public machine insert_borrowed_address(
-    map: BorrowedAddrMap,
-    key_id: u64,
-    address: u64
-) -> AddrInsertOutcome {
-    match map.len == 0u64 {
-        true -> {
-            let entry: BorrowedAddrEntry = BorrowedAddrEntry { present: true, key_id: key_id, address: address };
-            let next_entries: [BorrowedAddrEntry; 8] = set_entry_8(map.entries, 0u64, entry);
-            AddrInsertOutcome {
-                status: ADDR_OK,
-                map: BorrowedAddrMap { entries: next_entries, len: 1u64 },
-                cloned_address: true
-            }
-        },
-        false -> {
-            let last_index: u64 = map.len - 1u64;
-            match last_index < MAX_ADDR_ENTRIES {
-                true -> {
-                    let tail: BorrowedAddrEntry = map.entries[last_index];
-                    match tail.present && tail.key_id == key_id {
-                        true ->
-                            match tail.address == address {
-                                true -> AddrInsertOutcome { status: ADDR_OK, map: map, cloned_address: false },
-                                false -> AddrInsertOutcome { status: ADDR_CONFLICT, map: map, cloned_address: false }
-                            },
-                        false -> insert_addr_loop(map, 0u64, key_id, address)
-                    }
-                },
-                false -> insert_addr_loop(map, 0u64, key_id, address)
-            }
-        }
-    }
-}
-
-machine insert_addr_loop(
-    map: BorrowedAddrMap,
-    idx: u64,
-    key_id: u64,
-    address: u64
-) -> AddrInsertOutcome
-    requires idx <= MAX_ADDR_ENTRIES
-    terminates by MAX_ADDR_ENTRIES - idx {
-    transition (idx >= map.len || idx >= MAX_ADDR_ENTRIES) {
-        true -> {
-            transition (map.len >= MAX_ADDR_ENTRIES) {
-                true -> AddrInsertOutcome { status: ADDR_FULL, map: map, cloned_address: false },
-                false -> {
-                    let entry: BorrowedAddrEntry = BorrowedAddrEntry { present: true, key_id: key_id, address: address };
-                    let next_entries: [BorrowedAddrEntry; 8] = set_entry_8(map.entries, map.len, entry);
-                    AddrInsertOutcome {
-                        status: ADDR_OK,
-                        map: BorrowedAddrMap { entries: next_entries, len: map.len + 1u64 },
-                        cloned_address: true
-                    }
-                }
-            }
-        },
-        false -> {
-            let cur: BorrowedAddrEntry = map.entries[idx];
-            transition (cur.present && cur.key_id == key_id) {
-                true -> {
-                    transition (cur.address == address) {
-                        true -> AddrInsertOutcome { status: ADDR_OK, map: map, cloned_address: false },
-                        false -> AddrInsertOutcome { status: ADDR_CONFLICT, map: map, cloned_address: false }
-                    }
-                },
-                false -> insert_addr_loop(map, idx + 1u64, key_id, address)
-            }
         }
     }
 }
