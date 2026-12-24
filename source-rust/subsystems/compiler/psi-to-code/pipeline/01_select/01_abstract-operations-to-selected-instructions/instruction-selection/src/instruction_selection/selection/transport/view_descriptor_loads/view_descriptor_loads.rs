@@ -4,7 +4,7 @@
 
 #[path = "float_constant_hoist.rs"]
 mod float_constant_hoist;
-#[path = "local_slot_forwarding.rs"]
+#[path = "../local_slot_forwarding/local_slot_forwarding.rs"]
 mod local_slot_forwarding;
 
 use float_constant_hoist::{delete_dead_pure_materializations, hoist_loop_float_constants};

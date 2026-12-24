@@ -14,15 +14,19 @@
 // provenance contracts. Cross-function ABI planning, register allocation, and
 // machine encoding belong to downstream stages.
 
+#[path = "block_order/block_order.rs"]
 pub(crate) mod block_order;
 pub(crate) mod foreign_scalar_backings;
+#[path = "jump_contraction/jump_contraction.rs"]
 pub(crate) mod jump_contraction;
 pub(crate) mod parameter_use;
 pub(crate) mod place_declaration;
+#[path = "shared_parameters/shared_parameters.rs"]
 pub(crate) mod shared_parameters;
 pub(crate) mod shifted_alu_fusion;
 pub(crate) mod slp_vectorize;
 pub(crate) mod value_transport;
+#[path = "view_descriptor_loads/view_descriptor_loads.rs"]
 pub(crate) mod view_descriptor_loads;
 
 /// Zero-allocation stack view over a `SelectedTerminator`'s direct successors

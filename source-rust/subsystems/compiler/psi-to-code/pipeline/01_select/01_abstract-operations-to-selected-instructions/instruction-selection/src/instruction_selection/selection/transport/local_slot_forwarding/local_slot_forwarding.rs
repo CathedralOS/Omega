@@ -1088,10 +1088,10 @@ pub(super) fn forward_local_slot_loads_with_indexes(
     true
 }
 
-#[path = "local_slot_forwarding/dead_store_elimination.rs"]
+#[path = "dead_store_elimination.rs"]
 mod dead_store_elimination;
 #[cfg(test)]
-#[path = "local_slot_forwarding/tests.rs"]
+#[path = "tests.rs"]
 mod tests;
 
 #[cfg(test)]
