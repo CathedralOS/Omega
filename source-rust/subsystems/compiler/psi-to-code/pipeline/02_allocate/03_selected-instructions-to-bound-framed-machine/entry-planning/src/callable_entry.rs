@@ -1,5 +1,7 @@
 // Support module for `entry-planning` that combines a framed body's physical
 // ABI and measured CPU footprint to select identity transport or a planned entry bridge.
+use std::sync::Arc;
+
 use calling_conventions::BoundaryEntryPlan;
 use function_identity::MachineFunctionIdentity;
 use physical_recipes::callable_entry::{
@@ -17,7 +19,7 @@ pub type PlannedPrivateEntry =
 pub enum CallableEntryError {
     Mismatch(&'static str),
     NativeEntryBridge(NativeEntryBridgeError),
-    Cpu(String),
+    Cpu(Arc<str>),
     Request(EntryRequestError),
 }
 use CallableEntryError as Error;
@@ -112,7 +114,8 @@ fn plan_entry_transport(
         .contracts
         .function_abi(machine)
         .ok_or(Error::Mismatch("callable body entry plan missing"))?;
-    let cpu = crate::body_cpu::plan(body, machine, inbound.state.preemption).map_err(Error::Cpu)?;
+    let cpu = crate::body_cpu::plan(body, machine, inbound.state.preemption)
+        .map_err(|reason| Error::Cpu(Arc::from(reason)))?;
     let CallableEntryPlan {
         request,
         is_identity_transport,

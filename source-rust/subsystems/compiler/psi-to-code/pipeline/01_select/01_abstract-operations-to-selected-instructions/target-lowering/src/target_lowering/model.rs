@@ -1,6 +1,8 @@
 // Re-exports admitted boundary settlement inputs and defines the closed
 // `LoweringError` diagnostic vocabulary returned by target lowering.
 
+use std::sync::Arc;
+
 use calling_conventions::PlanDiagnostic;
 use semantic_vocabulary::{
     BoundaryMachineId, MachineId, OperationId, PlaceId, StructuralTypeId, ValueId,
@@ -16,7 +18,7 @@ pub use provider_admission::{
 pub enum LoweringError {
     Publication {
         machine: MachineId,
-        reason: String,
+        reason: Arc<str>,
     },
     /// The target operations lowered, but the execution plan could not be
     /// prepared from them: a required fact, type or installation is missing.
@@ -114,14 +116,14 @@ pub enum LoweringError {
     BoundaryRealizationMismatch(BoundaryMachineId),
     BoundaryRealizationDetail {
         boundary: BoundaryMachineId,
-        reason: String,
+        reason: Arc<str>,
     },
     InvalidClaimCompletionOnlyShape {
         machine: MachineId,
         operation: OperationId,
         boundary: BoundaryMachineId,
     },
-    ProviderExecutionBinding(String),
+    ProviderExecutionBinding(Arc<str>),
     FixedIntegerScalarAbiPlanMissingResult(MachineId),
     UnitFunctionHasScalarParameters(MachineId),
     ResultBearingBoundarySettlementRequiresNativeRealization {
@@ -201,7 +203,7 @@ pub enum LoweringError {
     },
     StructuralStateBindingMismatch {
         machine: semantic_vocabulary::MachineId,
-        reason: String,
+        reason: Arc<str>,
     },
     DescriptorStateBindingMismatch {
         machine: MachineId,
@@ -320,7 +322,7 @@ impl std::error::Error for LoweringError {}
 impl LoweringError {
     pub(crate) fn boundary_realization(
         boundary: BoundaryMachineId,
-        reason: impl Into<String>,
+        reason: impl Into<Arc<str>>,
     ) -> Self {
         Self::BoundaryRealizationDetail {
             boundary,

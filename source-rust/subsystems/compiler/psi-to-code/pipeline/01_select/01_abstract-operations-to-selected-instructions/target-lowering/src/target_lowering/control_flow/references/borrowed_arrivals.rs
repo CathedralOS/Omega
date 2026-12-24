@@ -104,7 +104,8 @@ pub(crate) fn capture(
                             reason: format!(
                                 "borrowed arrival {:?} retains owning storage moved by {:?}",
                                 parameter.place, moved.argument
-                            ),
+                            )
+                            .into(),
                         });
                     }
                 }

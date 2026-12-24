@@ -604,7 +604,8 @@ pub(crate) fn byte_argument(
                 machine: function.machine,
                 reason: format!(
                     "descriptor argument={argument:?}; source={parameter:?}; destination={declaration:?}",
-                ),
+                )
+                .into(),
             });
         }
         (

@@ -1,6 +1,8 @@
 // Legalization validator identity and structured error types raised while
 // preparing or auditing a target execution plan.
 
+use std::sync::Arc;
+
 use optimization_core::OptimizationValidatorIdentity;
 
 pub(crate) fn legalization_validator_identity() -> OptimizationValidatorIdentity {
@@ -32,7 +34,7 @@ pub enum LegalizationError {
         cause: target_vocabulary::NativeExecutionFactsError,
     },
     CallableBindings {
-        reason: String,
+        reason: Arc<str>,
     },
     InstalledInterruptAssociation {
         operation: Option<semantic_vocabulary::OperationId>,
@@ -42,7 +44,7 @@ pub enum LegalizationError {
         machine: Option<semantic_vocabulary::MachineId>,
         operation: Option<semantic_vocabulary::OperationId>,
         site: compiler_check_site::CompilerCheckSite,
-        cause: Option<String>,
+        cause: Option<Arc<str>>,
     },
 }
 
@@ -73,11 +75,11 @@ impl LegalizationError {
     /// without imposing another error vocabulary on their owners.
     #[track_caller]
     pub(crate) fn custody_with_cause(cause: impl std::fmt::Debug) -> Self {
-        Self::custody_reason(Some(format!("{cause:?}")))
+        Self::custody_reason(Some(Arc::from(format!("{cause:?}"))))
     }
 
     #[track_caller]
-    fn custody_reason(cause: Option<String>) -> Self {
+    fn custody_reason(cause: Option<Arc<str>>) -> Self {
         Self::SourceCustodyMismatch {
             machine: None,
             operation: None,
