@@ -1,0 +1,108 @@
+use fact_dag.omg as dag;
+use {omega_arena}/direct_probe.omg as probe;
+
+public trait FactDagTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_fact_dag_intern_dedup_trail_rewind_and_refusals()
+    satisfies FactDagTests::run
+    crashes? Trap {
+    mutable nodes: [|dag|::FactNode; 8] = zero_value::<[|dag|::FactNode; 8]>();
+    mutable probe_slots: [|probe|::DirectProbeSlotU64U32; 16] = zero_value::<[|probe|::DirectProbeSlotU64U32; 16]>();
+    mutable active_marks: [u32; 8] = zero_value::<[u32; 8]>();
+    mutable trail: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable state: |dag|::FactDagState = |dag|::fact_dag_init(8u64, @mutable probe_slots[..], 16u64, @mutable active_marks[..]);
+
+    // 1. Intern root facts and verify canonical deduplication.
+    let fact_a: |dag|::FactNode = |dag|::FactNode {
+        kind: 1u32,
+        lhs: 10u32,
+        rhs: 20u32,
+        aux: 0u32,
+        parent_a: |dag|::FACT_NO_PARENT,
+        parent_b: |dag|::FACT_NO_PARENT
+    };
+    let fact_b: |dag|::FactNode = |dag|::FactNode {
+        kind: 2u32,
+        lhs: 30u32,
+        rhs: 40u32,
+        aux: 1u32,
+        parent_a: |dag|::FACT_NO_PARENT,
+        parent_b: |dag|::FACT_NO_PARENT
+    };
+    let r_a1: |dag|::FactInternResult = |dag|::fact_dag_intern(@mutable state, @mutable nodes[..], @mutable probe_slots[..], fact_a);
+    let r_a2: |dag|::FactInternResult = |dag|::fact_dag_intern(@mutable state, @mutable nodes[..], @mutable probe_slots[..], fact_a);
+    let r_b: |dag|::FactInternResult = |dag|::fact_dag_intern(@mutable state, @mutable nodes[..], @mutable probe_slots[..], fact_b);
+    require_true(r_a1.status == |dag|::FACT_OK && r_a1.is_new && r_a1.prop_id == 0u32);
+    require_true(r_a2.status == |dag|::FACT_OK && !r_a2.is_new && r_a2.prop_id == 0u32);
+    require_true(r_b.status == |dag|::FACT_OK && r_b.is_new && r_b.prop_id == 1u32);
+
+    // 2. Derived fact references parent PropIds; invalid parent fails closed.
+    let fact_ab: |dag|::FactNode = |dag|::FactNode {
+        kind: 3u32,
+        lhs: 0u32,
+        rhs: 1u32,
+        aux: 0u32,
+        parent_a: r_a1.prop_id,
+        parent_b: r_b.prop_id
+    };
+    let r_ab: |dag|::FactInternResult = |dag|::fact_dag_intern(@mutable state, @mutable nodes[..], @mutable probe_slots[..], fact_ab);
+    require_true(r_ab.status == |dag|::FACT_OK && r_ab.is_new && r_ab.prop_id == 2u32);
+    let bad_parent: |dag|::FactNode = |dag|::FactNode {
+        kind: 3u32,
+        lhs: 0u32,
+        rhs: 1u32,
+        aux: 0u32,
+        parent_a: 99u32,
+        parent_b: |dag|::FACT_NO_PARENT
+    };
+    require_true(|dag|::fact_dag_intern(@mutable state, @mutable nodes[..], @mutable probe_slots[..], bad_parent).status == |dag|::FACT_ERR_INVALID_PARENT);
+
+    // 3. Flat dominator trail: assume in outer scope, mark, assume in inner scope, rewind.
+    require_true(|dag|::fact_dag_assume(@mutable state, @mutable active_marks[..], @mutable trail[..], r_a1.prop_id) == |dag|::FACT_OK);
+    // Duplicate assume in same scope is idempotent and does not consume trail space.
+    require_true(|dag|::fact_dag_assume(@mutable state, @mutable active_marks[..], @mutable trail[..], r_a1.prop_id) == |dag|::FACT_OK);
+    let branch_mark: u32 = |dag|::fact_dag_mark(@state);
+    require_true(branch_mark == 1u32);
+    require_true(|dag|::fact_dag_assume(@mutable state, @mutable active_marks[..], @mutable trail[..], r_b.prop_id) == |dag|::FACT_OK);
+    require_true(|dag|::fact_dag_assume(@mutable state, @mutable active_marks[..], @mutable trail[..], r_ab.prop_id) == |dag|::FACT_OK);
+    require_true(|dag|::fact_dag_is_active(@state, @active_marks[..], r_b.prop_id));
+    require_true(|dag|::fact_dag_is_active(@state, @active_marks[..], r_ab.prop_id));
+
+    // Rewind clears inner facts only while preserving outer fact A.
+    require_true(|dag|::fact_dag_rewind(@mutable state, @mutable active_marks[..], @trail[..], branch_mark) == |dag|::FACT_OK);
+    require_true(|dag|::fact_dag_is_active(@state, @active_marks[..], r_a1.prop_id));
+    require_true(!|dag|::fact_dag_is_active(@state, @active_marks[..], r_b.prop_id));
+    require_true(!|dag|::fact_dag_is_active(@state, @active_marks[..], r_ab.prop_id));
+
+    // Invalid mark and invalid PropId fail closed.
+    require_true(|dag|::fact_dag_rewind(@mutable state, @mutable active_marks[..], @trail[..], 5u32) == |dag|::FACT_ERR_INVALID_MARK);
+    require_true(|dag|::fact_dag_assume(@mutable state, @mutable active_marks[..], @mutable trail[..], 7u32) == |dag|::FACT_ERR_INVALID_PROP_ID);
+
+    // 4. O(1) reset clears active state and node arena for the next machine.
+    |dag|::fact_dag_reset(@mutable state, @mutable probe_slots[..], @mutable active_marks[..]);
+    require_true(state.node_count == 0u32 && state.trail_len == 0u32);
+    require_true(!|dag|::fact_dag_is_active(@state, @active_marks[..], 0u32));
+    let r_after: |dag|::FactInternResult = |dag|::fact_dag_intern(@mutable state, @mutable nodes[..], @mutable probe_slots[..], fact_a);
+    require_true(r_after.status == |dag|::FACT_OK && r_after.is_new && r_after.prop_id == 0u32);
+
+    // 5. Read back node data and reject out-of-range lookups.
+    let read_ok: |dag|::FactNodeRead = |dag|::fact_dag_get(@state, @nodes[..], 0u32);
+    require_true(read_ok.found && read_ok.node.kind == 1u32 && read_ok.node.lhs == 10u32);
+    require_true(!|dag|::fact_dag_get(@state, @nodes[..], 1u32).found);
+}

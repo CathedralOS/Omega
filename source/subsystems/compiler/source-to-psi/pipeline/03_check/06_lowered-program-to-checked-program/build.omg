@@ -4,6 +4,8 @@ use result_proofs_test.omg as result_tests;
 use arithmetic_safety_test.omg as safety_tests;
 use program_capacity_test.omg as capacity_tests;
 use entry_observations_test.omg as observation_tests;
+use fact_dag_test.omg as fact_dag_tests;
+use proof_read_deps_test.omg as proof_read_dep_tests;
 use stage06_wiring_test.omg as wiring_tests;
 
 machine build(
@@ -12,6 +14,7 @@ machine build(
     // check_lowered.omg imports the private checker files in this package.
     // The dependencies below supply the shared representations and stage packages.
     builder.product = BuildProduct::Package { name: "lowered_program_to_checked_program" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/lowered-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/checked-program" }));
@@ -56,6 +59,8 @@ machine build(
     _ = builder.tests.group::<|safety_tests|::ArithmeticSafetyTests::run>();
     _ = builder.tests.group::<|capacity_tests|::ProgramCapacityTests::run>();
     _ = builder.tests.group::<|observation_tests|::EntryObservationTests::run>();
+    _ = builder.tests.group::<|fact_dag_tests|::FactDagTests::run>();
+    _ = builder.tests.group::<|proof_read_dep_tests|::ProofReadDepsTests::run>();
     _ = builder.tests.group::<|wiring_tests|::Stage06WiringTests::run>();
     _ = builder.tests.group::<|check_tests|::DisjointParamFieldTests::run>();
     _ = builder.tests.group::<|check_tests|::LiteralWindowQualificationTests::run>();
