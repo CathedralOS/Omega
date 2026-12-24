@@ -5,6 +5,7 @@
 // dense declaration-flag table, dense state-owner table, and zero-allocation
 // small-span distinctness scans instead of BTreeMap/BTreeSet allocations.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 public const PS_OK: u8 = 0u8;
 public const PS_ERR_ABSENT_DECL: u8 = 1u8;
 public const PS_ERR_DECL_ENTRY: u8 = 2u8;
@@ -127,12 +128,21 @@ machine ps_zero_u8_slice(
     requires i <= limit && limit <= arr.length
     reaches none
     terminates by limit - i {
-    transition i < limit {
-        true -> {
+    transition {
+        limit >= 16u64 && i <= limit - 16u64 -> {
+            |byte_obs|::store_u64_le(arr, i, 0u64);
+            |byte_obs|::store_u64_le(arr, i + 8u64, 0u64);
+            ps_zero_u8_slice(arr, i + 16u64, limit)
+        },
+        limit >= 8u64 && i <= limit - 8u64 -> {
+            |byte_obs|::store_u64_le(arr, i, 0u64);
+            ps_zero_u8_slice(arr, i + 8u64, limit)
+        },
+        i < limit -> {
             arr[i] = 0u8;
             ps_zero_u8_slice(arr, i + 1u64, limit)
         },
-        false -> {}
+        _ -> {}
     }
 }
 

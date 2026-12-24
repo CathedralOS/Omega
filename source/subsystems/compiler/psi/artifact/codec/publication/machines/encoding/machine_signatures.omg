@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_row_writer.omg as row_writer;
 use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;
@@ -119,12 +120,44 @@ machine copy_self_bytes(
 )
     requires byte_index <= count, src_offset <= buf.length, count <= buf.length - src_offset, dest_offset <= buf.length, count <= buf.length - dest_offset
     terminates by count - byte_index {
-    transition byte_index < count {
-        true -> {
+    transition {
+        count >= 16u64 && byte_index <= count - 16u64 && buf.length >= 16u64 && src_offset <= buf.length - 16u64 && dest_offset <= buf.length - 16u64 && ((src_offset <= dest_offset && count <= dest_offset - src_offset) || (dest_offset <= src_offset && count <= src_offset - dest_offset)) -> {
+            let src_pos: u64 = src_offset + byte_index;
+            let dst_pos: u64 = dest_offset + byte_index;
+            transition src_pos <= buf.length - 16u64 && dst_pos <= buf.length - 16u64 && src_pos <= 18446744073709551599u64 && dst_pos <= 18446744073709551599u64 {
+                true -> {
+                    let word0: u64 = |byte_obs|::load_u64_le(@buf[..], src_pos);
+                    let word1: u64 = |byte_obs|::load_u64_le(@buf[..], src_pos + 8u64);
+                    |byte_obs|::store_u64_le(buf, dst_pos, word0);
+                    |byte_obs|::store_u64_le(buf, dst_pos + 8u64, word1);
+                    copy_self_bytes(buf, dest_offset, src_offset, count, byte_index + 16u64)
+                },
+                false -> {
+                    buf[dst_pos] = buf[src_pos];
+                    copy_self_bytes(buf, dest_offset, src_offset, count, byte_index + 1u64)
+                }
+            }
+        },
+        count >= 8u64 && byte_index <= count - 8u64 && buf.length >= 8u64 && src_offset <= buf.length - 8u64 && dest_offset <= buf.length - 8u64 && ((src_offset <= dest_offset && count <= dest_offset - src_offset) || (dest_offset <= src_offset && count <= src_offset - dest_offset)) -> {
+            let src_pos: u64 = src_offset + byte_index;
+            let dst_pos: u64 = dest_offset + byte_index;
+            transition src_pos <= buf.length - 8u64 && dst_pos <= buf.length - 8u64 {
+                true -> {
+                    let word0: u64 = |byte_obs|::load_u64_le(@buf[..], src_pos);
+                    |byte_obs|::store_u64_le(buf, dst_pos, word0);
+                    copy_self_bytes(buf, dest_offset, src_offset, count, byte_index + 8u64)
+                },
+                false -> {
+                    buf[dst_pos] = buf[src_pos];
+                    copy_self_bytes(buf, dest_offset, src_offset, count, byte_index + 1u64)
+                }
+            }
+        },
+        byte_index < count -> {
             buf[dest_offset + byte_index] = buf[src_offset + byte_index];
             copy_self_bytes(buf, dest_offset, src_offset, count, byte_index + 1u64)
         },
-        false -> {}
+        _ -> {}
     }
 }
 

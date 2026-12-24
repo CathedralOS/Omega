@@ -258,6 +258,7 @@ public data ModuleCatalogTables {
     value_slots_scratch: [|evidence|::ValueSlot; 8192];
     value_slots_dirty: bool8;
     sites_scratch: |evidence|::SiteMatches;
+    sites_ops_scratch: |evidence|::SiteOperationIndex;
     goals_scratch: [|evidence|::GoalLink; 8192];
     sites_dirty: bool8;
 }
@@ -464,6 +465,9 @@ machine decode_machines_loop(
     descriptors: @[|callable_contract|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    dense_ops: @mutable [|evidence|::OperationWord],
+    sparse_ops: @mutable [|prefix|::IdentitySlot],
+    sparse_sealed: @mutable [u64],
     goals: @mutable [|evidence|::GoalLink],
     values: @mutable [|evidence|::ValueSlot]
 ) -> u8
@@ -485,6 +489,9 @@ machine decode_machines_loop(
                 descriptors,
                 keys,
                 sites,
+                dense_ops,
+                sparse_ops,
+                sparse_sealed,
                 goals,
                 values
             );
@@ -532,6 +539,9 @@ machine decode_machines_loop(
                                         descriptors,
                                         keys,
                                         sites,
+                                        dense_ops,
+                                        sparse_ops,
+                                        sparse_sealed,
                                         goals,
                                         values
                                     )
@@ -601,21 +611,52 @@ public machine decode_machines_catalog_with_sites(
             },
         _ -> {
             mutable values: [|evidence|::ValueSlot; 8192];
-            decode_machines_catalog_with_values_body(
-                @mutable reader,
-                bytes,
-                offset,
-                count_result.value,
-                out_machines,
-                edges,
-                scope,
-                formals,
-                descriptors,
-                keys,
-                sites,
-                goals,
-                @mutable values[..]
-            )
+            match keys.length == 0u64 {
+                true -> {
+                    mutable empty_dense: [|evidence|::OperationWord; 1];
+                    mutable empty_sparse: [|prefix|::IdentitySlot; 1];
+                    mutable empty_sparse_sealed: [u64; 1];
+                    decode_machines_catalog_with_values_body(
+                        @mutable reader,
+                        bytes,
+                        offset,
+                        count_result.value,
+                        out_machines,
+                        edges,
+                        scope,
+                        formals,
+                        descriptors,
+                        keys,
+                        sites,
+                        @mutable empty_dense[..0],
+                        @mutable empty_sparse[..0],
+                        @mutable empty_sparse_sealed[..0],
+                        goals,
+                        @mutable values[..]
+                    )
+                },
+                false -> {
+                    mutable ops_index: |evidence|::SiteOperationIndex;
+                    decode_machines_catalog_with_values_body(
+                        @mutable reader,
+                        bytes,
+                        offset,
+                        count_result.value,
+                        out_machines,
+                        edges,
+                        scope,
+                        formals,
+                        descriptors,
+                        keys,
+                        sites,
+                        @mutable ops_index.dense_operations[..],
+                        @mutable ops_index.sparse_operations[..],
+                        @mutable ops_index.sparse_sealed[..],
+                        goals,
+                        @mutable values[..]
+                    )
+                }
+            }
         }
     }
 }
@@ -630,6 +671,9 @@ machine decode_machines_catalog_with_values(
     descriptors: @[|callable_contract|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    dense_ops: @mutable [|evidence|::OperationWord],
+    sparse_ops: @mutable [|prefix|::IdentitySlot],
+    sparse_sealed: @mutable [u64],
     goals: @mutable [|evidence|::GoalLink],
     values: @mutable [|evidence|::ValueSlot]
 ) -> MachinesCatalogResult {
@@ -659,6 +703,9 @@ machine decode_machines_catalog_with_values(
                 descriptors,
                 keys,
                 sites,
+                dense_ops,
+                sparse_ops,
+                sparse_sealed,
                 goals,
                 values
             )
@@ -677,6 +724,9 @@ machine decode_machines_catalog_with_values_body(
     descriptors: @[|callable_contract|::MachineDescriptorRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    dense_ops: @mutable [|evidence|::OperationWord],
+    sparse_ops: @mutable [|prefix|::IdentitySlot],
+    sparse_sealed: @mutable [u64],
     goals: @mutable [|evidence|::GoalLink],
     values: @mutable [|evidence|::ValueSlot]
 ) -> MachinesCatalogResult
@@ -696,6 +746,9 @@ machine decode_machines_catalog_with_values_body(
         descriptors,
         keys,
         sites,
+        dense_ops,
+        sparse_ops,
+        sparse_sealed,
         goals,
         values
     );
@@ -755,6 +808,9 @@ machine decode_module_tail_stages(
                 @tables.callable_descriptors[..],
                 keys,
                 sites,
+                @mutable tables.sites_ops_scratch.dense_operations[..],
+                @mutable tables.sites_ops_scratch.sparse_operations[..],
+                @mutable tables.sites_ops_scratch.sparse_sealed[..],
                 goals,
                 @mutable tables.value_slots_scratch[..]
             );
@@ -803,6 +859,9 @@ machine decode_module_tail_stages_in_tables(
                 @tables.callable_descriptors[..],
                 keys,
                 @mutable tables.sites_scratch,
+                @mutable tables.sites_ops_scratch.dense_operations[..],
+                @mutable tables.sites_ops_scratch.sparse_operations[..],
+                @mutable tables.sites_ops_scratch.sparse_sealed[..],
                 @mutable tables.goals_scratch[..],
                 @mutable tables.value_slots_scratch[..]
             );
@@ -1285,6 +1344,7 @@ public machine decode_module_catalog_in_tables(
 ) -> ModuleCatalogResult {
     match tables.sites_dirty {
         true -> {
+            |evidence|::reset_site_operation_index(@mutable tables.sites_ops_scratch, tables.sites_scratch.sparse_used);
             |evidence|::reset_site_matches(@mutable tables.sites_scratch, work);
         },
         false -> {

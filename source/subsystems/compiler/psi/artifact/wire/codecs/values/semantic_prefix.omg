@@ -3,6 +3,7 @@
 // publication evidence require separate validation. The caller provides two scratch
 // slots per identity. On success slots[0..identity_count] index the original
 // text bytes in wire order, including the empty sentinel at index zero.
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {psi_declaration_encoding}/wire.omg as records;
 use {psi_declaration_encoding}/error.omg as err;
 use {wire}/codec_bytes.omg as bytes;
@@ -432,12 +433,18 @@ machine same_bytes(
 ) -> bool8
     requires byte_index <= a.length && byte_index <= b.length
     terminates by a.length - byte_index {
-    transition byte_index < a.length && byte_index < b.length {
-        true ->
-            match a[byte_index] == b[byte_index] {
-                true -> same_bytes(a, b, byte_index + 1),
+    transition {
+        a.length != b.length -> false,
+        a.length >= 8u64 && byte_index <= a.length - 8u64 ->
+            match |byte_obs|::load_u64_le(a, byte_index) == |byte_obs|::load_u64_le(b, byte_index) {
+                true -> same_bytes(a, b, byte_index + 8u64),
                 _ -> false
             },
-        _ -> (a.length == b.length)
+        byte_index < a.length ->
+            match a[byte_index] == b[byte_index] {
+                true -> same_bytes(a, b, byte_index + 1u64),
+                _ -> false
+            },
+        _ -> true
     }
 }

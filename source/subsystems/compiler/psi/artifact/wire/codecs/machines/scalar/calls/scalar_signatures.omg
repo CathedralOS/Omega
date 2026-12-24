@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use codecs/machines/records/closed_callbacks.omg as callbacks;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use codecs/layout/place_set.omg as sets;
@@ -25,6 +26,11 @@ machine equal_fields(
     terminates by count {
     transition {
         count == 0 -> true,
+        count >= 8u64 && first <= bytes.length && 8u64 <= bytes.length - first && second <= bytes.length && 8u64 <= bytes.length - second ->
+            match |byte_obs|::load_u64_le(bytes, first) != |byte_obs|::load_u64_le(bytes, second) {
+                true -> false,
+                false -> equal_fields(bytes, first + 8u64, second + 8u64, count - 8u64)
+            },
         first >= bytes.length || second >= bytes.length || bytes[first] != bytes[second] -> false,
         _ -> equal_fields(bytes, first + 1, second + 1, count - 1)
     }

@@ -1,5 +1,6 @@
 // Internal helper records, wire primitives, and PSICORE proof term decoding for prelude_and_proof_scope_catalog.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use codecs/proofs/proof_scope.omg as proof;
 use {wire}/codec_bytes.omg;
 use {psi_declaration_encoding}/wire.omg;
@@ -268,6 +269,11 @@ machine digest_slice_is_nonzero(
     terminates by 32u64 - byte_index {
     transition {
         byte_index == 32u64 -> false,
+        byte_index == 0u64 && bytes.length >= 32u64 && start <= bytes.length - 32u64 -> {
+            let view: @[u8] = @bytes[start..start + 32u64];
+            |byte_obs|::load_u64_le(view, 0u64) != 0u64 || |byte_obs|::load_u64_le(view, 8u64) != 0u64 || |byte_obs|::load_u64_le(view, 16u64) != 0u64
+                || |byte_obs|::load_u64_le(view, 24u64) != 0u64
+        },
         start > bytes.length || byte_index >= bytes.length - start -> false,
         bytes[start + byte_index] != 0u8 -> true,
         _ -> digest_slice_is_nonzero(bytes, start, byte_index + 1u64)
@@ -284,6 +290,17 @@ public machine digest_slices_equal(
     terminates by 32u64 - byte_index {
     transition {
         byte_index == 32u64 -> true,
+        byte_index == 0u64 && bytes.length >= 32u64 && first_start <= bytes.length - 32u64 && second_start <= bytes.length - 32u64 -> {
+            let first: @[u8] = @bytes[first_start..first_start + 32u64];
+            let second: @[u8] = @bytes[second_start..second_start + 32u64];
+            |byte_obs|::load_u64_le(first, 0u64) == |byte_obs|::load_u64_le(second, 0u64) && |byte_obs|::load_u64_le(first, 8u64) == |byte_obs|::load_u64_le(
+                second,
+                8u64
+            ) && |byte_obs|::load_u64_le(first, 16u64) == |byte_obs|::load_u64_le(second, 16u64) && |byte_obs|::load_u64_le(first, 24u64) == |byte_obs|::load_u64_le(
+                second,
+                24u64
+            )
+        },
         first_start > bytes.length || second_start > bytes.length -> false,
         byte_index >= bytes.length - first_start || byte_index >= bytes.length - second_start -> false,
         bytes[first_start + byte_index] != bytes[second_start + byte_index] -> false,

@@ -128,6 +128,63 @@ public machine compact_body(
     }
 }
 
+// Write retained scalar metadata into a caller-owned `ScalarBodyResult`
+// without copying `FieldLayout` (117,856 B) by value. The caller restores
+// `out.layout` directly via `restore(tables, @body.layout, @mutable out.layout)`.
+public machine expand_body_into(
+    body: @Body,
+    requirements: |conditions|::Conditions,
+    exits: |conditions|::Conditions,
+    out: @mutable |scalar|::ScalarBodyResult
+) {
+    out.semantic_declaration = body.semantic_declaration;
+    out.contract = body.contract;
+    out.has_services = body.has_services;
+    out.origins = body.origins;
+    out.record_result = body.record_result;
+    out.ok = body.ok;
+    out.tail_count = body.tail_count;
+    out.crash_exit_count = body.crash_exit_count;
+    out.call_obligation_count = body.call_obligation_count;
+    out.reference_obligation_count = body.reference_obligation_count;
+    out.has_direct_call = body.has_direct_call;
+    out.has_indirect_call = body.has_indirect_call;
+    out.has_opaque_local_write = body.has_opaque_local_write;
+    out.has_guarded_call = body.has_guarded_call;
+    out.has_trapping_integer = body.has_trapping_integer;
+    out.has_safety_obligations = body.has_safety_obligations;
+    out.has_data_obligations = body.has_data_obligations;
+    out.has_runtime_arrival = body.has_runtime_arrival;
+    out.has_empty_write_frame = body.has_empty_write_frame;
+    out.frame = body.frame;
+    out.cyclic = body.cyclic;
+    out.termination_guaranteed = body.termination_guaranteed;
+    out.declared_must_crash = body.declared_must_crash;
+    out.crash_mask = body.crash_mask;
+    out.routes = body.routes;
+    out.next_offset = body.next_offset;
+    out.parameter_count = body.parameter_count;
+    out.operation_count = body.operation_count;
+    out.argument_end = body.argument_end;
+    out.entry_block = body.entry_block;
+    out.first_block = body.first_block;
+    out.block_count = body.block_count;
+    out.site_count = body.site_count;
+    out.result = body.result;
+    out.requirements = requirements;
+    out.first_call_obligation = body.first_call_obligation;
+    out.last_call_obligation = body.last_call_obligation;
+    out.result_bound = |scalar|::ResultBound {
+        exit_conditions: exits,
+        fields: body.result_bound.fields,
+        choices: body.result_bound.choices,
+        expression: body.result_bound.expression,
+        present: body.result_bound.present,
+        count: body.result_bound.count,
+        range: body.result_bound.range
+    };
+}
+
 public machine expand_body(
     body: @Body,
     layout: |scalar|::FieldLayout,

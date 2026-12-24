@@ -1,5 +1,6 @@
 // Decode the independently framed records a saved-program inspector needs before
 // closing the semantic module and attaching publication declarations and seals.
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {omega_record_storage}/limits.omg;
@@ -284,6 +285,11 @@ machine same(
     transition {
         a.length != b.length -> false,
         byte_index == a.length -> true,
+        a.length >= 8u64 && byte_index <= a.length - 8u64 ->
+            match |byte_obs|::load_u64_le(a, byte_index) != |byte_obs|::load_u64_le(b, byte_index) {
+                true -> false,
+                false -> same(a, b, byte_index + 8u64)
+            },
         a[byte_index] != b[byte_index] -> false,
         _ -> same(a, b, byte_index + 1)
     }

@@ -360,6 +360,15 @@ public data OperationWord [copy] {
 
 // Seal keys are module-wide. Operation identities are machine-local.
 // The caller consumes this summary only after a successful module decode.
+// Large per-module operation duplicate/seal tables kept out of SiteMatches so
+// streaming body/block/operation/terminator skip helpers never stage 69 KiB on
+// the stack. Owned by ModuleCatalogTables (or full-decode callers with keys).
+public data SiteOperationIndex {
+    dense_operations: [OperationWord; 128];
+    sparse_operations: [|prefix|::IdentitySlot; 4096];
+    sparse_sealed: [u64; 64];
+}
+
 public data SiteMatches {
     owner: u64;
     matched: u64;
@@ -368,17 +377,28 @@ public data SiteMatches {
     uses_call_operands: bool8;
     pending_operands: u64;
     seen: [u64; 128];
-    dense_operations: [OperationWord; 128];
-    sparse_operations: [|prefix|::IdentitySlot; 4096];
-    sparse_sealed: [u64; 64];
     sparse_used: bool8;
     ambiguous: bool8;
     work: |loading|::LoadAccount;
     exhausted: bool8;
 }
 
-// Reset a reused SiteMatches summary without clearing sparse_operations unless
-// a previous module actually wrote sparse entries.
+machine clear_site_u64_slice(
+    words: @mutable [u64],
+    index: u64
+)
+    requires index <= words.length
+    terminates by words.length - index {
+    transition index < words.length {
+        true -> {
+            words[index] = 0u64;
+            clear_site_u64_slice(words, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+// Reset a reused SiteMatches summary (scalars + 1 KiB seen table).
 public machine reset_site_matches(
     sites: @mutable SiteMatches,
     work: |loading|::LoadAccount
@@ -389,34 +409,27 @@ public machine reset_site_matches(
     sites.duplicate_value = false;
     sites.uses_call_operands = false;
     sites.pending_operands = 0u64;
+    sites.sparse_used = false;
     sites.ambiguous = false;
     sites.work = work;
     sites.exhausted = false;
-    clear_u64_slice(@mutable sites.seen[..], 0u64);
-    clear_dense_ops(@mutable sites.dense_operations[..], 0u64);
-    match sites.sparse_used {
+    clear_site_u64_slice(@mutable sites.seen[..], 0u64);
+}
+
+// Reset a reused SiteOperationIndex without clearing sparse_operations unless
+// a previous module actually wrote sparse entries.
+public machine reset_site_operation_index(
+    ops_index: @mutable SiteOperationIndex,
+    sparse_used: bool8
+) {
+    clear_dense_ops(@mutable ops_index.dense_operations[..], 0u64);
+    match sparse_used {
         true -> {
-            clear_sparse_ops(@mutable sites.sparse_operations[..], 0u64);
-            clear_u64_slice(@mutable sites.sparse_sealed[..], 0u64);
-            sites.sparse_used = false;
+            clear_sparse_ops(@mutable ops_index.sparse_operations[..], 0u64);
+            clear_site_u64_slice(@mutable ops_index.sparse_sealed[..], 0u64);
         },
         false -> {}
     };
-
-    machine clear_u64_slice(
-        words: @mutable [u64],
-        index: u64
-    )
-        requires index <= words.length
-        terminates by words.length - index {
-        transition index < words.length {
-            true -> {
-                words[index] = 0u64;
-                clear_u64_slice(words, index + 1u64)
-            },
-            false -> {}
-        }
-    }
 
     machine clear_dense_ops(
         words: @mutable [OperationWord],
@@ -678,6 +691,9 @@ machine operand_type(
 // keep their full identity in the sparse table.
 public machine observe_operation(
     sites: @mutable SiteMatches,
+    dense_ops: @mutable [OperationWord],
+    sparse_ops: @mutable [|prefix|::IdentitySlot],
+    sparse_sealed: @mutable [u64],
     operation: u64,
     matched_before: u64
 ) {
@@ -685,27 +701,27 @@ public machine observe_operation(
     let sealed: bool8 = sites.matched > matched_before;
     transition {
         sites.owner == 0 || sites.exhausted || sites.ambiguous -> {},
-        word >= sites.dense_operations.length -> observe_sparse_operation(sites, operation, sealed),
+        word >= dense_ops.length -> observe_sparse_operation(sites, sparse_ops, sparse_sealed, operation, sealed),
         !charge(@mutable sites.work, 1) -> {
             sites.exhausted = true;
         },
         _ -> {
             let bit: u64 = 1u64 << (operation % 64);
-            let previous: OperationWord = sites.dense_operations[word];
+            let previous: OperationWord = dense_ops[word];
             let seal: u64 = match sealed {
                 true -> bit,
                 false -> 0
             };
             transition {
                 previous.owner != sites.owner -> {
-                    sites.dense_operations[word] = OperationWord { owner: sites.owner, present: bit, sealed: seal };
+                    dense_ops[word] = OperationWord { owner: sites.owner, present: bit, sealed: seal };
                 },
                 (previous.present & bit) != 0 -> {
                     sites.ambiguous = sealed || (previous.sealed & bit) != 0;
                 },
                 _ -> {
-                    sites.dense_operations[word].present = previous.present | bit;
-                    sites.dense_operations[word].sealed = previous.sealed | seal;
+                    dense_ops[word].present = previous.present | bit;
+                    dense_ops[word].sealed = previous.sealed | seal;
                 }
             }
         }
@@ -713,27 +729,29 @@ public machine observe_operation(
 
     machine observe_sparse_operation(
         sites: @mutable SiteMatches,
+        sparse_ops: @mutable [|prefix|::IdentitySlot],
+        sparse_sealed: @mutable [u64],
         operation: u64,
         sealed: bool8
     ) {
         sites.sparse_used = true;
         let owner: u64 = sites.owner;
-        let position: ProbeResult = bucket(@sites.sparse_operations[..], owner, operation, true, @mutable sites.work);
+        let position: ProbeResult = bucket(@sparse_ops[..], owner, operation, true, @mutable sites.work);
         let slot: u64 = position.index;
         let word: u64 = slot / 64;
         let bit: u64 = 1u64 << (slot % 64);
         transition {
-            position.exhausted || slot >= sites.sparse_operations.length || word >= sites.sparse_sealed.length -> {
+            position.exhausted || slot >= sparse_ops.length || word >= sparse_sealed.length -> {
                 sites.exhausted = true;
             },
-            sites.sparse_operations[slot].start == owner -> {
-                sites.ambiguous = sealed || (sites.sparse_sealed[word] & bit) != 0;
+            sparse_ops[slot].start == owner -> {
+                sites.ambiguous = sealed || (sparse_sealed[word] & bit) != 0;
             },
             _ -> {
-                sites.sparse_operations[slot] = |prefix|::IdentitySlot { start: owner, end: operation };
-                sites.sparse_sealed[word] = match sealed {
-                    true -> sites.sparse_sealed[word] | bit,
-                    false -> sites.sparse_sealed[word] & ~bit
+                sparse_ops[slot] = |prefix|::IdentitySlot { start: owner, end: operation };
+                sparse_sealed[word] = match sealed {
+                    true -> sparse_sealed[word] | bit,
+                    false -> sparse_sealed[word] & ~bit
                 };
             }
         }

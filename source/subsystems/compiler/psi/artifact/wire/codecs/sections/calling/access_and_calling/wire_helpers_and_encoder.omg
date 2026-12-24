@@ -1,5 +1,6 @@
 // Shared primitive wire helpers and minimal wire encoder for Section 5 (boundary_machines).
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use codecs/sections/calling/boundary_execution.omg as execution;
 use {psi_callable_encoding}/machine_declarations.omg as declarations;
 use {psi_declaration_encoding}/wire.omg;
@@ -70,13 +71,28 @@ public machine bytes_range_all_zero(
 ) -> bool8
     requires start <= bytes.length && byte_count <= bytes.length - start && byte_index <= byte_count
     terminates by byte_count - byte_index {
-    match byte_index == byte_count {
-        true -> true,
-        false ->
-            match bytes[start + byte_index] != 0u8 {
-                true -> false,
-                false -> bytes_range_all_zero(bytes, start, byte_count, byte_index + 1u64)
-            }
+    let view: @[u8] = @bytes[start..start + byte_count];
+    range_zero_words(view, byte_index)
+
+    machine range_zero_words(
+        view: @[u8],
+        pos: u64
+    ) -> bool8
+        requires pos <= view.length
+        terminates by view.length - pos {
+        transition {
+            view.length >= 8u64 && pos <= view.length - 8u64 ->
+                match |byte_obs|::load_u64_le(view, pos) != 0u64 {
+                    true -> false,
+                    false -> range_zero_words(view, pos + 8u64)
+                },
+            pos < view.length ->
+                match view[pos] != 0u8 {
+                    true -> false,
+                    false -> range_zero_words(view, pos + 1u64)
+                },
+            _ -> true
+        }
     }
 }
 
@@ -91,13 +107,30 @@ public machine bytes_ranges_equal(
     requires right_start <= bytes.length && byte_count <= bytes.length - right_start
     requires byte_index <= byte_count
     terminates by byte_count - byte_index {
-    match byte_index == byte_count {
-        true -> true,
-        false ->
-            match bytes[left_start + byte_index] != bytes[right_start + byte_index] {
-                true -> false,
-                false -> bytes_ranges_equal(bytes, left_start, right_start, byte_count, byte_index + 1u64)
-            }
+    let left: @[u8] = @bytes[left_start..left_start + byte_count];
+    let right: @[u8] = @bytes[right_start..right_start + byte_count];
+    ranges_eq_words(left, right, byte_index)
+
+    machine ranges_eq_words(
+        left: @[u8],
+        right: @[u8],
+        pos: u64
+    ) -> bool8
+        requires left.length == right.length && pos <= left.length
+        terminates by left.length - pos {
+        transition {
+            left.length >= 8u64 && pos <= left.length - 8u64 ->
+                match |byte_obs|::load_u64_le(left, pos) != |byte_obs|::load_u64_le(right, pos) {
+                    true -> false,
+                    false -> ranges_eq_words(left, right, pos + 8u64)
+                },
+            pos < left.length ->
+                match left[pos] != right[pos] {
+                    true -> false,
+                    false -> ranges_eq_words(left, right, pos + 1u64)
+                },
+            _ -> true
+        }
     }
 }
 

@@ -906,17 +906,17 @@ public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
     ops[1].result.scalar_type = |body|::unit_result_type();
     let args: [u64; 1] = [2];
     // A guard retaining the formal ID is not the actual continuation.
-    |fixtures|::require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
+    |fixtures|::require_true(!|body|::call_at(@bytes[..], @caller, @callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
     |fixtures|::require_true(r_slot1 >= 1u16 && (r_slot1 as u64) <= table.routes.rows.length);
     table.routes.rows[(r_slot1 as u64) - 1u64].trap.subject = |conditions|::Term::Value { id: 2 };
-    |fixtures|::require_true(|body|::call_at(@bytes[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
+    |fixtures|::require_true(|body|::call_at(@bytes[..], @caller, @callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
     ops[0].constant = 0;
     table.intervals.rows[0] = |body|::literal_range(0, word);
-    |fixtures|::require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
+    |fixtures|::require_true(!|body|::call_at(@bytes[..], @caller, @callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
     caller.crash_mask = |body|::CRASH_MASK_TRAP;
-    |fixtures|::require_true(|body|::call_at(@bytes[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
+    |fixtures|::require_true(|body|::call_at(@bytes[..], @caller, @callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
     table.routes.rows[(r_slot1 as u64) - 1u64].trap.bits = 1;
-    |fixtures|::require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
+    |fixtures|::require_true(!|body|::call_at(@bytes[..], @caller, @callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
 }
 
 public machine test_guarded_call_needs_the_matching_branch()
@@ -985,12 +985,12 @@ public machine test_guarded_call_needs_the_matching_branch()
     };
     ops[2] = |body|::ScalarOperation { kind: |body|::UNIT_CALL, constant: 1, .. };
     ops[2].result.scalar_type = |body|::unit_result_type();
-    |fixtures|::require_true(|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..0], @args[..], 2, false));
+    |fixtures|::require_true(|body|::call_at(@bytes[..], @caller, @callee, @table, @params[..], @ops[..], @params[..0], @args[..], 2, false));
     ops[0].constant = 1;
-    |fixtures|::require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..0], @args[..], 2, false));
+    |fixtures|::require_true(!|body|::call_at(@bytes[..], @caller, @callee, @table, @params[..], @ops[..], @params[..0], @args[..], 2, false));
     ops[0].constant = 0;
     table.rows[0].exit = |body|::ScalarExit::Conditional { condition: 3, when_true: no, when_false: yes };
-    |fixtures|::require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..0], @args[..], 2, false));
+    |fixtures|::require_true(!|body|::call_at(@bytes[..], @caller, @callee, @table, @params[..], @ops[..], @params[..0], @args[..], 2, false));
 }
 
 public machine test_indexed_crash_route_keeps_the_array_and_index_together()
@@ -1067,13 +1067,13 @@ public machine test_indexed_crash_route_keeps_the_array_and_index_together()
     table.routes.rows[(r_slot0 as u64) - 1u64].trap.subject = selected;
     ops[0].result.scalar_type = |body|::unit_result_type();
     mutable args: [u64; 1] = [2];
-    |fixtures|::require_true(|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..1], @args[..], 0, false));
+    |fixtures|::require_true(|body|::call_at(@bytes[..], @caller, @callee, @table, @params[..], @ops[..], @params[..1], @args[..], 0, false));
     args[0] = 1;
-    |fixtures|::require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..1], @args[..], 0, false));
+    |fixtures|::require_true(!|body|::call_at(@bytes[..], @caller, @callee, @table, @params[..], @ops[..], @params[..1], @args[..], 0, false));
     args[0] = 2;
     ops[0].record_arguments.first = 0;
-    |fixtures|::require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..1], @args[..], 0, false));
+    |fixtures|::require_true(!|body|::call_at(@bytes[..], @caller, @callee, @table, @params[..], @ops[..], @params[..1], @args[..], 0, false));
     ops[0].record_arguments.first = 1;
     caller.requirements.rows[0].left = formal;
-    |fixtures|::require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..1], @args[..], 0, false));
+    |fixtures|::require_true(!|body|::call_at(@bytes[..], @caller, @callee, @table, @params[..], @ops[..], @params[..1], @args[..], 0, false));
 }

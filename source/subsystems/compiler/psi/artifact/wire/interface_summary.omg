@@ -1,6 +1,7 @@
 // Section 6, its modular framing and the cache-line-aligned machine view.
 // Both machine tables use the same 64-byte record. Only PSISUM appends
 // the separate per-machine content commitment.
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use codecs/sections/interface/identities.omg as ids;
 use codecs/sections/interface/rows.omg;
 use codecs/values/semantic_prefix.omg as prefix;
@@ -486,13 +487,18 @@ machine magic_matches(
     ) -> bool8
         requires encoded.length >= expected.length && byte_index <= expected.length
         terminates by expected.length - byte_index {
-        transition byte_index < expected.length {
-            true ->
+        transition {
+            expected.length >= 8u64 && byte_index <= expected.length - 8u64 ->
+                match |byte_obs|::load_u64_le(encoded, byte_index) == |byte_obs|::load_u64_le(expected, byte_index) {
+                    true -> cmp_loop(encoded, expected, byte_index + 8u64),
+                    _ -> false
+                },
+            byte_index < expected.length ->
                 match encoded[byte_index] == expected[byte_index] {
                     true -> cmp_loop(encoded, expected, byte_index + 1u64),
                     _ -> false
                 },
-            false -> true
+            _ -> true
         }
     }
 }

@@ -67,18 +67,20 @@ machine clear_member_prefix(
     }
 }
 
-// Keep each wholesale fallback clear in its own cold helper so `reset` avoids
-// staging and probing 640 KiB of stack space on the prefix-clear fast path.
+// Clear the full fallback array in place so `reset` never stages or probes
+// 640 KiB of stack temporaries via `zero_value`.
 machine clear_all_components(
     scope: @mutable Scope
 ) {
-    scope.components = zero_value::<[Component; MACHINE_LIMIT]>();
+    let limit: u64 = scope.components.length;
+    clear_component_prefix(@mutable scope.components[..], 0u64, limit);
 }
 
 machine clear_all_members(
     scope: @mutable Scope
 ) {
-    scope.members = zero_value::<[Member; MACHINE_LIMIT]>();
+    let limit: u64 = scope.members.length;
+    clear_member_prefix(@mutable scope.members[..], 0u64, limit);
 }
 
 public machine reset(

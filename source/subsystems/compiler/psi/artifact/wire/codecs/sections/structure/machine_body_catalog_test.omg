@@ -809,6 +809,7 @@ machine check_candidates(
     mutable formals: [|contracts|::CallableContractRow; 1];
     mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
     mutable edges: [u64; 1];
+    mutable ops_index: |evidence|::SiteOperationIndex;
     require_ok(|catalog|::decode_body_with_sites(
         @mutable reader,
         body,
@@ -820,6 +821,9 @@ machine check_candidates(
         @descriptors[..0],
         @keys[..],
         @mutable sites,
+        @mutable ops_index.dense_operations[..],
+        @mutable ops_index.sparse_operations[..],
+        @mutable ops_index.sparse_sealed[..],
         @mutable goals[..],
         @mutable values[..]
     ));
@@ -870,6 +874,7 @@ machine check_candidate_match(
     mutable formals: [|contracts|::CallableContractRow; 1];
     mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
     mutable edges: [u64; 1];
+    mutable ops_index: |evidence|::SiteOperationIndex;
     require_ok(|catalog|::decode_body_with_sites(
         @mutable reader,
         body,
@@ -881,6 +886,9 @@ machine check_candidate_match(
         @descriptors[..0],
         @keys[..],
         @mutable sites,
+        @mutable ops_index.dense_operations[..],
+        @mutable ops_index.sparse_operations[..],
+        @mutable ops_index.sparse_sealed[..],
         @mutable goals[..],
         @mutable values[..]
     ));
@@ -1784,6 +1792,7 @@ public machine test_element_view_read_and_subslice_bind_obligations()
     mutable formals: [|contracts|::CallableContractRow; 1];
     mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
     mutable edges: [u64; 1];
+    mutable ops_index: |evidence|::SiteOperationIndex;
     require_ok(|catalog|::decode_body_with_sites(
         @mutable reader,
         @buffer[..encoded_len],
@@ -1795,6 +1804,9 @@ public machine test_element_view_read_and_subslice_bind_obligations()
         @descriptors[..0],
         @keys[..],
         @mutable sites,
+        @mutable ops_index.dense_operations[..],
+        @mutable ops_index.sparse_operations[..],
+        @mutable ops_index.sparse_sealed[..],
         @mutable goals[..],
         @mutable values[..]
     ));
@@ -1856,6 +1868,7 @@ public machine test_element_view_write_binds_obligation()
     mutable formals: [|contracts|::CallableContractRow; 1];
     mutable descriptors: [|contracts|::MachineDescriptorRow; 1];
     mutable edges: [u64; 1];
+    mutable ops_index: |evidence|::SiteOperationIndex;
     require_ok(|catalog|::decode_body_with_sites(
         @mutable reader,
         @buffer[..encoded_len],
@@ -1867,6 +1880,9 @@ public machine test_element_view_write_binds_obligation()
         @descriptors[..0],
         @keys[..],
         @mutable sites,
+        @mutable ops_index.dense_operations[..],
+        @mutable ops_index.sparse_operations[..],
+        @mutable ops_index.sparse_sealed[..],
         @mutable goals[..],
         @mutable values[..]
     ));
