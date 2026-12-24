@@ -13,30 +13,30 @@ machine configure<'selection>(
     builder: @mutable BuildPlan
 ) {
     let allocate_pages: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
-        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::allocate_pages::this),
+        table: |reflect|::parameter(|uefi_handoff_session|::UefiBootServicesLeaf::allocate_pages::this),
         field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::allocate_pages)
     };
-    Build::bind_native::<|uefi_handoff|::UefiBootServices::allocate_pages>(builder, uefi_x86_64, allocate_pages);
+    Build::bind_native::<|uefi_handoff_session|::UefiBootServicesLeaf::allocate_pages>(builder, uefi_x86_64, allocate_pages);
     let free_pages: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
-        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::free_pages::this),
+        table: |reflect|::parameter(|uefi_handoff_session|::UefiBootServicesLeaf::free_pages::this),
         field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::free_pages)
     };
-    Build::bind_native::<|uefi_handoff|::UefiBootServices::free_pages>(builder, uefi_x86_64, free_pages);
+    Build::bind_native::<|uefi_handoff_session|::UefiBootServicesLeaf::free_pages>(builder, uefi_x86_64, free_pages);
     let get_memory_map: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
-        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::get_memory_map::this),
+        table: |reflect|::parameter(|uefi_handoff_session|::UefiBootServicesLeaf::get_memory_map::this),
         field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::get_memory_map)
     };
-    Build::bind_native::<|uefi_handoff|::UefiBootServices::get_memory_map>(builder, uefi_x86_64, get_memory_map);
+    Build::bind_native::<|uefi_handoff_session|::UefiBootServicesLeaf::get_memory_map>(builder, uefi_x86_64, get_memory_map);
     let allocate_pool: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
-        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::allocate_pool::this),
+        table: |reflect|::parameter(|uefi_handoff_session|::UefiBootServicesLeaf::allocate_pool::this),
         field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::allocate_pool)
     };
-    Build::bind_native::<|uefi_handoff|::UefiBootServices::allocate_pool>(builder, uefi_x86_64, allocate_pool);
+    Build::bind_native::<|uefi_handoff_session|::UefiBootServicesLeaf::allocate_pool>(builder, uefi_x86_64, allocate_pool);
     let free_pool: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
-        table: |reflect|::parameter(|uefi_handoff|::UefiBootServices::free_pool::this),
+        table: |reflect|::parameter(|uefi_handoff_session|::UefiBootServicesLeaf::free_pool::this),
         field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::free_pool)
     };
-    Build::bind_native::<|uefi_handoff|::UefiBootServices::free_pool>(builder, uefi_x86_64, free_pool);
+    Build::bind_native::<|uefi_handoff_session|::UefiBootServicesLeaf::free_pool>(builder, uefi_x86_64, free_pool);
     let exit_boot_services: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflect|::parameter(|uefi_handoff_session|::UefiExitBootServicesLeaf::exit_boot_services::this),
         field: |reflect|::field(|uefi_tables|::EfiBootServicesFields::exit_boot_services)

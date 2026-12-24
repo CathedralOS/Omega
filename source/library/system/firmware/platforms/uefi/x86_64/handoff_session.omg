@@ -29,6 +29,52 @@ use firmware/platforms/uefi/x86_64/tables.omg;
 use firmware/platforms/uefi/x86_64/table_views.omg;
 use firmware/platforms/uefi/x86_64/handoff.omg as boot;
 
+// Package-private `FunctionFieldBinding` leaves for UEFI Memory Allocation
+// Boot Services. Keeping these non-public prevents external callers from
+// invoking Boot Services without presenting a live `EfiBootSession` in
+// `MemoryAllocation` (`Active | ExitRetry`) to the wrappers in this file.
+boundary trait UefiBootServicesLeaf: |abi|::Calling<|uefi_calling|::UefiBootServicesCalling> {
+    machine allocate_pages(
+        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
+        allocate_type: u32,
+        memory_type: u32,
+        pages: u64,
+        memory: @mutable u64
+    ) -> u64
+        reaches |boot|::UefiBootServices stack 4096 bytes;
+
+    machine free_pages(
+        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
+        memory: u64,
+        pages: u64
+    ) -> u64
+        reaches |boot|::UefiBootServices stack 4096 bytes;
+
+    machine get_memory_map(
+        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
+        map_size: @mutable u64,
+        map: u64,
+        key: @mutable u64,
+        descriptor_size: @mutable u64,
+        descriptor_version: @mutable u32
+    ) -> u64
+        reaches |boot|::UefiBootServices stack 4096 bytes;
+
+    machine allocate_pool(
+        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
+        pool_type: u32,
+        size: u64,
+        buffer: @mutable u64
+    ) -> u64
+        reaches |boot|::UefiBootServices stack 4096 bytes;
+
+    machine free_pool(
+        this: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
+        buffer: u64
+    ) -> u64
+        reaches |boot|::UefiBootServices stack 4096 bytes;
+}
+
 // Package-private `FunctionFieldBinding` leaf for `EFI_BOOT_SERVICES.ExitBootServices`.
 // Keeping this trait non-public prevents external callers and Builds from
 // invoking `ExitBootServices` without consuming `EfiBootSession` and
@@ -284,7 +330,7 @@ public machine retire_finalized_memory_map_snapshot(
 }
 
 // Acquire a validated, transaction-bound `EfiMemoryMapSnapshot` through
-// `UefiBootServices::get_memory_map` under `MemoryAllocation` (`Active | ExitRetry`).
+// `UefiBootServicesLeaf::get_memory_map` under `MemoryAllocation` (`Active | ExitRetry`).
 public machine acquire_memory_map<'p>(
     session: @'p |session|::EfiBootSession in MemoryAllocation,
     table: @'p |tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
@@ -298,7 +344,7 @@ public machine acquire_memory_map<'p>(
     mutable map_key: u64 = 0u64;
     mutable descriptor_size: u64 = 0u64;
     mutable descriptor_version: u32 = 0u32;
-    let status: u64 = |boot|::UefiBootServices::get_memory_map(
+    let status: u64 = UefiBootServicesLeaf::get_memory_map(
         table,
         @mutable map_size,
         buffer_base as u64,
@@ -447,7 +493,7 @@ public machine get_memory_map<'p>(
 ) -> u64
     reaches |boot|::UefiBootServices {
     let _handle: u64 = session.image_handle;
-    |boot|::UefiBootServices::get_memory_map(table, map_size, map, key, descriptor_size, descriptor_version)
+    UefiBootServicesLeaf::get_memory_map(table, map_size, map, key, descriptor_size, descriptor_version)
 }
 
 public machine allocate_pages<'p>(
@@ -460,7 +506,7 @@ public machine allocate_pages<'p>(
 ) -> u64
     reaches |boot|::UefiBootServices {
     let _handle: u64 = session.image_handle;
-    |boot|::UefiBootServices::allocate_pages(table, allocate_type, memory_type, pages, memory)
+    UefiBootServicesLeaf::allocate_pages(table, allocate_type, memory_type, pages, memory)
 }
 
 public machine free_pages<'p>(
@@ -471,7 +517,7 @@ public machine free_pages<'p>(
 ) -> u64
     reaches |boot|::UefiBootServices {
     let _handle: u64 = session.image_handle;
-    |boot|::UefiBootServices::free_pages(table, memory, pages)
+    UefiBootServicesLeaf::free_pages(table, memory, pages)
 }
 
 public machine allocate_pool<'p>(
@@ -483,7 +529,7 @@ public machine allocate_pool<'p>(
 ) -> u64
     reaches |boot|::UefiBootServices {
     let _handle: u64 = session.image_handle;
-    |boot|::UefiBootServices::allocate_pool(table, pool_type, size, buffer)
+    UefiBootServicesLeaf::allocate_pool(table, pool_type, size, buffer)
 }
 
 public machine free_pool<'p>(
@@ -493,7 +539,7 @@ public machine free_pool<'p>(
 ) -> u64
     reaches |boot|::UefiBootServices {
     let _handle: u64 = session.image_handle;
-    |boot|::UefiBootServices::free_pool(table, buffer)
+    UefiBootServicesLeaf::free_pool(table, buffer)
 }
 
 // Post-exit physical RAM grant chain (`uefi_entry.md#returning-uefi-firmware-services`):

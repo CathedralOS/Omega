@@ -307,6 +307,45 @@ fn wasm_policies_evaluate_stack_placed_calls_without_hardware_registers() {
 }
 
 #[test]
+fn wasm_canonical_abi_entry_plan_drives_flat_and_indirect_decisions() {
+    use crate::{CANONICAL_ABI_MAX_FLAT_PARAMS, CallSignature, evaluate_wasm_canonical_abi_entry};
+
+    let flat_sig = CallSignature {
+        parameters: vec![ValueShape::integer(4, 4); CANONICAL_ABI_MAX_FLAT_PARAMS],
+        result: Some(ValueShape::integer(4, 4)),
+    };
+    let flat_counts = [1usize; CANONICAL_ABI_MAX_FLAT_PARAMS];
+    let flat_plan = evaluate_wasm_canonical_abi_entry(&flat_sig, &flat_counts, 1, false, false)
+        .expect("flat canonical ABI plan");
+    assert!(!flat_plan.indirect_params);
+    assert!(!flat_plan.indirect_result);
+    assert!(!flat_plan.needs_memory);
+    assert_eq!(flat_plan.flat_param_count, CANONICAL_ABI_MAX_FLAT_PARAMS);
+    assert_eq!(flat_plan.flat_result_count, 1);
+
+    let indirect_sig = CallSignature {
+        parameters: vec![ValueShape::integer(4, 4); CANONICAL_ABI_MAX_FLAT_PARAMS + 1],
+        result: Some(ValueShape::integer(8, 4)),
+    };
+    let indirect_counts = [1usize; CANONICAL_ABI_MAX_FLAT_PARAMS + 1];
+    let indirect_plan =
+        evaluate_wasm_canonical_abi_entry(&indirect_sig, &indirect_counts, 2, false, true)
+            .expect("indirect canonical ABI plan");
+    assert!(indirect_plan.indirect_params);
+    assert!(indirect_plan.indirect_result);
+    assert!(indirect_plan.needs_memory);
+
+    let mem_only = evaluate_wasm_canonical_abi_entry(&flat_sig, &flat_counts, 1, true, false)
+        .expect("memory-bearing canonical ABI plan");
+    assert!(!mem_only.indirect_params);
+    assert!(mem_only.needs_memory);
+
+    assert!(
+        evaluate_wasm_canonical_abi_entry(&flat_sig, &flat_counts[..2], 1, false, false).is_err()
+    );
+}
+
+#[test]
 fn direct_only_integer_bank_skips_x8_and_stacks_the_sixteenth_argument() {
     for policy in [CallingPolicy::Aapcs64, CallingPolicy::DarwinAapcs64] {
         for arity in [8, 9, 13, 15, 16, 19] {

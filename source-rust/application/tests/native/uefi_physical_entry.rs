@@ -923,11 +923,11 @@ terminates?
         .filter_map(|boundary| module.identities.text(boundary.identity))
         .collect();
     for expected_slot in [
-        "UefiBootServices::get_memory_map",
-        "UefiBootServices::allocate_pages",
-        "UefiBootServices::free_pages",
-        "UefiBootServices::allocate_pool",
-        "UefiBootServices::free_pool",
+        "UefiBootServicesLeaf::get_memory_map",
+        "UefiBootServicesLeaf::allocate_pages",
+        "UefiBootServicesLeaf::free_pages",
+        "UefiBootServicesLeaf::allocate_pool",
+        "UefiBootServicesLeaf::free_pool",
         "UefiExitBootServicesLeaf::exit_boot_services",
         "UefiRuntimeServicesLeaf::set_virtual_address_map",
     ] {
@@ -1243,11 +1243,12 @@ crashes? Trap crashes? Abort
 {{
     let raw_backing: |backing|::BackedRange =
         map_firmware_range(system_table.boot_services as address, |tables|::EFI_BOOT_SERVICES_TABLE_BYTES);
-    let _s: u64 = call_unprovenanced(@raw_backing);
+    let _s: u64 = call_unprovenanced(@session, @raw_backing);
     retire_backed_range(raw_backing);
     |firmware|::return_to_firmware(session, |boot|::EFI_SUCCESS)
 
     machine call_unprovenanced(
+        session: @|session|::EfiBootSession in |session|::EfiBootSession::Active,
         raw_backing: @|backing|::BackedRange
     ) -> u64 {{
         transition |access|::view_backing::<
@@ -1259,7 +1260,8 @@ crashes? Trap crashes? Abort
                 mutable key: u64 = 0u64;
                 mutable desc_size: u64 = 0u64;
                 mutable desc_ver: u32 = 0u32;
-                |boot|::UefiBootServices::get_memory_map(
+                |handoff|::get_memory_map(
+                    |handoff|::active_memory_allocation(session),
                     view,
                     @mutable map_size,
                     0u64,

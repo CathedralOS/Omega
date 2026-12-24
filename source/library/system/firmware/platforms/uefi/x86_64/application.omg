@@ -254,13 +254,41 @@ public machine validate_uefi_application_grants(
     }
 }
 
-machine discard_root(
-    root: |firmware|::UefiRootRegion
+machine discard_installed_image(
+    image: |firmware|::InstalledImageRegion
 )
     reaches none {
-    let { base, length, region as r, ticket as _ } = move root;
-    let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+    let { base, length, region as r, ticket as _ } = move image;
+    let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed;
     let {} = raw;
+}
+
+machine freeze_installed_image(
+    image_grant: |firmware|::UefiRootRegion
+) -> |firmware|::InstalledImageRegion
+    reaches none {
+    let { base, length, region as rw_vacant, ticket } = move image_grant;
+    let ro_vacant: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::attenuate_read_only::<|region|::ActiveVirtual, |region|::UnknownFill, base, length>(move rw_vacant);
+    let ro_occupied: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, base, length> in |region|::Region::Backed = ro_vacant as - |region|::Region::Vacant;
+    |firmware|::InstalledImageRegion {
+        base: base,
+        length: length,
+        region: move ro_occupied,
+        ticket: ticket
+    }
+}
+
+machine wrap_initial_vacant(
+    storage_grant: |firmware|::UefiRootRegion
+) -> |firmware|::InitialVacantRegion
+    reaches none {
+    let { base, length, region as vacant, ticket } = move storage_grant;
+    |firmware|::InitialVacantRegion {
+        base: base,
+        length: length,
+        region: move vacant,
+        ticket: ticket
+    }
 }
 
 machine forget_zeroed_root(
@@ -278,8 +306,8 @@ machine forget_zeroed_root(
 }
 
 machine enter_application(
-    image: |firmware|::UefiRootRegion,
-    initial_storage: |firmware|::UefiRootRegion,
+    image: |firmware|::InstalledImageRegion,
+    initial_storage: |firmware|::InitialVacantRegion,
     console_output: @|firmware|::EfiTextOutputProtocol
 )
     reaches |process|::StandardOutput + |firmware|::UefiApplicationEntry
@@ -359,9 +387,10 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
                     @mutable host,
                     |firmware|::UefiRootRequest { base: image_base, length: usable_image_length }
                 ) {
-                |backing|::BackingOutcome::Acquired { mapping } -> acquire_storage(system_table, move mapping, storage_base, storage_length, storage_pages),
+                |backing|::BackingOutcome::Acquired { mapping } ->
+                    acquire_storage(system_table, freeze_installed_image(move mapping), storage_base, storage_length, storage_pages),
                 |backing|::BackingOutcome::AcquiredZeroed { mapping } ->
-                    acquire_storage(system_table, forget_zeroed_root(move mapping), storage_base, storage_length, storage_pages),
+                    acquire_storage(system_table, freeze_installed_image(forget_zeroed_root(move mapping)), storage_base, storage_length, storage_pages),
                 |backing|::BackingOutcome::Failed { reason as _ } ->
                     release_and_reject(system_table, storage_base, storage_pages, |boot|::EFI_INVALID_PARAMETER)
             }
@@ -369,7 +398,7 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
 
         machine acquire_storage(
             system_table: @|firmware|::EfiSystemTable,
-            image_grant: |firmware|::UefiRootRegion,
+            image_grant: |firmware|::InstalledImageRegion,
             storage_base: address,
             storage_length: u64,
             storage_pages: u64
@@ -381,9 +410,10 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
                     @mutable host,
                     |firmware|::UefiRootRequest { base: storage_base, length: storage_length }
                 ) {
-                |backing|::BackingOutcome::Acquired { mapping } -> invoke_application(system_table, move image_grant, move mapping, storage_base, storage_pages),
+                |backing|::BackingOutcome::Acquired { mapping } ->
+                    invoke_application(system_table, move image_grant, wrap_initial_vacant(move mapping), storage_base, storage_pages),
                 |backing|::BackingOutcome::AcquiredZeroed { mapping } ->
-                    invoke_application(system_table, move image_grant, forget_zeroed_root(move mapping), storage_base, storage_pages),
+                    invoke_application(system_table, move image_grant, wrap_initial_vacant(forget_zeroed_root(move mapping)), storage_base, storage_pages),
                 |backing|::BackingOutcome::Failed { reason as _ } ->
                     discard_and_reject(system_table, move image_grant, storage_base, storage_pages, |boot|::EFI_INVALID_PARAMETER)
             }
@@ -391,20 +421,20 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
 
         machine discard_and_reject(
             system_table: @|firmware|::EfiSystemTable,
-            image_grant: |firmware|::UefiRootRegion,
+            image_grant: |firmware|::InstalledImageRegion,
             storage_base: address,
             storage_pages: u64,
             status: u64
         ) -> |firmware|::EfiStatus {
-            discard_root(move image_grant);
+            discard_installed_image(move image_grant);
             _ = |firmware|::UefiFirmwareBootstrap::release_initial_storage(system_table, storage_base, storage_pages);
             |firmware|::EfiStatus { code: status }
         }
 
         machine invoke_application(
             system_table: @|firmware|::EfiSystemTable,
-            image_grant: |firmware|::UefiRootRegion,
-            storage_grant: |firmware|::UefiRootRegion,
+            image_grant: |firmware|::InstalledImageRegion,
+            storage_grant: |firmware|::InitialVacantRegion,
             storage_base: address,
             storage_pages: u64
         ) -> |firmware|::EfiStatus

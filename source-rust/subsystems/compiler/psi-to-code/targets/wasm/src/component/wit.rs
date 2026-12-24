@@ -671,14 +671,15 @@ pub(crate) fn prepare_wit_exports(
                 .results
                 .first()
                 .map(|vt| (val_type_to_wit(*vt), false));
-            let needs_indirect = fallback_params.len() > 16;
-            let (core_export_name, core_func_idx) = if needs_indirect {
+            let abi_plan = evaluate_wit_canonical_abi(&fallback_params, fallback_res.as_ref())?;
+            let (core_export_name, core_func_idx) = if abi_plan.indirect_params {
                 synthesize_wit_export_adapter(
                     &spec.export_name,
                     meta,
                     abs_fn,
                     &fallback_params,
                     fallback_res.as_ref().map(|(t, s)| (t, *s)),
+                    &abi_plan,
                     layouts,
                     cabi_realloc_func_idx,
                     imported_count,
@@ -699,34 +700,31 @@ pub(crate) fn prepare_wit_exports(
                 core_func_idx,
                 params: fallback_params,
                 result: fallback_res,
-                needs_memory: needs_indirect,
+                needs_memory: abi_plan.needs_memory,
                 needs_realloc: false,
                 needs_utf8: false,
             });
             continue;
         }
 
-        let flat_param_count: usize = wit_params.iter().map(|p| p.ty.flat_len()).sum();
+        let abi_plan = evaluate_wit_canonical_abi(&wit_params, wit_result.as_ref())?;
         let has_structural = wit_params.iter().any(|p| p.is_structural)
             || wit_result.as_ref().is_some_and(|(_, is_st)| *is_st);
         let needs_utf8 = wit_params.iter().any(|p| p.ty.contains_string())
             || wit_result
                 .as_ref()
                 .is_some_and(|(t, _)| t.contains_string());
-        let needs_memory = flat_param_count > 16
-            || wit_params.iter().any(|p| p.ty.contains_memory())
-            || wit_result
-                .as_ref()
-                .is_some_and(|(t, _)| t.contains_memory() || t.flat_len() > 1);
+        let needs_memory = abi_plan.needs_memory;
         let needs_realloc = wit_params.iter().any(|p| p.ty.contains_memory());
 
-        let (core_export_name, core_func_idx) = if has_structural || flat_param_count > 16 {
+        let (core_export_name, core_func_idx) = if has_structural || abi_plan.indirect_params {
             synthesize_wit_export_adapter(
                 &spec.export_name,
                 meta,
                 abs_fn,
                 &wit_params,
                 wit_result.as_ref().map(|(t, s)| (t, *s)),
+                &abi_plan,
                 layouts,
                 cabi_realloc_func_idx,
                 imported_count,
@@ -767,12 +765,58 @@ fn val_type_to_wit(vt: ValType) -> WitType {
     }
 }
 
+fn wit_type_value_shape(ty: &WitType) -> calling_conventions::ValueShape {
+    match ty {
+        WitType::Bool | WitType::S8 | WitType::U8 => calling_conventions::ValueShape::integer(1, 1),
+        WitType::S16 | WitType::U16 => calling_conventions::ValueShape::integer(2, 2),
+        WitType::S32 | WitType::U32 | WitType::Char => {
+            calling_conventions::ValueShape::integer(4, 4)
+        }
+        WitType::S64 | WitType::U64 => calling_conventions::ValueShape::integer(8, 8),
+        WitType::F32 => calling_conventions::ValueShape::float(4),
+        WitType::F64 => calling_conventions::ValueShape::float(8),
+        WitType::String | WitType::ListU8 | WitType::Record { .. } => {
+            let (byte_size, alignment) = ty.cabi_size_align();
+            calling_conventions::ValueShape::integer(
+                byte_size.max(1),
+                u16::try_from(alignment.max(1)).unwrap_or(1),
+            )
+        }
+    }
+}
+
+fn evaluate_wit_canonical_abi(
+    params: &[WitParamSpec],
+    result: Option<&(WitType, bool)>,
+) -> Result<calling_conventions::WasmCanonicalAbiEntryPlan, Vec<diagnostics::Diagnostic>> {
+    let signature = calling_conventions::CallSignature {
+        parameters: params
+            .iter()
+            .map(|param| wit_type_value_shape(&param.ty))
+            .collect(),
+        result: result.map(|(ty, _)| wit_type_value_shape(ty)),
+    };
+    let flat_param_counts: Vec<usize> = params.iter().map(|param| param.ty.flat_len()).collect();
+    let flat_result_count = result.map_or(0, |(ty, _)| ty.flat_len());
+    let has_memory_param = params.iter().any(|param| param.ty.contains_memory());
+    let has_memory_result = result.is_some_and(|(ty, _)| ty.contains_memory());
+    calling_conventions::evaluate_wasm_canonical_abi_entry(
+        &signature,
+        &flat_param_counts,
+        flat_result_count,
+        has_memory_param,
+        has_memory_result,
+    )
+    .map_err(|diagnostic| vec![diagnostics::Diagnostic::error(diagnostic.0)])
+}
+
 fn synthesize_wit_export_adapter(
     raw_name: &str,
     meta: &CompiledFunctionMeta,
     abs_fn: &AbstractFunction,
     wit_params: &[WitParamSpec],
     wit_result: Option<(&WitType, bool)>,
+    abi_plan: &calling_conventions::WasmCanonicalAbiEntryPlan,
     layouts: &WasmLayouts,
     cabi_realloc_func_idx: u32,
     imported_count: u32,
@@ -787,19 +831,18 @@ fn synthesize_wit_export_adapter(
     for p in wit_params {
         p.ty.push_flat_val_types(&mut flat_params);
     }
-    // Canonical ABI flattens up to `MAX_FLAT_PARAMS = 16` core values; beyond that, the host
-    // packs all arguments into linear memory and passes a single `i32` base pointer.
-    let indirect_params = flat_params.len() > 16;
+    // Canonical ABI indirect/flat selection is owned by `call_plan_evaluation.rs`.
+    let indirect_params = abi_plan.indirect_params;
     let core_params = if indirect_params {
         vec![ValType::I32]
     } else {
         flat_params
     };
 
-    let result_flat_len = wit_result.map_or(0, |(t, _)| t.flat_len());
+    let indirect_result = abi_plan.indirect_result;
     let core_results = match wit_result {
         None => Vec::new(),
-        Some((t, _)) if result_flat_len <= 1 => {
+        Some((t, _)) if !indirect_result => {
             let mut r = Vec::new();
             t.push_flat_val_types(&mut r);
             r
@@ -980,7 +1023,7 @@ fn synthesize_wit_export_adapter(
         }
         Some((ret_wit, true)) => {
             let sret_off = sret_offset.unwrap_or(0);
-            if result_flat_len <= 1 {
+            if !indirect_result {
                 let mut tmp = Vec::new();
                 ret_wit.push_flat_val_types(&mut tmp);
                 let vt = tmp.first().copied().unwrap_or(ValType::I32);

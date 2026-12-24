@@ -33,7 +33,10 @@ use plan_identity::Fnv1a;
 use target::Architecture;
 
 pub(crate) use call_plan_evaluation::validate_call_plan;
-pub use call_plan_evaluation::{evaluate_call_plan, evaluate_direct_only_call_plan};
+pub use call_plan_evaluation::{
+    CANONICAL_ABI_MAX_FLAT_PARAMS, CANONICAL_ABI_MAX_FLAT_RESULTS, WasmCanonicalAbiEntryPlan,
+    evaluate_call_plan, evaluate_direct_only_call_plan, evaluate_wasm_canonical_abi_entry,
+};
 pub use vocabulary::{
     CallPlan, CallSignature, CallingPolicy, EntryControl, EntryStack, IndirectPointerLocation,
     MachineRegime, MachineRegister, MachineState, MachineStateSet, Preemption, RegisterSet,
