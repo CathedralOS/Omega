@@ -1777,7 +1777,7 @@ impl<'a> Prover<'a> {
             transport,
         } = crate::known::Known::prepare(
             context,
-            assumptions.iter(),
+            assumptions.iter_source(),
             axioms,
             values,
             Some(&mut branch),
@@ -1874,120 +1874,6 @@ impl<'a> Prover<'a> {
             remaining_steps: PROOF_STEP_BUDGET,
             steps_exhausted: false,
             branch: is_branch,
-            proof_cells_shared: false,
-            has_application_equations,
-            has_implications,
-            step_limit: PROOF_STEP_BUDGET,
-            advisory_seed_subjects: None,
-            speculative_step_limit: None,
-            data_subjects: &[],
-        }
-    }
-
-    /// Fast incremental child-branch constructor when `premises` cannot define
-    /// any new equation, discharge any existing implication, or normalize under
-    /// `parent.definitions`. Skips `Known::prepare` and `ExactFacts::new`
-    /// completely by extending `parent.facts` and merging only the tail keys.
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::proofs::prove) fn prepare_fast_branch(
-        context: &'a PropositionContext,
-        assumptions: Assumptions<'a>,
-        axioms: &'a [Proposition],
-        values: ProofValues<'a>,
-        facts: Vec<Fact<'a>>,
-        parent_exact_facts: &ExactFacts,
-        parent_len: usize,
-        equations: std::sync::Arc<[usize]>,
-        definitions: std::sync::Arc<ValueRows<Option<usize>>>,
-        arrival_equations: std::sync::Arc<[usize]>,
-        arrival_definitions: std::sync::Arc<ValueRows<Option<usize>>>,
-        has_application_equations: bool,
-        has_implications: bool,
-        activity: &'a mut ProofSearchActivity,
-    ) -> Self {
-        activity.started = activity.started.saturating_add(1);
-        let exact_facts = ExactFacts::extend_from_parent(parent_exact_facts, &facts, parent_len);
-        #[cfg(test)]
-        {
-            activity.exact_fact_work.prepared_facts = activity
-                .exact_fact_work
-                .prepared_facts
-                .saturating_add(facts.len());
-            activity.exact_fact_work.prepared_fallback_facts = activity
-                .exact_fact_work
-                .prepared_fallback_facts
-                .saturating_add(
-                    exact_facts
-                        .positions
-                        .partition_point(|(key, _)| key.is_fallback()),
-                );
-        }
-        let mode = activity.mode();
-        Self {
-            mode,
-            activity,
-            context,
-            assumptions,
-            normalized_premises: crate::known::NormalizedPremises::default(),
-            axioms,
-            values,
-            facts,
-            exact_facts,
-            width_binders: std::cell::OnceCell::new(),
-            implications: std::cell::OnceCell::new(),
-            float_integer_equalities: std::cell::OnceCell::new(),
-            literal_landings: std::cell::OnceCell::new(),
-            float_meaning_index: std::cell::OnceCell::new(),
-            equations,
-            definitions,
-            arrival_equations,
-            arrival_definitions,
-            transport: crate::known::TransportInputs::default(),
-            bounds: None,
-            scoped_bounds: CandidateMap::default(),
-            bound_facts: std::cell::OnceCell::new(),
-            bound_search_depth: 0,
-            bound_hit_in_progress: false,
-            prewarming_bounds: false,
-            order_contradiction: std::cell::OnceCell::new(),
-            fact_relations: std::cell::OnceCell::new(),
-            integer_relation_facts: std::cell::OnceCell::new(),
-            facts_bounding: std::array::from_fn(|_| CandidateMap::default()),
-            arithmetic_image_table: std::array::from_fn(|_| CandidateMap::default()),
-            order_graph: std::cell::OnceCell::new(),
-            contradiction_result: None,
-            linear_system: std::cell::OnceCell::new(),
-            translated_order_facts: None,
-            linear_only_system: std::cell::OnceCell::new(),
-            linear_order_premises: std::cell::OnceCell::new(),
-            case_split: true,
-            remaining_case_combinations: CASE_COMBINATION_BUDGET - 1,
-            case_combinations_exhausted: false,
-            in_transport_at: None,
-            in_landed_transport: false,
-            in_landed_denotation: false,
-            conjunction_spent_combinations: false,
-            found_scalar_counterexample: false,
-            child_counterexample_for_goal: false,
-            subgoal_case_exhausted: false,
-            active_cuts: Vec::new(),
-            initial_active_cuts: 0,
-            active_goals: Vec::new(),
-            active_goal_hit_mask: 0,
-            active_goal_hit_overflow: false,
-            failed_goals: std::array::from_fn(|_| CandidateMap::default()),
-            unit_disjunction_state: Vec::new(),
-            scoped_failed_head: Vec::new(),
-            scoped_failed_nodes: Vec::new(),
-            scoped_failed_live: 0,
-            refuting: false,
-            slack_search: false,
-            interior_sum_search: false,
-            landing_depth: 0,
-            subgoal_landing_truncated: false,
-            remaining_steps: PROOF_STEP_BUDGET,
-            steps_exhausted: false,
-            branch: true,
             proof_cells_shared: false,
             has_application_equations,
             has_implications,

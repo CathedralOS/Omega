@@ -379,16 +379,11 @@ impl BoundedVerifierGuard {
 
 impl Drop for BoundedVerifierGuard {
     fn drop(&mut self) {
-        // Clean transient state unconditionally on drop (including early errors) so
-        // the next obligation on this thread never observes stale declarations or
-        // scratch entries.
+        // Return the verifier to its tier slot; `verify_bounded_proof_evidence_receipt_only`
+        // resets `denotation` and `scratch` once on acquire so we avoid resetting twice per receipt.
         if let Some(mut verifier) = self.verifier.take()
-            && let Some(denotation) = verifier.denotation.as_mut()
+            && verifier.denotation.is_some()
         {
-            let prefix_len = verifier.tier.map_or(0, |tier| {
-                mathematical_kernel::arithmetic::CheckedIntegerPrefix::get(tier).signature_len()
-            });
-            denotation.clear_transient_state(prefix_len);
             verifier.scratch.clear();
             let target_slot = bounded_verifier_tier_slot(verifier.tier);
             let _ = BOUNDED_VERIFIER_POOL.try_with(|slots| {

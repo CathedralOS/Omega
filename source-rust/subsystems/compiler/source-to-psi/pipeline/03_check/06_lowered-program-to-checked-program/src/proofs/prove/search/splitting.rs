@@ -1194,18 +1194,9 @@ impl<'a> Prover<'a> {
         };
         self.remaining_steps = remaining;
         static TRUTH: Proposition = Proposition::Truth;
-        let mut assumptions = self.assumptions.clone();
-        // `scoped_depth` tracks open kernel assumptions pushed in place (such
-        // as `refute_branch_assumption`). Pad those active slots before pushing
-        // `premise` so `Known` assigns `Origin::Assumption` indices that match
-        // the kernel's assumption stack.
-        let base_assumption_index =
-            assumptions.original.len() + assumptions.local.len() + assumptions.scoped_depth;
-        assumptions
-            .local
-            .resize(assumptions.local.len() + assumptions.scoped_depth, &TRUTH);
-        assumptions.scoped_depth = 0;
-        assumptions.local.extend_from_slice(premises);
+        let base_assumption_index = self.assumptions.original.len()
+            + self.assumptions.local.len()
+            + self.assumptions.scoped_depth;
         if !self.proof_cells_shared {
             crate::known::Fact::share_proof_cells(&mut self.facts);
             self.proof_cells_shared = true;
@@ -1272,6 +1263,168 @@ impl<'a> Prover<'a> {
             }
             eligible
         };
+        if fast_branch_eligible {
+            // In-place watermark push/prove/rewind: zero `Vec<Fact>` clones,
+            // zero `Arc` refcount churn, and all parent lazy indexes stay hot.
+            self.activity.started = self.activity.started.saturating_add(1);
+            let parent_len = self.facts.len();
+            let local_watermark = self.assumptions.local.len();
+            let saved_scoped_depth = std::mem::replace(&mut self.assumptions.scoped_depth, 0);
+            self.assumptions.local.resize(
+                local_watermark + saved_scoped_depth,
+                std::borrow::Cow::Borrowed(&TRUTH),
+            );
+            for &premise in premises {
+                self.assumptions
+                    .local
+                    .push(std::borrow::Cow::Owned(premise.clone()));
+            }
+            crate::known::Known::append_branch_premises(
+                premises,
+                base_assumption_index,
+                &mut self.facts,
+            );
+            let (tail_watermark, saved_first_falsehood) =
+                self.exact_facts.push_range(&self.facts, parent_len);
+
+            let saved_normalized_premises = std::mem::take(&mut self.normalized_premises);
+            let saved_implications = std::mem::take(&mut self.implications);
+            let saved_float_integer_equalities = std::mem::take(&mut self.float_integer_equalities);
+            let saved_literal_landings = std::mem::take(&mut self.literal_landings);
+            let saved_float_meaning_index = std::mem::take(&mut self.float_meaning_index);
+            let saved_transport = std::mem::take(&mut self.transport);
+            let saved_bounds = self.bounds.take();
+            let saved_scoped_bounds = std::mem::take(&mut self.scoped_bounds);
+            let saved_bound_facts = std::mem::take(&mut self.bound_facts);
+            let saved_bound_search_depth = std::mem::replace(&mut self.bound_search_depth, 0);
+            let saved_bound_hit_in_progress =
+                std::mem::replace(&mut self.bound_hit_in_progress, false);
+            let saved_prewarming_bounds = std::mem::replace(&mut self.prewarming_bounds, false);
+            let saved_order_contradiction = std::mem::take(&mut self.order_contradiction);
+            let saved_fact_relations = std::mem::take(&mut self.fact_relations);
+            let saved_integer_relation_facts = std::mem::take(&mut self.integer_relation_facts);
+            let saved_facts_bounding = std::mem::replace(
+                &mut self.facts_bounding,
+                std::array::from_fn(|_| CandidateMap::default()),
+            );
+            let saved_arithmetic_image_table = std::mem::replace(
+                &mut self.arithmetic_image_table,
+                std::array::from_fn(|_| CandidateMap::default()),
+            );
+            let saved_order_graph = std::mem::take(&mut self.order_graph);
+            let saved_contradiction_result = self.contradiction_result.take();
+            let saved_linear_system = std::mem::take(&mut self.linear_system);
+            let saved_translated_order_facts = self.translated_order_facts.take();
+            let saved_linear_only_system = std::mem::take(&mut self.linear_only_system);
+            let saved_linear_order_premises = std::mem::take(&mut self.linear_order_premises);
+            let saved_in_transport_at = self.in_transport_at.take();
+            let saved_in_landed_denotation =
+                std::mem::replace(&mut self.in_landed_denotation, false);
+            let saved_conjunction_spent =
+                std::mem::replace(&mut self.conjunction_spent_combinations, false);
+            let saved_found_ce = std::mem::replace(&mut self.found_scalar_counterexample, false);
+            let saved_child_ce = std::mem::replace(&mut self.child_counterexample_for_goal, false);
+            let saved_subgoal_case_exhausted =
+                std::mem::replace(&mut self.subgoal_case_exhausted, false);
+            let saved_initial_active_cuts =
+                std::mem::replace(&mut self.initial_active_cuts, self.active_cuts.len());
+            let saved_active_goals = std::mem::take(&mut self.active_goals);
+            let saved_active_goal_hit_mask = std::mem::replace(&mut self.active_goal_hit_mask, 0);
+            let saved_active_goal_hit_overflow =
+                std::mem::replace(&mut self.active_goal_hit_overflow, false);
+            let saved_failed_goals = std::mem::replace(
+                &mut self.failed_goals,
+                std::array::from_fn(|_| CandidateMap::default()),
+            );
+            let saved_unit_disjunction_state = std::mem::take(&mut self.unit_disjunction_state);
+            let saved_scoped_failed_head = std::mem::take(&mut self.scoped_failed_head);
+            let saved_scoped_failed_nodes = std::mem::take(&mut self.scoped_failed_nodes);
+            let saved_scoped_failed_live = std::mem::replace(&mut self.scoped_failed_live, 0);
+            let saved_slack_search = std::mem::replace(&mut self.slack_search, false);
+            let saved_subgoal_landing_truncated =
+                std::mem::replace(&mut self.subgoal_landing_truncated, false);
+            let saved_branch = std::mem::replace(&mut self.branch, true);
+            let saved_step_limit = std::mem::replace(&mut self.step_limit, PROOF_STEP_BUDGET);
+
+            let proof = self.prove(goal);
+
+            let found_ce = self.found_scalar_counterexample;
+            let child_contradiction_result = self.contradiction_result.take();
+            let child_steps_exhausted = self.steps_exhausted;
+            let child_landing_truncated = self.subgoal_landing_truncated;
+            let child_subgoal_case_exhausted = self.subgoal_case_exhausted;
+
+            self.facts.truncate(parent_len);
+            self.exact_facts
+                .truncate_tail(tail_watermark, saved_first_falsehood);
+            self.assumptions.local.truncate(local_watermark);
+            self.assumptions.scoped_depth = saved_scoped_depth;
+            self.normalized_premises = saved_normalized_premises;
+            self.implications = saved_implications;
+            self.float_integer_equalities = saved_float_integer_equalities;
+            self.literal_landings = saved_literal_landings;
+            self.float_meaning_index = saved_float_meaning_index;
+            self.transport = saved_transport;
+            self.bounds = saved_bounds;
+            self.scoped_bounds = saved_scoped_bounds;
+            self.bound_facts = saved_bound_facts;
+            self.bound_search_depth = saved_bound_search_depth;
+            self.bound_hit_in_progress = saved_bound_hit_in_progress;
+            self.prewarming_bounds = saved_prewarming_bounds;
+            self.order_contradiction = saved_order_contradiction;
+            self.fact_relations = saved_fact_relations;
+            self.integer_relation_facts = saved_integer_relation_facts;
+            self.facts_bounding = saved_facts_bounding;
+            self.arithmetic_image_table = saved_arithmetic_image_table;
+            self.order_graph = saved_order_graph;
+            self.contradiction_result = saved_contradiction_result;
+            self.linear_system = saved_linear_system;
+            self.translated_order_facts = saved_translated_order_facts;
+            self.linear_only_system = saved_linear_only_system;
+            self.linear_order_premises = saved_linear_order_premises;
+            self.in_transport_at = saved_in_transport_at;
+            self.in_landed_denotation = saved_in_landed_denotation;
+            self.conjunction_spent_combinations = saved_conjunction_spent;
+            self.found_scalar_counterexample = saved_found_ce;
+            self.child_counterexample_for_goal = saved_child_ce;
+            self.subgoal_case_exhausted =
+                saved_subgoal_case_exhausted | child_subgoal_case_exhausted;
+            self.initial_active_cuts = saved_initial_active_cuts;
+            self.active_goals = saved_active_goals;
+            self.active_goal_hit_mask = saved_active_goal_hit_mask;
+            self.active_goal_hit_overflow = saved_active_goal_hit_overflow;
+            self.failed_goals = saved_failed_goals;
+            self.unit_disjunction_state = saved_unit_disjunction_state;
+            self.scoped_failed_head = saved_scoped_failed_head;
+            self.scoped_failed_nodes = saved_scoped_failed_nodes;
+            self.scoped_failed_live = saved_scoped_failed_live;
+            self.slack_search = saved_slack_search;
+            self.subgoal_landing_truncated =
+                saved_subgoal_landing_truncated | child_landing_truncated;
+            self.branch = saved_branch;
+            self.step_limit = saved_step_limit;
+
+            if proof.is_err()
+                && self.contradiction_result.is_none()
+                && matches!(child_contradiction_result, Some(None))
+                && !child_steps_exhausted
+                && !child_landing_truncated
+            {
+                self.contradiction_result = Some(None);
+            }
+            return (proof, found_ce);
+        }
+        let mut child_assumptions = self.assumptions.borrowed_for_child();
+        child_assumptions.local.resize(
+            child_assumptions.local.len() + child_assumptions.scoped_depth,
+            std::borrow::Cow::Borrowed(&TRUTH),
+        );
+        child_assumptions.scoped_depth = 0;
+        for &premise in premises {
+            child_assumptions
+                .local
+                .push(std::borrow::Cow::Borrowed(premise));
+        }
         let (
             proof,
             found_ce,
@@ -1285,71 +1438,10 @@ impl<'a> Prover<'a> {
             child_remaining_steps,
             returned_active_cuts,
             returned_width_binders,
-        ) = if fast_branch_eligible {
-            let parent_len = self.facts.len();
-            let mut child_facts: Vec<Fact<'_>> =
-                Vec::with_capacity(parent_len + premises.len() + 4);
-            for fact in &self.facts {
-                child_facts.push(fact.clone_shared());
-            }
-            crate::known::Known::append_branch_premises(
-                premises,
-                base_assumption_index,
-                &mut child_facts,
-            );
-            let width_binders = std::mem::take(&mut self.width_binders);
-            let active_cuts = std::mem::take(&mut self.active_cuts);
-            let mut branch = Prover::prepare_fast_branch(
-                self.context,
-                assumptions,
-                self.axioms,
-                self.values,
-                child_facts,
-                &self.exact_facts,
-                parent_len,
-                std::sync::Arc::clone(&self.equations),
-                std::sync::Arc::clone(&self.definitions),
-                std::sync::Arc::clone(&self.arrival_equations),
-                std::sync::Arc::clone(&self.arrival_definitions),
-                self.has_application_equations,
-                self.has_implications,
-                self.activity,
-            );
-            branch.speculative_step_limit = self.speculative_step_limit;
-            branch.mode = self.mode;
-            branch.case_split = self.case_split;
-            branch.refuting = self.refuting;
-            branch.data_subjects = self.data_subjects;
-            branch.remaining_case_combinations = self.remaining_case_combinations;
-            branch.case_combinations_exhausted = self.case_combinations_exhausted;
-            branch.remaining_steps = self.remaining_steps;
-            branch.steps_exhausted = self.steps_exhausted;
-            branch.advisory_seed_subjects = self.advisory_seed_subjects.clone();
-            branch.interior_sum_search = self.interior_sum_search;
-            branch.landing_depth = self.landing_depth;
-            branch.in_landed_transport = self.in_landed_transport;
-            branch.width_binders = width_binders;
-            branch.active_cuts = active_cuts;
-            branch.initial_active_cuts = branch.active_cuts.len();
-            let proof = branch.prove(goal);
-            (
-                proof,
-                branch.found_scalar_counterexample,
-                branch.equations.len(),
-                branch.contradiction_result,
-                branch.steps_exhausted,
-                branch.subgoal_landing_truncated,
-                branch.case_combinations_exhausted,
-                branch.subgoal_case_exhausted,
-                branch.remaining_case_combinations,
-                branch.remaining_steps,
-                branch.active_cuts,
-                branch.width_binders,
-            )
-        } else {
+        ) = {
             let mut branch = Prover::prepare(
                 self.context,
-                assumptions,
+                child_assumptions,
                 self.axioms,
                 self.values,
                 self.activity,

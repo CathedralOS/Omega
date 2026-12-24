@@ -613,25 +613,6 @@ impl Denotation {
         denotation
     }
 
-    pub(super) fn clear_transient_state(&mut self, prefix_len: usize) {
-        self.declarations.truncate(prefix_len);
-        self.arena.clear_local_terms_retain_capacity();
-        self.boolean_equality = TermHandle::invalid();
-        self.decisions.clear();
-        let base_len = u32::try_from(prefix_len).unwrap_or(u32::MAX);
-        self.tables
-            .reset_for_prefix(base_len, self.tables.integer_theory);
-        self.denotations.clear();
-        self.data.clear();
-        self.transport_seen.reset_for_arena(&self.arena);
-        self.transport_no_redex.reset_for_arena(&self.arena);
-        self.transport_no_redex_version = u64::MAX;
-        self.transport_replacements.reset_bounded();
-        self.transport_eqs.clear();
-        self.no_inhabitant.reset_for_arena(&self.arena);
-        self.no_inhabitant_version = u64::MAX;
-    }
-
     pub(super) fn reset_for_checked_integer_prefix(
         &mut self,
         same_tier: bool,

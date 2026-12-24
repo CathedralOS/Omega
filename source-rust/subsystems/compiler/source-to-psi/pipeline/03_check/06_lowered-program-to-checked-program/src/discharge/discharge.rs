@@ -2108,9 +2108,8 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
         PassOneDischargeReuse::Reuse(reuse) => Some(*reuse),
         PassOneDischargeReuse::None | PassOneDischargeReuse::Capture(_) => None,
     };
-    let affected_by_cfg_change = reuse_ref.map(|reuse| {
-        compute_affected_by_cfg_change(module, checking, &reuse.changed_cfg_or_non_scalar)
-    });
+    let affected_by_cfg_change = reuse_ref
+        .map(|reuse| compute_affected_by_cfg_change(module, checking, &reuse.changed_structure));
     let machines = machine_batch::check_with_formed(
         &mut checking.machines,
         structures,

@@ -61,7 +61,12 @@ impl Prover<'_> {
             GuidedFail::Assumption(idx) => {
                 if let Some(p) = self.assumptions.original.get(idx).or_else(|| {
                     idx.checked_sub(self.assumptions.original.len())
-                        .and_then(|offset| self.assumptions.local.get(offset).copied())
+                        .and_then(|offset| {
+                            self.assumptions
+                                .local
+                                .get(offset)
+                                .map(std::borrow::Cow::as_ref)
+                        })
                 }) {
                     if !excluded.contains(&idx) && first_conjunctive_disjunction(p, 6).is_some() {
                         return Some(idx);
@@ -195,7 +200,12 @@ impl Prover<'_> {
         let assumption_at = |idx: usize| -> Option<&Proposition> {
             self.assumptions.original.get(idx).or_else(|| {
                 idx.checked_sub(self.assumptions.original.len())
-                    .and_then(|offset| self.assumptions.local.get(offset).copied())
+                    .and_then(|offset| {
+                        self.assumptions
+                            .local
+                            .get(offset)
+                            .map(std::borrow::Cow::as_ref)
+                    })
             })
         };
         let relevant_disj = self.find_disjunction_for_values(&[id], &[]);
@@ -384,7 +394,12 @@ impl Prover<'_> {
         let assumption_at = |idx: usize| -> Option<&Proposition> {
             self.assumptions.original.get(idx).or_else(|| {
                 idx.checked_sub(self.assumptions.original.len())
-                    .and_then(|offset| self.assumptions.local.get(offset).copied())
+                    .and_then(|offset| {
+                        self.assumptions
+                            .local
+                            .get(offset)
+                            .map(std::borrow::Cow::as_ref)
+                    })
             })
         };
         let goal_disj = (!is_falsehood).then(|| {
