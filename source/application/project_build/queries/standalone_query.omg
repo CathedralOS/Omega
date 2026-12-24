@@ -1,5 +1,6 @@
 use {compiler_facade}/publication/build_publication.omg;
 // Pure bundled-query evaluation shared by standalone Alpha builds and hosted builds.
+use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/queries/query_handoff.omg as tracked;
 use project_build/inputs/build_sources.omg as sources;
@@ -55,9 +56,10 @@ public data Workspace {
 
 public machine stop(
     execution: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState,
     why: |receiver|::Invocation
 ) -> |receiver|::Invocation {
-    execution.vm.waiting.call.available = false;
+    vm.waiting.call.available = false;
     |installed|::clear(@mutable execution.dependencies);
     why
 }
@@ -87,6 +89,7 @@ public machine answer_captured<'bytes, 'members>(
     input_slabs: @|slabs|::PageSlabs,
     directory: |pages|::Directory<'bytes, 'members>,
     execution: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState,
     work_slabs: @mutable |slabs|::PageSlabs
 ) -> |receiver|::Invocation
     terminates?
@@ -94,9 +97,9 @@ public machine answer_captured<'bytes, 'members>(
     // Keep the query workspace in a separate frame from its backing pages.
     mutable work: Workspace;
     mutable product: |frontend|::Stage03Workspace;
-    transition drive(paused, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, @mutable work, work_slabs, @mutable product) {
+    transition drive(paused, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, vm, @mutable work, work_slabs, @mutable product) {
         Progress::Finished { result } -> result,
-        Progress::Grow { .. } -> stop(execution, |receiver|::Invocation::Capacity)
+        Progress::Grow { .. } -> stop(execution, vm, |receiver|::Invocation::Capacity)
     }
 }
 
@@ -110,6 +113,7 @@ public machine drive<'bytes, 'members>(
     input_slabs: @|slabs|::PageSlabs,
     directory: |pages|::Directory<'bytes, 'members>,
     execution: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState,
     work: @mutable Workspace,
     work_slabs: @mutable |slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
@@ -118,14 +122,14 @@ public machine drive<'bytes, 'members>(
     crashes? Trap {
     transition paused {
         |receiver|::Invocation::Query { activation as owner, serial, variant, length } -> {
-            transition select_query(owner, serial, variant, length, entry, publication, roots, inputs, input_slabs, directory, execution, work, work_slabs) {
-                Selection::Failed { reason } -> Progress::Finished { result: stop(execution, reason) },
+            transition select_query(owner, serial, variant, length, entry, publication, roots, inputs, input_slabs, directory, execution, vm, work, work_slabs) {
+                Selection::Failed { reason } -> Progress::Finished { result: stop(execution, vm, reason) },
                 Selection::Selected { query } -> {
                     let name: |custody|::TextSpan = query.name;
                     transition {
                         name.len == 0 || name.start > inputs.pool.length || name.len > inputs.pool.length - name.start ->
                             Progress::Finished {
-                                result: stop(execution, |receiver|::Invocation::InvalidPublication { reason: 44u8 })
+                                result: stop(execution, vm, |receiver|::Invocation::InvalidPublication { reason: 44u8 })
                             },
                         _ -> {
                             transition check_once(
@@ -138,8 +142,9 @@ public machine drive<'bytes, 'members>(
                                     product
                                 ) {
                                 Attempt::Capacity -> Progress::Grow { paused: paused },
-                                Attempt::Refused -> Progress::Finished {
-                                        result: stop(execution, |receiver|::Invocation::InvalidPublication { reason: 45u8 })
+                                Attempt::Refused ->
+                                    Progress::Finished {
+                                        result: stop(execution, vm, |receiver|::Invocation::InvalidPublication { reason: 45u8 })
                                     },
                                 Attempt::Complete -> {
                                     let next: |receiver|::Invocation = reply_checked(
@@ -151,11 +156,12 @@ public machine drive<'bytes, 'members>(
                                         roots,
                                         @input_slabs.additional[..],
                                         execution,
+                                        vm,
                                         work,
                                         work_slabs,
                                         product
                                     );
-                                    drive(next, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, work, work_slabs, product)
+                                    drive(next, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, vm, work, work_slabs, product)
                                 }
                             }
                         }
@@ -184,6 +190,7 @@ machine select_query<'bytes, 'members>(
     input_slabs: @|slabs|::PageSlabs,
     directory: |pages|::Directory<'bytes, 'members>,
     execution: @|activation|::InterpreterWorkspace,
+    vm: @|storage|::InterpreterState,
     work: @mutable Workspace,
     work_slabs: @mutable |slabs|::PageSlabs
 ) -> Selection {
@@ -196,7 +203,17 @@ machine select_query<'bytes, 'members>(
             invalid,
         work_slabs.scratch.length == 0 -> invalid,
         _ ->
-            match |lookup|::request(entry, publication, execution, roots, inputs, input_slabs, @mutable work_slabs.scratch[0].parsed, @mutable work.selected) {
+            match |lookup|::request(
+                    entry,
+                    publication,
+                    execution,
+                    vm,
+                    roots,
+                    inputs,
+                    input_slabs,
+                    @mutable work_slabs.scratch[0].parsed,
+                    @mutable work.selected
+                ) {
                 |lookup|::Request::Local { serial as issued, source_id as id, owner_name,.. } ->
                     match serial == issued && id < inputs.files.length {
                         false -> invalid,
@@ -241,6 +258,7 @@ machine reply_checked(
     roots: @|parser|::ParsedRootItems,
     input_additional: @[|batch|::ParsedSource],
     execution: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState,
     work: @mutable Workspace,
     work_slabs: @mutable |slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
@@ -252,11 +270,11 @@ machine reply_checked(
     let used: u64 = query.used;
     let next: |receiver|::Invocation = match id == 0 {
         true -> {
-            |tracked|::observe(entry, publication, execution, @mutable work.trace);
+            |tracked|::observe(entry, publication, execution, vm, @mutable work.trace);
             retain_pages(work, work_slabs, product);
-            reply(entry, artifact, publication, roots, build, member, used, execution, work, work_slabs, product)
+            reply(entry, artifact, publication, roots, build, member, used, execution, vm, work, work_slabs, product)
         },
-        false -> reply_from_additional(id, entry, artifact, publication, input_additional, build, member, used, execution, work, work_slabs, product)
+        false -> reply_from_additional(id, entry, artifact, publication, input_additional, build, member, used, execution, vm, work, work_slabs, product)
     };
     transition next {
         |receiver|::Invocation::Query { activation as issued, serial,.. } ->
@@ -264,9 +282,9 @@ machine reply_checked(
                 |receiver|::Invocation::Query { activation as prior, serial as consumed,.. } ->
                     match issued == prior && serial > consumed {
                         true -> next,
-                        false -> stop(execution, |receiver|::Invocation::InvalidPublication { reason: 47u8 })
+                        false -> stop(execution, vm, |receiver|::Invocation::InvalidPublication { reason: 47u8 })
                     },
-                _ -> stop(execution, |receiver|::Invocation::InvalidPublication { reason: 48u8 })
+                _ -> stop(execution, vm, |receiver|::Invocation::InvalidPublication { reason: 48u8 })
             },
         _ -> next
     }
@@ -282,6 +300,7 @@ machine reply_from_additional(
     member: |custody|::SourceFile,
     used: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState,
     work: @mutable Workspace,
     work_slabs: @mutable |slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
@@ -289,7 +308,7 @@ machine reply_from_additional(
     terminates? {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
     transition work_slabs.scratch.length == 0 || id == 0 || !|packed|::read(input_additional, id - 1, @mutable work_slabs.scratch[0].parsed) {
-        true -> stop(execution, invalid),
+        true -> stop(execution, vm, invalid),
         false ->
             reply_with_typed_pages(
                 entry,
@@ -300,6 +319,7 @@ machine reply_from_additional(
                 member,
                 used,
                 execution,
+                vm,
                 work,
                 @work_slabs.typed_pages[..],
                 product
@@ -717,13 +737,14 @@ machine reply(
     member: |custody|::SourceFile,
     used: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState,
     work: @mutable Workspace,
     work_slabs: @|slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
     terminates? {
     let typed_pages: @[|typing|::TypedPage] = @work_slabs.typed_pages[..];
-    reply_with_typed_pages(entry, artifact, publication, author, build, member, used, execution, work, typed_pages, product)
+    reply_with_typed_pages(entry, artifact, publication, author, build, member, used, execution, vm, work, typed_pages, product)
 }
 
 machine reply_with_typed_pages(
@@ -735,17 +756,18 @@ machine reply_with_typed_pages(
     member: |custody|::SourceFile,
     used: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState,
     work: @mutable Workspace,
     typed_pages: @[|typing|::TypedPage],
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
     terminates? {
     transition used <= work.inputs.pool.length && typed_pages.length > 0 {
-        false -> stop(execution, |receiver|::Invocation::Capacity),
+        false -> stop(execution, vm, |receiver|::Invocation::Capacity),
         true -> {
             mutable source: |named|::NamedSource;
             source.activation = execution.dependencies.last_activation;
-            source.root = execution.vm.waiting.call.receiver_root;
+            source.root = vm.waiting.call.receiver_root;
             source.variant = execution.dependencies.query_variant;
             source.owner = member.package_identity;
             source.length = execution.dependencies.query_length;
@@ -765,10 +787,11 @@ machine reply_with_typed_pages(
                 product,
                 @mutable work.encoded[..],
                 @mutable work.payload[..],
-                execution
+                execution,
+                vm
             );
             transition outcome.reason != 0u8 {
-                true -> stop(execution, |receiver|::Invocation::InvalidPublication { reason: 50u8 +| outcome.reason }),
+                true -> stop(execution, vm, |receiver|::Invocation::InvalidPublication { reason: 50u8 +| outcome.reason }),
                 false ->
                     |receiver|::after_query(
                         artifact,
@@ -779,7 +802,7 @@ machine reply_with_typed_pages(
                         outcome.step,
                         @execution.identities[..],
                         @execution.tables,
-                        @mutable execution.vm,
+                        vm,
                         @mutable execution.product_text[..]
                     )
             }

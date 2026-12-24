@@ -200,13 +200,17 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
     names[9] = |prefix|::IdentitySlot { start: 0, end: 4 };
     buffers.vm.waiting.summary.counts.service_count = 1;
     buffers.tables.services[0] = |wire|::ServiceDeclarationRow { service_id: 3, identity: 9, .. };
-    buffers.vm.tmp_places[0] = |storage|::PlaceBinding {
-        kind: |storage|::PLACE_HOME,
-        root_id: 2,
-        type_id: 8,
-        access: |tags|::ACCESS_SHARED_BORROW,
-        ..
-    };
+    |fixtures|::set_tmp_place(
+        @mutable buffers.vm,
+        0,
+        |storage|::PlaceBinding {
+            kind: |storage|::PLACE_HOME,
+            root_id: 2,
+            type_id: 8,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
     pause(buffers, 1, 0, |tags|::CALL_RESULT_SCALAR, 0);
     let first: |engine|::RecordStart = |engine|::RecordStart::Requested { call: buffers.vm.waiting.call };
     |fixtures|::check(|selected|::start(
@@ -286,10 +290,11 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
         tag: u8,
         ticket: u64
     )
-        requires index < buffers.session.calls.length {
+        requires index < buffers.session.calls.length
+        crashes? Trap {
         let prepare: bool8 = tag == |tags|::CALL_RESULT_SCALAR;
         let marker: bool8 = tag == |tags|::CALL_RESULT_STRUCTURAL;
-        buffers.vm.tmp_scalars[0] = |values|::u64_val(ticket);
+        |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::u64_val(ticket));
         buffers.vm.waiting.serial = serial;
         buffers.vm.waiting.call = |requests|::Pending {
             available: true,
@@ -674,16 +679,19 @@ public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
     buffers.vm.next_root_id = 9;
     buffers.vm.waiting.summary.identity.program_fingerprint = fingerprint;
     buffers.vm.frame_depth = 1;
-    buffers.vm.frames[0].place_base = 0;
-    buffers.vm.frames[0].place_count = 0;
+    |fixtures|::set_frame_places(@mutable buffers.vm, 0, 0, 0);
     buffers.vm.cell_count = 0;
-    buffers.vm.tmp_places[0] = |storage|::PlaceBinding {
-        kind: |storage|::PLACE_HOME,
-        access: |tags|::ACCESS_SHARED_BORROW,
-        root_id: 2,
-        type_id: 7,
-        ..
-    };
+    |fixtures|::set_tmp_place(
+        @mutable buffers.vm,
+        0,
+        |storage|::PlaceBinding {
+            kind: |storage|::PLACE_HOME,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            root_id: 2,
+            type_id: 7,
+            ..
+        }
+    );
 
     // 1. ArtifactOnly succeeds on matching receiver and refuses wrong receiver.
     buffers.vm.waiting.serial = 1;
@@ -738,13 +746,17 @@ public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
         result_tag: |tags|::CALL_RESULT_UNIT,
         ..
     };
-    buffers.vm.tmp_places[1] = |storage|::PlaceBinding {
-        kind: |storage|::PLACE_HOME,
-        access: |tags|::ACCESS_SHARED_BORROW,
-        root_id: 5,
-        type_id: 16,
-        ..
-    };
+    |fixtures|::set_tmp_place(
+        @mutable buffers.vm,
+        1,
+        |storage|::PlaceBinding {
+            kind: |storage|::PLACE_HOME,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            root_id: 5,
+            type_id: 16,
+            ..
+        }
+    );
     |fixtures|::check(!|dependencies|::validate_dependency(@mutable buffers.session.host, @buffers.vm));
     |fixtures|::check(buffers.session.host.validation_count == 0u64);
     let minted: |handles|::MintedMarker = |reg_mod|::issue(
@@ -755,7 +767,7 @@ public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
     );
     |fixtures|::check(minted.status == |handles|::HANDLE_OK);
     |fixtures|::check(|storage|::bind_opaque_result(@mutable buffers.vm, 11, 16, minted.opaque_identity));
-    buffers.vm.tmp_places[1] = |storage|::frame_get_place(@buffers.vm, 11).binding;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 1, |storage|::frame_get_place(@buffers.vm, 11).binding);
     |fixtures|::check(|dependencies|::validate_dependency(@mutable buffers.session.host, @buffers.vm));
     |fixtures|::check(buffers.session.host.validation_count == 1u64 && buffers.session.host.validations[0].ordinal == 0u64);
 }
@@ -799,16 +811,19 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
     buffers.vm.next_root_id = 12;
     buffers.vm.waiting.summary.identity.program_fingerprint = fingerprint;
     buffers.vm.frame_depth = 1;
-    buffers.vm.frames[0].place_base = 0;
-    buffers.vm.frames[0].place_count = 0;
+    |fixtures|::set_frame_places(@mutable buffers.vm, 0, 0, 0);
     buffers.vm.cell_count = 0;
-    buffers.vm.tmp_places[0] = |storage|::PlaceBinding {
-        kind: |storage|::PLACE_HOME,
-        access: |tags|::ACCESS_SHARED_BORROW,
-        root_id: 2,
-        type_id: 7,
-        ..
-    };
+    |fixtures|::set_tmp_place(
+        @mutable buffers.vm,
+        0,
+        |storage|::PlaceBinding {
+            kind: |storage|::PLACE_HOME,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            root_id: 2,
+            type_id: 7,
+            ..
+        }
+    );
 
     let semantic: @[u8] = "out.binfail.bin";
     // 1. Require "out.bin" succeeds; duplicate and empty fail closed.
@@ -825,13 +840,17 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         result_type: 21,
         ..
     };
-    buffers.vm.tmp_places[1] = |storage|::PlaceBinding {
-        kind: |storage|::PLACE_BYTES_SEMANTIC,
-        access: |tags|::ACCESS_SHARED_BORROW,
-        offset: 0,
-        len: 7,
-        ..
-    };
+    |fixtures|::set_tmp_place(
+        @mutable buffers.vm,
+        1,
+        |storage|::PlaceBinding {
+            kind: |storage|::PLACE_BYTES_SEMANTIC,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            offset: 0,
+            len: 7,
+            ..
+        }
+    );
     let req1: |requests|::Reply = |dependencies|::filesystem_require(@mutable buffers.session.host, semantic, @buffers.vm);
     |fixtures|::check(req1.identity != 0u64 && buffers.session.host.artifact_count == 1u64);
 
@@ -844,19 +863,30 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
     // Empty name refused.
     buffers.vm.waiting.serial = 3;
     buffers.vm.waiting.call.serial = 3;
-    buffers.vm.tmp_places[1].len = 0;
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 1);
+            tmp_v.len = 0;
+            |fixtures|::set_tmp_place(@mutable buffers.vm, 1, tmp_v);
+        },
+        false -> {}
+    };
     |fixtures|::check(|dependencies|::filesystem_require(@mutable buffers.session.host, semantic, @buffers.vm).identity == 0u64);
 
     // Bind obligation #1 and a fake zero BuildPath.
     |fixtures|::check(|storage|::bind_opaque_result(@mutable buffers.vm, 11, 21, req1.identity));
-    buffers.vm.tmp_places[1] = |storage|::frame_get_place(@buffers.vm, 11).binding;
-    buffers.vm.tmp_places[2] = |storage|::PlaceBinding {
-        kind: |storage|::PLACE_HOME,
-        access: |tags|::ACCESS_OWNED,
-        root_id: 5,
-        type_id: 22,
-        ..
-    };
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 1, |storage|::frame_get_place(@buffers.vm, 11).binding);
+    |fixtures|::set_tmp_place(
+        @mutable buffers.vm,
+        2,
+        |storage|::PlaceBinding {
+            kind: |storage|::PLACE_HOME,
+            access: |tags|::ACCESS_OWNED,
+            root_id: 5,
+            type_id: 22,
+            ..
+        }
+    );
     buffers.vm.waiting.serial = 4;
     buffers.vm.waiting.call = |requests|::Pending {
         available: true,
@@ -879,7 +909,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
 
     // Positive twin: issued non-zero BuildPath marker completes obligation #1.
     |fixtures|::check(|storage|::bind_opaque_result(@mutable buffers.vm, 12, 22, 18446744073709551000u64));
-    buffers.vm.tmp_places[2] = |storage|::frame_get_place(@buffers.vm, 12).binding;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 2, |storage|::frame_get_place(@buffers.vm, 12).binding);
     let rc1: |requests|::Reply = |dependencies|::filesystem_complete(@mutable buffers.session.host, @buffers.vm);
     |fixtures|::check(rc1.identity != 0u64 && buffers.session.host.artifacts[0].state == |checked|::ARTIFACT_STATE_COMPLETED);
     |fixtures|::check(|checked|::validate_artifact_only_completion(true, 0u64, 0u64, @buffers.session.host.artifacts[..1], 1u64) == |checked|::ARTIFACT_OK);
@@ -899,13 +929,17 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         result_tag: |tags|::CALL_RESULT_UNIT,
         ..
     };
-    buffers.vm.tmp_places[2] = |storage|::PlaceBinding {
-        kind: |storage|::PLACE_BYTES_SEMANTIC,
-        access: |tags|::ACCESS_SHARED_BORROW,
-        offset: 0,
-        len: 0,
-        ..
-    };
+    |fixtures|::set_tmp_place(
+        @mutable buffers.vm,
+        2,
+        |storage|::PlaceBinding {
+            kind: |storage|::PLACE_BYTES_SEMANTIC,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            offset: 0,
+            len: 0,
+            ..
+        }
+    );
     |fixtures|::check(!|dependencies|::filesystem_fail(@mutable buffers.session.host, @buffers.vm));
 
     // Require "fail.bin", fail it (idempotent), verify sticky against complete.
@@ -922,17 +956,21 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         result_type: 21,
         ..
     };
-    buffers.vm.tmp_places[1] = |storage|::PlaceBinding {
-        kind: |storage|::PLACE_BYTES_SEMANTIC,
-        access: |tags|::ACCESS_SHARED_BORROW,
-        offset: 7,
-        len: 8,
-        ..
-    };
+    |fixtures|::set_tmp_place(
+        @mutable buffers.vm,
+        1,
+        |storage|::PlaceBinding {
+            kind: |storage|::PLACE_BYTES_SEMANTIC,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            offset: 7,
+            len: 8,
+            ..
+        }
+    );
     let req2: |requests|::Reply = |dependencies|::filesystem_require(@mutable buffers.session.host, semantic, @buffers.vm);
     |fixtures|::check(req2.identity != 0u64 && buffers.session.host.artifact_count == 2u64);
     |fixtures|::check(|storage|::bind_opaque_result(@mutable buffers.vm, 13, 21, req2.identity));
-    buffers.vm.tmp_places[1] = |storage|::frame_get_place(@buffers.vm, 13).binding;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 1, |storage|::frame_get_place(@buffers.vm, 13).binding);
     buffers.vm.waiting.serial = 8;
     buffers.vm.waiting.call = |requests|::Pending {
         available: true,
@@ -951,7 +989,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
     buffers.vm.waiting.call.serial = 9;
     |fixtures|::check(|dependencies|::filesystem_fail(@mutable buffers.session.host, @buffers.vm));
     // Sticky against complete.
-    buffers.vm.tmp_places[2] = |storage|::frame_get_place(@buffers.vm, 12).binding;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 2, |storage|::frame_get_place(@buffers.vm, 12).binding);
     buffers.vm.waiting.serial = 10;
     buffers.vm.waiting.call = |requests|::Pending {
         available: true,

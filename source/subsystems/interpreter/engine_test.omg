@@ -13,6 +13,8 @@
 //   - `interpreter_scalar_array_init_loans` (PackedFloatUnary tag 153 F16<->F32 & Hmin/Hmax)
 
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
@@ -42,34 +44,382 @@ use engine/scalar_and_atomic_ops.omg as eng_scalar;
 use memory/storage.omg as st;
 use instructions/values.omg as vals;
 
-public data EngineTestBufs {
+public data EngineTestBufs [linear] {
     semantic: [u8; 4096];
     identities: [|prefix|::IdentitySlot; 16];
     tables: |catalog|::ModuleCatalogTables;
     vm: |st|::InterpreterState;
 }
 
-public data EngineTestFn = machine(bufs: @mutable EngineTestBufs) terminates? crashes? Trap;
+public data EngineTestFn = machine(bufs: @mutable EngineTestBufs) reaches |vmem|::OsPageMemory terminates? crashes? Trap;
 
 public machine with_engine_bufs<const Test: EngineTestFn>()
+    reaches |vmem|::OsPageMemory
     terminates?
     crashes? Trap {
-    mutable bufs: EngineTestBufs;
-    Test(@mutable bufs);
+    transition |st|::create_interpreter_state() {
+        |st|::CreateStateOutcome::Failed -> {
+            crash Trap;
+        },
+        |st|::CreateStateOutcome::Ok { vm } -> {
+            mutable bufs: EngineTestBufs = EngineTestBufs { vm: move vm, .. };
+            Test(@mutable bufs);
+            let { semantic as _, identities as _, tables as _, vm as done_vm } = move bufs;
+            |st|::release_interpreter_state(move done_vm);
+        }
+    }
 }
 
 public trait EngineTests {
     machine dispatch(
         bufs: @mutable EngineTestBufs
     )
+        reaches |vmem|::OsPageMemory
         terminates?
         crashes? Trap;
 
     machine run(
         bufs: @mutable EngineTestBufs
     )
+        reaches |vmem|::OsPageMemory
         terminates?
         crashes? Trap;
+}
+
+public machine vm_scalar(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> |vals|::ScalarVal
+    crashes? Trap {
+    let slice: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.scalar_vals);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_place(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> |st|::PlaceBinding
+    crashes? Trap {
+    let slice: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.place_bindings);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_frame(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> |st|::CallFrame
+    crashes? Trap {
+    let slice: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_cell(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> |st|::LeafCell
+    crashes? Trap {
+    let slice: @[|st|::LeafCell] = |dyn|::as_slice::<|st|::LeafCell>(@vm.cells);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_byte_field(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> |st|::ByteFieldCell
+    crashes? Trap {
+    let slice: @[|st|::ByteFieldCell] = |dyn|::as_slice::<|st|::ByteFieldCell>(@vm.byte_fields);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_byte(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> u8
+    crashes? Trap {
+    let slice: @[u8] = |dyn|::as_slice::<u8>(@vm.byte_arena);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_out_byte(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> u8
+    crashes? Trap {
+    let slice: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_field_id(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> u64
+    crashes? Trap {
+    let slice: @[u64] = |dyn|::as_slice::<u64>(@vm.field_ids);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_zero_shape(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> |st|::ZeroShape
+    crashes? Trap {
+    let slice: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_tmp_scalar(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> |vals|::ScalarVal
+    crashes? Trap {
+    let slice: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_tmp_place(
+    vm: @|st|::InterpreterState,
+    index: u64
+) -> |st|::PlaceBinding
+    crashes? Trap {
+    let slice: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine set_vm_frame(
+    vm: @mutable |st|::InterpreterState,
+    index: u64,
+    value: |st|::CallFrame
+)
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    transition index == 18446744073709551615u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            require_ok(|st|::ensure_buffer_len::<|st|::CallFrame>(@mutable vm.frames, index + 1u64));
+            let slice: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
+            transition index < slice.length {
+                true -> {
+                    slice[index] = value;
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine set_vm_field_width(
+    vm: @mutable |st|::InterpreterState,
+    index: u64,
+    value: u64
+)
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    transition index == 18446744073709551615u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            require_ok(|st|::ensure_buffer_len::<u64>(@mutable vm.field_widths, index + 1u64));
+            let slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.field_widths);
+            transition index < slice.length {
+                true -> {
+                    slice[index] = value;
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine set_vm_field_zero(
+    vm: @mutable |st|::InterpreterState,
+    index: u64,
+    value: |vals|::ScalarVal
+)
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    transition index == 18446744073709551615u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            require_ok(|st|::ensure_buffer_len::<|vals|::ScalarVal>(@mutable vm.field_zeros, index + 1u64));
+            let slice: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.field_zeros);
+            transition index < slice.length {
+                true -> {
+                    slice[index] = value;
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine set_vm_field_case_id(
+    vm: @mutable |st|::InterpreterState,
+    index: u64,
+    value: u64
+)
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    transition index == 18446744073709551615u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            require_ok(|st|::ensure_buffer_len::<u64>(@mutable vm.field_case_ids, index + 1u64));
+            let slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.field_case_ids);
+            transition index < slice.length {
+                true -> {
+                    slice[index] = value;
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine set_vm_tmp_place(
+    vm: @mutable |st|::InterpreterState,
+    index: u64,
+    value: |st|::PlaceBinding
+)
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    transition index == 18446744073709551615u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            require_ok(|st|::ensure_buffer_len::<|st|::PlaceBinding>(@mutable vm.tmp_places, index + 1u64));
+            let slice: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
+            transition index < slice.length {
+                true -> {
+                    slice[index] = value;
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine set_vm_zero_shape(
+    vm: @mutable |st|::InterpreterState,
+    index: u64,
+    value: |st|::ZeroShape
+)
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    transition index == 18446744073709551615u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            require_ok(|st|::ensure_buffer_len::<|st|::ZeroShape>(@mutable vm.zero_shapes, index + 1u64));
+            let slice: @mutable [|st|::ZeroShape] = |dyn|::as_mut_slice::<|st|::ZeroShape>(@mutable vm.zero_shapes);
+            transition index < slice.length {
+                true -> {
+                    slice[index] = value;
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine set_vm_cell_root(
+    vm: @mutable |st|::InterpreterState,
+    index: u64,
+    root_id: u64
+)
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    transition index == 18446744073709551615u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            require_ok(|st|::ensure_buffer_len::<|st|::LeafCell>(@mutable vm.cells, index + 1u64));
+            let slice: @mutable [|st|::LeafCell] = |dyn|::as_mut_slice::<|st|::LeafCell>(@mutable vm.cells);
+            transition index < slice.length {
+                true -> {
+                    slice[index].root_id = root_id;
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
 }
 
 machine require_ok(
@@ -541,13 +891,14 @@ machine run_module_with_types(
     ) -> |eng|::RunEvent
         terminates?
         crashes? Trap {
-        transition vm.frame_depth > 0u64 && vm.frame_depth <= |st|::MAX_CALL_DEPTH {
+        transition vm.frame_depth > 0u64 && vm.frame_depth <= vm.frames.length {
             false -> |eng|::RunEvent::CompleteUnit,
             true -> {
                 let fidx: u64 = vm.frame_depth - 1u64;
-                let ops_rem: u64 = vm.frames[fidx].ops_remaining;
+                let active_frame: |st|::CallFrame = vm_frame(vm, fidx);
+                let ops_rem: u64 = active_frame.ops_remaining;
                 let outcome: |eng|::OpOutcome = match {
-                    vm.frames[fidx].cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, vm, fidx),
+                    active_frame.cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, vm, fidx),
                     ops_rem > 0u64 -> fixture_operation(semantic, identities, summary, tables, vm, fidx),
                     _ -> |eng|::exec_terminator(semantic, summary, tables, vm)
                 };
@@ -571,9 +922,8 @@ machine fixture_operation(
     vm: @mutable |st|::InterpreterState,
     fidx: u64
 ) -> |eng|::OpOutcome
-    requires fidx < |st|::MAX_CALL_DEPTH
     crashes? Trap {
-    let frame: |st|::CallFrame = vm.frames[fidx];
+    let frame: |st|::CallFrame = vm_frame(vm, fidx);
     let used: u64 = vm.work.usage.total_units;
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: frame.op_offset };
     let site: |operations|::Operation = |operations|::read_operation(@mutable reader, semantic);
@@ -583,7 +933,8 @@ machine fixture_operation(
         false -> ordinary,
         true -> {
             require_refused(ordinary);
-            require_ok(vm.work.usage.total_units == used && vm.frames[fidx].op_offset == frame.op_offset && vm.frames[fidx].ops_remaining == frame.ops_remaining);
+            let check_frame: |st|::CallFrame = vm_frame(vm, fidx);
+            require_ok(vm.work.usage.total_units == used && check_frame.op_offset == frame.op_offset && check_frame.ops_remaining == frame.ops_remaining);
             let count: u64 = summary.counts.structural_type_count;
             transition count <= tables.structural_types.length && frame.ops_remaining > 0u64 {
                 false -> {
@@ -592,38 +943,44 @@ machine fixture_operation(
                 true -> {
                     let charged: |eng|::OpOutcome = |eng|::charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.identity, site.tag));
                     require_ok(charged.kind == 0u8);
-                    vm.frames[fidx].op_offset = reader.offset;
-                    vm.frames[fidx].ops_remaining = frame.ops_remaining - 1u64;
+                    mutable next_frame: |st|::CallFrame = frame;
+                    next_frame.op_offset = reader.offset;
+                    next_frame.ops_remaining = frame.ops_remaining - 1u64;
+                    set_vm_frame(vm, fidx, next_frame);
                     reader.offset = site.payload_start;
-                    match site.tag == 35u8 {
+                    transition fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
+                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 1u8 }),
                         true ->
-                            |eng|::exec_boundary_call_op(
-                                @mutable reader,
-                                semantic,
-                                summary,
-                                tables,
-                                @tables.structural_types[..count],
-                                vm,
-                                fidx,
-                                site.scalar.identity != 0,
-                                site.scalar.identity,
-                                site.scalar.scalar_type,
-                                site.place != 0,
-                                site.place
-                            ),
-                        false ->
-                            |eng_scalar|::exec_atomic_access_op(
-                                @mutable reader,
-                                semantic,
-                                @tables.structural_types[..count],
-                                vm,
-                                site.tag == 131u8,
-                                site.scalar.identity != 0,
-                                site.scalar.identity,
-                                site.scalar.scalar_type,
-                                site.place != 0,
-                                site.place
-                            )
+                            match site.tag == 35u8 {
+                                true ->
+                                    |eng|::exec_boundary_call_op(
+                                        @mutable reader,
+                                        semantic,
+                                        summary,
+                                        tables,
+                                        @tables.structural_types[..count],
+                                        vm,
+                                        fidx,
+                                        site.scalar.identity != 0,
+                                        site.scalar.identity,
+                                        site.scalar.scalar_type,
+                                        site.place != 0,
+                                        site.place
+                                    ),
+                                false ->
+                                    |eng_scalar|::exec_atomic_access_op(
+                                        @mutable reader,
+                                        semantic,
+                                        @tables.structural_types[..count],
+                                        vm,
+                                        site.tag == 131u8,
+                                        site.scalar.identity != 0,
+                                        site.scalar.identity,
+                                        site.scalar.scalar_type,
+                                        site.place != 0,
+                                        site.place
+                                    )
+                            }
                     }
                 }
             }
@@ -786,7 +1143,7 @@ public machine test_launch_indexes_every_published_structural_type(
         require_ok(captured.event in |eng|::RunEvent::CompleteUnit);
         require_ok(captured.stdout_length == 0 && captured.stderr_length == 0 && !captured.stdout_overflow && !captured.stderr_overflow);
         require_ok(bufs.tables.structural_types[count - 1].header.type_id == count);
-        require_ok(bufs.vm.field_map_count == count && bufs.vm.zero_shapes[count - 1].fields_end == count);
+        require_ok(bufs.vm.field_map_count == count && vm_zero_shape(@bufs.vm, count - 1).fields_end == count);
     }
 }
 
@@ -818,16 +1175,16 @@ public machine test_dispatch_rechecks_actual_site(
             // dispatched, even on an otherwise local operation.
             bufs.semantic[term - 1u64] = 1u8;
             require_refused(|eng|::exec_one_op(@bufs.semantic[..length], @summary, @bufs.tables, @mutable bufs.vm));
-            require_ok(bufs.vm.work.usage.total_units == 0u64 && bufs.vm.frames[0u64].op_offset == start && bufs.vm.frames[0u64].ops_remaining == 1u64);
+            require_ok(bufs.vm.work.usage.total_units == 0u64 && vm_frame(@bufs.vm, 0u64).op_offset == start && vm_frame(@bufs.vm, 0u64).ops_remaining == 1u64);
             bufs.semantic[term - 1u64] = 0u8;
             let ok: |eng|::OpOutcome = |eng|::exec_one_op(@bufs.semantic[..length], @summary, @bufs.tables, @mutable bufs.vm);
-            require_ok(ok.kind == 0u8 && bufs.vm.frames[0u64].op_offset == term);
+            require_ok(ok.kind == 0u8 && vm_frame(@bufs.vm, 0u64).op_offset == term);
             bufs.semantic[term] = 17u8;
             require_refused(|eng|::exec_terminator(@bufs.semantic[..length], @summary, @bufs.tables, @mutable bufs.vm));
             bufs.semantic[term] = 13u8;
             bufs.semantic[length - 1u64] = 1u8;
             require_refused(|eng|::exec_terminator(@bufs.semantic[..length], @summary, @bufs.tables, @mutable bufs.vm));
-            require_ok(bufs.vm.work.usage.total_units == 1u64 && bufs.vm.frames[0u64].op_offset == term && bufs.vm.frame_depth == 1u64);
+            require_ok(bufs.vm.work.usage.total_units == 1u64 && vm_frame(@bufs.vm, 0u64).op_offset == term && bufs.vm.frame_depth == 1u64);
             require_ok(!|eng_idx|::local_operation(35u8) && !|eng_idx|::local_operation(93u8) && !|eng_idx|::local_operation(119u8));
             require_ok(!|eng_idx|::local_operation(131u8) && !|eng_idx|::local_operation(139u8) && !|eng_idx|::local_operation(255u8));
         }
@@ -1137,13 +1494,13 @@ public machine test_ieee_float_ops_and_boundaries(
     require_ok(is_complete_unit(event));
     // Verify computed scalar values retained in frame 0 slots before pop cleared scalar_top:
     // scalar_vals[0..14] still hold the exact values computed during execution!
-    require_ok(bufs.vm.scalar_vals[4u64].lo == 0x401e000000000000u64);
-    require_ok(bufs.vm.scalar_vals[5u64].lo == 1u64);
-    require_ok(bufs.vm.scalar_vals[6u64].lo == 0x4022000000000000u64);
-    require_ok(bufs.vm.scalar_vals[7u64].lo == 0x4022000000000000u64);
-    require_ok(bufs.vm.scalar_vals[10u64].lo == 0x7fefffffffffffffu64);
-    require_ok(bufs.vm.scalar_vals[11u64].lo == 2147483647u64);
-    require_ok(bufs.vm.scalar_vals[13u64].lo == 0xc01c000000000000u64);
+    require_ok(vm_scalar(@bufs.vm, 4u64).lo == 0x401e000000000000u64);
+    require_ok(vm_scalar(@bufs.vm, 5u64).lo == 1u64);
+    require_ok(vm_scalar(@bufs.vm, 6u64).lo == 0x4022000000000000u64);
+    require_ok(vm_scalar(@bufs.vm, 7u64).lo == 0x4022000000000000u64);
+    require_ok(vm_scalar(@bufs.vm, 10u64).lo == 0x7fefffffffffffffu64);
+    require_ok(vm_scalar(@bufs.vm, 11u64).lo == 2147483647u64);
+    require_ok(vm_scalar(@bufs.vm, 13u64).lo == 0xc01c000000000000u64);
 
     // Negative twin 1: FloatResultPolicy(Trapping) on +Inf -> Crashed(Trap)
     writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
@@ -1293,11 +1650,11 @@ public machine test_c_numeric_boundaries_positive_and_negative(
     register_entry_machine(bufs, empty_off, blocks_off, end_off);
 
     require_ok(is_complete_unit(run_module(bufs, end_off, 3u64, 3u64)));
-    require_ok(bufs.vm.scalar_vals[1u64].lo == 42u64);
-    require_ok(bufs.vm.scalar_vals[3u64].lo == 90u64);
+    require_ok(vm_scalar(@bufs.vm, 1u64).lo == 42u64);
+    require_ok(vm_scalar(@bufs.vm, 3u64).lo == 90u64);
     require_ok(bufs.vm.cell_count == 2u64);
-    require_ok(bufs.vm.cells[0u64].val.lo == 3u64);
-    require_ok(bufs.vm.cells[1u64].val.lo == 2u64);
+    require_ok(vm_cell(@bufs.vm, 0u64).val.lo == 3u64);
+    require_ok(vm_cell(@bufs.vm, 1u64).val.lo == 2u64);
 
     // Negative twin: abs(i32::MIN) -> Trap
     writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
@@ -1377,7 +1734,7 @@ machine check_feature_result(
     terminates?
     crashes? Trap {
     require_ok(is_complete_unit(run_cpu_supports(bufs, architecture_tag, feature_tag, scalar_bool_type())));
-    let result: |vals|::ScalarVal = bufs.vm.scalar_vals[0u64];
+    let result: |vals|::ScalarVal = vm_scalar(@bufs.vm, 0u64);
     require_ok(result.tag == |vals|::VAL_BOOL && result.lo == |vals|::bool_val(expected).lo);
 }
 
@@ -1454,11 +1811,11 @@ public machine test_byte_read_little_endian(
     crashes? Trap {
     // Each read ends at the last byte. Both word reads are unaligned.
     require_ok(is_complete_unit(run_byte_read(bufs, 8u64, scalar_u8_type())));
-    require_ok(bufs.vm.scalar_vals[2u64].width_bits == 8u16 && bufs.vm.scalar_vals[2u64].lo == 254u64);
+    require_ok(vm_scalar(@bufs.vm, 2u64).width_bits == 8u16 && vm_scalar(@bufs.vm, 2u64).lo == 254u64);
     require_ok(is_complete_unit(run_byte_read(bufs, 5u64, scalar_u32_type())));
-    require_ok(bufs.vm.scalar_vals[2u64].width_bits == 32u16 && bufs.vm.scalar_vals[2u64].lo == 0xfe070605u64);
+    require_ok(vm_scalar(@bufs.vm, 2u64).width_bits == 32u16 && vm_scalar(@bufs.vm, 2u64).lo == 0xfe070605u64);
     require_ok(is_complete_unit(run_byte_read(bufs, 1u64, scalar_u64_type())));
-    require_ok(bufs.vm.scalar_vals[2u64].width_bits == 64u16 && bufs.vm.scalar_vals[2u64].lo == 0xfe07060504030201u64);
+    require_ok(vm_scalar(@bufs.vm, 2u64).width_bits == 64u16 && vm_scalar(@bufs.vm, 2u64).lo == 0xfe07060504030201u64);
 }
 
 public machine test_byte_read_requires_full_width(
@@ -1641,7 +1998,7 @@ public machine test_byte_field_copy_retains_the_original_descriptor(
     require_ok(writer.offset <= 4096u64);
     register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
     require_ok(is_complete_unit(run_module_with_types(bufs, writer.offset, 0u64, 0u64, 3)));
-    require_ok(bufs.vm.scalar_vals[0].lo == 3 && bufs.vm.scalar_vals[1].lo == 0);
+    require_ok(vm_scalar(@bufs.vm, 0).lo == 3 && vm_scalar(@bufs.vm, 1).lo == 0);
 }
 
 public machine test_byte_field_length_requires_stored_field(
@@ -1652,13 +2009,13 @@ public machine test_byte_field_length_requires_stored_field(
     crashes? Trap {
     let bytes: [u8; 3] = "abc";
     require_ok(is_complete_unit(run_byte_field_length(bufs, @bytes[..], 21, 77, 77)));
-    require_ok(bufs.vm.scalar_vals[0u64].lo == 3u64);
-    require_ok(bufs.vm.scalar_vals[1].lo == 1);
+    require_ok(vm_scalar(@bufs.vm, 0u64).lo == 3u64);
+    require_ok(vm_scalar(@bufs.vm, 1).lo == 1);
     require_ok(bufs.vm.byte_field_count == 1);
-    require_ok(|st|::path_equal(bufs.vm.byte_fields[0].path, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7)));
+    require_ok(|st|::path_equal(vm_byte_field(@bufs.vm, 0).path, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7)));
     require_ok(is_complete_unit(run_byte_field_length(bufs, @bytes[0u64..0u64], 21, 77, 77u64)));
-    require_ok(bufs.vm.scalar_vals[0u64].lo == 0u64);
-    require_ok(bufs.vm.scalar_vals[1].lo == 0);
+    require_ok(vm_scalar(@bufs.vm, 0u64).lo == 0u64);
+    require_ok(vm_scalar(@bufs.vm, 1).lo == 0);
     require_ok(is_malformed(run_byte_field_length(bufs, @bytes[0u64..0u64], 21, 77, 78u64)));
     let result: |st|::ScalarLookupResult = |st|::frame_get_scalar(@bufs.vm, 1u64);
     require_ok(!result.found);
@@ -1671,7 +2028,7 @@ public machine test_byte_view_store_requires_a_shared_destination(
     terminates?
     crashes? Trap {
     require_ok(is_complete_unit(run_byte_field_length(bufs, "abc", 20, 0, 0)));
-    require_ok(bufs.vm.scalar_vals[0].lo == 3 && bufs.vm.scalar_vals[1].lo == 1);
+    require_ok(vm_scalar(@bufs.vm, 0).lo == 3 && vm_scalar(@bufs.vm, 1).lo == 1);
     require_ok(is_malformed(run_byte_field_length(bufs, "abc", 21, 0, 0)));
     require_ok(is_malformed(run_byte_field_length(bufs, "abc", 21, 78, 78)));
     require_ok(bufs.vm.byte_field_count == 0);
@@ -1747,9 +2104,9 @@ machine check_byte_field_contents(
 )
     crashes? Trap {
     require_ok(bufs.vm.byte_field_count == 1u64);
-    let field: |st|::PlaceBinding = bufs.vm.byte_fields[0u64].binding;
+    let field: |st|::PlaceBinding = vm_byte_field(@bufs.vm, 0u64).binding;
     require_ok(field.len == 9u64);
-    require_ok(|st|::path_equal(bufs.vm.byte_fields[0].path, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7)));
+    require_ok(|st|::path_equal(vm_byte_field(@bufs.vm, 0).path, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7)));
     let first: |st|::ScalarLookupResult = |st|::read_place_byte_at(@bufs.semantic[..], @bufs.vm, field, 0u64);
     let tail: |st|::ScalarLookupResult = |st|::read_place_le_scalar(@bufs.semantic[..], @bufs.vm, field, 1u64, scalar_u64_type());
     require_ok(first.found && first.val.lo == 1u64 && tail.found && tail.val.lo == expected_tail);
@@ -1764,7 +2121,7 @@ public machine test_byte_field_store_replaces_one_byte(
     let byte: |places|::ScalarTypeWire = scalar_u8_type();
     let count: |places|::ScalarTypeWire = scalar_u64_type();
     require_ok(is_complete_unit(run_byte_field_access(bufs, count, byte, byte, 0u8)));
-    require_ok(bufs.vm.scalar_vals[1u64].lo == 9u64 && bufs.vm.scalar_vals[4u64].lo == 254u64);
+    require_ok(vm_scalar(@bufs.vm, 1u64).lo == 9u64 && vm_scalar(@bufs.vm, 4u64).lo == 254u64);
     check_byte_field_contents(bufs, 0x09080706050403feu64);
     require_ok(is_malformed(run_byte_field_access(bufs, count, scalar_u32_type(), byte, 0u8)));
     check_byte_field_contents(bufs, 0x0908070605040302u64);
@@ -1971,12 +2328,12 @@ public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
     let count: |places|::ScalarTypeWire = scalar_u64_type();
     require_ok(is_complete_unit(run_byte_access(bufs, count, 4u64, count, count, 77u64, 11u64)));
     // v3=6 (slot 2), v4=true (slot 3), v6=true (slot 5), v9=3u8 (slot 9), v11=6 (slot 10)
-    require_ok(bufs.vm.scalar_vals[2u64].lo == 6u64);
-    require_ok(bufs.vm.scalar_vals[3u64].lo == 1u64);
-    require_ok(bufs.vm.scalar_vals[5u64].lo == 1u64);
-    require_ok(bufs.vm.scalar_vals[9u64].lo == 3u64);
-    require_ok(bufs.vm.scalar_vals[10u64].lo == 6u64);
-    require_ok(bufs.vm.scalar_vals[11u64].lo == 1u64);
+    require_ok(vm_scalar(@bufs.vm, 2u64).lo == 6u64);
+    require_ok(vm_scalar(@bufs.vm, 3u64).lo == 1u64);
+    require_ok(vm_scalar(@bufs.vm, 5u64).lo == 1u64);
+    require_ok(vm_scalar(@bufs.vm, 9u64).lo == 3u64);
+    require_ok(vm_scalar(@bufs.vm, 10u64).lo == 6u64);
+    require_ok(vm_scalar(@bufs.vm, 11u64).lo == 1u64);
 
     // Negative twin 1: invalid UTF-8 + NUL byte predicate checks return false
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
@@ -2010,8 +2367,8 @@ public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
     require_ok(end_off_2 <= 4096u64);
     register_entry_machine(bufs, empty_off_2, blocks_off_2, end_off_2);
     require_ok(is_complete_unit(run_module_with_types(bufs, end_off_2, 0u64, 0u64, 1)));
-    require_ok(bufs.vm.scalar_vals[1u64].lo == 0u64);
-    require_ok(bufs.vm.scalar_vals[2u64].lo == 0u64);
+    require_ok(vm_scalar(@bufs.vm, 1u64).lo == 0u64);
+    require_ok(vm_scalar(@bufs.vm, 2u64).lo == 0u64);
 
     // Negative twin 2: ByteSequenceWrite u32 out-of-bounds (index 1 in 2-byte buffer) -> Malformed
     writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
@@ -2217,16 +2574,16 @@ public machine test_atomics_element_views_and_f16_simd(
 
     require_ok(is_complete_unit(run_module(bufs, end_off, 0u64, 0u64)));
     // Atomic outcomes: v5=10 (slot 4), v6=15 (slot 5), v7=20 (slot 6), v8=42 (slot 7)
-    require_ok(bufs.vm.scalar_vals[4u64].lo == 10u64);
-    require_ok(bufs.vm.scalar_vals[5u64].lo == 15u64);
-    require_ok(bufs.vm.scalar_vals[6u64].lo == 20u64);
-    require_ok(bufs.vm.scalar_vals[7u64].lo == 42u64);
+    require_ok(vm_scalar(@bufs.vm, 4u64).lo == 10u64);
+    require_ok(vm_scalar(@bufs.vm, 5u64).lo == 15u64);
+    require_ok(vm_scalar(@bufs.vm, 6u64).lo == 20u64);
+    require_ok(vm_scalar(@bufs.vm, 7u64).lo == 42u64);
     // FixedArrayLength v14=4 (slot 12), ElementViewLength v17=2 (slot 15), ElementViewRead v18=0xc0000000 (slot 16)
-    require_ok(bufs.vm.scalar_vals[12u64].lo == 4u64);
-    require_ok(bufs.vm.scalar_vals[15u64].lo == 2u64);
-    require_ok(bufs.vm.scalar_vals[16u64].lo == 0xc0000000u64);
+    require_ok(vm_scalar(@bufs.vm, 12u64).lo == 4u64);
+    require_ok(vm_scalar(@bufs.vm, 15u64).lo == 2u64);
+    require_ok(vm_scalar(@bufs.vm, 16u64).lo == 0xc0000000u64);
     // Verify ElementViewWrite mutated element 2 (window_start=1 + idx=1) of p3 to 0x41200000:
-    let p3_binding: |st|::PlaceBinding = bufs.vm.place_bindings[2u64];
+    let p3_binding: |st|::PlaceBinding = vm_place(@bufs.vm, 2u64);
     let written_cell: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, p3_binding.root_id, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, 2u64));
     require_ok(written_cell.found && written_cell.val.lo == 0x41200000u64);
 
@@ -2235,10 +2592,10 @@ public machine test_atomics_element_views_and_f16_simd(
     writer.offset = subslice_offset;
     write_subslice_source(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_SHARED_BORROW, |tags|::MULTIPLICITY_UNRESTRICTED);
     require_ok(is_malformed(run_module(bufs, end_off, 0u64, 0u64)));
-    require_ok(bufs.vm.scalar_vals[16].lo == 0xc0000000u64);
+    require_ok(vm_scalar(@bufs.vm, 16).lo == 0xc0000000u64);
     let unchanged: |st|::ScalarLookupResult = |st|::cell_get(
         @bufs.vm,
-        bufs.vm.place_bindings[2].root_id,
+        vm_place(@bufs.vm, 2).root_id,
         |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, 2)
     );
     require_ok(unchanged.found && unchanged.val.lo == 0xc0000000u64);
@@ -2247,7 +2604,7 @@ public machine test_atomics_element_views_and_f16_simd(
     writer.offset = subslice_offset;
     write_subslice_source(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_MUTABLE_BORROW, |tags|::MULTIPLICITY_UNRESTRICTED);
     require_ok(is_malformed(run_module(bufs, end_off, 0u64, 0u64)));
-    require_ok(bufs.vm.place_bindings[4].access == |tags|::ACCESS_SHARED_BORROW);
+    require_ok(vm_place(@bufs.vm, 4).access == |tags|::ACCESS_SHARED_BORROW);
     writer.offset = subslice_offset;
     write_subslice_source(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_SHARED_BORROW, |tags|::MULTIPLICITY_AFFINE);
     require_ok(is_malformed(run_module(bufs, end_off, 0u64, 0u64)));
@@ -2376,10 +2733,10 @@ machine check_representation_window(
     terminates?
     crashes? Trap {
     require_ok(is_complete_unit(run_representation_bytes(bufs, writing, 1u64, 2u64)));
-    let window: |st|::PlaceBinding = bufs.vm.place_bindings[1u64];
-    require_ok(window.offset == 1u64 && window.len == 1u64 && window.root_id == bufs.vm.place_bindings[0u64].root_id);
+    let window: |st|::PlaceBinding = vm_place(@bufs.vm, 1u64);
+    require_ok(window.offset == 1u64 && window.len == 1u64 && window.root_id == vm_place(@bufs.vm, 0u64).root_id);
     require_ok(is_complete_unit(run_representation_bytes(bufs, writing, 2u64, 2u64)));
-    require_ok(bufs.vm.place_bindings[1u64].len == 0u64);
+    require_ok(vm_place(@bufs.vm, 1u64).len == 0u64);
     require_ok(is_malformed(run_representation_bytes(bufs, writing, 2u64, 1u64)));
     require_ok(is_malformed(run_representation_bytes(bufs, writing, 1u64, 3u64)));
     let destination: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 2u64);
@@ -2447,10 +2804,10 @@ public machine test_whole_representation_captured_length(
     terminates?
     crashes? Trap {
     require_ok(is_complete_unit(run_whole_representation(bufs, 1u64, 1u64, 79u8, 2u8, 3u64)));
-    let window: |st|::PlaceBinding = bufs.vm.place_bindings[2u64];
-    require_ok(window.offset == 1u64 && window.len == 1u64 && window.cap == 1u64 && window.root_id == bufs.vm.place_bindings[0u64].root_id);
+    let window: |st|::PlaceBinding = vm_place(@bufs.vm, 2u64);
+    require_ok(window.offset == 1u64 && window.len == 1u64 && window.cap == 1u64 && window.root_id == vm_place(@bufs.vm, 0u64).root_id);
     require_ok(is_complete_unit(run_whole_representation(bufs, 2u64, 0u64, 79u8, 2u8, 3u64)));
-    require_ok(bufs.vm.place_bindings[2u64].len == 0u64 && bufs.vm.place_bindings[2u64].offset == 2u64);
+    require_ok(vm_place(@bufs.vm, 2u64).len == 0u64 && vm_place(@bufs.vm, 2u64).offset == 2u64);
     require_ok(is_malformed(run_whole_representation(bufs, 1u64, 2u64, 79u8, 2u8, 3u64)));
     let destination: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 3u64);
     require_ok(!destination.found);
@@ -2583,12 +2940,12 @@ public machine test_stored_scalar_reference_preserves_the_original_signed_cell(
     let unsigned: |places|::ScalarTypeWire = scalar_u64_type();
     let referent: u8 = |places|::SEG_REFERENT;
     require_ok(is_complete_unit(run_stored_reference(bufs, signed, unsigned, unsigned, 0, referent)));
-    let bits: |vals|::ScalarVal = bufs.vm.scalar_vals[2];
-    let original: |vals|::ScalarVal = bufs.vm.scalar_vals[3];
+    let bits: |vals|::ScalarVal = vm_scalar(@bufs.vm, 2);
+    let original: |vals|::ScalarVal = vm_scalar(@bufs.vm, 3);
     require_ok(bits.sign == |places|::INT_WIRE_UNSIGNED && bits.lo == 18446744073709551615u64 && bits.hi == 0);
     require_ok(original.sign == |places|::INT_WIRE_SIGNED && original.lo == bits.lo && original.hi == bits.lo);
     require_ok(is_complete_unit(run_stored_reference(bufs, signed, scalar_f64_type(), scalar_f64_type(), 0, referent)));
-    require_ok(bufs.vm.scalar_vals[2].tag == |vals|::VAL_FLOAT64 && bufs.vm.scalar_vals[2].lo == bits.lo);
+    require_ok(vm_scalar(@bufs.vm, 2).tag == |vals|::VAL_FLOAT64 && vm_scalar(@bufs.vm, 2).lo == bits.lo);
     require_ok(is_malformed(run_stored_reference(bufs, unsigned, unsigned, unsigned, 0, referent)));
     require_ok(is_malformed(run_stored_reference(bufs, signed, scalar_u32_type(), scalar_u32_type(), 0, referent)));
     require_ok(is_malformed(run_stored_reference(bufs, signed, unsigned, signed, 0, referent)));
@@ -2668,7 +3025,7 @@ public machine test_structural_copy_respects_the_slice_window(
     terminates?
     crashes? Trap {
     require_ok(is_complete_unit(copy_suffix_row(bufs, 0)));
-    let row: |st|::PlaceBinding = bufs.vm.place_bindings[6];
+    let row: |st|::PlaceBinding = vm_place(@bufs.vm, 6);
     let first: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, row.root_id, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, 0));
     require_ok(first.found && first.val.lo == 42);
     require_ok(is_malformed(copy_suffix_row(bufs, 1)));
@@ -3047,22 +3404,22 @@ public machine test_projected_representation(
     let absent: WordSource = WordSource::Projected { array: false, member: 7u32, copy_element: false };
     let past_end: WordSource = WordSource::Projected { array: true, member: 2u32, copy_element: false };
     require_ok(is_complete_unit(run_scalar_representation(bufs, field, scalar_u32_type(), 1u64, scalar_u32_type())));
-    require_ok(bufs.vm.scalar_vals[5u64].lo == 2u64 && bufs.vm.scalar_vals[6u64].lo == 0x89abcdefu64);
+    require_ok(vm_scalar(@bufs.vm, 5u64).lo == 2u64 && vm_scalar(@bufs.vm, 6u64).lo == 0x89abcdefu64);
     require_ok(is_complete_unit(run_scalar_representation(bufs, item, scalar_u32_type(), 0u64, scalar_u32_type())));
-    require_ok(bufs.vm.scalar_vals[6u64].lo == 0x01234567u64);
+    require_ok(vm_scalar(@bufs.vm, 6u64).lo == 0x01234567u64);
     require_ok(is_malformed(run_scalar_representation(bufs, field, scalar_u32_type(), 1u64, scalar_i32_type())));
     require_ok(is_malformed(run_scalar_representation(bufs, absent, scalar_u32_type(), 1u64, scalar_u32_type())));
     require_ok(is_malformed(run_scalar_representation(bufs, past_end, scalar_u32_type(), 0u64, scalar_u32_type())));
     let copied: WordSource = WordSource::Projected { array: false, member: 2u32, copy_element: true };
     require_ok(is_complete_unit(run_scalar_representation(bufs, copied, scalar_u32_type(), 1u64, scalar_u32_type())));
-    let record: |st|::PlaceBinding = bufs.vm.place_bindings[4u64];
-    require_ok(record.root_id != bufs.vm.place_bindings[3u64].root_id);
+    let record: |st|::PlaceBinding = vm_place(@bufs.vm, 4u64);
+    require_ok(record.root_id != vm_place(@bufs.vm, 3u64).root_id);
     let low: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, record.root_id, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 9u64));
     let high: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, record.root_id, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2u64));
     require_ok(low.found && low.val.lo == 0x01234567u64 && high.found && high.val.lo == 0x89abcdefu64);
     let pair: WordSource = WordSource::Projected { array: true, member: 1u32, copy_element: true };
     require_ok(is_complete_unit(run_scalar_representation(bufs, pair, scalar_u32_type(), 0u64, scalar_u32_type())));
-    let array: |st|::PlaceBinding = bufs.vm.place_bindings[4u64];
+    let array: |st|::PlaceBinding = vm_place(@bufs.vm, 4u64);
     let second: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, array.root_id, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, 1u64));
     require_ok(array.len == 2u64 && second.found && second.val.lo == 0x01234567u64);
     require_ok(is_malformed(run_scalar_representation(bufs, copied, scalar_u32_type(), 2u64, scalar_u32_type())));
@@ -3076,9 +3433,9 @@ public machine test_nested_field_representation(
     terminates?
     crashes? Trap {
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::ArrayField, scalar_u16_type(), 7u64, scalar_u16_type())));
-    require_ok(bufs.vm.scalar_vals[5u64].lo == 8u64 && bufs.vm.scalar_vals[6u64].lo == 0x89abu64);
+    require_ok(vm_scalar(@bufs.vm, 5u64).lo == 8u64 && vm_scalar(@bufs.vm, 6u64).lo == 0x89abu64);
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::RecordField, scalar_u8_type(), 9u64, scalar_u8_type())));
-    require_ok(bufs.vm.scalar_vals[5u64].lo == 16u64 && bufs.vm.scalar_vals[6u64].lo == 0x45u64);
+    require_ok(vm_scalar(@bufs.vm, 5u64).lo == 16u64 && vm_scalar(@bufs.vm, 6u64).lo == 0x45u64);
     require_ok(is_malformed(run_scalar_representation(bufs, WordSource::RecordField, scalar_u64_type(), 0u64, scalar_u64_type())));
     let cycle: |eng|::RunEvent = run_scalar_representation(bufs, WordSource::CyclicField, scalar_u8_type(), 0u64, scalar_u8_type());
     require_ok(
@@ -3137,12 +3494,12 @@ public machine test_packed_record_layout(
     let joined: |st|::ScalarLookupResult = |st|::read_view_scalar(@bufs.semantic[..], @bufs.vm, view, 0u64);
     require_ok(joined.found && joined.val.lo == 0x1234u64);
     // Reject internal padding, trailing padding and unsupported fields.
-    bufs.vm.field_widths[1u64] = 2u64;
+    set_vm_field_width(@mutable bufs.vm, 1u64, 2u64);
     require_ok(|st|::packed_record_layout(@bufs.vm, 31u64).record_bytes == 0u64);
-    bufs.vm.field_widths[0u64] = 2u64;
-    bufs.vm.field_widths[2u64] = 1u64;
+    set_vm_field_width(@mutable bufs.vm, 0u64, 2u64);
+    set_vm_field_width(@mutable bufs.vm, 2u64, 1u64);
     require_ok(|st|::packed_record_layout(@bufs.vm, 31u64).record_bytes == 0u64);
-    bufs.vm.field_widths[2u64] = 0u64;
+    set_vm_field_width(@mutable bufs.vm, 2u64, 0u64);
     require_ok(|st|::packed_record_layout(@bufs.vm, 31u64).record_bytes == 0u64);
 }
 
@@ -3153,9 +3510,9 @@ public machine test_record_representation(
     terminates?
     crashes? Trap {
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::Records, scalar_u16_type(), 7u64, scalar_u16_type())));
-    require_ok(bufs.vm.scalar_vals[5u64].lo == 8u64 && bufs.vm.scalar_vals[6u64].lo == 0x89abu64);
+    require_ok(vm_scalar(@bufs.vm, 5u64).lo == 8u64 && vm_scalar(@bufs.vm, 6u64).lo == 0x89abu64);
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::Records, scalar_u8_type(), 9u64, scalar_u8_type())));
-    require_ok(bufs.vm.scalar_vals[5u64].lo == 16u64 && bufs.vm.scalar_vals[6u64].lo == 0x45u64);
+    require_ok(vm_scalar(@bufs.vm, 5u64).lo == 16u64 && vm_scalar(@bufs.vm, 6u64).lo == 0x45u64);
     require_ok(is_malformed(run_scalar_representation(bufs, WordSource::Records, scalar_u16_type(), 8u64, scalar_u16_type())));
     require_ok(is_malformed(run_scalar_representation(bufs, WordSource::Records, scalar_u64_type(), 0u64, scalar_u64_type())));
 }
@@ -3167,9 +3524,9 @@ public machine test_nested_array_representation(
     terminates?
     crashes? Trap {
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::Nested, scalar_u16_type(), 7u64, scalar_u16_type())));
-    require_ok(bufs.vm.scalar_vals[5u64].lo == 8u64 && bufs.vm.scalar_vals[6u64].lo == 0x89abu64);
+    require_ok(vm_scalar(@bufs.vm, 5u64).lo == 8u64 && vm_scalar(@bufs.vm, 6u64).lo == 0x89abu64);
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::Nested, scalar_u8_type(), 9u64, scalar_u8_type())));
-    require_ok(bufs.vm.scalar_vals[5u64].lo == 16u64 && bufs.vm.scalar_vals[6u64].lo == 0x45u64);
+    require_ok(vm_scalar(@bufs.vm, 5u64).lo == 16u64 && vm_scalar(@bufs.vm, 6u64).lo == 0x45u64);
     require_ok(is_malformed(run_scalar_representation(bufs, WordSource::Nested, scalar_u16_type(), 8u64, scalar_u16_type())));
     require_ok(is_malformed(run_scalar_representation(bufs, WordSource::Nested, scalar_u64_type(), 0u64, scalar_u64_type())));
 }
@@ -3181,17 +3538,17 @@ public machine test_scalar_representation_reads(
     terminates?
     crashes? Trap {
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::Whole, scalar_u8_type(), 6u64, scalar_u8_type())));
-    require_ok(bufs.vm.scalar_vals[5u64].lo == 8u64 && bufs.vm.scalar_vals[6u64].lo == 0xabu64);
-    let bytes: |st|::PlaceBinding = bufs.vm.place_bindings[1u64];
+    require_ok(vm_scalar(@bufs.vm, 5u64).lo == 8u64 && vm_scalar(@bufs.vm, 6u64).lo == 0xabu64);
+    let bytes: |st|::PlaceBinding = vm_place(@bufs.vm, 1u64);
     require_ok(|st|::stage_place_bytes_to_out(@bufs.semantic[..], @mutable bufs.vm, bytes, false));
-    require_ok(bufs.vm.out_len == 8u64 && bufs.vm.out_buf[0u64] == 0x67u8 && bufs.vm.out_buf[7u64] == 0x89u8);
+    require_ok(bufs.vm.out_len == 8u64 && vm_out_byte(@bufs.vm, 0u64) == 0x67u8 && vm_out_byte(@bufs.vm, 7u64) == 0x89u8);
     require_ok(!|st|::write_place_byte_at(@mutable bufs.vm, bytes, 0u64, 0u8));
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::Suffix, scalar_u16_type(), 0u64, scalar_u16_type())));
-    require_ok(bufs.vm.scalar_vals[5u64].lo == 2u64 && bufs.vm.scalar_vals[6u64].lo == 0xcdefu64);
+    require_ok(vm_scalar(@bufs.vm, 5u64).lo == 2u64 && vm_scalar(@bufs.vm, 6u64).lo == 0xcdefu64);
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::Suffix, scalar_u16_type(), 1u64, scalar_u16_type())));
-    require_ok(bufs.vm.scalar_vals[6u64].lo == 0x89abu64);
+    require_ok(vm_scalar(@bufs.vm, 6u64).lo == 0x89abu64);
     require_ok(is_complete_unit(run_scalar_representation(bufs, WordSource::Whole, scalar_f32_type(), 1u64, scalar_f32_type())));
-    require_ok(bufs.vm.scalar_vals[6u64].tag == |vals|::VAL_FLOAT32 && bufs.vm.scalar_vals[6u64].lo == 0x89abcdefu64);
+    require_ok(vm_scalar(@bufs.vm, 6u64).tag == |vals|::VAL_FLOAT32 && vm_scalar(@bufs.vm, 6u64).lo == 0x89abcdefu64);
 }
 
 public machine test_scalar_representation_refusals(
@@ -3248,7 +3605,7 @@ machine check_collection_length(
     terminates?
     crashes? Trap {
     require_ok(is_complete_unit(run_collection_length(bufs, tag, scalar_u64_type())));
-    require_ok(bufs.vm.scalar_vals[1u64].lo == expected && bufs.vm.scalar_vals[1u64].width_bits == 64u16);
+    require_ok(vm_scalar(@bufs.vm, 1u64).lo == expected && vm_scalar(@bufs.vm, 1u64).width_bits == 64u16);
     require_ok(is_malformed(run_collection_length(bufs, tag, scalar_i64_type())));
     require_ok(is_malformed(run_collection_length(bufs, tag, scalar_u32_type())));
     require_ok(is_malformed(run_collection_length(bufs, tag, scalar_f64_type())));
@@ -3335,7 +3692,7 @@ public machine test_element_read_requires_u64_counts(
     terminates?
     crashes? Trap {
     require_ok(is_complete_unit(run_element_access(bufs, false, 1u64, scalar_u64_type(), scalar_u64_type())));
-    require_ok(bufs.vm.scalar_vals[4u64].lo == 10u64);
+    require_ok(vm_scalar(@bufs.vm, 4u64).lo == 10u64);
     require_ok(is_malformed(run_element_access(bufs, false, 1u64, scalar_i64_type(), scalar_u64_type())));
     require_ok(is_malformed(run_element_access(bufs, false, 1u64, scalar_u64_type(), scalar_u32_type())));
 }
@@ -3348,10 +3705,10 @@ public machine test_element_write_requires_u64_counts(
     crashes? Trap {
     require_ok(is_complete_unit(run_element_access(bufs, true, 1u64, scalar_u64_type(), scalar_u64_type())));
     let path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, 1u64);
-    let changed: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, bufs.vm.place_bindings[0u64].root_id, path);
+    let changed: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, vm_place(@bufs.vm, 0u64).root_id, path);
     require_ok(changed.found && changed.val.lo == 42u64);
     require_ok(is_malformed(run_element_access(bufs, true, 1u64, scalar_u32_type(), scalar_u64_type())));
-    let unchanged: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, bufs.vm.place_bindings[0u64].root_id, path);
+    let unchanged: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, vm_place(@bufs.vm, 0u64).root_id, path);
     require_ok(unchanged.found && unchanged.val.lo == 10u64);
     require_ok(is_malformed(run_element_access(bufs, true, 1u64, scalar_u64_type(), scalar_i64_type())));
 }
@@ -3441,7 +3798,7 @@ machine check_no_normal_call(
                     require_ok(status == |eng|::INIT_OK);
                     let call: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
                     require_ok(call.kind == 1u8 && bufs.vm.frame_depth == 2u64);
-                    require_ok(bufs.vm.frames[1u64].no_normal && bufs.vm.frames[1u64].machine_id == 2u64);
+                    require_ok(vm_frame(@bufs.vm, 1u64).no_normal && vm_frame(@bufs.vm, 1u64).machine_id == 2u64);
                     let result: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
                     require_ok(result.kind == 2u8);
                     match returns {
@@ -3556,17 +3913,17 @@ public machine test_unaligned_representation_words(
     terminates?
     crashes? Trap {
     require_ok(is_complete_unit(run_unaligned_words(bufs, 5u64, false, false)));
-    require_ok(bufs.vm.scalar_vals[4u64].lo == 2u64);
-    require_ok(bufs.vm.scalar_vals[5u64].width_bits == 16u16 && bufs.vm.scalar_vals[5u64].lo == 0x1122u64);
+    require_ok(vm_scalar(@bufs.vm, 4u64).lo == 2u64);
+    require_ok(vm_scalar(@bufs.vm, 5u64).width_bits == 16u16 && vm_scalar(@bufs.vm, 5u64).lo == 0x1122u64);
     require_ok(is_malformed(run_unaligned_words(bufs, 4u64, false, false)));
     require_ok(!|st|::frame_get_place(@bufs.vm, 2u64).found);
     require_ok(is_malformed(run_unaligned_words(bufs, 5u64, false, true)));
-    require_ok(bufs.vm.cells[3u64].val.lo == 34u64);
+    require_ok(vm_cell(@bufs.vm, 3u64).val.lo == 34u64);
     require_ok(is_complete_unit(run_unaligned_words(bufs, 5u64, true, true)));
-    require_ok(bufs.vm.cells[2u64].val.lo == 17u64 && bufs.vm.cells[5u64].val.lo == 34u64);
-    require_ok(bufs.vm.cells[3u64].val.lo == 0xcdu64 && bufs.vm.cells[4u64].val.lo == 0xabu64);
+    require_ok(vm_cell(@bufs.vm, 2u64).val.lo == 17u64 && vm_cell(@bufs.vm, 5u64).val.lo == 34u64);
+    require_ok(vm_cell(@bufs.vm, 3u64).val.lo == 0xcdu64 && vm_cell(@bufs.vm, 4u64).val.lo == 0xabu64);
 
-    let view: |st|::PlaceBinding = bufs.vm.place_bindings[1u64];
+    let view: |st|::PlaceBinding = vm_place(@bufs.vm, 1u64);
     let suffix: |st|::PlaceLookupResult = |st|::subslice_byte_place(view, 1u64, 2u64);
     require_ok(suffix.found && suffix.binding.len == 1u64);
     let word: |st|::ScalarLookupResult = |st|::read_view_scalar(@bufs.semantic[..], @bufs.vm, suffix.binding, suffix.binding.offset);
@@ -3574,12 +3931,13 @@ public machine test_unaligned_representation_words(
     require_ok(!|st|::write_view_scalar(@mutable bufs.vm, view, 1u64, |vals|::u8_val(0u8)));
     require_ok(!|st|::write_view_scalar(@mutable bufs.vm, view, 2u64, word.val));
 
-    // A sparse word needs two slots. One available slot cannot admit a partial write.
-    bufs.vm.cells[3u64].root_id = 0u64;
-    bufs.vm.cells[4u64].root_id = 0u64;
+    // A sparse word spanning past the legacy fixed cap grows cells dynamically.
+    set_vm_cell_root(@mutable bufs.vm, 3u64, 0u64);
+    set_vm_cell_root(@mutable bufs.vm, 4u64, 0u64);
+    require_ok(|st|::ensure_buffer_len::<|st|::LeafCell>(@mutable bufs.vm.cells, |st|::MAX_LEAF_CELLS - 1u64));
     bufs.vm.cell_count = |st|::MAX_LEAF_CELLS - 1u64;
-    require_ok(!|st|::write_view_scalar(@mutable bufs.vm, view, 1u64, word.val));
-    require_ok(bufs.vm.cell_count == |st|::MAX_LEAF_CELLS - 1u64);
+    require_ok(|st|::write_view_scalar(@mutable bufs.vm, view, 1u64, word.val));
+    require_ok(bufs.vm.cell_count == |st|::MAX_LEAF_CELLS + 1u64 && bufs.vm.cells.length >= |st|::MAX_LEAF_CELLS + 1u64);
 }
 
 public machine test_dispatch_checks_the_active_callee_and_resumes_the_caller(
@@ -3626,12 +3984,12 @@ public machine test_dispatch_checks_the_active_callee_and_resumes_the_caller(
             // Simulate a stale row outside the active catalog after indexing.
             summary.counts.machine_count = 1u64;
             require_refused(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm));
-            require_ok(bufs.vm.work.usage.total_units == 0u64 && bufs.vm.frame_depth == 1u64 && bufs.vm.frames[0u64].op_offset == start);
+            require_ok(bufs.vm.work.usage.total_units == 0u64 && bufs.vm.frame_depth == 1u64 && vm_frame(@bufs.vm, 0u64).op_offset == start);
             summary.counts.machine_count = 2u64;
             let call: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
-            require_ok(call.kind == 1u8 && bufs.vm.frame_depth == 2u64 && bufs.vm.frames[1u64].machine_id == 2u64);
+            require_ok(call.kind == 1u8 && bufs.vm.frame_depth == 2u64 && vm_frame(@bufs.vm, 1u64).machine_id == 2u64);
             let popped: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
-            require_ok(popped.kind == 0u8 && bufs.vm.frame_depth == 1u64 && bufs.vm.frames[0u64].op_offset == resume && bufs.vm.frames[0u64].ops_remaining == 0u64);
+            require_ok(popped.kind == 0u8 && bufs.vm.frame_depth == 1u64 && vm_frame(@bufs.vm, 0u64).op_offset == resume && vm_frame(@bufs.vm, 0u64).ops_remaining == 0u64);
             let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
             require_ok(done.kind == 2u8 && is_complete_unit(done.event));
         }
@@ -3779,7 +4137,7 @@ machine check_view_call(
                     require_ok(call.kind == 1 && bufs.vm.frame_depth == 2);
                     let arg: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 8);
                     require_ok(arg.found && arg.binding.kind == |st|::PLACE_ELEM_VIEW && arg.binding.type_id == 34);
-                    require_ok(arg.binding.access == mode && arg.binding.len == 2 && arg.binding.root_id == bufs.vm.place_bindings[0].root_id);
+                    require_ok(arg.binding.access == mode && arg.binding.len == 2 && arg.binding.root_id == vm_place(@bufs.vm, 0).root_id);
                 }
             }
         }
@@ -3898,7 +4256,7 @@ machine check_record_call(
                 true -> {
                     require_ok(call.kind == 1 && bufs.vm.frame_depth == 2);
                     let received: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 8);
-                    let original: u64 = bufs.vm.place_bindings[0].root_id;
+                    let original: u64 = vm_place(@bufs.vm, 0).root_id;
                     require_ok(received.found && (received.binding.root_id == original) == (mode != |tags|::ACCESS_OWNED));
                     let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2);
                     let initial: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, received.binding.root_id, field);
@@ -4020,18 +4378,31 @@ public machine test_owned_argument_keeps_all_schema_cases(
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            remaining > vm.cases.length || remaining > vm.cells.length -> false,
+            !|st|::ensure_buffer_len::<|st|::CaseCell>(@mutable vm.cases, remaining) || !|st|::ensure_buffer_len::<|st|::LeafCell>(@mutable vm.cells, remaining) ->
+                false,
             _ -> {
                 let index: u64 = remaining - 1;
                 let path: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_INDEX, index);
-                vm.cases[index] = |st|::CaseCell { root_id: root, path: path, case_id: remaining };
-                vm.cells[index] = |st|::LeafCell {
-                    root_id: root,
-                    path: |st|::path_append(path, |st|::SEG_KIND_CASE_FIELD, 1),
-                    val: |vals|::u64_val(remaining),
-                    ..
-                };
-                seed(vm, root, parent, index)
+                let case_slice: @mutable [|st|::CaseCell] = |dyn|::as_mut_slice::<|st|::CaseCell>(@mutable vm.cases);
+                transition index < case_slice.length {
+                    false -> false,
+                    true -> {
+                        case_slice[index] = |st|::CaseCell { root_id: root, path: path, case_id: remaining };
+                        let cell_slice: @mutable [|st|::LeafCell] = |dyn|::as_mut_slice::<|st|::LeafCell>(@mutable vm.cells);
+                        transition index < cell_slice.length {
+                            false -> false,
+                            true -> {
+                                cell_slice[index] = |st|::LeafCell {
+                                    root_id: root,
+                                    path: |st|::path_append(path, |st|::SEG_KIND_CASE_FIELD, 1),
+                                    val: |vals|::u64_val(remaining),
+                                    ..
+                                };
+                                seed(vm, root, parent, index)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -4099,14 +4470,14 @@ public machine test_zeroed_primitive_projection_retains_scalar_type(
     // A runtime index without a bound value must fail before the zero fallback.
     require_ok(is_malformed(run_zeroed_projection(bufs, scalar_bool_type(), |places|::SEG_RUNTIME_INDEX)));
     require_ok(is_complete_unit(run_zeroed_projection(bufs, scalar_u32_type(), |places|::SEG_FIELD)));
-    let integer: |vals|::ScalarVal = bufs.vm.scalar_vals[0];
+    let integer: |vals|::ScalarVal = vm_scalar(@bufs.vm, 0);
     require_ok(integer.tag == |vals|::VAL_INT && integer.width_bits == 32 && integer.lo == 0);
     require_ok(is_complete_unit(run_zeroed_projection(bufs, scalar_f32_type(), |places|::SEG_FIELD)));
-    require_ok(bufs.vm.scalar_vals[0].tag == |vals|::VAL_FLOAT32 && bufs.vm.scalar_vals[0].lo == 0);
+    require_ok(vm_scalar(@bufs.vm, 0).tag == |vals|::VAL_FLOAT32 && vm_scalar(@bufs.vm, 0).lo == 0);
     let callable: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_CALLABLE, contract_id: 1, .. };
     require_ok(is_malformed(run_zeroed_projection(bufs, callable, |places|::SEG_FIELD)));
     require_ok(is_complete_unit(run_zeroed_projection(bufs, scalar_bool_type(), |places|::SEG_FIELD)));
-    let flag: |vals|::ScalarVal = bufs.vm.scalar_vals[0];
+    let flag: |vals|::ScalarVal = vm_scalar(@bufs.vm, 0);
     require_ok(flag.tag == |vals|::VAL_BOOL && flag.lo == 0);
 }
 
@@ -4180,14 +4551,14 @@ public machine test_zeroed_case_selection_through_record_and_array(
     terminates?
     crashes? Trap {
     require_ok(is_complete_unit(run_zeroed_selection(bufs, 94, |stype|::TAG_SUM, 5001)));
-    require_ok(bufs.vm.case_count == 4 && bufs.vm.scalar_vals[0].lo == 1);
+    require_ok(bufs.vm.case_count == 4 && vm_scalar(@bufs.vm, 0).lo == 1);
     let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 9);
     let item: |st|::PathKey = |st|::path_append(field, |st|::SEG_KIND_INDEX, 1);
     let payload: |st|::PathKey = |st|::path_append(item, |st|::SEG_KIND_CASE, 5001);
     let child: |st|::PathKey = |st|::path_append(payload, |st|::SEG_KIND_FIELD, 7);
-    require_ok(|st|::case_get(@bufs.vm, bufs.vm.place_bindings[0].root_id, child).case_id == 6003);
+    require_ok(|st|::case_get(@bufs.vm, vm_place(@bufs.vm, 0).root_id, child).case_id == 6003);
     require_ok(is_complete_unit(run_zeroed_selection(bufs, 94, |stype|::TAG_MIXED, 5017)));
-    require_ok(bufs.vm.case_count == 4 && bufs.vm.scalar_vals[0].lo == 0);
+    require_ok(bufs.vm.case_count == 4 && vm_scalar(@bufs.vm, 0).lo == 0);
     require_ok(is_malformed(run_zeroed_selection(bufs, 103, |stype|::TAG_SUM, 5001)));
     require_ok(bufs.vm.case_count == 0);
 }
@@ -4233,7 +4604,7 @@ public machine test_canonical_nested_field_reads(
     register_entry_machine(bufs, 0, blocks, writer.offset);
     let end: u64 = writer.offset;
     require_ok(is_complete_unit(run_module_with_types(bufs, end, 0, 0, 2)));
-    require_ok(bufs.vm.scalar_vals[2].lo == 17 && bufs.vm.scalar_vals[3].lo == 1);
+    require_ok(vm_scalar(@bufs.vm, 2).lo == 17 && vm_scalar(@bufs.vm, 3).lo == 1);
 
     // A Boolean child cannot supply a word result.
     writer.offset = read;
@@ -4327,8 +4698,8 @@ public machine test_constructed_case_projects_nested_selection(
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901);
     register_entry_machine(bufs, 0, blocks, writer.offset);
     require_ok(is_complete_unit(run_module_with_types(bufs, writer.offset, 0, 0, 2)));
-    require_ok(bufs.vm.scalar_vals[0].lo == 1 && bufs.vm.scalar_vals[1].lo == 1);
-    require_ok(|st|::case_get(@bufs.vm, bufs.vm.place_bindings[3].root_id, |st|::empty_path()).case_id == 6009);
+    require_ok(vm_scalar(@bufs.vm, 0).lo == 1 && vm_scalar(@bufs.vm, 1).lo == 1);
+    require_ok(|st|::case_get(@bufs.vm, vm_place(@bufs.vm, 3).root_id, |st|::empty_path()).case_id == 6009);
 
     let end: u64 = writer.offset;
     writer.offset = copy;
@@ -4414,7 +4785,7 @@ public machine test_zeroed_case_binds_typed_successor_scalar(
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
     register_entry_machine(bufs, 0, blocks, writer.offset);
     require_ok(is_complete_unit(run_module_with_types(bufs, writer.offset, 0, 0, 3)));
-    let scalar: |vals|::ScalarVal = bufs.vm.scalar_vals[0];
+    let scalar: |vals|::ScalarVal = vm_scalar(@bufs.vm, 0);
     require_ok(scalar.tag == |vals|::VAL_INT && scalar.sign == |places|::INT_WIRE_UNSIGNED && scalar.width_bits == 32 && scalar.lo == 0);
 
     // The parent field is not a scalar parameter of the nested alternative.
@@ -4536,7 +4907,7 @@ public machine test_zeroed_record_array_binds_distinct_empty_views(
     terminates?
     crashes? Trap {
     require_ok(is_complete_unit(run_shared_view_array(bufs, 94, |tags|::ACCESS_SHARED_BORROW)));
-    require_ok(bufs.vm.scalar_vals[0].lo == 0 && bufs.vm.byte_field_count == 2 && bufs.vm.byte_arena_used == 0);
+    require_ok(vm_scalar(@bufs.vm, 0).lo == 0 && bufs.vm.byte_field_count == 2 && bufs.vm.byte_arena_used == 0);
     require_ok(is_malformed(run_shared_view_array(bufs, 103, |tags|::ACCESS_SHARED_BORROW)));
     require_ok(bufs.vm.byte_field_count == 0);
     require_ok(is_malformed(run_shared_view_array(bufs, 94, |tags|::ACCESS_MUTABLE_BORROW)));
@@ -4717,10 +5088,10 @@ public machine test_linux_cli_supplies_empty_list(
             let empty: @[u8] = @bufs.semantic[..simple];
             require_ok(|eng|::init(empty, @summary, @bufs.tables, 100, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             require_ok(|eng|::init_with_input(empty, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
-            require_ok(bufs.vm.place_bindings[0].root_id != 0 && bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0);
+            require_ok(vm_place(@bufs.vm, 0).root_id != 0 && bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0);
             require_ok(|eng|::exec_one_op(empty, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
             require_ok(|eng|::exec_one_op(empty, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            require_ok(bufs.vm.scalar_vals[1].lo == 0);
+            require_ok(vm_scalar(@bufs.vm, 1).lo == 0);
             let done: |eng|::OpOutcome = |eng|::exec_terminator(empty, @summary, @bufs.tables, @mutable bufs.vm);
             require_ok(done.kind == 2 && is_complete_unit(done.event));
         }
@@ -4750,12 +5121,12 @@ public machine test_linux_cli_retains_nested_bytes_across_host_reuse(
             mutable bytes: [u8; 3] = [45, 113, 120];
             require_ok(|eng|::init_with_contents(semantic, @summary, @bufs.tables, 100, @mutable input, @spans[..], @bytes[..], @mutable bufs.vm) == |eng|::INIT_OK);
             bytes[1] = 0;
-            require_ok(bufs.vm.byte_field_count == 2 && bufs.vm.byte_arena_used == 3 && bufs.vm.byte_fields[0].binding.len == 0);
+            require_ok(bufs.vm.byte_field_count == 2 && bufs.vm.byte_arena_used == 3 && vm_byte_field(@bufs.vm, 0).binding.len == 0);
             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            require_ok(bufs.vm.scalar_vals[1].lo == 2 && bufs.vm.scalar_vals[2].lo == 3 && bufs.vm.scalar_vals[3].lo == 113);
+            require_ok(vm_scalar(@bufs.vm, 1).lo == 2 && vm_scalar(@bufs.vm, 2).lo == 3 && vm_scalar(@bufs.vm, 3).lo == 113);
             let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
             require_ok(done.kind == 2 && is_complete_unit(done.event));
         }
@@ -5050,7 +5421,7 @@ public machine test_record_entry_exposes_only_checked_initial_contents(
             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            require_ok(bufs.vm.scalar_vals[1].lo == 2 && bufs.vm.scalar_vals[2].lo == 3 && bufs.vm.scalar_vals[3].lo == 113);
+            require_ok(vm_scalar(@bufs.vm, 1).lo == 2 && vm_scalar(@bufs.vm, 2).lo == 3 && vm_scalar(@bufs.vm, 3).lo == 113);
             let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
             require_ok(done.kind == 2 && is_complete_unit(done.event));
             input.contents.scalar.field_id = 4;
@@ -5113,7 +5484,7 @@ machine check_copy(
                     require_ok(item.found && item.binding.offset == 5 && item.binding.len == 3 && item.binding.access == |tags|::ACCESS_SHARED_BORROW);
                     require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
                     require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-                    require_ok(bufs.vm.scalar_vals[1].lo == 2 && bufs.vm.scalar_vals[2].lo == 3 && bufs.vm.scalar_vals[3].lo == 113);
+                    require_ok(vm_scalar(@bufs.vm, 1).lo == 2 && vm_scalar(@bufs.vm, 2).lo == 3 && vm_scalar(@bufs.vm, 3).lo == 113);
                     require_ok(is_complete_unit(|eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm).event));
                 }
             };
@@ -5315,8 +5686,10 @@ public machine test_store_payload_respects_the_destination_window(
     full.len = 8;
     require_ok(!|st|::store_payload(@mutable bufs.vm, 1, root, 4, full, false));
     require_ok(!|st|::cell_get(@bufs.vm, 4, full).found);
+    require_ok(|st|::ensure_buffer_len::<|st|::ByteFieldCell>(@mutable bufs.vm.byte_fields, |st|::MAX_BYTE_FIELDS));
     bufs.vm.byte_field_count = |st|::MAX_BYTE_FIELDS;
-    require_ok(!|st|::store_payload(@mutable bufs.vm, 2, root, 5, root, false));
+    require_ok(|st|::store_payload(@mutable bufs.vm, 2, root, 5, root, false));
+    require_ok(bufs.vm.byte_field_count == |st|::MAX_BYTE_FIELDS + 1 && |st|::byte_field_get(@bufs.vm, 5, root).found);
 }
 
 public machine test_return_keeps_only_reachable_local_storage(
@@ -5332,8 +5705,8 @@ public machine test_return_keeps_only_reachable_local_storage(
     bufs.vm.byte_field_count = 0;
     bufs.vm.frame_depth = 2;
     bufs.vm.next_root_id = 7;
-    bufs.vm.frames[0] = |st|::CallFrame { has_struct_result: true, .. };
-    bufs.vm.frames[1] = |st|::CallFrame { root_base: 1, scalar_base: 3, place_base: 1, .. };
+    set_vm_frame(@mutable bufs.vm, 0, |st|::CallFrame { has_struct_result: true,.. });
+    set_vm_frame(@mutable bufs.vm, 1, |st|::CallFrame { root_base: 1, scalar_base: 3, place_base: 1,.. });
     bufs.vm.scalar_top = 5;
     bufs.vm.place_top = 4;
     require_ok(|st|::cell_set(@mutable bufs.vm, 2, root, |vals|::u64_val(20)));
@@ -5372,8 +5745,8 @@ public machine test_return_keeps_only_reachable_local_storage(
     // A subsequent unit return keeps a new view in the caller but
     // releases an unrelated temporary. Root IDs are never recycled.
     bufs.vm.frame_depth = 2;
-    bufs.vm.frames[0].has_struct_result = false;
-    bufs.vm.frames[1].root_base = 7;
+    set_vm_frame(@mutable bufs.vm, 0, |st|::CallFrame { has_struct_result: false,.. });
+    set_vm_frame(@mutable bufs.vm, 1, |st|::CallFrame { root_base: 7, scalar_base: 3, place_base: 1,.. });
     bufs.vm.next_root_id = 9;
     require_ok(|st|::cell_set(@mutable bufs.vm, 8, root, |vals|::u64_val(80)));
     require_ok(|st|::cell_set(@mutable bufs.vm, 9, root, |vals|::u64_val(90)));
@@ -5805,7 +6178,7 @@ public machine test_mixed_scalar_payload_preserves_common_word(
     bufs.tables.machines[0].contract.result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
     bufs.tables.machines[0].contract.result_structural_type_id = 22;
     require_ok(run_module_with_types(bufs, end, 0, 0, 1) in |eng|::RunEvent::CompleteNonUnit);
-    require_ok(bufs.vm.scalar_vals[2].lo == 17 && bufs.vm.scalar_vals[3].lo == 29 && bufs.vm.cell_count == 2);
+    require_ok(vm_scalar(@bufs.vm, 2).lo == 17 && vm_scalar(@bufs.vm, 3).lo == 29 && bufs.vm.cell_count == 2);
 
     match bufs.vm.entry_result {
         |st|::EntryResult::Structural { binding } -> {
@@ -5864,5 +6237,5 @@ public machine test_scalar_case_constructor_uses_the_payload_cell(
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901);
     register_entry_machine(bufs, 0, blocks, writer.offset);
     require_ok(is_complete_unit(run_module_with_types(bufs, writer.offset, 0, 0, 1)));
-    require_ok(bufs.vm.scalar_vals[1].lo == 29);
+    require_ok(vm_scalar(@bufs.vm, 1).lo == 29);
 }

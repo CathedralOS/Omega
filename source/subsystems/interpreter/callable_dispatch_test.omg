@@ -106,7 +106,7 @@ public machine test_closed_descriptor_call_enters_selected_machine(
             |fixtures|::require_ok(|engine|::init(bytes, @summary, @bufs.tables, 10, @mutable bufs.vm) == |engine|::INIT_OK);
             |fixtures|::require_ok(|engine|::exec_one_op(bytes, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
             |fixtures|::require_ok(|engine|::exec_one_op(bytes, @summary, @bufs.tables, @mutable bufs.vm).kind == 1);
-            |fixtures|::require_ok(bufs.vm.frame_depth == 2 && bufs.vm.frames[1].machine_id == 8);
+            |fixtures|::require_ok(bufs.vm.frame_depth == 2 && |fixtures|::vm_frame(@bufs.vm, 1).machine_id == 8);
             |fixtures|::require_ok(|engine|::exec_terminator(bytes, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
             |fixtures|::require_ok(|fixtures|::is_complete_unit(|engine|::exec_terminator(bytes, @summary, @bufs.tables, @mutable bufs.vm).event));
             summary.counts.task_activation_demand_count = 1;

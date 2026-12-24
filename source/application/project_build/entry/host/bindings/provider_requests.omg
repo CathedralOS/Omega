@@ -50,7 +50,7 @@ public machine arguments(
     vm: @|storage|::InterpreterState
 ) -> |tickets|::Arguments {
     let call: |requests|::Pending = vm.waiting.call;
-    let value: |values|::ScalarVal = vm.tmp_scalars[0];
+    let value: |values|::ScalarVal = |storage|::tmp_scalar_at(vm, 0).val;
     let invalid: |tickets|::Arguments = |tickets|::Arguments::Invalid;
     transition {
         !call.available || call.serial == 0 || call.serial != vm.waiting.serial || call.result_place != 0 || call.result_type != 0 -> invalid,
@@ -58,16 +58,16 @@ public machine arguments(
             invalid,
         call.receiver_root == 0 || call.receiver_root > vm.next_root_id || call.scalar_count == 0 || !|binding|::unsigned(value) -> invalid,
         row.group_referent != 0 -> {
-            let loan: |storage|::PlaceBinding = vm.tmp_places[0];
+            let loan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
             transition {
                 !row.targeted || row.option.target || row.option.storage != 0 || call.scalar_count != 2 || call.structural_count != 1 -> invalid,
                 call.aggregate || call.scoped_reference || call.result_tag != |tags|::CALL_RESULT_UNIT || call.result_scalar != 0 -> invalid,
-                !|binding|::unsigned(vm.tmp_scalars[1]) || loan.type_id != row.group_referent -> invalid,
+                !|binding|::unsigned(|storage|::tmp_scalar_at(vm, 1).val) || loan.type_id != row.group_referent -> invalid,
                 loan.kind != |storage|::PLACE_HOME || loan.access != |tags|::ACCESS_MUTABLE_BORROW || loan.path.len != 0 -> invalid,
                 loan.root_id == 0 || loan.root_id == call.receiver_root || loan.root_id > vm.next_root_id -> invalid,
                 _ -> |tickets|::Arguments::TargetedGroup {
                         ticket: value.lo,
-                        code: vm.tmp_scalars[1].lo,
+                        code: |storage|::tmp_scalar_at(vm, 1).val.lo,
                         settings_root: loan.root_id
                     }
             }
@@ -79,7 +79,7 @@ public machine arguments(
             },
         call.structural_count != 1 || (!row.targeted && call.scalar_count != 1) || (row.targeted && call.scalar_count != 2) -> invalid,
         _ -> {
-            let home: |storage|::PlaceBinding = vm.tmp_places[0];
+            let home: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
             transition {
                 home.kind != |storage|::PLACE_HOME || home.access != |tags|::ACCESS_OWNED || home.path.len != 0 -> invalid,
                 home.root_id == 0 || home.root_id == call.receiver_root || home.root_id > vm.next_root_id || home.type_id != row.option.storage -> invalid,
@@ -97,8 +97,12 @@ public machine arguments(
                                 |options|::Choice::Mode { code } ->
                                     match {
                                         !row.targeted -> |tickets|::Arguments::Mode { ticket: value.lo, mode: code },
-                                        !|binding|::unsigned(vm.tmp_scalars[1]) -> invalid,
-                                        _ -> |tickets|::Arguments::TargetedMode { ticket: value.lo, code: vm.tmp_scalars[1].lo, mode: code }
+                                        !|binding|::unsigned(|storage|::tmp_scalar_at(vm, 1).val) -> invalid,
+                                        _ -> |tickets|::Arguments::TargetedMode {
+                                                ticket: value.lo,
+                                                code: |storage|::tmp_scalar_at(vm, 1).val.lo,
+                                                mode: code
+                                            }
                                     },
                                 |options|::Choice::Invalid -> invalid
                             }

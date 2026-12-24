@@ -1,4 +1,5 @@
 // Module indexing, structural type layout tables, and zero-value establishment.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine.omg as eng;
 use record_requests.omg as requests;
 use callable_dispatch.omg as dispatch;
@@ -327,24 +328,33 @@ machine index_machine_blocks_loop(
         false -> {
             let blk_off: u64 = reader.offset;
             let blk_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            let slot: u64 = vm.block_total;
             transition {
                 blk_id.status != |codec|::CODEC_OK -> |eng|::INIT_ERR_MALFORMED,
-                vm.block_total >= |st|::MAX_BLOCKS_INDEXED -> |eng|::INIT_ERR_CAPACITY,
+                slot == 18446744073709551615u64 -> |eng|::INIT_ERR_CAPACITY,
+                !|st|::ensure_buffer_len::<u64>(@mutable vm.block_ids, slot + 1u64) || !|st|::ensure_buffer_len::<u64>(@mutable vm.block_offsets, slot + 1u64) ->
+                    |eng|::INIT_ERR_CAPACITY,
                 _ -> {
-                    let slot: u64 = vm.block_total;
-                    vm.block_ids[slot] = blk_id.value;
-                    vm.block_offsets[slot] = blk_off;
-                    vm.block_total = slot + 1u64;
-                    let count: |wire|::ReadU32Result = read_block_count(reader, semantic, blk_id.value == entry_block);
-                    let ops_status: u8 = match count.status == |codec|::CODEC_OK {
-                        true -> skip_ops_for_index(reader, semantic, machines, machine_id, calls, seen, count.value as u64),
-                        false -> count.status
-                    };
-                    transition {
-                        ops_status == INDEX_STATUS_UNAVAILABLE -> |eng|::INIT_ERR_UNAVAILABLE,
-                        ops_status != |codec|::CODEC_OK -> |eng|::INIT_ERR_MALFORMED,
-                        read_terminator(reader, semantic, machines).status != |codec|::CODEC_OK -> |eng|::INIT_ERR_MALFORMED,
-                        _ -> index_machine_blocks_loop(reader, semantic, machines, machine_id, calls, seen, entry_block, vm, remaining - 1u64)
+                    let block_ids_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.block_ids);
+                    let block_offsets_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.block_offsets);
+                    transition slot < block_ids_mut.length && slot < block_offsets_mut.length {
+                        false -> |eng|::INIT_ERR_CAPACITY,
+                        true -> {
+                            block_ids_mut[slot] = blk_id.value;
+                            block_offsets_mut[slot] = blk_off;
+                            vm.block_total = slot + 1u64;
+                            let count: |wire|::ReadU32Result = read_block_count(reader, semantic, blk_id.value == entry_block);
+                            let ops_status: u8 = match count.status == |codec|::CODEC_OK {
+                                true -> skip_ops_for_index(reader, semantic, machines, machine_id, calls, seen, count.value as u64),
+                                false -> count.status
+                            };
+                            transition {
+                                ops_status == INDEX_STATUS_UNAVAILABLE -> |eng|::INIT_ERR_UNAVAILABLE,
+                                ops_status != |codec|::CODEC_OK -> |eng|::INIT_ERR_MALFORMED,
+                                read_terminator(reader, semantic, machines).status != |codec|::CODEC_OK -> |eng|::INIT_ERR_MALFORMED,
+                                _ -> index_machine_blocks_loop(reader, semantic, machines, machine_id, calls, seen, entry_block, vm, remaining - 1u64)
+                            }
+                        }
                     }
                 }
             }
@@ -365,7 +375,10 @@ machine index_all_machines(
     transition idx >= machines.length {
         true -> |eng|::INIT_OK,
         false -> {
-            transition idx >= |st|::MAX_MACHINES_INDEXED {
+            transition !|st|::ensure_buffer_len::<u64>(@mutable vm.machine_block_starts, idx + 1u64) || !|st|::ensure_buffer_len::<u64>(
+                    @mutable vm.machine_block_counts,
+                    idx + 1u64
+                ) {
                 true -> |eng|::INIT_ERR_CAPACITY,
                 false -> {
                     let m: |catalog|::MachineEntryRow = machines[idx];
@@ -375,23 +388,30 @@ machine index_all_machines(
                         true -> |eng|::INIT_ERR_MALFORMED,
                         false -> {
                             let start_slot: u64 = vm.block_total;
-                            vm.machine_block_starts[idx] = start_slot;
-                            vm.machine_block_counts[idx] = bcnt.value as u64;
-                            let st_code: u8 = index_machine_blocks_loop(
-                                @mutable r,
-                                semantic,
-                                machines,
-                                m.body.machine_id,
-                                calls,
-                                seen,
-                                m.body.entry_block,
-                                vm,
-                                bcnt.value as u64
-                            );
-                            match {
-                                st_code != |eng|::INIT_OK -> st_code,
-                                r.offset != m.body.blocks_end -> |eng|::INIT_ERR_MALFORMED,
-                                _ -> index_all_machines(semantic, machines, calls, seen, vm, idx + 1u64)
+                            let starts_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.machine_block_starts);
+                            let counts_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.machine_block_counts);
+                            transition idx < starts_mut.length && idx < counts_mut.length {
+                                false -> |eng|::INIT_ERR_CAPACITY,
+                                true -> {
+                                    starts_mut[idx] = start_slot;
+                                    counts_mut[idx] = bcnt.value as u64;
+                                    let st_code: u8 = index_machine_blocks_loop(
+                                        @mutable r,
+                                        semantic,
+                                        machines,
+                                        m.body.machine_id,
+                                        calls,
+                                        seen,
+                                        m.body.entry_block,
+                                        vm,
+                                        bcnt.value as u64
+                                    );
+                                    match {
+                                        st_code != |eng|::INIT_OK -> st_code,
+                                        r.offset != m.body.blocks_end -> |eng|::INIT_ERR_MALFORMED,
+                                        _ -> index_all_machines(semantic, machines, calls, seen, vm, idx + 1u64)
+                                    }
+                                }
                             }
                         }
                     }
@@ -537,16 +557,36 @@ machine index_field_list_loop(
                     };
                     reader.offset = f.end;
                     let index: u64 = vm.field_map_count;
-                    transition index < |st|::MAX_FIELD_MAP {
+                    transition index < 18446744073709551615u64 && |st|::ensure_buffer_len::<u64>(@mutable vm.field_case_ids, index + 1u64) {
                         false -> |eng|::INIT_ERR_CAPACITY,
                         true -> {
-                            vm.field_case_ids[index] = case_id;
-                            match |st|::register_field_map(vm, owner_type_id, f.header.field_id, f.header.identity, target_ty, field_representation_layout(@f)) {
+                            let case_ids_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.field_case_ids);
+                            transition index < case_ids_mut.length {
                                 false -> |eng|::INIT_ERR_CAPACITY,
                                 true -> {
-                                    vm.field_zeros[index] = zero_field_scalar(@f);
-                                    vm.field_shared_byte_types[index] = shared_byte_type(@f);
-                                    index_field_list_loop(reader, semantic, owner_type_id, case_id, vm, remaining - 1u64)
+                                    case_ids_mut[index] = case_id;
+                                    match |st|::register_field_map(
+                                            vm,
+                                            owner_type_id,
+                                            f.header.field_id,
+                                            f.header.identity,
+                                            target_ty,
+                                            field_representation_layout(@f)
+                                        ) {
+                                        false -> |eng|::INIT_ERR_CAPACITY,
+                                        true -> {
+                                            let zeros_mut: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.field_zeros);
+                                            let shared_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.field_shared_byte_types);
+                                            transition index < zeros_mut.length && index < shared_mut.length {
+                                                false -> |eng|::INIT_ERR_CAPACITY,
+                                                true -> {
+                                                    zeros_mut[index] = zero_field_scalar(@f);
+                                                    shared_mut[index] = shared_byte_type(@f);
+                                                    index_field_list_loop(reader, semantic, owner_type_id, case_id, vm, remaining - 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -580,7 +620,7 @@ machine index_case_list_loop(
     first: bool8,
     remaining: u64
 ) -> u8
-    requires slot < vm.zero_shapes.length
+    requires slot < |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes)
     terminates by remaining {
     transition remaining == 0u64 {
         true -> |eng|::INIT_OK,
@@ -601,14 +641,24 @@ machine index_case_list_loop(
                     let fl: u8 = index_field_list(reader, semantic, owner_type_id, selected.value, vm);
                     match first {
                         true -> {
-                            vm.zero_shapes[slot].case_id = selected.value;
-                            vm.zero_shapes[slot].payload_start = payload_start;
-                            vm.zero_shapes[slot].fields_end = vm.field_map_count;
+                            let shapes_mut: @mutable [|st|::ZeroShape] = |dyn|::as_mut_slice::<|st|::ZeroShape>(@mutable vm.zero_shapes);
+                            match slot < shapes_mut.length {
+                                true -> {
+                                    shapes_mut[slot].case_id = selected.value;
+                                    shapes_mut[slot].payload_start = payload_start;
+                                    shapes_mut[slot].fields_end = vm.field_map_count;
+                                },
+                                false -> {}
+                            }
                         },
                         false -> {}
                     };
-                    match fl != |eng|::INIT_OK {
-                        true -> fl,
+                    transition fl != |eng|::INIT_OK || slot >= |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes) {
+                        true ->
+                            match fl != |eng|::INIT_OK {
+                                true -> fl,
+                                false -> |eng|::INIT_ERR_CAPACITY
+                            },
                         false -> index_case_list_loop(reader, semantic, owner_type_id, vm, slot, false, remaining - 1u64)
                     }
                 }
@@ -624,7 +674,7 @@ machine index_case_list(
     vm: @mutable |st|::InterpreterState,
     slot: u64
 ) -> u8
-    requires slot < vm.zero_shapes.length {
+    requires slot < |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes) {
     let cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
     match cnt.status != |codec|::CODEC_OK {
         true -> |eng|::INIT_ERR_MALFORMED,
@@ -638,7 +688,7 @@ machine index_one_structural_type(
     vm: @mutable |st|::InterpreterState,
     slot: u64
 ) -> u8
-    requires slot < vm.zero_shapes.length {
+    requires slot < |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes) {
     let tag: u8 = row.header.shape.shape_tag;
     let tid: u64 = row.header.type_id;
     mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
@@ -648,19 +698,25 @@ machine index_one_structural_type(
             transition view.code == |sfield|::OK {
                 false -> |eng|::INIT_ERR_MALFORMED,
                 true -> {
-                    vm.zero_shapes[slot].shared_bytes = view.offset == row.payload_end && !row.header.shape.declares_requires && !row.header.owns_linear_claim
-                        && row.header.no_code_affine_cleanup && row.header.descriptor_cleanup && is_shared_bytes(view.value);
-                    vm.zero_shapes[slot].is_bounded_owned_bytes = view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED;
-                    vm.zero_shapes[slot].is_byte_view = view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW || view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_VIEW;
-                    vm.zero_shapes[slot].byte_carrier_access = match view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED {
-                        true -> |tags|::ACCESS_OWNED,
-                        false -> view.value.access
-                    };
-                    vm.zero_shapes[slot].bounded_byte_cap = match view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED || view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_VIEW {
-                        true -> view.value.capacity,
-                        false -> 0u64
-                    };
-                    |eng|::INIT_OK
+                    let shapes_mut: @mutable [|st|::ZeroShape] = |dyn|::as_mut_slice::<|st|::ZeroShape>(@mutable vm.zero_shapes);
+                    transition slot < shapes_mut.length {
+                        false -> |eng|::INIT_ERR_CAPACITY,
+                        true -> {
+                            shapes_mut[slot].shared_bytes = view.offset == row.payload_end && !row.header.shape.declares_requires && !row.header.owns_linear_claim
+                                && row.header.no_code_affine_cleanup && row.header.descriptor_cleanup && is_shared_bytes(view.value);
+                            shapes_mut[slot].is_bounded_owned_bytes = view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED;
+                            shapes_mut[slot].is_byte_view = view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW || view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_VIEW;
+                            shapes_mut[slot].byte_carrier_access = match view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED {
+                                true -> |tags|::ACCESS_OWNED,
+                                false -> view.value.access
+                            };
+                            shapes_mut[slot].bounded_byte_cap = match view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_OWNED || view.value.tag == |sfield|::TAG_CARRIER_BOUNDED_VIEW {
+                                true -> view.value.capacity,
+                                false -> 0u64
+                            };
+                            |eng|::INIT_OK
+                        }
+                    }
                 }
             }
         },
@@ -709,6 +765,7 @@ machine index_one_structural_type(
                     transition {
                         fl != |eng|::INIT_OK -> fl,
                         tag == |stype|::TAG_RECORD_TARGET_LAYOUT -> |eng|::INIT_OK,
+                        slot >= |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes) -> |eng|::INIT_ERR_CAPACITY,
                         _ -> index_case_list(@mutable r, semantic, tid, vm, slot)
                     }
                 }
@@ -731,24 +788,36 @@ machine index_structural_types_loop(
     transition idx >= stypes.length {
         true -> |eng|::INIT_OK,
         false -> {
-            let s: u8 = match idx < vm.zero_shapes.length {
+            let s: u8 = match |st|::ensure_buffer_len::<|st|::ZeroShape>(@mutable vm.zero_shapes, idx + 1u64) {
                 false -> |eng|::INIT_ERR_CAPACITY,
                 true -> {
-                    vm.zero_shapes[idx] = |st|::ZeroShape {
-                        type_id: stypes[idx].header.type_id,
-                        fields_start: vm.field_map_count,
-                        ..
-                    };
-                    let status: u8 = index_one_structural_type(semantic, stypes[idx], vm, idx);
-                    match vm.zero_shapes[idx].case_id == 0u64 {
+                    let shapes_init: @mutable [|st|::ZeroShape] = |dyn|::as_mut_slice::<|st|::ZeroShape>(@mutable vm.zero_shapes);
+                    match idx < shapes_init.length {
+                        false -> |eng|::INIT_ERR_CAPACITY,
                         true -> {
-                            vm.zero_shapes[idx].fields_end = vm.field_map_count;
-                            vm.zero_shapes[idx].payload_start = vm.field_map_count;
-                        },
-                        false -> {}
-                    };
-                    vm.zero_shapes[idx].all_fields_end = vm.field_map_count;
-                    status
+                            shapes_init[idx] = |st|::ZeroShape {
+                                type_id: stypes[idx].header.type_id,
+                                fields_start: vm.field_map_count,
+                                ..
+                            };
+                            let status: u8 = index_one_structural_type(semantic, stypes[idx], vm, idx);
+                            let shapes_fin: @mutable [|st|::ZeroShape] = |dyn|::as_mut_slice::<|st|::ZeroShape>(@mutable vm.zero_shapes);
+                            match idx < shapes_fin.length {
+                                false -> |eng|::INIT_ERR_CAPACITY,
+                                true -> {
+                                    match shapes_fin[idx].case_id == 0u64 {
+                                        true -> {
+                                            shapes_fin[idx].fields_end = vm.field_map_count;
+                                            shapes_fin[idx].payload_start = vm.field_map_count;
+                                        },
+                                        false -> {}
+                                    };
+                                    shapes_fin[idx].all_fields_end = vm.field_map_count;
+                                    status
+                                }
+                            }
+                        }
+                    }
                 }
             };
             match s != |eng|::INIT_OK {
@@ -809,7 +878,8 @@ machine establish_empty_view(
 ) -> ZeroStep {
     let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, type_id, 0);
     transition {
-        !row.found || row.index >= vm.zero_shapes.length || !vm.zero_shapes[row.index].shared_bytes -> ZeroStep::Invalid,
+        !row.found || row.index >= |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes) || !|dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes)[row.index].shared_bytes ->
+            ZeroStep::Invalid,
         parent.len as u64 >= |st|::MAX_PATH_DEPTH -> ZeroStep::Invalid,
         _ -> {
             let path: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_FIELD, identity as u64);
@@ -837,11 +907,12 @@ machine next_zero_step(
     frame: ZeroFrame
 ) -> ZeroStep {
     let found: |st|::IndexLookupResult = find_structural_row_loop(stypes, frame.type_id, 0);
-    transition !found.found || found.index >= stypes.length || found.index >= vm.zero_shapes.length {
+    let shapes_ro: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+    transition !found.found || found.index >= stypes.length || found.index >= shapes_ro.length {
         true -> ZeroStep::Invalid,
         false -> {
             let tag: u8 = stypes[found.index].header.shape.shape_tag;
-            let shape: |st|::ZeroShape = vm.zero_shapes[found.index];
+            let shape: |st|::ZeroShape = shapes_ro[found.index];
             transition {
                 // The host has no referents, service backing or proofs to lend.
                 // Check every selected child before allowing the first instruction.
@@ -875,29 +946,31 @@ machine next_zero_step(
                 },
                 (tag == |stype|::TAG_SUM || tag == |stype|::TAG_SUM_WITH_REQUIRES || tag == |stype|::TAG_MIXED) && shape.case_id == 0 -> ZeroStep::Invalid,
                 frame.cursor == 0 && shape.case_id != 0 && !|st|::case_set(vm, root, frame.path, shape.case_id) -> ZeroStep::Invalid,
-                shape.fields_start > shape.fields_end || shape.fields_end > |st|::MAX_FIELD_MAP -> ZeroStep::Invalid,
+                shape.fields_start > shape.fields_end || shape.fields_end > vm.field_map_count -> ZeroStep::Invalid,
                 frame.cursor >= shape.fields_end - shape.fields_start -> ZeroStep::Done,
                 _ -> {
                     let index: u64 = shape.fields_start + frame.cursor;
-                    transition index < |st|::MAX_FIELD_MAP {
+                    let targets_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_target_types);
+                    let shared_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_shared_byte_types);
+                    let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
+                    let zeros_ro: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.field_zeros);
+                    transition index < targets_ro.length && index < shared_ro.length && index < idents_ro.length && index < zeros_ro.length {
                         false -> ZeroStep::Invalid,
                         true -> {
-                            let child: u64 = vm.field_target_types[index];
+                            let child: u64 = targets_ro[index];
+                            let shared_ty: u64 = shared_ro[index];
+                            let ident: u32 = idents_ro[index];
+                            let zero: |vals|::ScalarVal = zeros_ro[index];
                             let payload: bool8 = index >= shape.payload_start;
                             let base: |st|::PathKey = match payload {
                                 true -> |st|::path_append(frame.path, |st|::SEG_KIND_CASE, shape.case_id),
                                 false -> frame.path
                             };
                             transition {
-                                vm.field_shared_byte_types[index] != 0 -> {
-                                    let view_type: u64 = vm.field_shared_byte_types[index];
-                                    let identity: u32 = vm.field_identities[index];
-                                    establish_empty_view(stypes, vm, root, base, identity, view_type)
-                                },
-                                child == 0 && frame.materialize_input && vm.field_zeros[index].tag == |vals|::VAL_UNIT -> ZeroStep::Invalid,
-                                child == 0 && (payload || frame.materialize_input) && vm.field_zeros[index].tag != |vals|::VAL_UNIT -> {
-                                    let scalar_path: |st|::PathKey = scalar_field_path(frame.path, payload, vm.field_identities[index] as u64);
-                                    let zero: |vals|::ScalarVal = vm.field_zeros[index];
+                                shared_ty != 0 -> establish_empty_view(stypes, vm, root, base, ident, shared_ty),
+                                child == 0 && frame.materialize_input && zero.tag == |vals|::VAL_UNIT -> ZeroStep::Invalid,
+                                child == 0 && (payload || frame.materialize_input) && zero.tag != |vals|::VAL_UNIT -> {
+                                    let scalar_path: |st|::PathKey = scalar_field_path(frame.path, payload, ident as u64);
                                     match (frame.path.len as u64) < |st|::MAX_PATH_DEPTH && |st|::cell_set(vm, root, scalar_path, zero) {
                                         true -> ZeroStep::Advance,
                                         false -> ZeroStep::Invalid
@@ -907,7 +980,7 @@ machine next_zero_step(
                                 base.len as u64 >= |st|::MAX_PATH_DEPTH || (payload && base.len == frame.path.len) -> ZeroStep::Invalid,
                                 _ -> ZeroStep::Child {
                                         type_id: child,
-                                        path: |st|::path_append(base, |st|::SEG_KIND_FIELD, vm.field_identities[index] as u64)
+                                        path: |st|::path_append(base, |st|::SEG_KIND_FIELD, ident as u64)
                                     }
                             }
                         }

@@ -65,7 +65,8 @@ machine text(
 machine stage(
     host: @mutable |adapter|::Host,
     vm: @mutable |storage|::InterpreterState
-) {
+)
+    crashes? Trap {
     let site: |requests|::Site = |requests|::Site { machine_id: 1, operation_id: 6, boundary_id: 8 };
     host.site_count = 1;
     host.sites[0] = |adapter|::Site { call: site, source: |adapter|::Source::Bundled };
@@ -89,12 +90,12 @@ machine stage(
     };
     vm.waiting.summary.sections.semantic_start = 1;
     vm.waiting.summary.sections.semantic_len = 6;
-    vm.tmp_places[0] = home(7, |tags|::ACCESS_SHARED_BORROW);
-    vm.tmp_places[1] = text(0, 0);
-    vm.tmp_places[2] = text(0, 6);
-    vm.tmp_places[3] = home(8, |tags|::ACCESS_OWNED);
-    vm.tmp_places[4] = home(9, |tags|::ACCESS_SHARED_BORROW);
-    vm.tmp_scalars[0] = |values|::bool_val(false);
+    |fixtures|::set_tmp_place(vm, 0, home(7, |tags|::ACCESS_SHARED_BORROW));
+    |fixtures|::set_tmp_place(vm, 1, text(0, 0));
+    |fixtures|::set_tmp_place(vm, 2, text(0, 6));
+    |fixtures|::set_tmp_place(vm, 3, home(8, |tags|::ACCESS_OWNED));
+    |fixtures|::set_tmp_place(vm, 4, home(9, |tags|::ACCESS_SHARED_BORROW));
+    |fixtures|::set_tmp_scalar(vm, 0, |values|::bool_val(false));
 }
 
 machine next_request(
@@ -121,14 +122,24 @@ public machine test_bundled_and_path_requests_retain_evaluated_bytes(
     check(repeated.identity == 0 && host.registrations.count == 1);
     next_request(@mutable buffers.vm);
     host.sites[0].source = |adapter|::Source::Path;
-    buffers.vm.tmp_scalars[0] = |values|::bool_val(true);
-    buffers.vm.tmp_places[1] = text(0, 3);
-    buffers.vm.tmp_places[2] = text(0, 1);
-    buffers.vm.tmp_places[2].kind = |storage|::PLACE_BYTES_ARENA;
-    buffers.vm.byte_arena[0] = 46;
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::bool_val(true));
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 1, text(0, 3));
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 2, text(0, 1));
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 2);
+
+            tmp_v.kind = |storage|::PLACE_BYTES_ARENA;
+
+            |fixtures|::set_tmp_place(@mutable buffers.vm, 2, tmp_v);
+        },
+
+        false -> {}
+    };
+    |fixtures|::set_byte(@mutable buffers.vm, 0, 46u8);
     buffers.vm.byte_arena_used = 1;
     let second: |requests|::Reply = |adapter|::answer(@mutable host, "#pkgabc", @buffers.vm);
-    buffers.vm.byte_arena[0] = 0;
+    |fixtures|::set_byte(@mutable buffers.vm, 0, 0u8);
     check(second.identity != 0 && second.identity != first.identity);
     check(host.registrations.count == 2 && host.dependencies[1].alias.offset == 6 && host.dependencies[1].locator.offset == 9);
     check(host.used == 10 && host.text[6] == 112 && host.text[9] == 46 && host.text[0] == 115);
@@ -168,17 +179,26 @@ public machine test_registration_retains_issued_service_closure(
     );
     check(issued.status == |sets|::OPT_OK);
     buffers.vm.frame_depth = 1;
-    buffers.vm.frames[0].place_base = 0;
-    buffers.vm.frames[0].place_count = 0;
+    |fixtures|::set_frame_places(@mutable buffers.vm, 0, 0, 0);
     buffers.vm.cell_count = 0;
     buffers.vm.waiting.summary.identity.program_fingerprint = owner.fingerprint;
     check(|storage|::bind_opaque_result(@mutable buffers.vm, 12, 8, issued.opaque_identity));
     let options: |storage|::PlaceBinding = |storage|::frame_get_place(@buffers.vm, 12).binding;
-    buffers.vm.tmp_places[3] = options;
-    buffers.vm.tmp_places[3].type_id = 11;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 3, options);
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 3);
+
+            tmp_v.type_id = 11;
+
+            |fixtures|::set_tmp_place(@mutable buffers.vm, 3, tmp_v);
+        },
+
+        false -> {}
+    };
     check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
     next_request(@mutable buffers.vm);
-    buffers.vm.tmp_places[3] = options;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 3, options);
     host.registrations.owner.activation_id = 42;
     check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
     next_request(@mutable buffers.vm);
@@ -192,11 +212,11 @@ public machine test_registration_retains_issued_service_closure(
     check(host.dependencies[0].service_start == 0 && host.dependencies[0].service_count == 2);
     check(host.service_ids[0] == 5 && host.service_ids[1] == 3);
     next_request(@mutable buffers.vm);
-    buffers.vm.tmp_places[3] = home(8, |tags|::ACCESS_OWNED);
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 3, home(8, |tags|::ACCESS_OWNED));
     check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
     check(host.dependencies[1].service_start == 2 && host.dependencies[1].service_count == 0);
     next_request(@mutable buffers.vm);
-    buffers.vm.tmp_places[3] = options;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 3, options);
     check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
     check(host.dependencies[2].service_start == 2 && host.dependencies[2].service_count == 2);
     check(host.registrations.count == 3 && host.service_ids[2] == 5 && host.service_ids[3] == 3);
@@ -229,7 +249,7 @@ public machine test_registration_retains_issued_service_closure(
     );
     check(both.status == |sets|::OPT_OK);
     check(|storage|::bind_opaque_result(@mutable buffers.vm, 13, 8, both.opaque_identity));
-    buffers.vm.tmp_places[3] = |storage|::frame_get_place(@buffers.vm, 13).binding;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 3, |storage|::frame_get_place(@buffers.vm, 13).binding);
     next_request(@mutable buffers.vm);
     host.roots.service_bytes = 0;
     check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
@@ -254,16 +274,16 @@ public machine test_git_selection_and_revoked_arguments(
     buffers.vm.waiting.call.scalar_count = 2;
     buffers.vm.waiting.call.structural_count = 7;
     buffers.vm.waiting.summary.sections.semantic_len = 10;
-    buffers.vm.tmp_scalars[1] = |values|::bool_val(true);
-    buffers.vm.tmp_places[5] = buffers.vm.tmp_places[3];
-    buffers.vm.tmp_places[6] = buffers.vm.tmp_places[4];
-    buffers.vm.tmp_places[2] = text(0, 4);
-    buffers.vm.tmp_places[3] = text(4, 3);
-    buffers.vm.tmp_places[4] = text(7, 3);
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 1, |values|::bool_val(true));
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 5, |fixtures|::vm_tmp_place(@buffers.vm, 3));
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 6, |fixtures|::vm_tmp_place(@buffers.vm, 4));
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 2, text(0, 4));
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 3, text(4, 3));
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 4, text(7, 3));
     let valid: |requests|::Reply = |adapter|::answer(@mutable host, "#reporevpkg", @buffers.vm);
     check(valid.identity != 0 && host.used == 10 && host.dependencies[0].revision.offset == 4 && host.dependencies[0].package_name.offset == 7);
     next_request(@mutable buffers.vm);
-    buffers.vm.tmp_scalars[1] = |values|::bool_val(false);
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 1, |values|::bool_val(false));
     let invalid: |requests|::Reply = |adapter|::answer(@mutable host, "#reporevpkg", @buffers.vm);
     check(invalid.identity == 0 && host.registrations.count == 1 && host.used == 10);
 }
@@ -277,14 +297,34 @@ public machine test_reject_substituted_receiver_or_request(
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
     // Reject a packed Boolean and a noncanonical byte before issuing a marker.
-    buffers.vm.tmp_scalars[0].width_bits = 1;
+    match true {
+        true -> {
+            mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(@buffers.vm, 0);
+
+            tmp_v.width_bits = 1;
+
+            |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, tmp_v);
+        },
+
+        false -> {}
+    };
     check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
     next_request(@mutable buffers.vm);
-    buffers.vm.tmp_scalars[0] = |values|::bool_val(false);
-    buffers.vm.tmp_scalars[0].lo = 2;
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::bool_val(false));
+    match true {
+        true -> {
+            mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(@buffers.vm, 0);
+
+            tmp_v.lo = 2;
+
+            |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, tmp_v);
+        },
+
+        false -> {}
+    };
     check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
     next_request(@mutable buffers.vm);
-    buffers.vm.tmp_scalars[0] = |values|::bool_val(false);
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::bool_val(false));
     // A field destination cannot accept an opaque dependency marker.
     // It still consumes this single-use serial, without issuing a marker.
     buffers.vm.waiting.call.aggregate = true;
@@ -302,10 +342,30 @@ public machine test_reject_substituted_receiver_or_request(
     check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
     buffers.vm.waiting.call.result_tag = |tags|::CALL_RESULT_STRUCTURAL;
     next_request(@mutable buffers.vm);
-    buffers.vm.tmp_places[0].root_id = 6;
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+
+            tmp_v.root_id = 6;
+
+            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
+        },
+
+        false -> {}
+    };
     let wrong_root: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
     check(wrong_root.identity == 0);
-    buffers.vm.tmp_places[0].root_id = 7;
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+
+            tmp_v.root_id = 7;
+
+            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
+        },
+
+        false -> {}
+    };
     next_request(@mutable buffers.vm);
     buffers.vm.waiting.call.site.operation_id = 5;
     let wrong_op: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
@@ -316,7 +376,7 @@ public machine test_reject_substituted_receiver_or_request(
     check(invalid_name.identity == 0);
     next_request(@mutable buffers.vm);
     buffers.vm.cell_count = 1;
-    buffers.vm.cells[0] = |storage|::LeafCell { root_id: 8, opaque_identity: 73, opaque_type: 8, .. };
+    |fixtures|::set_cell(@mutable buffers.vm, 0, |storage|::LeafCell { root_id: 8, opaque_identity: 73, opaque_type: 8,.. });
     let delegated: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
     check(delegated.identity == 0 && host.registrations.count == 0 && host.used == 0);
 }
@@ -360,9 +420,9 @@ public machine test_bundled_acquisition_uses_the_issued_name_and_preserves_alias
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
     buffers.vm.waiting.summary.sections.semantic_len = 9;
-    buffers.vm.tmp_scalars[0] = |values|::bool_val(true);
-    buffers.vm.tmp_places[1] = text(0, 3);
-    buffers.vm.tmp_places[2] = text(3, 6);
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::bool_val(true));
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 1, text(0, 3));
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 2, text(3, 6));
     let issued: |requests|::Reply = |adapter|::answer(@mutable host, "#pkgsystem", @buffers.vm);
     mutable output: [|member|::Entry; 1];
     let result: |bundled|::Acquisition = acquire(@host, issued, 3, @mutable output[..]);
@@ -449,14 +509,13 @@ public machine test_aud5_delegated_network_programs_and_remaps_require_parent_gr
     host.roots.original = |tickets|::Receiver { root: 7, record_type: 7 };
     buffers.vm.waiting.summary.identity.program_fingerprint = host.roots.owner.fingerprint;
     buffers.vm.frame_depth = 1;
-    buffers.vm.frames[0].place_base = 0;
-    buffers.vm.frames[0].place_count = 0;
+    |fixtures|::set_frame_places(@mutable buffers.vm, 0, 0, 0);
     buffers.vm.cell_count = 0;
 
     let net_opt: |sets|::OptionIssueResult = |sets|::inherit_network_option(@mutable host.roots.options[..], @mutable host.roots.option_count, 8);
     check(net_opt.status == |sets|::OPT_OK);
     check(|storage|::bind_opaque_result(@mutable buffers.vm, 11, 8, net_opt.opaque_identity));
-    buffers.vm.tmp_places[3] = |storage|::frame_get_place(@buffers.vm, 11).binding;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 3, |storage|::frame_get_place(@buffers.vm, 11).binding);
 
     // Negative twin: inherit_network refused when parent lacks --allow Network.
     check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
@@ -507,7 +566,7 @@ public machine test_aud5_delegated_network_programs_and_remaps_require_parent_gr
     );
     check(remap_opt.status == |sets|::OPT_OK);
     check(|storage|::bind_opaque_result(@mutable buffers.vm, 12, 8, remap_opt.opaque_identity));
-    buffers.vm.tmp_places[3] = |storage|::frame_get_place(@buffers.vm, 12).binding;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 3, |storage|::frame_get_place(@buffers.vm, 12).binding);
 
     // Negative twin: delegated program refused without --allow ProgramLaunch.
     next_request(@mutable buffers.vm);

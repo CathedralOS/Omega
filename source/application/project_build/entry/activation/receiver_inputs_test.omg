@@ -17,9 +17,11 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {wire}/record_views.omg as views;
 
-public data Buffers {
+public data Buffers [linear] {
     session: |installed|::Session;
     companion: |source|::Companions;
     input: |publish|::CanonicalPublishInput;
@@ -33,13 +35,323 @@ public data Buffers {
     product_text: [u8; 32];
 }
 
-public data TestFunction = machine(buffers: @mutable Buffers) terminates? crashes? Trap;
+public data TestFunction = machine(buffers: @mutable Buffers) reaches |vmem|::OsPageMemory terminates? crashes? Trap;
 
 public machine with_buffers<const Test: TestFunction>()
+    reaches |vmem|::OsPageMemory
     terminates?
     crashes? Trap {
-    mutable buffers: Buffers;
-    Test(@mutable buffers);
+    transition |storage|::create_interpreter_state() {
+        |storage|::CreateStateOutcome::Failed -> {
+            crash Trap;
+        },
+        |storage|::CreateStateOutcome::Ok { vm } -> {
+            mutable buffers: Buffers = Buffers { vm: move vm, .. };
+            Test(@mutable buffers);
+            let {
+                session as _,
+                companion as _,
+                input as _,
+                scratch as _,
+                artifact as _,
+                identities as _,
+                declarations as _,
+                metadata as _,
+                tables as _,
+                vm as done_vm,
+                product_text as _
+            } = move buffers;
+            |storage|::release_interpreter_state(move done_vm);
+        }
+    }
+}
+
+public machine vm_cell(
+    vm: @|storage|::InterpreterState,
+    index: u64
+) -> |storage|::LeafCell
+    crashes? Trap {
+    let slice: @[|storage|::LeafCell] = |dyn|::as_slice::<|storage|::LeafCell>(@vm.cells);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_byte_field(
+    vm: @|storage|::InterpreterState,
+    index: u64
+) -> |storage|::ByteFieldCell
+    crashes? Trap {
+    let slice: @[|storage|::ByteFieldCell] = |dyn|::as_slice::<|storage|::ByteFieldCell>(@vm.byte_fields);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_byte(
+    vm: @|storage|::InterpreterState,
+    index: u64
+) -> u8
+    crashes? Trap {
+    let slice: @[u8] = |dyn|::as_slice::<u8>(@vm.byte_arena);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_field_id(
+    vm: @|storage|::InterpreterState,
+    index: u64
+) -> u64
+    crashes? Trap {
+    let slice: @[u64] = |dyn|::as_slice::<u64>(@vm.field_ids);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_field_case_id(
+    vm: @|storage|::InterpreterState,
+    index: u64
+) -> u64
+    crashes? Trap {
+    let slice: @[u64] = |dyn|::as_slice::<u64>(@vm.field_case_ids);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_field_identity(
+    vm: @|storage|::InterpreterState,
+    index: u64
+) -> u32
+    crashes? Trap {
+    let slice: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
+    transition index < slice.length {
+        true -> slice[index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine vm_tmp_place(
+    vm: @|storage|::InterpreterState,
+    index: u64
+) -> |storage|::PlaceBinding
+    crashes? Trap {
+    let got: |storage|::PlaceLookupResult = |storage|::tmp_place_at(vm, index);
+    check(got.found);
+    got.binding
+}
+
+public machine vm_tmp_scalar(
+    vm: @|storage|::InterpreterState,
+    index: u64
+) -> |values|::ScalarVal
+    crashes? Trap {
+    let got: |storage|::ScalarLookupResult = |storage|::tmp_scalar_at(vm, index);
+    check(got.found);
+    got.val
+}
+
+public machine set_tmp_place(
+    vm: @mutable |storage|::InterpreterState,
+    index: u64,
+    value: |storage|::PlaceBinding
+)
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    transition index == 18446744073709551615u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            check(|storage|::ensure_buffer_len::<|storage|::PlaceBinding>(@mutable vm.tmp_places, index + 1u64));
+            let slice: @mutable [|storage|::PlaceBinding] = |dyn|::as_mut_slice::<|storage|::PlaceBinding>(@mutable vm.tmp_places);
+            transition index < slice.length {
+                true -> {
+                    slice[index] = value;
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine set_tmp_scalar(
+    vm: @mutable |storage|::InterpreterState,
+    index: u64,
+    value: |values|::ScalarVal
+)
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    transition index == 18446744073709551615u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            check(|storage|::ensure_buffer_len::<|values|::ScalarVal>(@mutable vm.tmp_scalars, index + 1u64));
+            let slice: @mutable [|values|::ScalarVal] = |dyn|::as_mut_slice::<|values|::ScalarVal>(@mutable vm.tmp_scalars);
+            transition index < slice.length {
+                true -> {
+                    slice[index] = value;
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine set_byte(
+    vm: @mutable |storage|::InterpreterState,
+    index: u64,
+    value: u8
+)
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    transition index == 18446744073709551615u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            check(|storage|::ensure_buffer_len::<u8>(@mutable vm.byte_arena, index + 1u64));
+            let slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena);
+            transition index < slice.length {
+                true -> {
+                    slice[index] = value;
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine set_cell(
+    vm: @mutable |storage|::InterpreterState,
+    index: u64,
+    value: |storage|::LeafCell
+)
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    transition index == 18446744073709551615u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            check(|storage|::ensure_buffer_len::<|storage|::LeafCell>(@mutable vm.cells, index + 1u64));
+            let slice: @mutable [|storage|::LeafCell] = |dyn|::as_mut_slice::<|storage|::LeafCell>(@mutable vm.cells);
+            transition index < slice.length {
+                true -> {
+                    slice[index] = value;
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine set_frame_places(
+    vm: @mutable |storage|::InterpreterState,
+    index: u64,
+    place_base: u64,
+    place_count: u64
+)
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    transition index == 18446744073709551615u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            check(|storage|::ensure_buffer_len::<|storage|::CallFrame>(@mutable vm.frames, index + 1u64));
+            let slice: @mutable [|storage|::CallFrame] = |dyn|::as_mut_slice::<|storage|::CallFrame>(@mutable vm.frames);
+            transition index < slice.length {
+                true -> {
+                    slice[index].place_base = place_base;
+                    slice[index].place_count = place_count;
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine set_array_extent(
+    vm: @mutable |storage|::InterpreterState,
+    index: u64,
+    extent: u64
+)
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    transition index == 18446744073709551615u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            check(|storage|::ensure_buffer_len::<|storage|::ArrayShape>(@mutable vm.array_shapes, index + 1u64));
+            let slice: @mutable [|storage|::ArrayShape] = |dyn|::as_mut_slice::<|storage|::ArrayShape>(@mutable vm.array_shapes);
+            transition index < slice.length {
+                true -> {
+                    slice[index].extent = extent;
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine set_array_element(
+    vm: @mutable |storage|::InterpreterState,
+    index: u64,
+    element: u64
+)
+    reaches |vmem|::OsPageMemory
+    crashes? Trap {
+    transition index == 18446744073709551615u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            check(|storage|::ensure_buffer_len::<|storage|::ArrayShape>(@mutable vm.array_shapes, index + 1u64));
+            let slice: @mutable [|storage|::ArrayShape] = |dyn|::as_mut_slice::<|storage|::ArrayShape>(@mutable vm.array_shapes);
+            transition index < slice.length {
+                true -> {
+                    slice[index].element = element;
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
 }
 
 public trait ReceiverInputTests {
@@ -240,7 +552,7 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
         |views|::FieldSpan { offset: 9, length: 0 },
         |views|::FieldSpan { offset: 9, length: 9 }
     ];
-    match invoke(buffers, published, 1, @spans[..], "--verbose--verbose") {
+    match invoke (buffers, published, 1, @spans[..], "--verbose--verbose") {
         |receiver|::Invocation::Completed { receiver_type, root_id, proof, tests_disabled, destination } -> {
             check(receiver_type == 4 && root_id != 0 && !tests_disabled);
             check(destination in |product|::Destination::InvalidPlan);
@@ -250,21 +562,21 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
                     crash Trap;
                 }
             };
-            check(buffers.vm.cell_count == 1 && buffers.vm.cells[0].root_id == root_id);
-            check(buffers.vm.cells[0].path.len == 2 && buffers.vm.cells[0].val.lo == 64);
-            check(buffers.vm.byte_field_count == 4 && buffers.vm.byte_fields[0].root_id == root_id);
-            check(buffers.vm.byte_fields[0].binding.len == 3 && buffers.vm.byte_fields[2].binding.len == 0);
-            check(buffers.vm.byte_fields[3].binding.offset == 9 && buffers.vm.byte_arena_used == 18);
-            check(buffers.vm.byte_arena[0] == 45u8 && buffers.vm.byte_arena[17] == 101u8);
+            check(buffers.vm.cell_count == 1 && vm_cell(@buffers.vm, 0).root_id == root_id);
+            check(vm_cell(@buffers.vm, 0).path.len == 2 && vm_cell(@buffers.vm, 0).val.lo == 64);
+            check(buffers.vm.byte_field_count == 4 && vm_byte_field(@buffers.vm, 0).root_id == root_id);
+            check(vm_byte_field(@buffers.vm, 0).binding.len == 3 && vm_byte_field(@buffers.vm, 2).binding.len == 0);
+            check(vm_byte_field(@buffers.vm, 3).binding.offset == 9 && buffers.vm.byte_arena_used == 18);
+            check(vm_byte(@buffers.vm, 0) == 45u8 && vm_byte(@buffers.vm, 17) == 101u8);
         },
         _ -> {
             crash Trap;
         }
     };
-    match invoke(buffers, published, 1, @spans[..0], "") {
+    match invoke (buffers, published, 1, @spans[..0], "") {
         |receiver|::Invocation::Completed { root_id,.. } -> {
             check(root_id != 0);
-            check(buffers.vm.byte_field_count == 1 && buffers.vm.byte_fields[0].binding.len == 0 && buffers.vm.byte_arena_used == 0);
+            check(buffers.vm.byte_field_count == 1 && vm_byte_field(@buffers.vm, 0).binding.len == 0 && buffers.vm.byte_arena_used == 0);
         },
         _ -> {
             crash Trap;
@@ -317,7 +629,7 @@ public machine test_disabled_flag_follows_the_executed_store(
     buffers.input.structural_type_count = 5;
     mutable spans: [|views|::FieldSpan; 1];
     let initial: |publish|::CanonicalPublishResult = publish_program(buffers);
-    match invoke(buffers, initial, 1, @spans[..0], "") {
+    match invoke (buffers, initial, 1, @spans[..0], "") {
         |receiver|::Invocation::Completed { tests_disabled,.. } -> check(!tests_disabled),
         _ -> {
             crash Trap;
@@ -355,7 +667,7 @@ public machine test_disabled_flag_follows_the_executed_store(
     buffers.input.op_count = 2;
     buffers.input.blocks.rows[0].op_count = 2;
     let written: |publish|::CanonicalPublishResult = publish_program(buffers);
-    match invoke(buffers, written, 1, @spans[..0], "") {
+    match invoke (buffers, written, 1, @spans[..0], "") {
         |receiver|::Invocation::Completed { tests_disabled,.. } -> check(tests_disabled),
         _ -> {
             crash Trap;
@@ -452,8 +764,8 @@ public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
         |views|::FieldSpan { offset: 0, length: 5 },
         |views|::FieldSpan { offset: 5, length: 9 }
     ];
-    check(invoke(buffers, published, 2, @spans[..1], "valid") in |receiver|::Invocation::InvalidPublication);
-    match invoke(buffers, published, 1, @spans[..], "validbad\0token") {
+    check(invoke (buffers, published, 2, @spans[..1], "valid") in |receiver|::Invocation::InvalidPublication);
+    match invoke (buffers, published, 1, @spans[..], "validbad\0token") {
         |receiver|::Invocation::InvalidArgument { index } -> check(index == 1),
         _ -> {
             crash Trap;
@@ -462,9 +774,9 @@ public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
     published.fingerprint[0] = published.fingerprint[0] ^ 1u8;
     // The inspected artifact must match the supplied publication before
     // any receiver or interpreter state can be started.
-    check(invoke(buffers, published, 1, @spans[..1], "valid") in |receiver|::Invocation::InvalidPublication);
+    check(invoke (buffers, published, 1, @spans[..1], "valid") in |receiver|::Invocation::InvalidPublication);
     published = program(buffers, |tags|::ACCESS_SHARED_BORROW);
-    match invoke(buffers, published, 1, @spans[..1], "valid") {
+    match invoke (buffers, published, 1, @spans[..1], "valid") {
         |receiver|::Invocation::Stopped { event } -> check(event in |engine|::RunEvent::Malformed),
         _ -> {
             crash Trap;

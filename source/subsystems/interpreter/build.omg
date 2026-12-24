@@ -1,4 +1,5 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 use engine_test.omg as etest;
 use spec_compliance_test.omg as spec_tests;
 use installed_providers_test.omg as installed;
@@ -15,6 +16,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "omega_interpreter" };
+    let memory_services: [BoundaryServiceReference; 1] = [Build::service::<|vmem|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @memory_services[..]);
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/foundation" }));
     // Register the Psi packages used by execution directly. The aggregate package also schedules unrelated analyses.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../compiler/psi/semantics/work" }));

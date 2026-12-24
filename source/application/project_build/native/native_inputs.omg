@@ -2,6 +2,7 @@ use {compiler_facade}/publication/build_publication.omg;
 // The returned Build can contain many native sites for one imported
 // Product page. Keep all sites, but pin each issuing import only once.
 // These requests still need Product checking and an evaluation receipt.
+use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/native/native_declarations.omg as declarations;
 use {build_entry}/host/bundled/bundled_consumption.omg as consumed;
@@ -83,6 +84,7 @@ public machine capture(
     library: @|bundle|::Workspace,
     publication: @|frontend|::ApplicationPublicationWorkspace,
     execution: @|activation|::InterpreterWorkspace,
+    vm: @|storage|::InterpreterState,
     result: |receiver|::Invocation,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
@@ -106,7 +108,7 @@ public machine capture(
             queue.failure_reason = 2u8;
             false
         },
-        count == 0 || count > queue.by_formation.length || execution.vm.waiting.call.available -> {
+        count == 0 || count > queue.by_formation.length || vm.waiting.call.available -> {
             queue.failure_reason = 3u8;
             false
         },

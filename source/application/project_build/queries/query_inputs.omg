@@ -4,6 +4,7 @@ use {compiler_facade}/publication/build_publication.omg;
 // that issued the call. In particular, a helper's import ordinal and alias
 // are local to that helper. Selection returns a path request only. Product
 // admission and the final reply must still verify package and file custody.
+use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/inputs/build_sources.omg as sources;
 use project_build/inputs/slab_views.omg as page_slabs;
@@ -31,6 +32,7 @@ public machine request(
     entry: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
     execution: @|activation|::InterpreterWorkspace,
+    vm: @|storage|::InterpreterState,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     slabs: @|page_slabs|::PageSlabs,
@@ -42,12 +44,7 @@ public machine request(
     transition {
         n == 0 || n > execution.dependencies.calls.length -> Request::Refused,
         _ -> {
-            let call: |queries|::Selection = |queries|::select(
-                |build_publication|::sites(publication),
-                entry,
-                @execution.dependencies.calls[..n],
-                @execution.vm.waiting
-            );
+            let call: |queries|::Selection = |queries|::select(|build_publication|::sites(publication), entry, @execution.dependencies.calls[..n], @vm.waiting);
             locate(call, publication, roots, inputs, slabs, restored, output)
         }
     }

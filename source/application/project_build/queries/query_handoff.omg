@@ -2,6 +2,7 @@ use {compiler_facade}/source/source_declarations.omg as pages;
 use {compiler_facade}/publication/build_publication.omg;
 // Every answer must come from the child's pinned package and the original
 // receiver. Check and retain each Product batch before its pages are reused.
+use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/inputs/build_sources.omg as sources;
 use project_build/inputs/slab_views.omg as page_slabs;
@@ -30,11 +31,12 @@ public machine observe(
     entry: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
     execution: @|activation|::InterpreterWorkspace,
+    vm: @|storage|::InterpreterState,
     trace: @mutable Trace
 ) {
     let count: u64 = execution.dependencies.call_count;
     let owner: u64 = execution.dependencies.last_activation;
-    let root: u64 = execution.vm.waiting.call.receiver_root;
+    let root: u64 = vm.waiting.call.receiver_root;
     transition {
         trace.invalid || count == 0 || count > execution.dependencies.calls.length || trace.count >= count -> {
             trace.invalid = true;
@@ -43,8 +45,8 @@ public machine observe(
             trace.invalid = true;
         },
         _ -> {
-            let site: u64 = |roster|::ordinary(|build_publication|::sites(publication), @execution.dependencies.calls[..count], execution.vm.waiting.call.site);
-            transition |queries|::select(|build_publication|::sites(publication), entry, @execution.dependencies.calls[..count], @execution.vm.waiting) {
+            let site: u64 = |roster|::ordinary(|build_publication|::sites(publication), @execution.dependencies.calls[..count], vm.waiting.call.site);
+            transition |queries|::select(|build_publication|::sites(publication), entry, @execution.dependencies.calls[..count], @vm.waiting) {
                 |queries|::Selection::Selected { serial, query } -> {
                     transition {
                         site == 0 || site > count -> {

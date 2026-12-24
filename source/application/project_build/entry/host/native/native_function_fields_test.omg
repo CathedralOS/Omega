@@ -219,18 +219,12 @@ machine pause(
         result_tag: |tags|::CALL_RESULT_UNIT,
         ..
     };
-    vm.tmp_scalars[0] = |values|::u64_val(0);
-    vm.tmp_scalars[1] = |values|::u64_val(|targets|::TARGET_UEFI_X86_64 as u64);
-    vm.tmp_places[0] = |storage|::PlaceBinding {
-        kind: |storage|::PLACE_HOME,
-        access: |tags|::ACCESS_OWNED,
-        type_id: 8,
-        root_id: 5,
-        ..
-    };
+    |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(0));
+    |fixtures|::set_tmp_scalar(vm, 1, |values|::u64_val(|targets|::TARGET_UEFI_X86_64 as u64));
+    |fixtures|::set_tmp_place(vm, 0, |storage|::PlaceBinding { kind: |storage|::PLACE_HOME, access: |tags|::ACCESS_OWNED, type_id: 8, root_id: 5,.. });
     vm.byte_arena_used = 12;
-    vm.byte_arena[0] = 65;
-    vm.byte_arena[11] = 90;
+    |fixtures|::set_byte(vm, 0, 65u8);
+    |fixtures|::set_byte(vm, 11, 90u8);
     text(vm, 1, 3, 0);
     text(vm, 1, 4, 1);
     text(vm, 1, 5, 2);
@@ -277,8 +271,8 @@ public machine test_function_field_keeps_the_two_reflected_owners_and_their_exec
     |imports|::check(commit(@f, buffers));
     |imports|::check(!commit(@f, buffers));
     prepare(@mutable buffers.session.host.roots);
-    buffers.vm.tmp_scalars[0] = |values|::u64_val(1);
-    buffers.vm.byte_arena[0] = 66;
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::u64_val(1));
+    |fixtures|::set_byte(@mutable buffers.vm, 0, 66u8);
     |imports|::check(commit(@f, buffers));
     |returned|::finish(@mutable buffers.session.host.roots);
     |imports|::check(|returned|::retain(buffers, 2, 7));
@@ -311,7 +305,7 @@ public machine test_function_field_commit_at_the_activation_byte_limit(
     stage(@mutable f, buffers);
     |imports|::check(commit(@f, buffers));
     prepare(@mutable buffers.session.host.roots);
-    buffers.vm.tmp_scalars[0] = |values|::u64_val(1);
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::u64_val(1));
 
     // Model earlier locators filling the prefix. The next twelve spans
     // need twelve bytes. Refusal must preserve the prefix and the ticket.
@@ -355,9 +349,29 @@ public machine test_function_field_refuses_wrong_owners_shapes_storage_and_ticke
     |imports|::check(|storage|::cell_set(@mutable buffers.vm, 5, path(2, 14), packed));
     |imports|::check(!commit(@f, buffers));
     |imports|::check(|storage|::cell_set(@mutable buffers.vm, 5, path(2, 14), |values|::bool_val(true)));
-    buffers.vm.tmp_places[0].access = |tags|::ACCESS_SHARED_BORROW;
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+
+            tmp_v.access = |tags|::ACCESS_SHARED_BORROW;
+
+            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
+        },
+
+        false -> {}
+    };
     |imports|::check(!commit(@f, buffers));
-    buffers.vm.tmp_places[0].access = |tags|::ACCESS_OWNED;
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+
+            tmp_v.access = |tags|::ACCESS_OWNED;
+
+            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
+        },
+
+        false -> {}
+    };
     buffers.vm.waiting.summary.identity.program_fingerprint[1] = 1;
     |imports|::check(!commit(@f, buffers));
     buffers.vm.waiting.summary.identity.program_fingerprint[1] = 0;

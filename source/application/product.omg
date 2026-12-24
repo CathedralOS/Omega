@@ -92,7 +92,12 @@ machine build(
     let source_to_native_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, source_to_native_dep, @source_to_native_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/semantics/work" }));
-    let interpreter: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/interpreter" }));
+    let interpreter_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    let interpreter: DependencyRegistration = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/interpreter" }),
+        @interpreter_reach[..]
+    );
     let pkg_mgr: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/dependencies/build-source-acquisition" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/dependencies/declarations-edit" }));
@@ -142,9 +147,9 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source/complexity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source/rewrite" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "commands/rewrite/analysis" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project_build/entry" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "project_build/entry" }), @interpreter_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project_build/incremental" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project_build/test_groups" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "project_build/test_groups" }), @interpreter_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/evaluation/host/requests" }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 14] = [

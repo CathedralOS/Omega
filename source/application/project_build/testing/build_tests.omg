@@ -217,6 +217,44 @@ machine run_roster<'a>(
     }
 }
 
+machine run_psi_capture(
+    artifact: @[u8],
+    fingerprint: [u8; 32],
+    entry_machine_id: u64,
+    target_name: @[u8],
+    work_budget: u64,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    psi_stdout: @mutable [u8],
+    psi_stderr: @mutable [u8]
+) -> |results|::Psi
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
+    transition |storage|::create_interpreter_state() {
+        |storage|::CreateStateOutcome::Failed -> |results|::Psi::Disabled,
+        |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
+            mutable vm: |storage|::InterpreterState = move live_vm;
+            vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
+            let capture: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
+                artifact,
+                fingerprint,
+                entry_machine_id,
+                target_name,
+                work_budget,
+                @mutable execution.identities[..],
+                @mutable execution.dec_scratch[..],
+                @mutable execution.metadata,
+                @mutable execution.tables,
+                @mutable vm,
+                psi_stdout,
+                psi_stderr
+            );
+            |storage|::release_interpreter_state(move vm);
+            |results|::Psi::Ran { capture: capture }
+        }
+    }
+}
+
 machine run_single_entry<'a>(
     compare: bool8,
     plan: |engine_plan|::Plan,
@@ -264,25 +302,17 @@ machine run_single_entry<'a>(
             let host: u8 = |hosted|::HostTarget::profile();
             let psi: |results|::Psi = match plan.psi {
                 false -> |results|::Psi::Disabled,
-                true -> {
-                    execution.vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
-                    let capture: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
+                true ->
+                    run_psi_capture(
                         @emission.artifact[..published.written],
                         published.fingerprint,
                         published.entry_machine_id,
                         |targets|::profile_target_name(target),
                         work_budget,
-                        @mutable execution.identities[..],
-                        @mutable execution.dec_scratch[..],
-                        @mutable execution.metadata,
-                        @mutable execution.tables,
-                        @mutable execution.vm,
+                        execution,
                         psi_stdout,
                         psi_stderr
-                    );
-
-                    |results|::Psi::Ran { capture: capture }
-                }
+                    )
             };
             let native: |results|::Native = match {
                 plan.native_disabled -> |results|::Native::Disabled,

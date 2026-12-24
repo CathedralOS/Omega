@@ -464,37 +464,45 @@ machine check_entries(
     mutable declarations: [u8; 65536];
     mutable metadata: |inspection|::EntryMetadataBuffer;
     mutable tables: |catalog|::ModuleCatalogTables;
-    mutable vm: |storage|::InterpreterState;
-    match alpha.written <= bytes.length {
-        false -> check(false),
-        true -> {
-            let artifact: @[u8] = @bytes[..alpha.written];
-            check(|native_admission|::inspect(
-                artifact,
-                alpha,
-                @workspace,
-                @mutable identities[..],
-                @mutable declarations[..],
-                @mutable metadata,
-                @mutable tables
-            ) in |native_admission|::Result::Direct);
-            check(|native_admission|::inspect(
-                artifact,
-                beta,
-                @workspace,
-                @mutable identities[..],
-                @mutable declarations[..],
-                @mutable metadata,
-                @mutable tables
-            ) in |native_admission|::Result::Invalid);
+    match |storage|::create_interpreter_state() {
+        |storage|::CreateStateOutcome::Failed -> {
+            crash Trap;
+        },
+        |storage|::CreateStateOutcome::Ok { vm } -> {
+            mutable live_vm: |storage|::InterpreterState = move vm;
+            match alpha.written <= bytes.length {
+                false -> check(false),
+                true -> {
+                    let artifact: @[u8] = @bytes[..alpha.written];
+                    check(|native_admission|::inspect(
+                        artifact,
+                        alpha,
+                        @workspace,
+                        @mutable identities[..],
+                        @mutable declarations[..],
+                        @mutable metadata,
+                        @mutable tables
+                    ) in |native_admission|::Result::Direct);
+                    check(|native_admission|::inspect(
+                        artifact,
+                        beta,
+                        @workspace,
+                        @mutable identities[..],
+                        @mutable declarations[..],
+                        @mutable metadata,
+                        @mutable tables
+                    ) in |native_admission|::Result::Invalid);
+                }
+            };
+            // Check the real execution path. Neither registered satisfier has
+            // a test_ prefix, and the unregistered test_helper must never run.
+            let both: [bool8; 2] = [true, true];
+            let alpha_only: [bool8; 2] = [false, true];
+            check_selection(session, pool, build, product, @both[..], 2, 1, @mutable workspace, @mutable live_vm);
+            check_selection(session, pool, build, product, @alpha_only[..], 1, 0, @mutable workspace, @mutable live_vm);
+            |storage|::release_interpreter_state(move live_vm);
         }
     };
-    // Check the real execution path. Neither registered satisfier has
-    // a test_ prefix, and the unregistered test_helper must never run.
-    let both: [bool8; 2] = [true, true];
-    let alpha_only: [bool8; 2] = [false, true];
-    check_selection(session, pool, build, product, @both[..], 2, 1, @mutable workspace, @mutable vm);
-    check_selection(session, pool, build, product, @alpha_only[..], 1, 0, @mutable workspace, @mutable vm);
     let owner: u32 = product.binding.type_syms[0];
     check(owner != 0);
     product.binding.type_syms[0] = 0;

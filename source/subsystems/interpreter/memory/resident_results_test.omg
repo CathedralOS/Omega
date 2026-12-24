@@ -5,6 +5,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine.omg as eng;
 use engine_test.omg as fixtures;
 use instructions/values.omg as vals;
@@ -46,10 +47,10 @@ machine records(
     |fixtures|::require_ok(|st|::register_field_map(@mutable b.vm, 15, 65, 3, 0, |st|::plain_layout()));
     |fixtures|::require_ok(|st|::register_field_map(@mutable b.vm, 21, 67, 4, 0, |st|::plain_layout()));
     |fixtures|::require_ok(|st|::register_field_map(@mutable b.vm, 21, 68, 7, 15, |st|::plain_layout()));
-    b.vm.field_zeros[0] = |vals|::bool_val(false);
-    b.vm.field_zeros[1] = |vals|::bool_val(false);
-    b.vm.zero_shapes[0] = |st|::ZeroShape { fields_start: 0, fields_end: 1, payload_start: 1, .. };
-    b.vm.zero_shapes[1] = |st|::ZeroShape { fields_start: 1, fields_end: 3, payload_start: 3, .. };
+    |fixtures|::set_vm_field_zero(@mutable b.vm, 0, |vals|::bool_val(false));
+    |fixtures|::set_vm_field_zero(@mutable b.vm, 1, |vals|::bool_val(false));
+    |fixtures|::set_vm_zero_shape(@mutable b.vm, 0, |st|::ZeroShape { fields_start: 0, fields_end: 1, payload_start: 1,.. });
+    |fixtures|::set_vm_zero_shape(@mutable b.vm, 1, |st|::ZeroShape { fields_start: 1, fields_end: 3, payload_start: 3,.. });
 }
 
 machine release_and_return(
@@ -105,7 +106,7 @@ machine prepare(
         ..
     };
     b.vm.waiting.depth = b.vm.frame_depth;
-    b.vm.waiting.offset = b.vm.frames[0].op_offset;
+    b.vm.waiting.offset = |fixtures|::vm_frame(@b.vm, 0).op_offset;
     b.vm.waiting.used = b.vm.work.usage.total_units;
     summary
 }
@@ -122,7 +123,8 @@ machine revoked(
     vm: @|st|::InterpreterState
 ) -> bool8 {
     let base: |st|::PlaceLookupResult = |st|::frame_get_place(vm, 8);
-    base.found && base.binding.root_id == 41 && !|st|::frame_get_place(vm, 9).found && vm.place_top == 1 && vm.frames[0].place_count == 1
+    let frames: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+    base.found && base.binding.root_id == 41 && !|st|::frame_get_place(vm, 9).found && vm.place_top == 1 && frames.length > 0 && frames[0].place_count == 1
 }
 
 public machine test_release_charges_once_and_retires_only_the_result(
@@ -133,7 +135,7 @@ public machine test_release_charges_once_and_retires_only_the_result(
     crashes? Trap {
     let summary: |mi|::ModuleSummary = prepare(b, 9, 100);
     |fixtures|::require_ok(supply(b, @summary, 17).kind == 0);
-    |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 42 && b.vm.cell_count == 2 && b.vm.frames[0].ops_remaining == 0);
+    |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 42 && b.vm.cell_count == 2 && |fixtures|::vm_frame(@b.vm, 0).ops_remaining == 0);
     let first: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 4);
     let parent: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7);
     let second: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_FIELD, 3);
@@ -163,7 +165,8 @@ public machine test_stale_or_mismatched_loans_never_advance(
     b.tables.structural_types[1].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
     b.tables.structural_types[1].header.owns_linear_claim = true;
     |fixtures|::require_ok(supply(b, @summary, 17).event in |eng|::RunEvent::SynchronizationRefused);
-    |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 41 && b.vm.cell_count == 0 && b.vm.frames[0].ops_remaining == 1 && b.vm.work.usage.total_units == 0);
+    |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 41 && b.vm.cell_count == 0 && |fixtures|::vm_frame(@b.vm, 0).ops_remaining == 1
+        && b.vm.work.usage.total_units == 0);
 }
 
 public machine test_failed_materialization_or_exhausted_work_leaves_no_loan(
@@ -173,12 +176,13 @@ public machine test_failed_materialization_or_exhausted_work_leaves_no_loan(
     terminates?
     crashes? Trap {
     let summary: |mi|::ModuleSummary = prepare(b, 9, 0);
-    b.vm.cell_count = |st|::MAX_LEAF_CELLS - 1;
-    |fixtures|::require_ok(supply(b, @summary, 17).event in |eng|::RunEvent::Unavailable);
-    |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 41 && b.vm.cell_count == |st|::MAX_LEAF_CELLS - 1);
-    b.vm.cell_count = 0;
     |fixtures|::require_ok(supply(b, @summary, 17).event in |eng|::RunEvent::WorkExhausted);
-    |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 41 && b.vm.cell_count == 0 && b.vm.frames[0].ops_remaining == 1);
+    |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 41 && b.vm.cell_count == 0 && |fixtures|::vm_frame(@b.vm, 0).ops_remaining == 1);
+    let grown_summary: |mi|::ModuleSummary = prepare(b, 9, 100);
+    |fixtures|::require_ok(|st|::ensure_buffer_len::<|st|::LeafCell>(@mutable b.vm.cells, |st|::MAX_LEAF_CELLS - 1));
+    b.vm.cell_count = |st|::MAX_LEAF_CELLS - 1;
+    |fixtures|::require_ok(supply(b, @grown_summary, 17).kind == 0);
+    |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 42 && b.vm.cell_count == |st|::MAX_LEAF_CELLS + 1);
 }
 
 // Exercise the real request cursor with a scalar ticket and an affine
@@ -293,7 +297,7 @@ public machine test_scoped_reply_executes_the_indexed_release_once(
     let calls: [|requests|::Site; 1] = [|tests|::site()];
     let first: |requests|::Pending = |tests|::require_request(begin_request(b, @calls[..], 9));
     |fixtures|::require_ok(first.scoped_reference && !first.aggregate && first.result_type == 22 && first.result_place == 9);
-    |fixtures|::require_ok(first.scalar_count == 1 && first.structural_count == 0 && b.vm.tmp_scalars[0].lo == 0);
+    |fixtures|::require_ok(first.scalar_count == 1 && first.structural_count == 0 && |fixtures|::vm_tmp_scalar(@b.vm, 0).lo == 0);
     let cost: u64 = b.vm.work.usage.total_units;
     |fixtures|::require_ok(|st|::scoped_result_root(@b.vm) == 42);
     let reply: |requests|::Response = |requests|::Response::ScopedReference { serial: first.serial, result_type: 22 };
@@ -345,7 +349,7 @@ public machine test_consumer_borrows_the_issued_record_until_its_release(
     let reply: |requests|::Response = |requests|::Response::ScopedReference { serial: first.serial, result_type: 22 };
     let second: |requests|::Pending = |tests|::require_request(|tests|::respond(b, @calls[..], reply));
     |fixtures|::require_ok(second.serial != first.serial && second.site.boundary_id == 14 && second.structural_count == 1 && second.scalar_count == 0);
-    let operand: |st|::PlaceBinding = b.vm.tmp_places[0];
+    let operand: |st|::PlaceBinding = |fixtures|::vm_tmp_place(@b.vm, 0);
     let carrier: |st|::PlaceLookupResult = |st|::frame_get_place(@b.vm, 9);
     |fixtures|::require_ok(carrier.found && carrier.binding.type_id == 22 && carrier.binding.root_id == 42);
     |fixtures|::require_ok(operand.root_id == carrier.binding.root_id && operand.type_id == 21 && operand.path.len == 0 && operand.access == |tags|::ACCESS_MUTABLE_BORROW);

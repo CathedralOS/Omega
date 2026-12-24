@@ -1,4 +1,6 @@
 // Structural path evaluation, argument projection, and representation view layouts.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 use engine.omg as eng;
 use engine/indexing.omg as idx;
 use {interpreter_element_views}/element_views.omg as elem_views;
@@ -37,15 +39,21 @@ machine eval_scalar_ids_loop(
         true -> true,
         false -> {
             let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            transition vid.status == |codec|::CODEC_OK && idx < |st|::MAX_TMP_ARGS {
+            transition vid.status == |codec|::CODEC_OK && |st|::ensure_buffer_len::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, idx + 1u64) {
                 false -> false,
                 true -> {
                     let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
                     match got.found {
                         false -> false,
                         true -> {
-                            vm.tmp_scalars[idx] = got.val;
-                            eval_scalar_ids_loop(reader, semantic, vm, idx + 1u64, total)
+                            let tmp_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.tmp_scalars);
+                            transition idx < tmp_sc.length {
+                                false -> false,
+                                true -> {
+                                    tmp_sc[idx] = got.val;
+                                    eval_scalar_ids_loop(reader, semantic, vm, idx + 1u64, total)
+                                }
+                            }
                         }
                     }
                 }
@@ -218,11 +226,12 @@ machine eval_canonical_path(
             depth >= |st|::MAX_PATH_DEPTH -> invalid,
             index >= segments.length -> {
                 let field: u64 = declared_field_slot(vm, owner, selected, leaf);
-                match field < |st|::MAX_FIELD_MAP && same_scalar_type(vm.field_zeros[field], expected) {
-                    true ->
-                        PathRead {
+                let zeros_ro: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.field_zeros);
+                let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
+                match field < vm.field_map_count && field < zeros_ro.length && field < idents_ro.length && same_scalar_type(zeros_ro[field], expected) {
+                    true -> PathRead {
                             status: |codec|::CODEC_OK,
-                            path: |idx|::scalar_field_path(path, selected != 0, vm.field_identities[field] as u64),
+                            path: |idx|::scalar_field_path(path, selected != 0, idents_ro[field] as u64),
                             type_id: owner
                         },
                     false -> invalid
@@ -233,14 +242,17 @@ machine eval_canonical_path(
                 transition {
                     segment.tag == |fields|::SEG_FIELD -> {
                         let field: u64 = declared_field_slot(vm, owner, selected, segment.value);
-                        transition field < |st|::MAX_FIELD_MAP {
+                        let targets_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_target_types);
+                        let shared_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_shared_byte_types);
+                        let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
+                        transition field < vm.field_map_count && field < targets_ro.length && field < shared_ro.length && field < idents_ro.length {
                             false -> invalid,
                             true -> {
-                                let child: u64 = match vm.field_target_types[field] != 0 {
-                                    true -> vm.field_target_types[field],
-                                    false -> vm.field_shared_byte_types[field]
+                                let child: u64 = match targets_ro[field] != 0 {
+                                    true -> targets_ro[field],
+                                    false -> shared_ro[field]
                                 };
-                                let next: |st|::PathKey = |st|::path_append(path, |st|::SEG_KIND_FIELD, vm.field_identities[field] as u64);
+                                let next: |st|::PathKey = |st|::path_append(path, |st|::SEG_KIND_FIELD, idents_ro[field] as u64);
                                 match child != 0 {
                                     true -> project(stypes, vm, place, segments, index + 1, next, child, 0, saw_case, leaf, expected),
                                     false -> invalid
@@ -385,23 +397,44 @@ machine eval_structural_arguments_loop(
             mutable peek: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
             let src_pid: |wire|::ReadU64Result = |wire|::read_id(@mutable peek, semantic);
             let got: StructArgRead = eval_structural_argument(reader, semantic, stypes, vm);
-            transition got.status == |codec|::CODEC_OK && idx < |st|::MAX_TMP_ARGS {
+            transition got.status == |codec|::CODEC_OK && |st|::ensure_buffer_len::<|st|::PlaceBinding>(@mutable vm.tmp_places, idx + 1u64) && |st|::ensure_buffer_len::<u64>(
+                    @mutable vm.tmp_ids,
+                    idx + 1u64
+                ) && |st|::ensure_buffer_len::<u64>(@mutable vm.tmp_place_qual_start, idx + 1u64) && |st|::ensure_buffer_len::<u64>(
+                    @mutable vm.tmp_place_qual_end,
+                    idx + 1u64
+                ) && |st|::ensure_buffer_len::<u64>(@mutable vm.tmp_place_proj_qual_start, idx + 1u64) && |st|::ensure_buffer_len::<u64>(
+                    @mutable vm.tmp_place_proj_qual_end,
+                    idx + 1u64
+                ) {
                 false -> false,
                 true -> {
-                    vm.tmp_places[idx] = got.binding;
-                    vm.tmp_ids[idx] = match src_pid.status == |codec|::CODEC_OK {
-                        true -> src_pid.value,
-                        false -> 0u64
-                    };
                     let carried: |st|::PlaceQualificationSpans = match src_pid.status == |codec|::CODEC_OK && got.binding.path.len == 0u8 {
                         true -> |st|::frame_get_place_quals(vm, src_pid.value),
                         false -> |st|::PlaceQualificationSpans { .. }
                     };
-                    vm.tmp_place_qual_start[idx] = carried.qual_start;
-                    vm.tmp_place_qual_end[idx] = carried.qual_end;
-                    vm.tmp_place_proj_qual_start[idx] = carried.proj_qual_start;
-                    vm.tmp_place_proj_qual_end[idx] = carried.proj_qual_end;
-                    eval_structural_arguments_loop(reader, semantic, stypes, vm, idx + 1u64, total)
+                    let tmp_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
+                    let tmp_id: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_ids);
+                    let tmp_qs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_qual_start);
+                    let tmp_qe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_qual_end);
+                    let tmp_pqs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_start);
+                    let tmp_pqe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_end);
+                    transition idx < tmp_pl.length && idx < tmp_id.length && idx < tmp_qs.length && idx < tmp_qe.length && idx < tmp_pqs.length
+                            && idx < tmp_pqe.length {
+                        false -> false,
+                        true -> {
+                            tmp_pl[idx] = got.binding;
+                            tmp_id[idx] = match src_pid.status == |codec|::CODEC_OK {
+                                true -> src_pid.value,
+                                false -> 0u64
+                            };
+                            tmp_qs[idx] = carried.qual_start;
+                            tmp_qe[idx] = carried.qual_end;
+                            tmp_pqs[idx] = carried.proj_qual_start;
+                            tmp_pqe[idx] = carried.proj_qual_end;
+                            eval_structural_arguments_loop(reader, semantic, stypes, vm, idx + 1u64, total)
+                        }
+                    }
                 }
             }
         }
@@ -481,7 +514,10 @@ machine declared_field_slot(
     field_id: u64
 ) -> u64 {
     let range: |st|::FieldRange = |st|::field_scan_range(vm, owner_type);
-    lookup(vm, owner_type, case_id, field_id, range.start, range.end)
+    transition range.start <= range.end {
+        false -> |st|::MAX_FIELD_MAP,
+        true -> lookup(vm, owner_type, case_id, field_id, range.start, range.end)
+    }
 
     machine lookup(
         vm: @|st|::InterpreterState,
@@ -491,11 +527,15 @@ machine declared_field_slot(
         index: u64,
         end: u64
     ) -> u64
-        requires index <= end && end <= |st|::MAX_FIELD_MAP
+        requires index <= end
         terminates by end - index {
+        let owners: @[u64] = |dyn|::as_slice::<u64>(@vm.field_owner_types);
+        let case_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_case_ids);
+        let field_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_ids);
         transition {
-            index >= end || index >= vm.field_map_count -> |st|::MAX_FIELD_MAP,
-            vm.field_owner_types[index] == owner_type && vm.field_case_ids[index] == case_id && vm.field_ids[index] == field_id -> index,
+            index >= end || index >= vm.field_map_count || index >= owners.length || index >= case_ids.length || index >= field_ids.length ->
+                |st|::MAX_FIELD_MAP,
+            owners[index] == owner_type && case_ids[index] == case_id && field_ids[index] == field_id -> index,
             _ -> lookup(vm, owner_type, case_id, field_id, index + 1, end)
         }
     }
@@ -543,14 +583,16 @@ machine byte_leaf(
     let invalid: PathRead = PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
     let owner: u64 = |idx|::unwrap_ref_type_loop(stypes, ty, 8);
     let slot: u64 = declared_field_slot(vm, owner, 0, leaf);
+    let shared_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_shared_byte_types);
+    let idents_ro: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
     transition {
-        owner == 0 || slot >= |st|::MAX_FIELD_MAP || (prefix.len as u64) >= |st|::MAX_PATH_DEPTH -> invalid,
-        view_store && vm.field_shared_byte_types[slot] == 0 -> invalid,
-        _ ->
-            PathRead {
+        owner == 0 || slot >= vm.field_map_count || slot >= shared_ro.length || slot >= idents_ro.length || (prefix.len as u64) >= |st|::MAX_PATH_DEPTH ->
+            invalid,
+        view_store && shared_ro[slot] == 0 -> invalid,
+        _ -> PathRead {
                 status: |codec|::CODEC_OK,
-                path: |st|::path_append(prefix, |st|::SEG_KIND_FIELD, vm.field_identities[slot] as u64),
-                type_id: vm.field_shared_byte_types[slot]
+                path: |st|::path_append(prefix, |st|::SEG_KIND_FIELD, idents_ro[slot] as u64),
+                type_id: shared_ro[slot]
             }
     }
 }
@@ -696,24 +738,27 @@ machine representation_backing_layout(
 // width. Avoid this work until a view needs a non-scalar field.
 machine collect_unresolved_fields_loop(
     vm: @|st|::InterpreterState,
-    pending: @mutable [u16],
+    pending: @mutable [u64],
     scan_idx: u64,
     pending_count: u64,
     limit: u64
 ) -> u64
-    requires limit <= |st|::MAX_FIELD_MAP && scan_idx <= limit && pending_count <= scan_idx && pending.length >= |st|::MAX_FIELD_MAP
+    requires scan_idx <= limit && pending_count <= scan_idx && pending.length >= limit
     ensures result <= limit
     terminates by limit - scan_idx {
-    match scan_idx == limit {
+    transition scan_idx == limit {
         true -> pending_count,
-        false ->
-            match vm.field_target_types[scan_idx] != 0u64 && vm.field_widths[scan_idx] == 0u64 {
+        false -> {
+            let targets_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_target_types);
+            let widths_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_widths);
+            match scan_idx < targets_ro.length && scan_idx < widths_ro.length && targets_ro[scan_idx] != 0u64 && widths_ro[scan_idx] == 0u64 {
                 true -> {
-                    pending[pending_count] = scan_idx as u16;
+                    pending[pending_count] = scan_idx;
                     collect_unresolved_fields_loop(vm, pending, scan_idx + 1u64, pending_count + 1u64, limit)
                 },
                 false -> collect_unresolved_fields_loop(vm, pending, scan_idx + 1u64, pending_count, limit)
             }
+        }
     }
 }
 
@@ -721,35 +766,40 @@ machine resolve_pending_fields_pass_loop(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    pending: @mutable [u16],
+    pending: @mutable [u64],
     cursor: u64,
     kept: u64,
     count: u64
 ) -> u64
-    requires count <= |st|::MAX_FIELD_MAP && kept <= cursor && cursor <= count && pending.length >= |st|::MAX_FIELD_MAP
+    reaches |vmem|::OsPageMemory
+    requires kept <= cursor && cursor <= count && pending.length >= count
+    ensures result <= count
     terminates by count - cursor {
-    match cursor == count {
+    transition cursor == count {
         true -> kept,
         false -> {
-            let raw_idx: u64 = pending[cursor] as u64;
-            match raw_idx < |st|::MAX_FIELD_MAP {
+            let raw_idx: u64 = pending[cursor];
+            let targets_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_target_types);
+            transition raw_idx < targets_ro.length {
                 false -> resolve_pending_fields_pass_loop(semantic, stypes, vm, pending, cursor + 1u64, kept, count),
                 true -> {
-                    let target: u64 = vm.field_target_types[raw_idx];
+                    let target: u64 = targets_ro[raw_idx];
                     let child: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, target, target, 1u64, |st|::MAX_PATH_DEPTH);
                     let stride: u64 = match child.record_bytes == 0u64 {
                         true -> child.element_bytes as u64,
                         false -> child.record_bytes
                     };
                     let size: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, child.cells_per_element, stride, 1u64);
-                    match size.ok && size.value != 0u64 {
+                    let widths_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.field_widths);
+                    let layouts_mut: @mutable [|st|::ScalarViewLayout] = |dyn|::as_mut_slice::<|st|::ScalarViewLayout>(@mutable vm.field_layouts);
+                    match size.ok && size.value != 0u64 && raw_idx < widths_mut.length && raw_idx < layouts_mut.length {
                         true -> {
-                            vm.field_widths[raw_idx] = size.value;
-                            vm.field_layouts[raw_idx] = child;
+                            widths_mut[raw_idx] = size.value;
+                            layouts_mut[raw_idx] = child;
                             resolve_pending_fields_pass_loop(semantic, stypes, vm, pending, cursor + 1u64, kept, count)
                         },
                         false -> {
-                            pending[kept] = pending[cursor];
+                            pending[kept] = raw_idx;
                             resolve_pending_fields_pass_loop(semantic, stypes, vm, pending, cursor + 1u64, kept + 1u64, count)
                         }
                     }
@@ -763,17 +813,18 @@ machine resolve_pending_fields_loop(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    pending: @mutable [u16],
+    pending: @mutable [u64],
     count: u64,
     remaining: u64
 )
-    requires count <= |st|::MAX_FIELD_MAP && pending.length >= |st|::MAX_FIELD_MAP
+    reaches |vmem|::OsPageMemory
+    requires pending.length >= count
     terminates by remaining {
-    match remaining == 0u64 || count == 0u64 {
+    transition remaining == 0u64 || count == 0u64 {
         true -> {},
         false -> {
             let kept: u64 = resolve_pending_fields_pass_loop(semantic, stypes, vm, pending, 0u64, 0u64, count);
-            match kept < count && kept <= |st|::MAX_FIELD_MAP {
+            transition kept < count {
                 true -> resolve_pending_fields_loop(semantic, stypes, vm, pending, kept, remaining - 1u64),
                 false -> {}
             }
@@ -786,14 +837,34 @@ machine resolve_field_layouts(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     remaining: u64
-) {
-    let limit: u64 = match vm.field_map_count <= |st|::MAX_FIELD_MAP {
-        true -> vm.field_map_count,
-        false -> |st|::MAX_FIELD_MAP
-    };
-    mutable pending: [u16; |st|::MAX_FIELD_MAP];
-    let count: u64 = collect_unresolved_fields_loop(vm, @mutable pending[..], 0u64, 0u64, limit);
-    resolve_pending_fields_loop(semantic, stypes, vm, @mutable pending[..], count, remaining);
+)
+    reaches |vmem|::OsPageMemory {
+    let limit: u64 = vm.field_map_count;
+    transition |dyn|::allocate::<u64>(limit) {
+        |dyn|::CreateOutcome::Failed -> {},
+        |dyn|::CreateOutcome::Ok { buffer as pending_buf } -> {
+            mutable pending: |dyn|::DynamicBuffer<u64> = move pending_buf;
+            transition |st|::ensure_buffer_len::<u64>(@mutable pending, limit) {
+                false -> {
+                    |dyn|::release::<u64>(move pending);
+                },
+                true -> {
+                    let pending_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable pending);
+                    match pending_mut.length >= limit {
+                        false -> {},
+                        true -> {
+                            let count: u64 = collect_unresolved_fields_loop(vm, pending_mut, 0u64, 0u64, limit);
+                            match count <= pending_mut.length {
+                                true -> resolve_pending_fields_loop(semantic, stypes, vm, pending_mut, count, remaining),
+                                false -> {}
+                            }
+                        }
+                    };
+                    |dyn|::release::<u64>(move pending);
+                }
+            }
+        }
+    }
 }
 
 machine resolved_view_layout(
@@ -802,7 +873,8 @@ machine resolved_view_layout(
     vm: @mutable |st|::InterpreterState,
     element: u64,
     remaining: u64
-) -> |st|::ScalarViewLayout {
+) -> |st|::ScalarViewLayout
+    reaches |vmem|::OsPageMemory {
     let initial: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, element, element, 1u64, remaining);
     match initial.tag == 0u8 && initial.record_bytes == 0u64 && !vm.fields_resolved {
         false -> initial,

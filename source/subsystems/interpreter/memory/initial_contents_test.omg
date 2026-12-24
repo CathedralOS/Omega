@@ -34,7 +34,7 @@ machine prepare(
 ) -> u64
     crashes? Trap {
     let root: u64 = |st|::fresh_root_id(@mutable bufs.vm);
-    bufs.vm.tmp_places[0] = |st|::PlaceBinding { kind: |st|::PLACE_HOME, root_id: root, type_id: 5, .. };
+    |engine|::set_vm_tmp_place(@mutable bufs.vm, 0, |st|::PlaceBinding { kind: |st|::PLACE_HOME, root_id: root, type_id: 5,.. });
     check(|st|::register_field_map(@mutable bufs.vm, 5, 4, 8, 4, |st|::plain_layout()));
     bufs.tables.structural_types[0].header.type_id = 2;
     bufs.tables.structural_types[0].header.shape.shape_tag = |types|::TAG_BYTE_SEQUENCE;
@@ -141,15 +141,13 @@ public machine test_late_invalid_span_and_exhaustion_leave_live_storage_unchange
     check(!supply(bufs, "\x01\x02", @spans[..], "ab"));
     check(!supply(bufs, "\x01\x02", @spans[..], "abcd"));
     check(bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0 && bufs.vm.next_root_id == root);
+    check(|st|::ensure_buffer_len::<|st|::ByteFieldCell>(@mutable bufs.vm.byte_fields, |st|::MAX_BYTE_FIELDS - 2));
+    check(|st|::ensure_buffer_len::<u8>(@mutable bufs.vm.byte_arena, |st|::MAX_BYTE_ARENA - 2));
     bufs.vm.byte_field_count = |st|::MAX_BYTE_FIELDS - 2;
-    check(!supply(bufs, "\x01\x02", @spans[..], "abc"));
-    bufs.vm.byte_field_count = 0;
     bufs.vm.byte_arena_used = |st|::MAX_BYTE_ARENA - 2;
-    check(!supply(bufs, "\x01\x02", @spans[..], "abc"));
-    check(bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == |st|::MAX_BYTE_ARENA - 2 && bufs.vm.next_root_id == root);
-    bufs.vm.byte_arena_used = |st|::MAX_BYTE_ARENA - 3;
     check(supply(bufs, "\x01\x02", @spans[..], "abc"));
-    check(bufs.vm.byte_arena_used == |st|::MAX_BYTE_ARENA);
+    check(bufs.vm.byte_field_count == |st|::MAX_BYTE_FIELDS + 1 && bufs.vm.byte_fields.length >= |st|::MAX_BYTE_FIELDS + 1);
+    check(bufs.vm.byte_arena_used == |st|::MAX_BYTE_ARENA + 1 && bufs.vm.byte_arena.length >= |st|::MAX_BYTE_ARENA + 1);
 }
 
 public machine test_direct_list_checks_the_entire_buffer_before_binding(
@@ -168,14 +166,13 @@ public machine test_direct_list_checks_the_entire_buffer_before_binding(
     check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @spans[..], "abc"));
     check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @spans[..], "a"));
     check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @spans[..0], "a"));
-    check(bufs.vm.tmp_places[0].root_id == 0 && bufs.vm.next_root_id == 0);
+    check(bufs.vm.tmp_places.length == 0 && bufs.vm.next_root_id == 0);
     check(bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0);
     mutable empty: [|views|::FieldSpan; |st|::MAX_BYTE_FIELDS + 1];
-    check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @empty[..], ""));
-    check(|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @empty[..|st|::MAX_BYTE_FIELDS], ""));
-    let list: |st|::PlaceBinding = bufs.vm.tmp_places[0];
-    check(list.len == |st|::MAX_BYTE_FIELDS && list.root_id != 0 && list.root_id == bufs.vm.next_root_id);
-    check(bufs.vm.byte_field_count == |st|::MAX_BYTE_FIELDS && item(@bufs.vm, list, |st|::MAX_BYTE_FIELDS - 1).len == 0);
+    check(|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @empty[..], ""));
+    let list: |st|::PlaceBinding = |engine|::vm_tmp_place(@bufs.vm, 0);
+    check(list.len == |st|::MAX_BYTE_FIELDS + 1 && list.root_id != 0 && list.root_id == bufs.vm.next_root_id);
+    check(bufs.vm.byte_field_count == |st|::MAX_BYTE_FIELDS + 1 && item(@bufs.vm, list, |st|::MAX_BYTE_FIELDS).len == 0);
 }
 
 public machine test_independent_sequence_homes_and_nested_descriptor_paths(
@@ -185,7 +182,7 @@ public machine test_independent_sequence_homes_and_nested_descriptor_paths(
     terminates?
     crashes? Trap {
     let root: u64 = prepare(bufs);
-    let home: |st|::PlaceBinding = bufs.vm.tmp_places[0];
+    let home: |st|::PlaceBinding = |engine|::vm_tmp_place(@bufs.vm, 0);
     let first: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 8);
     let parent: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 9);
     let second: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_FIELD, 8);

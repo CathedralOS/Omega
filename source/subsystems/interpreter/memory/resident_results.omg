@@ -1,5 +1,7 @@
 // A scoped host reply lends a fresh zeroed record until its root release.
 // The activation retains the backing cells after the carrier is retired.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as ops;
@@ -100,16 +102,18 @@ machine supply(
     vm: @mutable |st|::InterpreterState,
     serial: u64,
     reference: u64
-) -> |eng|::OpOutcome {
+) -> |eng|::OpOutcome
+    reaches |vmem|::OsPageMemory {
     let count: u64 = summary.counts.structural_type_count;
     let depth: u64 = vm.frame_depth;
     let call: |requests|::Pending = vm.waiting.call;
     let refused: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused);
+    let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
     transition {
         call.available || serial == 0 || serial != vm.waiting.serial || serial != call.serial || reference != call.result_type -> refused,
-        depth == 0 || depth > |st|::MAX_CALL_DEPTH || depth != vm.waiting.depth || count > tables.structural_types.length -> refused,
+        depth == 0 || depth > frames_ro.length || depth != vm.waiting.depth || count > tables.structural_types.length -> refused,
         _ -> {
-            let frame: |st|::CallFrame = vm.frames[depth - 1];
+            let frame: |st|::CallFrame = frames_ro[depth - 1u64];
             let rows: @[|records|::StructuralRow] = @tables.structural_types[..count];
             let ty: u64 = target (rows, reference);
             let prior: u64 = vm.place_top;
@@ -119,7 +123,7 @@ machine supply(
                     refused,
                 distance == 0 -> refused,
                 frame.place_base > prior || frame.place_count != prior - frame.place_base || |st|::frame_get_place(vm, call.result_place).found -> refused,
-                prior >= |st|::MAX_PLACE_SLOTS || |st|::scoped_result_root(vm) == 0 -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                |st|::scoped_result_root(vm) == 0 -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                 _ -> {
                     let cells: u64 = vm.cell_count;
                     let cases: u64 = vm.case_count;
@@ -145,10 +149,28 @@ machine supply(
                     };
                     match result.kind != 0 {
                         true -> {
-                            vm.frames[depth - 1].place_count = frame.place_count;
+                            let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
+                            let place_ids_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.place_ids);
+                            let bindings_mut: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.place_bindings);
+                            match depth - 1u64 < frames_mut.length {
+                                true -> {
+                                    frames_mut[depth - 1u64].place_count = frame.place_count;
+                                },
+                                false -> {}
+                            };
                             vm.place_top = prior;
-                            vm.place_ids[prior] = 0;
-                            vm.place_bindings[prior] = |st|::empty_place();
+                            match prior < place_ids_mut.length {
+                                true -> {
+                                    place_ids_mut[prior] = 0u64;
+                                },
+                                false -> {}
+                            };
+                            match prior < bindings_mut.length {
+                                true -> {
+                                    bindings_mut[prior] = |st|::empty_place();
+                                },
+                                false -> {}
+                            };
                             vm.next_root_id = root;
                             vm.cell_count = cells;
                             vm.case_count = cases;

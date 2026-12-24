@@ -23,6 +23,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use boundaries.omg as bounds;
 use engine.omg as eng;
 use engine_test.omg as fixtures;
@@ -396,13 +397,15 @@ machine step_loop(
     vm: @mutable |st|::InterpreterState
 ) -> |eng|::RunEvent
     terminates? {
-    transition vm.frame_depth == 0u64 || vm.frame_depth > |st|::MAX_CALL_DEPTH {
+    let frames: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+    transition vm.frame_depth == 0u64 || vm.frame_depth > frames.length {
         true -> |eng|::RunEvent::CompleteUnit,
         false -> {
             let fidx: u64 = vm.frame_depth - 1u64;
+            let active_frame: |st|::CallFrame = frames[fidx];
             let outcome: |eng|::OpOutcome = match {
-                vm.frames[fidx].cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, vm, fidx),
-                vm.frames[fidx].ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, vm),
+                active_frame.cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, vm, fidx),
+                active_frame.ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, vm),
                 _ -> |eng|::exec_terminator(semantic, summary, tables, vm)
             };
             transition outcome.kind == 2u8 {
@@ -840,7 +843,7 @@ public machine test_aud3_03_wide_and_unbounded_integers_fail_closed(
     write_return_unit(@mutable w, @mutable bufs.semantic[..], 956u64);
     register_machine_row(bufs, 0u64, 1u64, 10u64, empty_off_3, 0u64, empty_off_3, 0u64, blocks_off_3, w.offset);
     expect_true(run_program(bufs, w.offset, 1u64, 0u64, 0u64) in |eng|::RunEvent::CompleteUnit);
-    expect_true(bufs.vm.scalar_vals[0u64].lo == 99u64 && bufs.vm.scalar_vals[0u64].hi == 7u64);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo == 99u64 && |fixtures|::vm_scalar(@bufs.vm, 0u64).hi == 7u64);
 }
 
 // ============================================================================
@@ -937,7 +940,7 @@ public machine test_aud3_04_ordered_cleanup_action_streams(
     // Positive 1: ReturnUnit runs InvokeOwned(m2) then DiscardRoot(p2) and completes cleanly.
     expect_true(run_cleanup_return_case(bufs, false, false) in |eng|::RunEvent::CompleteUnit);
     // Sentinel 777u64 written inside cleanup machine 2 proves InvokeOwned actually executed!
-    expect_true(bufs.vm.scalar_vals[0u64].lo == 777u64);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo == 777u64);
 
     // Negative 1: DiscardRoot of absent place 99 fails closed Malformed.
     expect_true(run_cleanup_return_case(bufs, true, false) in |eng|::RunEvent::Malformed);
@@ -1170,8 +1173,8 @@ public machine test_aud3_02_exact_boundary_slots_stdin_and_crash_routes(
             };
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, buf_place));
             expect_true(step_loop(@bufs.semantic[0u64..len_stdin], @s_stdin, @bufs.tables, @mutable bufs.vm) in |eng|::RunEvent::CompleteUnit);
-            expect_true(bufs.vm.scalar_vals[0u64].lo == 6u64 && bufs.vm.stdin_pos == 6u64);
-            expect_true(bufs.vm.byte_arena[0u64] == 104u8 && bufs.vm.byte_arena[5u64] == 10u8);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo == 6u64 && bufs.vm.stdin_pos == 6u64);
+            expect_true(|fixtures|::vm_byte(@bufs.vm, 0u64) == 104u8 && |fixtures|::vm_byte(@bufs.vm, 5u64) == 10u8);
         }
     };
 

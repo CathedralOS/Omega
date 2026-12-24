@@ -1,4 +1,5 @@
 // Scalar arithmetic, literals, IEEE floats, packed float unary, atomics, and numeric boundaries.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine.omg as eng;
 use engine/indexing.omg as idx;
 use engine/paths_and_views.omg as paths;
@@ -168,7 +169,7 @@ machine establish_literal(
                 ..
             };
             transition {
-                ty == 0 || !row.found || row.index >= vm.zero_shapes.length || !vm.zero_shapes[row.index].shared_bytes ->
+                ty == 0 || !row.found || row.index >= |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes) || !|dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes)[row.index].shared_bytes ->
                     |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
                 existing.found ->
                     match existing.binding.kind == |st|::PLACE_BYTES_SEMANTIC && existing.binding.access == |tags|::ACCESS_OWNED && existing.binding.type_id == ty
@@ -923,25 +924,40 @@ machine exec_numeric_boundary(
     transition struct_count == 0u64 && has_sres && scalar_count >= 1u64 && scalar_count <= 3u64 {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 104u8 }),
         true -> {
-            let arg_buf: [|num_imp|::NumericScalar; 3] = [
-                |vals|::scalar_to_numeric_scalar(vm.tmp_scalars[0u64]),
-                |vals|::scalar_to_numeric_scalar(vm.tmp_scalars[1u64]),
-                |vals|::scalar_to_numeric_scalar(vm.tmp_scalars[2u64])
-            ];
-            let import_result: |num_imp|::NumericImportResult = |num_imp|::evaluate_numeric_import(
-                |num_imp|::FLOAT_EVAL_RUNTIME,
-                realization,
-                @arg_buf[0u64..scalar_count]
-            );
-            let converted: |vals|::ArithResult = |vals|::scalar_from_numeric_result(import_result, sres_ty);
-            transition {
-                converted.status == |vals|::ARITH_OK ->
-                    match |st|::frame_set_scalar(vm, sres_id, converted.val) {
-                        true -> |eng|::cont_op(),
-                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 105u8 })
-                    },
-                converted.status == |vals|::ARITH_TRAP -> |eng|::yield_op(|eng|::RunEvent::Crashed { cause: 1u8 }),
-                _ -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 106u8 })
+            let tmp_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+            transition tmp_sc.length < scalar_count {
+                true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 104u8 }),
+                false -> {
+                    let s0: |vals|::ScalarVal = tmp_sc[0u64];
+                    let s1: |vals|::ScalarVal = match tmp_sc.length > 1u64 {
+                        true -> tmp_sc[1u64],
+                        false -> |vals|::zero_val()
+                    };
+                    let s2: |vals|::ScalarVal = match tmp_sc.length > 2u64 {
+                        true -> tmp_sc[2u64],
+                        false -> |vals|::zero_val()
+                    };
+                    let arg_buf: [|num_imp|::NumericScalar; 3] = [
+                        |vals|::scalar_to_numeric_scalar(s0),
+                        |vals|::scalar_to_numeric_scalar(s1),
+                        |vals|::scalar_to_numeric_scalar(s2)
+                    ];
+                    let import_result: |num_imp|::NumericImportResult = |num_imp|::evaluate_numeric_import(
+                        |num_imp|::FLOAT_EVAL_RUNTIME,
+                        realization,
+                        @arg_buf[0u64..scalar_count]
+                    );
+                    let converted: |vals|::ArithResult = |vals|::scalar_from_numeric_result(import_result, sres_ty);
+                    transition {
+                        converted.status == |vals|::ARITH_OK ->
+                            match |st|::frame_set_scalar(vm, sres_id, converted.val) {
+                                true -> |eng|::cont_op(),
+                                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 105u8 })
+                            },
+                        converted.status == |vals|::ARITH_TRAP -> |eng|::yield_op(|eng|::RunEvent::Crashed { cause: 1u8 }),
+                        _ -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 106u8 })
+                    }
+                }
             }
         }
     }
@@ -967,21 +983,27 @@ machine exec_c_numeric_boundary(
                         true -> |c_int|::C_INT_FUNC_ABS,
                         false -> |c_int|::C_INT_FUNC_TOUPPER
                     };
-                    let arg_i64: i64 = |vals|::scalar_to_i64(vm.tmp_scalars[0u64]);
-                    let outcome: |c_int|::CIntegerWordEvalOutcome = |c_int|::evaluate_c_integer_word(function_kind, arg_i64);
-                    transition outcome.status == |c_int|::C_INT_STATUS_OK_SCALAR {
-                        false -> |eng|::yield_op(|eng|::RunEvent::Crashed { cause: 1u8 }),
-                        true ->
-                            match has_sres {
-                                false -> |eng|::cont_op(),
-                                true -> {
-                                    let res_val: |vals|::ScalarVal = |vals|::scalar_from_i64(outcome.value, sres_ty.sub_tag, sres_ty.width_bits);
-                                    match |st|::frame_set_scalar(vm, sres_id, res_val) {
-                                        true -> |eng|::cont_op(),
-                                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 108u8 })
+                    let tmp_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+                    transition tmp_sc.length < 1u64 {
+                        true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 107u8 }),
+                        false -> {
+                            let arg_i64: i64 = |vals|::scalar_to_i64(tmp_sc[0u64]);
+                            let outcome: |c_int|::CIntegerWordEvalOutcome = |c_int|::evaluate_c_integer_word(function_kind, arg_i64);
+                            transition outcome.status == |c_int|::C_INT_STATUS_OK_SCALAR {
+                                false -> |eng|::yield_op(|eng|::RunEvent::Crashed { cause: 1u8 }),
+                                true ->
+                                    match has_sres {
+                                        false -> |eng|::cont_op(),
+                                        true -> {
+                                            let res_val: |vals|::ScalarVal = |vals|::scalar_from_i64(outcome.value, sres_ty.sub_tag, sres_ty.width_bits);
+                                            match |st|::frame_set_scalar(vm, sres_id, res_val) {
+                                                true -> |eng|::cont_op(),
+                                                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 108u8 })
+                                            }
+                                        }
                                     }
-                                }
                             }
+                        }
                     }
                 }
             }
@@ -990,35 +1012,41 @@ machine exec_c_numeric_boundary(
             transition struct_count == 0u64 && scalar_count == 2u64 && has_pres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 107u8 }),
                 true -> {
-                    let numerator: i64 = |vals|::scalar_to_i64(vm.tmp_scalars[0u64]);
-                    let denominator: i64 = |vals|::scalar_to_i64(vm.tmp_scalars[1u64]);
-                    let div_outcome: |c_div|::IntegerDivisionEvalOutcome = |c_div|::evaluate_host_integer_division(numerator, denominator);
-                    transition div_outcome.defined {
-                        false -> |eng|::yield_op(|eng|::RunEvent::Crashed { cause: 1u8 }),
-                        true -> {
-                            let root_id: u64 = |st|::fresh_root_id(vm);
-                            let q_path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 0u64);
-                            let r_path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 1u64);
-                            let q_val: |vals|::ScalarVal = |vals|::scalar_from_i64(div_outcome.quotient, |places|::INT_WIRE_SIGNED, 64u16);
-                            let r_val: |vals|::ScalarVal = |vals|::scalar_from_i64(div_outcome.remainder, |places|::INT_WIRE_SIGNED, 64u16);
-                            let binding: |st|::PlaceBinding = |st|::PlaceBinding {
-                                access: |tags|::ACCESS_OWNED,
-                                kind: |st|::PLACE_HOME,
-                                layout: |st|::plain_layout(),
-                                root_id: root_id,
-                                type_id: 0u64,
-                                offset: 0u64,
-                                len: 0u64,
-                                cap: 0u64,
-                                path: |st|::empty_path()
-                            };
-                            match |st|::cell_set(vm, root_id, q_path, q_val) && |st|::cell_set(vm, root_id, r_path, r_val) && |st|::frame_set_place(
-                                    vm,
-                                    pres_id,
-                                    binding
-                                ) {
-                                true -> |eng|::cont_op(),
-                                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 108u8 })
+                    let tmp_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+                    transition tmp_sc.length < 2u64 {
+                        true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 107u8 }),
+                        false -> {
+                            let numerator: i64 = |vals|::scalar_to_i64(tmp_sc[0u64]);
+                            let denominator: i64 = |vals|::scalar_to_i64(tmp_sc[1u64]);
+                            let div_outcome: |c_div|::IntegerDivisionEvalOutcome = |c_div|::evaluate_host_integer_division(numerator, denominator);
+                            transition div_outcome.defined {
+                                false -> |eng|::yield_op(|eng|::RunEvent::Crashed { cause: 1u8 }),
+                                true -> {
+                                    let root_id: u64 = |st|::fresh_root_id(vm);
+                                    let q_path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 0u64);
+                                    let r_path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 1u64);
+                                    let q_val: |vals|::ScalarVal = |vals|::scalar_from_i64(div_outcome.quotient, |places|::INT_WIRE_SIGNED, 64u16);
+                                    let r_val: |vals|::ScalarVal = |vals|::scalar_from_i64(div_outcome.remainder, |places|::INT_WIRE_SIGNED, 64u16);
+                                    let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                                        access: |tags|::ACCESS_OWNED,
+                                        kind: |st|::PLACE_HOME,
+                                        layout: |st|::plain_layout(),
+                                        root_id: root_id,
+                                        type_id: 0u64,
+                                        offset: 0u64,
+                                        len: 0u64,
+                                        cap: 0u64,
+                                        path: |st|::empty_path()
+                                    };
+                                    match |st|::cell_set(vm, root_id, q_path, q_val) && |st|::cell_set(vm, root_id, r_path, r_val) && |st|::frame_set_place(
+                                            vm,
+                                            pres_id,
+                                            binding
+                                        ) {
+                                        true -> |eng|::cont_op(),
+                                        false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 108u8 })
+                                    }
+                                }
                             }
                         }
                     }

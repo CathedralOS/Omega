@@ -1,6 +1,8 @@
 // Materialize plain host records as ordinary interpreter storage. The wire
 // declaration identifies each field. The caller supplies its value, never
 // a root, field identity, memory location or lifetime.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
@@ -54,7 +56,8 @@ machine bind(
     cells: @[Field],
     bytes: @[u8],
     vm: @mutable |storage|::InterpreterState
-) -> bool8 {
+) -> bool8
+    reaches |vmem|::OsPageMemory {
     let found: |storage|::IndexLookupResult = shape(rows, call.result_type);
     transition {
         !found.found || found.index >= rows.length || call.result_place == 0 || |storage|::frame_get_place(vm, call.result_place).found -> false,
@@ -108,6 +111,7 @@ machine write_fields(
     index: u64,
     vm: @mutable |storage|::InterpreterState
 ) -> bool8
+    reaches |vmem|::OsPageMemory
     requires index <= cells.length
     terminates by cells.length - index {
     mutable field: |fields|::FieldDeclaration;
@@ -126,7 +130,8 @@ machine write_field(
     bytes: @[u8],
     root: u64,
     vm: @mutable |storage|::InterpreterState
-) -> bool8 {
+) -> bool8
+    reaches |vmem|::OsPageMemory {
     let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, field.header.identity as u64);
     transition field.field_type {
         |fields|::FieldType::Scalar { value as kind } -> {
@@ -152,23 +157,30 @@ machine write_field(
                         _ -> {
                             let block: |storage|::ArenaAllocResult = |storage|::arena_alloc(vm, length);
                             transition {
-                                !block.ok || block.offset > vm.byte_arena.length || length > vm.byte_arena.length - block.offset -> false,
+                                !block.ok || block.offset > |dyn|::len::<u8>(@vm.byte_arena) || length > |dyn|::len::<u8>(@vm.byte_arena) - block.offset ->
+                                    false,
                                 _ -> {
-                                    |storage|::copy_slice_to_out(@bytes[offset..offset + length], @mutable vm.byte_arena[..], block.offset, 0);
-                                    |storage|::byte_field_set(
-                                        vm,
-                                        root,
-                                        path,
-                                        |storage|::PlaceBinding {
-                                            kind: |storage|::PLACE_BYTES_ARENA,
-                                            access: |tags|::ACCESS_SHARED_BORROW,
-                                            type_id: field.header.inline_carrier,
-                                            offset: block.offset,
-                                            len: length,
-                                            cap: length,
-                                            ..
+                                    let arena_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena);
+                                    transition block.offset <= arena_mut.length && length <= arena_mut.length - block.offset {
+                                        false -> false,
+                                        true -> {
+                                            |storage|::copy_slice_to_out(@bytes[offset..offset + length], arena_mut, block.offset, 0);
+                                            |storage|::byte_field_set(
+                                                vm,
+                                                root,
+                                                path,
+                                                |storage|::PlaceBinding {
+                                                    kind: |storage|::PLACE_BYTES_ARENA,
+                                                    access: |tags|::ACCESS_SHARED_BORROW,
+                                                    type_id: field.header.inline_carrier,
+                                                    offset: block.offset,
+                                                    len: length,
+                                                    cap: length,
+                                                    ..
+                                                }
+                                            )
                                         }
-                                    )
+                                    }
                                 }
                             }
                         }

@@ -301,14 +301,14 @@ public machine test_request_retains_arguments_and_withholds_result(
             extra.counts.task_activation_demand_count = 1;
             |fixtures|::require_ok(!|report|::matches_sync_obligation_count(semantic, @extra, @bufs.tables, 1));
             |fixtures|::require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind != 0);
-            |fixtures|::require_ok(bufs.vm.frames[0].ops_remaining == 1);
+            |fixtures|::require_ok(|fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 1);
             mutable pending: |requests|::Pending;
             _ = |eng|::exec_with_requests(semantic, @summary, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
             |fixtures|::require_ok(pending.available && pending.site.machine_id == 1 && pending.site.operation_id == 202 && pending.site.boundary_id == 13);
-            |fixtures|::require_ok(pending.scalar_count == 1 && bufs.vm.tmp_scalars[0].lo == 1 && pending.structural_count == 1);
-            |fixtures|::require_ok(bufs.vm.tmp_places[0].root_id == 41 && bufs.vm.tmp_places[0].access == |tags|::ACCESS_SHARED_BORROW);
+            |fixtures|::require_ok(pending.scalar_count == 1 && |fixtures|::vm_tmp_scalar(@bufs.vm, 0).lo == 1 && pending.structural_count == 1);
+            |fixtures|::require_ok(|fixtures|::vm_tmp_place(@bufs.vm, 0).root_id == 41 && |fixtures|::vm_tmp_place(@bufs.vm, 0).access == |tags|::ACCESS_SHARED_BORROW);
             |fixtures|::require_ok(pending.result_place == 9 && pending.result_type == 22 && !|st|::frame_get_place(@bufs.vm, 9).found);
-            |fixtures|::require_ok(bufs.vm.frames[0].ops_remaining == 0);
+            |fixtures|::require_ok(|fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 0);
         }
     }
 }
@@ -329,14 +329,14 @@ public machine test_invalid_request_never_yields_arguments(
     |fixtures|::require_ok(!|requests|::accepts_result(@bufs.semantic[..], bufs.tables.boundary_machines[0], |tags|::CALL_RESULT_STRUCTURAL, 23));
     bufs.tables.boundary_machines[0].scalar_parameter_count = 0;
     _ = |eng|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
-    |fixtures|::require_ok(!pending.available && bufs.vm.frames[0].ops_remaining == 1);
+    |fixtures|::require_ok(!pending.available && |fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 1);
     bufs.tables.boundary_machines[0].scalar_parameter_count = 1;
     |meter|::meter_init_budget_only(@mutable bufs.vm.work, 0);
     _ = |eng|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
-    |fixtures|::require_ok(!pending.available && bufs.vm.frames[0].ops_remaining == 1);
+    |fixtures|::require_ok(!pending.available && |fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 1);
     let owned: |mi|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_OWNED);
     _ = |eng|::exec_with_requests(@bufs.semantic[..], @owned, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
-    |fixtures|::require_ok(!pending.available && bufs.vm.frames[0].ops_remaining == 1);
+    |fixtures|::require_ok(!pending.available && |fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 1);
 }
 
 machine require_request(
@@ -426,7 +426,7 @@ public machine test_replies_resume_the_same_frame_and_budget(
         },
         |eng|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
     };
-    |fixtures|::require_ok(bufs.vm.cell_count == 2 && bufs.vm.cells[1].opaque_identity == 702);
+    |fixtures|::require_ok(bufs.vm.cell_count == 2 && |fixtures|::vm_cell(@bufs.vm, 1).opaque_identity == 702);
     |fixtures|::require_ok(refused(answer(bufs, @calls[..], next.serial, 703)));
 }
 
@@ -442,7 +442,7 @@ public machine test_refused_or_stale_reply_cannot_advance_a_request(
     let cost: u64 = bufs.vm.work.usage.total_units;
     |fixtures|::require_ok(refused(answer(bufs, @calls[..], first.serial, 0)));
     |fixtures|::require_ok(refused(answer(bufs, @calls[..], first.serial, 701)));
-    |fixtures|::require_ok(bufs.vm.work.usage.total_units == cost && bufs.vm.frames[0].ops_remaining == 1 && bufs.vm.cell_count == 0);
+    |fixtures|::require_ok(bufs.vm.work.usage.total_units == cost && |fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 1 && bufs.vm.cell_count == 0);
     let fresh: |requests|::Pending = begin_pair(bufs, @calls[..]);
     |fixtures|::require_ok(fresh.serial != first.serial && refused(answer(bufs, @calls[..], first.serial, 701)));
     let renamed: |requests|::Pending = begin_pair(bufs, @calls[..]);
@@ -566,7 +566,7 @@ machine check_ticket(
     let ticket: |requests|::Response = |requests|::Response::Unsigned { serial: first.serial, value: value };
     let next: |requests|::Pending = require_request(respond(bufs, @calls[..], ticket));
     |fixtures|::require_ok(next.result_tag == |tags|::CALL_RESULT_UNIT && next.serial != first.serial && next.site.boundary_id == 14 && next.receiver_root == 41);
-    |fixtures|::require_ok(next.scalar_count == 1 && next.structural_count == 0 && bufs.vm.tmp_scalars[0].lo == value);
+    |fixtures|::require_ok(next.scalar_count == 1 && next.structural_count == 0 && |fixtures|::vm_tmp_scalar(@bufs.vm, 0).lo == value);
     |fixtures|::require_ok(bufs.vm.cell_count == 0 && bufs.vm.work.usage.total_units > cost);
     let done: |requests|::Response = |requests|::Response::Unit { serial: next.serial };
     match respond(bufs, @calls[..], done) {
@@ -625,10 +625,10 @@ public machine test_refuse_signed_and_qualified_ticket_results(
     let summary: |mi|::ModuleSummary = prepare_graph(bufs, @calls[..], length, 2);
     mutable pending: |requests|::Pending;
     _ = |eng|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
-    |fixtures|::require_ok(!pending.available && bufs.vm.frames[0].ops_remaining == 2);
+    |fixtures|::require_ok(!pending.available && |fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 2);
     _ = write_ticket_graph(bufs, word, word, 1);
     _ = |eng|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
-    |fixtures|::require_ok(!pending.available && bufs.vm.frames[0].ops_remaining == 2);
+    |fixtures|::require_ok(!pending.available && |fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 2);
 }
 
 public machine test_verified_request_binding_resumes_and_refuses_mismatch(
@@ -667,7 +667,7 @@ public machine test_verified_request_binding_resumes_and_refuses_mismatch(
                 |eng|::RecordStart::Finished { invocation } ->
                     |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
             };
-            |fixtures|::require_ok(bufs.vm.cell_count == 2 && bufs.vm.cells[1].opaque_identity == 702);
+            |fixtures|::require_ok(bufs.vm.cell_count == 2 && |fixtures|::vm_cell(@bufs.vm, 1).opaque_identity == 702);
         }
     };
     // Verifying with no pending call must refuse.

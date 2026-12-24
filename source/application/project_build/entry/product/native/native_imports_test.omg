@@ -257,7 +257,7 @@ public machine test_function_field_reuses_the_issuing_page_for_both_executions(
     install(b, position, |pages|::span(274, 292), |pages|::span(295, 343), "|uefi_handoff|::UefiBootServices::allocate_pages");
     |pages|::check(|fields|::commit(@fixture, b));
     |fields|::prepare(@mutable b.session.host.roots);
-    b.vm.tmp_scalars[0] = |values|::u64_val(1);
+    |fixtures|::set_tmp_scalar(@mutable b.vm, 0, |values|::u64_val(1));
     |pages|::check(|fields|::commit(@fixture, b));
     |returned|::finish(@mutable b.session.host.roots);
     |pages|::check(|returned|::retain(b, 2, 7));

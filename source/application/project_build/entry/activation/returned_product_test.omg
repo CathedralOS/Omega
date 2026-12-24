@@ -12,6 +12,7 @@ use activation/receiver_inputs_test.omg as fixtures;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use activation/receiver_inputs.omg as receiver;
 use {omega_interpreter}/memory/storage.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
@@ -298,17 +299,22 @@ machine exercise(
     mutable out: [u8; 32];
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::Unselected);
     check(|product|::read(semantic, ids, types, vm, 3, 0, @mutable out[..]) in |product|::Destination::InvalidPlan);
-    check(vm.field_map_count == 6 && vm.field_case_ids[0] == 4 && vm.field_case_ids[1] == 8 && vm.field_ids[2] == 7);
-    let package_root: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, vm.field_identities[3] as u64);
+    check(vm.field_map_count == 6 && |fixtures|::vm_field_case_id(vm, 0) == 4 && |fixtures|::vm_field_case_id(vm, 1) == 8 && |fixtures|::vm_field_id(vm, 2) == 7);
+    let package_root: |storage|::PathKey = |storage|::path_append(
+        |storage|::empty_path(),
+        |storage|::SEG_KIND_FIELD,
+        |fixtures|::vm_field_identity(vm, 3) as u64
+    );
     check(|product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::MissingProjectRole);
-    let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, vm.field_identities[2] as u64);
+    let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, |fixtures|::vm_field_identity(vm, 2) as u64);
     let package: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_CASE, 4);
-    let name: |storage|::PathKey = |storage|::path_append(package, |storage|::SEG_KIND_FIELD, vm.field_identities[0] as u64);
+    let name: |storage|::PathKey = |storage|::path_append(package, |storage|::SEG_KIND_FIELD, |fixtures|::vm_field_identity(vm, 0) as u64);
     let successor: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_CASE, 8);
-    let entry: |storage|::PathKey = |storage|::path_append(successor, |storage|::SEG_KIND_FIELD, vm.field_identities[1] as u64);
+    let entry: |storage|::PathKey = |storage|::path_append(successor, |storage|::SEG_KIND_FIELD, |fixtures|::vm_field_identity(vm, 1) as u64);
     check(|storage|::case_set(vm, root, path, 4));
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPayload);
-    check(|codec|::write_bytes(@mutable vm.byte_arena[..], 0, "xtinyproduct.omg").ok);
+    check(|storage|::ensure_buffer_len::<u8>(@mutable vm.byte_arena, 16u64));
+    check(|codec|::write_bytes(|dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena), 0, "xtinyproduct.omg").ok);
     vm.byte_arena_used = 16;
     mutable value: |storage|::PlaceBinding = |storage|::PlaceBinding {
         kind: |storage|::PLACE_BYTES_ARENA,
@@ -380,9 +386,9 @@ machine exercise(
     session.query_name[0] = 109;
     check(!|named|::admit(@source, @member, artifact, ids, tables, session, vm));
     session.query_name[0] = 116;
-    vm.byte_arena[1] = 109;
+    |fixtures|::set_byte(vm, 1, 109u8);
     check(!|named|::admit(@source, @member, artifact, ids, tables, session, vm));
-    vm.byte_arena[1] = 116;
+    |fixtures|::set_byte(vm, 1, 116u8);
     check(session.host.last_serial == 1);
     check(|named|::admit(@source, @member, artifact, ids, tables, session, vm));
     check(session.host.last_serial == 2);
@@ -402,7 +408,7 @@ machine exercise(
     vm.waiting.call.available = true;
     check(|named|::admit(@source, @member, artifact, ids, tables, session, vm));
     vm.waiting.call.available = false;
-    vm.byte_arena[1] = 109;
+    |fixtures|::set_byte(vm, 1, 109u8);
     let changed: |receiver|::Invocation = |receiver|::after_query(artifact, publication, session, 17, 3, done, ids, tables, vm, @mutable out[..]);
     match changed {
         |receiver|::Invocation::ChangedQueryProduct { returned } -> check(returned),
@@ -411,7 +417,7 @@ machine exercise(
         }
     };
     check(!session.host.roots.active && !session.host.roots.returned && session.query_length == 0);
-    vm.byte_arena[1] = 116;
+    |fixtures|::set_byte(vm, 1, 116u8);
     // The same named package accepts a dormant site above. Dispatch
     // both halves of that binding and return from a fresh pause.
     |tickets|::begin(@mutable session.host.roots, owner, original);
@@ -447,9 +453,9 @@ machine exercise(
     check(|product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPackageRoot);
     check(|storage|::case_set(vm, root, package_root, 12));
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..3]) in |product|::Destination::Capacity);
-    vm.byte_arena[1] = 65;
+    |fixtures|::set_byte(vm, 1, 65u8);
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidProjectName);
-    vm.byte_arena[1] = 255;
+    |fixtures|::set_byte(vm, 1, 255u8);
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidText);
 
     // The old field still exists under a different case. It cannot name
@@ -476,7 +482,7 @@ machine exercise(
     vm.byte_arena_used = 15;
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPayload);
     vm.byte_arena_used = 16;
-    vm.byte_arena[5] = 47;
+    |fixtures|::set_byte(vm, 5, 47u8);
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidEntryPath);
     check(|storage|::case_set(vm, root, path, 7));
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidCase);

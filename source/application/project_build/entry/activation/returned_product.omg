@@ -6,6 +6,7 @@ use {build_evaluation_activation}/lifecycle_and_coordinator.omg as lifecycle;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega_interpreter}/memory/storage.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
 use {psi_declaration_encoding}/tags.omg;
@@ -197,8 +198,8 @@ machine decode(
                                 stored.binding.access != |tags|::ACCESS_SHARED_BORROW && stored.binding.access != |tags|::ACCESS_OWNED ->
                                     Destination::InvalidPayload,
                                 stored.binding.kind == |storage|::PLACE_BYTES_SEMANTIC -> retain(variant, semantic, stored.binding, output),
-                                stored.binding.kind == |storage|::PLACE_BYTES_ARENA && vm.byte_arena_used <= vm.byte_arena.length ->
-                                    retain(variant, @vm.byte_arena[..vm.byte_arena_used], stored.binding, output),
+                                stored.binding.kind == |storage|::PLACE_BYTES_ARENA && vm.byte_arena_used <= |dyn|::len::<u8>(@vm.byte_arena) ->
+                                    retain(variant, @(|dyn|::as_slice::<u8>(@vm.byte_arena))[..vm.byte_arena_used], stored.binding, output),
                                 _ -> Destination::InvalidPayload
                             }
                         },
