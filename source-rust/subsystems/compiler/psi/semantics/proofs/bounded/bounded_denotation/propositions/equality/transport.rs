@@ -1545,19 +1545,23 @@ impl Denotation {
         if self.arena.structurally_equal(pt, gt) {
             return Ok(Some(ev));
         }
-        let mut eqs = Vec::with_capacity(eq_nodes.len());
-        for (node, &proof) in eq_nodes.iter().zip(eq_evs) {
-            let projection = matches!(node.conclusion, Proposition::DeclarationIdentity(_));
-            let (c, from, to, proof) = match &node.conclusion {
-                Proposition::Equal(left, right) => {
-                    if left == right {
-                        continue;
-                    }
-                    let id = self.denote(&node.conclusion)?;
-                    let Some((c, a, b)) = self.identity_parts(id) else {
-                        return Ok(None);
-                    };
-                    let swapped = if left
+        let mut eqs = std::mem::take(&mut self.transport_eqs);
+        eqs.clear();
+        eqs.reserve(eq_nodes.len());
+        let build_eqs = (|| -> Result<Option<()>, BoundedDenotationError> {
+            for (node, &proof) in eq_nodes.iter().zip(eq_evs) {
+                let projection = matches!(node.conclusion, Proposition::DeclarationIdentity(_));
+                let (c, from, to, proof) =
+                    match &node.conclusion {
+                        Proposition::Equal(left, right) => {
+                            if left == right {
+                                continue;
+                            }
+                            let id = self.denote(&node.conclusion)?;
+                            let Some((c, a, b)) = self.identity_parts(id) else {
+                                return Ok(None);
+                            };
+                            let swapped = if left
                         .scalar_type()
                         .as_integer()
                         .is_none_or(|ty| !ty.is_computational())
@@ -1571,11 +1575,34 @@ impl Denotation {
                     } else {
                         None
                     };
-                    match swapped {
-                        Some(false) => (c, a, b, proof),
-                        Some(true) => (c, b, a, self.symmetry(c, a, b, proof)),
-                        None => {
-                            let from = self.fixed_scalar_term(left)?;
+                            match swapped {
+                                Some(false) => (c, a, b, proof),
+                                Some(true) => (c, b, a, self.symmetry(c, a, b, proof)),
+                                None => {
+                                    let from = self.fixed_scalar_term(left)?;
+                                    if self.arena.structurally_equal(a, from) {
+                                        (c, from, b, proof)
+                                    } else if self.arena.structurally_equal(b, from) {
+                                        (c, from, a, self.symmetry(c, a, b, proof))
+                                    } else {
+                                        return Ok(None);
+                                    }
+                                }
+                            }
+                        }
+                        Proposition::DeclarationIdentity(clause)
+                            if let Some((left, right)) = clause.float_projection_pair() =>
+                        {
+                            let subject = if matches!(left, ScalarTerm::IeeeFloatLiteral(_)) {
+                                right
+                            } else {
+                                left
+                            };
+                            let from = self.projected_float(subject)?;
+                            let id = self.denote(&node.conclusion)?;
+                            let Some((c, a, b)) = self.identity_parts(id) else {
+                                return Ok(None);
+                            };
                             if self.arena.structurally_equal(a, from) {
                                 (c, from, b, proof)
                             } else if self.arena.structurally_equal(b, from) {
@@ -1584,75 +1611,65 @@ impl Denotation {
                                 return Ok(None);
                             }
                         }
-                    }
-                }
-                Proposition::DeclarationIdentity(clause)
-                    if let Some((left, right)) = clause.float_projection_pair() =>
+                        Proposition::Truth
+                        | Proposition::Falsehood
+                        | Proposition::Atom(_)
+                        | Proposition::CpuSupports(_)
+                        | Proposition::LessThan(..)
+                        | Proposition::LessOrEqual(..)
+                        | Proposition::IntegerMathEqual(..)
+                        | Proposition::IntegerMathLessThan(..)
+                        | Proposition::IntegerMathLessOrEqual(..)
+                        | Proposition::IeeeFloatComparison { .. }
+                        | Proposition::ScalarIeeeFloatComparison { .. }
+                        | Proposition::StructuralCaseMembership { .. }
+                        | Proposition::Conjunction(_)
+                        | Proposition::Disjunction(_)
+                        | Proposition::Implication { .. }
+                        | Proposition::ContentConservation(_)
+                        | Proposition::FloatIntegerConversion(_)
+                        | Proposition::IeeeFloatIntegerExact { .. }
+                        | Proposition::IntegerIeeeFloatExact { .. }
+                        | Proposition::DeclarationIdentity(_)
+                        | Proposition::IsMere(_)
+                        | Proposition::Squash(_)
+                        | Proposition::Boxed(_)
+                        | Proposition::Universal { .. }
+                        | Proposition::PortWritten { .. }
+                        | Proposition::ModelSpecificWritten { .. } => return Ok(None),
+                    };
+                if self.arena.structurally_equal(from, to)
+                    || eqs.iter().any(|p: &Equation| p.from == from)
                 {
-                    let subject = if matches!(left, ScalarTerm::IeeeFloatLiteral(_)) {
-                        right
-                    } else {
-                        left
-                    };
-                    let from = self.projected_float(subject)?;
-                    let id = self.denote(&node.conclusion)?;
-                    let Some((c, a, b)) = self.identity_parts(id) else {
-                        return Ok(None);
-                    };
-                    if self.arena.structurally_equal(a, from) {
-                        (c, from, b, proof)
-                    } else if self.arena.structurally_equal(b, from) {
-                        (c, from, a, self.symmetry(c, a, b, proof))
-                    } else {
-                        return Ok(None);
-                    }
+                    continue;
                 }
-                Proposition::Truth
-                | Proposition::Falsehood
-                | Proposition::Atom(_)
-                | Proposition::CpuSupports(_)
-                | Proposition::LessThan(..)
-                | Proposition::LessOrEqual(..)
-                | Proposition::IntegerMathEqual(..)
-                | Proposition::IntegerMathLessThan(..)
-                | Proposition::IntegerMathLessOrEqual(..)
-                | Proposition::IeeeFloatComparison { .. }
-                | Proposition::ScalarIeeeFloatComparison { .. }
-                | Proposition::StructuralCaseMembership { .. }
-                | Proposition::Conjunction(_)
-                | Proposition::Disjunction(_)
-                | Proposition::Implication { .. }
-                | Proposition::ContentConservation(_)
-                | Proposition::FloatIntegerConversion(_)
-                | Proposition::IeeeFloatIntegerExact { .. }
-                | Proposition::IntegerIeeeFloatExact { .. }
-                | Proposition::DeclarationIdentity(_)
-                | Proposition::IsMere(_)
-                | Proposition::Squash(_)
-                | Proposition::Boxed(_)
-                | Proposition::Universal { .. }
-                | Proposition::PortWritten { .. }
-                | Proposition::ModelSpecificWritten { .. } => return Ok(None),
-            };
-            if self.arena.structurally_equal(from, to)
-                || eqs.iter().any(|p: &Equation| p.from == from)
-            {
-                continue;
+                if !projection
+                    && !matches!(
+                        self.arena.get(from),
+                        Term::Constant { .. } | Term::Apply { .. }
+                    )
+                {
+                    return Ok(None);
+                }
+                eqs.push(Equation {
+                    carrier: c,
+                    from,
+                    to,
+                    evidence: proof,
+                });
             }
-            if !projection
-                && !matches!(
-                    self.arena.get(from),
-                    Term::Constant { .. } | Term::Apply { .. }
-                )
-            {
+            Ok(Some(()))
+        })();
+        match build_eqs {
+            Ok(Some(())) => {}
+            Ok(None) => {
+                self.transport_eqs = eqs;
                 return Ok(None);
             }
-            eqs.push(Equation {
-                carrier: c,
-                from,
-                to,
-                evidence: proof,
-            });
+            Err(err) => {
+                self.transport_eqs = eqs;
+                return Err(err);
+            }
         }
         let mut rem = MAX_ELABORATION_NODES;
         let mut scratch_seen = std::mem::take(&mut self.transport_seen);
@@ -1675,6 +1692,7 @@ impl Denotation {
             &mut no_redex_version,
         );
         if let Err(err) = simplify_res {
+            self.transport_eqs = eqs;
             self.transport_seen = scratch_seen;
             self.transport_no_redex = scratch_no_redex;
             self.transport_no_redex_version = no_redex_version;
@@ -1745,6 +1763,7 @@ impl Denotation {
             }
             Ok(Some((np, ng, fwd, bwd)))
         })();
+        self.transport_eqs = eqs;
         self.transport_seen = scratch_seen;
         self.transport_no_redex = scratch_no_redex;
         self.transport_no_redex_version = no_redex_version;
@@ -1919,9 +1938,9 @@ impl Denotation {
                 replacements.extend(normalization_replacements);
                 let mut evidence = equations[equation_index].evidence;
                 let shifted_carrier =
-                    shift(&mut self.arena, equations[equation_index].carrier, 0, 1);
+                    shift(&mut self.arena, equations[equation_index].carrier, 0, 2);
                 let shifted_source_term =
-                    shift(&mut self.arena, equations[equation_index].from, 0, 1);
+                    shift(&mut self.arena, equations[equation_index].from, 0, 2);
                 for replacement in replacements {
                     let identity_context =
                         self.id(shifted_carrier, shifted_source_term, replacement.context);
@@ -2050,8 +2069,8 @@ impl Denotation {
             }
             replacements.extend(normalization_replacements);
             let mut evidence = equations[equation_index].evidence;
-            let shifted_carrier = shift(&mut self.arena, equations[equation_index].carrier, 0, 1);
-            let shifted_source_term = shift(&mut self.arena, equations[equation_index].from, 0, 1);
+            let shifted_carrier = shift(&mut self.arena, equations[equation_index].carrier, 0, 2);
+            let shifted_source_term = shift(&mut self.arena, equations[equation_index].from, 0, 2);
             for replacement in replacements {
                 let identity_context =
                     self.id(shifted_carrier, shifted_source_term, replacement.context);
@@ -2161,10 +2180,12 @@ impl Denotation {
         } else {
             (from, to, eq)
         };
-        let body = shift(&mut self.arena, rep.context, 0, 1);
-        self.id_elim(carrier, from, to, eq, ev, body)
+        self.id_elim(carrier, from, to, eq, ev, rep.context)
     }
 
+    /// Builds `(rewritten, motive_body)` in one pass with free variables at or above `depth`
+    /// shifted by `+2` and the replaced hole placed at `var(depth + 1)`, leaving `var(depth)`
+    /// reserved for the `IdElim` proof binder so `replace_evidence` needs no second `shift`.
     pub(super) fn replacement_context_memo(
         &mut self,
         original_term: TermHandle,
@@ -2178,7 +2199,10 @@ impl Denotation {
                 return Ok(None);
             };
             *remaining_budget = next_budget;
-            return Ok(Some((equation.to, self.var(depth))));
+            let hole = depth
+                .checked_add(1)
+                .ok_or(BoundedDenotationError::DepthLimitExceeded)?;
+            return Ok(Some((equation.to, self.var(hole))));
         }
         // A closed binary numeral has no free variables and cannot strictly
         // contain a non-literal `equation.from`, so skip walking its bit spine.
@@ -2198,9 +2222,9 @@ impl Denotation {
                 *remaining_budget = next_budget;
                 let shifted_position = if variable_position >= depth {
                     // Variables at or above `depth` refer outside the binders we walked
-                    // under, so we bump them by 1 to make room for the `IdElim` motive binder.
+                    // under, so we bump them by 2 to make room for both `IdElim` motive binders.
                     variable_position
-                        .checked_add(1)
+                        .checked_add(2)
                         .ok_or(BoundedDenotationError::DepthLimitExceeded)?
                 } else {
                     variable_position

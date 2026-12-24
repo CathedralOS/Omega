@@ -581,6 +581,9 @@ pub(super) struct Denotation {
     pub(super) transport_no_redex: equality::transport::DenseIndexSet,
     pub(super) transport_no_redex_version: u64, // `u64::MAX` when `transport_no_redex` was just reset; otherwise matches `transport_no_redex_version()`.
     pub(super) transport_replacements: equality::transport::ReplacementTable,
+    pub(super) transport_eqs: Vec<equality::Equation>, // Recycled scratch buffer for `compositional_transport`.
+    pub(super) no_inhabitant: equality::transport::DenseIndexSet, // Handles proved uninhabited at `no_inhabitant_version`.
+    pub(super) no_inhabitant_version: u64, // `u64::MAX` when `no_inhabitant` was just reset; otherwise matches `transport_no_redex_version()`.
 }
 
 impl Denotation {
@@ -624,6 +627,9 @@ impl Denotation {
         self.transport_no_redex.reset_for_arena(&self.arena);
         self.transport_no_redex_version = u64::MAX;
         self.transport_replacements.reset_bounded();
+        self.transport_eqs.clear();
+        self.no_inhabitant.reset_for_arena(&self.arena);
+        self.no_inhabitant_version = u64::MAX;
     }
 
     pub(super) fn reset_for_checked_integer_prefix(
@@ -654,6 +660,9 @@ impl Denotation {
         self.transport_no_redex.reset_for_arena(&self.arena);
         self.transport_no_redex_version = u64::MAX;
         self.transport_replacements.reset_bounded();
+        self.transport_eqs.clear();
+        self.no_inhabitant.reset_for_arena(&self.arena);
+        self.no_inhabitant_version = u64::MAX;
     }
 
     pub(super) fn reset_empty(&mut self) {
@@ -673,6 +682,9 @@ impl Denotation {
         self.transport_no_redex.reset_for_arena(&self.arena);
         self.transport_no_redex_version = u64::MAX;
         self.transport_replacements.reset_bounded();
+        self.transport_eqs.clear();
+        self.no_inhabitant.reset_for_arena(&self.arena);
+        self.no_inhabitant_version = u64::MAX;
     }
 
     pub(super) fn new_in(mut arena: TermArena, declarations: Vec<Declaration>) -> Self {
@@ -687,6 +699,7 @@ impl Denotation {
         };
         let transport_seen = equality::transport::DenseIndexSet::for_arena(&arena);
         let transport_no_redex = equality::transport::DenseIndexSet::for_arena(&arena);
+        let no_inhabitant = equality::transport::DenseIndexSet::for_arena(&arena);
         Self {
             arena,
             type_zero,
@@ -703,6 +716,9 @@ impl Denotation {
             transport_no_redex,
             transport_no_redex_version: u64::MAX,
             transport_replacements: equality::transport::ReplacementTable::default(),
+            transport_eqs: Vec::new(),
+            no_inhabitant,
+            no_inhabitant_version: u64::MAX,
         }
     }
 
