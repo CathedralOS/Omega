@@ -182,6 +182,11 @@ pub(super) fn payload_contract_at_cut(
                             matches!(call.target, DescriptorInvocationTarget::Machine(_))
                         }) =>
                     {
+                        let exposed_at_call = if machine.private_storage.no_native_write_reach {
+                            analysis.direct_call_exposed_roots(identity, current)
+                        } else {
+                            None
+                        };
                         retirement::filter_private_grants(
                             types,
                             machine,
@@ -193,6 +198,9 @@ pub(super) fn payload_contract_at_cut(
                                     .unexposed_locals
                                     .binary_search(&root)
                                     .is_ok()
+                                    || exposed_at_call.as_ref().is_some_and(|exposed| {
+                                        exposed.binary_search(&root).is_err()
+                                    })
                             },
                             retirement::GrantSource::UnknownCall,
                         );

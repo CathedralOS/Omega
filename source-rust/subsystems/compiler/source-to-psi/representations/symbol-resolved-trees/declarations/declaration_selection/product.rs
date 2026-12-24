@@ -436,8 +436,8 @@ impl NativeBindingFormation {
         Ok(NativeBindingSource {
             producer: NativeBindingProducer {
                 package,
-                declaration_path: self.declaration_path.clone(),
-                callable_identity: self.callable_identity.clone(),
+                declaration_path: std::sync::Arc::from(self.declaration_path.as_str()),
+                callable_identity: std::sync::Arc::from(self.callable_identity.as_str()),
             },
             requirement_path: operand.path.clone(),
             source_occurrence_digest: self.source_occurrence_digest,

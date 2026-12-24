@@ -1095,6 +1095,8 @@ struct KnownScratch {
     selected_applications: Vec<(DefinitionSubject, usize)>,
     bool_states: Vec<(ValueId, u8)>,
     inactive_implications: Vec<bool>,
+    fast_eq_map: Vec<Option<usize>>,
+    fast_child_equations: Vec<usize>,
 }
 
 impl KnownScratch {
@@ -1189,6 +1191,16 @@ impl KnownScratch {
             self.inactive_implications = Vec::new();
         } else {
             self.inactive_implications.clear();
+        }
+        if self.fast_eq_map.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.fast_eq_map = Vec::new();
+        } else {
+            self.fast_eq_map.clear();
+        }
+        if self.fast_child_equations.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.fast_child_equations = Vec::new();
+        } else {
+            self.fast_child_equations.clear();
         }
         KNOWN_SCRATCH.with(|cell| {
             if let Ok(mut slot) = cell.try_borrow_mut() {
@@ -1300,6 +1312,7 @@ impl<'source> Known<'source> {
         base_assumption_index: usize,
         facts: &mut Vec<Fact<'source>>,
     ) {
+        let start = facts.len();
         let mut scratch = KnownScratch::acquire();
         scratch.conjuncts.clear();
         for (offset, &premise) in premises.iter().enumerate() {
@@ -1311,6 +1324,17 @@ impl<'source> Known<'source> {
                 facts,
                 &mut scratch.conjuncts,
             );
+        }
+        let end = facts.len();
+        for index in start..end {
+            if let Some(proposition) = integer_equality(facts[index].proposition()) {
+                facts.push(Fact {
+                    proof_cell: ProofCell::new(),
+                    proposition: FactProp::Shared(Arc::new(proposition)),
+                    origin: Origin::IntegerEquality { premise: index },
+                    axiom: None,
+                });
+            }
         }
         scratch.release();
     }
@@ -2489,17 +2513,32 @@ impl<'source> Known<'source> {
                 has_app_equations,
             );
         }
-        let mut fast_eq_map = branch.as_ref().and_then(|scope| {
-            scope.build_fast_equation_map(&self.facts, &self.equations, defined, has_app_equations)
+        let mut has_fast_eq_map = branch.as_ref().is_some_and(|scope| {
+            scope.build_fast_equation_map_into(
+                &self.facts,
+                &self.equations,
+                defined,
+                has_app_equations,
+                &mut scratch.fast_eq_map,
+            )
         });
+        let fast_eq_map = &scratch.fast_eq_map;
+        let fast_child_equations = &mut scratch.fast_child_equations;
         let mut transport = TransportInputs::new(self.equations.len());
         let undefined_ids = &mut scratch.undefined_ids;
         undefined_ids.clear();
         while let Some(index) = pending.pop_front() {
             queued[index] = false;
-            if let (Some(eq_map), Some(scope)) = (&fast_eq_map, branch.as_deref_mut())
-                && let Some(fast) =
-                    scope.try_fast_inherit(index, &self.facts, &self.equations, defined, eq_map)
+            if has_fast_eq_map
+                && let Some(scope) = branch.as_deref_mut()
+                && let Some(fast) = scope.try_fast_inherit(
+                    index,
+                    &self.facts,
+                    &self.equations,
+                    defined,
+                    fast_eq_map,
+                    fast_child_equations,
+                )
             {
                 for &id in fast.undefined {
                     push_user(&mut user_heads, user_nodes, id, index);
@@ -2510,7 +2549,7 @@ impl<'source> Known<'source> {
                             index,
                             index,
                             &self.equations,
-                            &fast.child_equations,
+                            fast_child_equations,
                             fast.undefined,
                         );
                         continue;
@@ -2521,8 +2560,7 @@ impl<'source> Known<'source> {
                     } => {
                         let origin = Origin::Transport {
                             premise: index,
-                            equalities: fast
-                                .child_equations
+                            equalities: fast_child_equations
                                 .iter()
                                 .map(|&eq_idx| self.equations[eq_idx])
                                 .collect(),
@@ -2551,7 +2589,7 @@ impl<'source> Known<'source> {
                             index,
                             result,
                             &self.equations,
-                            &fast.child_equations,
+                            fast_child_equations,
                             fast.undefined,
                         );
                         self.integer_equalities(first, defined);
@@ -2615,7 +2653,7 @@ impl<'source> Known<'source> {
                                 })
                             {
                                 self.equations.push(derived);
-                                fast_eq_map = None;
+                                has_fast_eq_map = false;
                                 scope.mark_application_equations();
                                 continue;
                             }
@@ -2856,7 +2894,7 @@ impl<'source> Known<'source> {
                     })
                 {
                     self.equations.push(derived);
-                    fast_eq_map = None;
+                    has_fast_eq_map = false;
                     if let Some(scope) = branch.as_deref_mut() {
                         scope.mark_application_equations();
                     }
@@ -2883,4 +2921,187 @@ impl<'source> Known<'source> {
         }
         transport
     }
+
+    /// Flat linked-list index mapping each `ValueId` to the non-axiom facts in
+    /// `facts[..base_len]` that mention it. Built lazily once per `Prover` on
+    /// the first incremental `Value == Literal` case split.
+    pub(crate) fn build_fact_users(
+        facts: &[Fact<'_>],
+        definitions: &ValueRows<Option<usize>>,
+    ) -> FactUserIndex {
+        const EMPTY_NODE: u32 = u32::MAX;
+        let mut heads = definitions.like(EMPTY_NODE);
+        let mut nodes: Vec<(u32, u32)> = Vec::with_capacity(facts.len() * 2);
+        for (fact_idx, fact) in facts.iter().enumerate() {
+            if fact.axiom.is_some() {
+                continue;
+            }
+            let fact_u32 = fact_idx as u32;
+            fact.proposition().visit_value_ids(|id| {
+                if let Some(head) = heads.get_mut(id)
+                    && (*head == EMPTY_NODE || nodes[*head as usize].0 != fact_u32)
+                {
+                    let next = *head;
+                    *head = nodes.len() as u32;
+                    nodes.push((fact_u32, next));
+                }
+            });
+        }
+        FactUserIndex {
+            base_len: facts.len(),
+            heads,
+            nodes,
+        }
+    }
+
+    /// Incrementally normalize only the facts mentioning `new_def_ids` after
+    /// appending `Value == Literal` branch definitions in place. Returns `false`
+    /// (so the caller rewinds in O(1) and falls back to `Prover::prepare`) if
+    /// normalization triggers a cascading definition, application equation, or
+    /// implication discharge.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn normalize_incremental_branch(
+        context: &PropositionContext,
+        facts: &mut Vec<Fact<'_>>,
+        equations: &[usize],
+        definitions: &ValueRows<Option<usize>>,
+        transport: &mut TransportInputs,
+        fact_users: &FactUserIndex,
+        new_def_ids: &[ValueId],
+        parent_len: usize,
+        implication_indices: &[usize],
+    ) -> bool {
+        let mut affected: Vec<usize> = Vec::with_capacity(16);
+        for &id in new_def_ids {
+            if let Some(&head) = fact_users.heads.get(id) {
+                let mut cursor = head;
+                while cursor != u32::MAX {
+                    let (fact_u32, next) = fact_users.nodes[cursor as usize];
+                    affected.push(fact_u32 as usize);
+                    cursor = next;
+                }
+            }
+        }
+        let scan_tail_end = facts.len();
+        for (fact_idx, fact) in facts
+            .iter()
+            .enumerate()
+            .take(scan_tail_end)
+            .skip(fact_users.base_len)
+        {
+            if fact.axiom.is_some() {
+                continue;
+            }
+            if fact
+                .proposition()
+                .any_value_id(|id| new_def_ids.contains(&id))
+            {
+                affected.push(fact_idx);
+            }
+        }
+        if affected.len() > 1 {
+            affected.sort_unstable();
+            affected.dedup();
+        }
+        let mut conjuncts: Vec<usize> = Vec::new();
+        for idx in affected {
+            if idx >= scan_tail_end {
+                continue;
+            }
+            let prop = facts[idx].proposition();
+            if facts[idx].axiom.is_some() {
+                continue;
+            }
+            if let Proposition::Equal(ScalarTerm::Value { id, .. }, _) = prop
+                && let Some(Some(eq_idx)) = definitions.get(*id)
+                && facts[equations[*eq_idx]].proposition() == prop
+            {
+                continue;
+            }
+            Self::transport_inputs(facts, equations, prop, definitions, transport);
+            if !transport.matched {
+                continue;
+            }
+            let Ok(derived) = check_value_equality_denotation(
+                context,
+                prop,
+                transport
+                    .selected
+                    .iter()
+                    .map(|&eq_idx| facts[equations[eq_idx]].proposition()),
+            ) else {
+                continue;
+            };
+            if derived == *prop {
+                continue;
+            }
+            let origin = Origin::Transport {
+                premise: idx,
+                equalities: transport
+                    .selected
+                    .iter()
+                    .map(|&eq_idx| equations[eq_idx])
+                    .collect(),
+            };
+            let first = facts.len();
+            flatten_owned(derived, origin, None, facts, &mut conjuncts);
+            let after_flatten = facts.len();
+            for derived_idx in first..after_flatten {
+                let derived_prop = facts[derived_idx].proposition();
+                // Any derived fact that could add a new definition, discharge
+                // an implication, or match an existing implication's premise
+                // aborts the fast path so the caller rewinds and runs `Prover::prepare`.
+                let matches_implication = implication_indices.iter().any(|&imp_idx| {
+                    matches!(
+                        facts[imp_idx].proposition(),
+                        Proposition::Implication { premise, .. }
+                            if premise.as_ref() == derived_prop
+                    )
+                });
+                if matches_implication
+                    || is_branch_fact(derived_prop)
+                    || matches!(
+                        derived_prop,
+                        Proposition::Implication { .. }
+                            | Proposition::Equal(
+                                ScalarTerm::Application { .. },
+                                semantic_vocabulary::scalar_integer_literal!()
+                                    | ScalarTerm::Boolean(_)
+                                    | ScalarTerm::IeeeFloatLiteral(_)
+                            )
+                            | Proposition::Equal(
+                                ScalarTerm::Value {
+                                    scalar_type: ScalarType::Integer(_),
+                                    ..
+                                },
+                                ScalarTerm::Value {
+                                    scalar_type: ScalarType::Integer(_),
+                                    ..
+                                }
+                            )
+                    )
+                {
+                    return false;
+                }
+                if let Some(int_eq) = integer_equality(derived_prop) {
+                    facts.push(Fact {
+                        proof_cell: ProofCell::new(),
+                        proposition: FactProp::Shared(Arc::new(int_eq)),
+                        origin: Origin::IntegerEquality {
+                            premise: derived_idx,
+                        },
+                        axiom: None,
+                    });
+                }
+            }
+        }
+        let _ = parent_len;
+        true
+    }
+}
+
+pub(crate) struct FactUserIndex {
+    pub(crate) base_len: usize,
+    heads: ValueRows<u32>,
+    nodes: Vec<(u32, u32)>,
 }

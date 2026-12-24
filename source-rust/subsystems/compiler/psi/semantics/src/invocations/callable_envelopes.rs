@@ -181,7 +181,7 @@ pub fn named_invocation_path(
                     field.id == *id && !field.relevance.is_erased()
                 })?;
                 named.push(NamedStep::Field(
-                    module.identities.text(field.identity)?.to_owned(),
+                    module.identities.text(field.identity)?.into(),
                 ));
                 current = match field.field_type {
                     StructuralFieldType::Structural(id) => Some(id),
@@ -195,7 +195,7 @@ pub fn named_invocation_path(
                     })?;
                 case_fields = Some(case.fields.as_slice());
                 named.push(NamedStep::Case(
-                    module.identities.text(case.identity)?.to_owned(),
+                    module.identities.text(case.identity)?.into(),
                 ));
             }
             DescriptorPathSegment::FixedIndex(index) if case_fields.is_none() => {

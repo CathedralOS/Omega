@@ -492,7 +492,7 @@ pub(super) fn filter_private_grants(
                 independent
                     && storage.typed_memory
                     && storage.no_native_write_reach
-                    && storage.unexposed_locals.binary_search(root).is_ok()
+                    && (storage.unexposed_locals.binary_search(root).is_ok() || unexposed(*root))
             }
             GrantSource::ProviderAccessViewStore => {
                 independent && storage.typed_memory && storage.no_native_write_reach

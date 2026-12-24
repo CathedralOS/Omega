@@ -28,6 +28,7 @@ use {installation_admission}/guards/arrival.omg as inst_arrival;
 use {installation_admission}/resources/cpu.omg as inst_cpu;
 use {native_provider_admission}/admission_and_handles.omg as prov_admission;
 use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as seb;
+use {provider_admission_source_imports}/source_imports.omg as imports;
 use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as catalog;
 use {provider_correspondence}/bodies.omg as prov_bodies;
 use {provider_correspondence}/boundary.omg as prov_boundary;
@@ -944,7 +945,7 @@ public machine test_installation_provider_and_binding_admission(
     source_digest[0] = 31u8;
     mutable source_locator: [u8; 32];
     source_locator[0] = 20u8;
-    let source_plans: [|seb|::PlanRow; 1] = [|seb|::PlanRow { requirement: 1u32, commitment: source_digest, binding: |seb|::Binding::Import { locator_digest: source_locator, stack_bytes: 4096 } }];
+    let selected: [|seb|::PlanRow; 1] = [|seb|::PlanRow { requirement: 1u32, commitment: source_digest, binding: |seb|::Binding::Import { locator_digest: source_locator, stack_bytes: 4096 } }];
     let source_demands: [u32; 1] = [1u32];
     mutable source_slots: [|seb|::Demand; 2];
     mutable source_settlements: [|seb|::Settlement; 1];
@@ -952,7 +953,7 @@ public machine test_installation_provider_and_binding_admission(
     match |seb|::prepare_source_evaluated_bindings(
             "io::log",
             @source_names[..],
-            @source_plans[..],
+            @selected[..],
             @source_demands[..],
             @mutable source_slots[..],
             @mutable source_settlements[..]
@@ -960,6 +961,42 @@ public machine test_installation_provider_and_binding_admission(
         |seb|::Result::Prepared { count } -> require_true(count == 1),
         _ -> require_true(false)
     };
+
+    let source_boundaries: [|imports|::BoundaryInfo; 1] = [|imports|::BoundaryInfo { boundary_id: 1, has_identity: true, requirement_id: 10, has_abi: true, abi_id: 500, abi_requirement_id: 100 }];
+    let source_operations: [|imports|::PlanOp; 2] = [
+        |imports|::PlanOp {
+            machine_id: 2,
+            site_id: 20,
+            kind: |imports|::OP_BOUNDARY_CALL,
+            boundary_id: 1
+        },
+        |imports|::PlanOp {
+            machine_id: 2,
+            site_id: 21,
+            kind: |imports|::OP_EXTERNAL_COMPLETION,
+            boundary_id: 1
+        }
+    ];
+    let source_targets: [|imports|::RequirementTarget; 1] = [|imports|::RequirementTarget { source_requirement_id: 10, expected_requirement_id: 1, has_expected_fingerprint: true, expected_fingerprint: 77 }];
+    mutable source_plans: [|imports|::SelectedPlanRow; 1];
+    source_plans[0].selected = selected[0];
+    source_plans[0].plan_fingerprint = 77;
+    source_plans[0].has_calling_signature = true;
+    source_plans[0].calling_signature = 500;
+    source_plans[0].declared_requirement_id = 100;
+    let source_externals: [|imports|::ExternalRow; 1] = [|imports|::ExternalRow { requirement_id: 1, boundary_entry_plan_id: 400 }];
+    let source_calling: [|imports|::InstalledCallingRow; 0] = [];
+    let source_callbacks: [|imports|::CallbackProposal; 0] = [];
+    let source_mechanisms: [|imports|::AdmittedMechanismRow; 1] = [|imports|::AdmittedMechanismRow { boundary_id: 1, selected_row_idx: 0, mechanism: |imports|::Mechanism::Foreign { boundary_entry_plan_id: 400 } }];
+    let source_clocks: [u64; 0] = [];
+    mutable bound_scratch: [|imports|::BoundaryInfo; 1];
+    mutable site_scratch: [|imports|::CallbackSiteEntry; 1];
+    mutable demand_scratch: [|imports|::DemandedRow; 1];
+    mutable key_scratch: [|imports|::ExpectedReqKey; 1];
+    mutable derived_mechanisms: [|imports|::AdmittedMechanismRow; 1];
+    mutable derived_clocks: [u64; 1];
+    mutable selected_rows: [|seb|::PlanRow; 1];
+    mutable demand_keys: [u32; 1];
 
     let caller_id: u64 = 900u64;
     let body_id: |prov_callbacks|::CallbackBodyIdentity = |prov_callbacks|::CallbackBodyIdentity {
@@ -1182,8 +1219,23 @@ public machine test_installation_provider_and_binding_admission(
         @mutable selected_providers[..],
         "io::log",
         @source_names[..],
+        @source_boundaries[..],
+        @source_operations[..],
+        @source_targets[..],
         @source_plans[..],
-        @source_demands[..],
+        @source_externals[..],
+        @source_calling[..],
+        @source_callbacks[..],
+        @source_mechanisms[..],
+        @source_clocks[..],
+        @mutable bound_scratch[..],
+        @mutable site_scratch[..],
+        @mutable demand_scratch[..],
+        @mutable key_scratch[..],
+        @mutable derived_mechanisms[..],
+        @mutable derived_clocks[..],
+        @mutable selected_rows[..],
+        @mutable demand_keys[..],
         @source_settlements[..],
         @mutable source_slots[..],
         @mutable source_prepared[..],
@@ -1237,6 +1289,82 @@ public machine test_installation_provider_and_binding_admission(
     );
     require_true(boundary2_ok.admitted && boundary2_ok.status == |driver|::VER_OK && boundary2_ok.subpackages_verified == 5u64);
 
+    // Only the selected declaration changes. The submitted settlement still
+    // agrees with the selected import, but its ABI is no longer admissible.
+    source_plans[0].calling_signature = 501;
+    let wrong_source: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_provider_admission_gates(
+        install_input.program,
+        @review_boundaries[..],
+        @mech_boundaries[..],
+        @native_bind_boundaries[..],
+        |si|::InstallationPlan { plan_psi: 500, plan_entry: 2, is_wasm: false },
+        @interrupt_reached[..],
+        @interrupt_boundaries[..],
+        @interrupt_operations[..],
+        @interrupt_registrations[..],
+        @interrupt_callbacks[..],
+        @interrupt_helpers[..],
+        @interrupt_proposals[..],
+        @entry_bodies[..],
+        @entry_formals[..],
+        @entry_applications[..],
+        @entry_occurrences[..],
+        @entry_thunk_formals[..],
+        @entry_parameters[..],
+        @entry_calling[..],
+        @entry_expected[..],
+        @entry_abis[..],
+        @mutable entry_requests[..],
+        @mutable entry_body_index[..],
+        @mutable entry_placement_index[..],
+        @mutable entry_bindings[..],
+        @mutable entry_plans[..],
+        @mutable entry_scratch[..],
+        @mutable entry_admitted[..],
+        @mutable entry_ordinals[..],
+        @interrupt_registrars[..],
+        @interrupt_binders[..],
+        @mutable scratch_boundary_index[..],
+        @mutable scratch_reached[..],
+        @mutable scratch_covered[..],
+        @mutable scratch_operation_index[..],
+        @mutable scratch_registration_index[..],
+        @mutable scratch_callback_index[..],
+        @mutable scratch_admitted_applications[..],
+        @mutable scratch_admitted_placements[..],
+        make_digest32(9u8),
+        make_digest32(9u8),
+        @prov_cands[..],
+        @sel_adapters[..],
+        @mutable candidate_scratch[..],
+        @mutable adapter_scratch[..],
+        @mutable selected_providers[..],
+        "io::log",
+        @source_names[..],
+        @source_boundaries[..],
+        @source_operations[..],
+        @source_targets[..],
+        @source_plans[..],
+        @source_externals[..],
+        @source_calling[..],
+        @source_callbacks[..],
+        @source_mechanisms[..],
+        @source_clocks[..],
+        @mutable bound_scratch[..],
+        @mutable site_scratch[..],
+        @mutable demand_scratch[..],
+        @mutable key_scratch[..],
+        @mutable derived_mechanisms[..],
+        @mutable derived_clocks[..],
+        @mutable selected_rows[..],
+        @mutable demand_keys[..],
+        @source_settlements[..],
+        @mutable source_slots[..],
+        @mutable source_prepared[..]
+    );
+    require_true(!wrong_source.passed && wrong_source.status_code == |admission_verifier|::PROV_ADM_ERR_SOURCE_IMPORTS);
+    source_plans[0].calling_signature = 500;
+
     // A self-consistent plan cannot authorize an installation in another program.
     require_true(selected_providers[0].candidate_machine == 41 && selected_providers[0].provider_declaration == 20);
     let wrong_program: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_provider_admission_gates(
@@ -1288,8 +1416,23 @@ public machine test_installation_provider_and_binding_admission(
         @mutable selected_providers[..],
         "io::log",
         @source_names[..],
+        @source_boundaries[..],
+        @source_operations[..],
+        @source_targets[..],
         @source_plans[..],
-        @source_demands[..],
+        @source_externals[..],
+        @source_calling[..],
+        @source_callbacks[..],
+        @source_mechanisms[..],
+        @source_clocks[..],
+        @mutable bound_scratch[..],
+        @mutable site_scratch[..],
+        @mutable demand_scratch[..],
+        @mutable key_scratch[..],
+        @mutable derived_mechanisms[..],
+        @mutable derived_clocks[..],
+        @mutable selected_rows[..],
+        @mutable demand_keys[..],
         @source_settlements[..],
         @mutable source_slots[..],
         @mutable source_prepared[..]
@@ -1347,8 +1490,23 @@ public machine test_installation_provider_and_binding_admission(
         @mutable selected_providers[..],
         "io::log",
         @source_names[..],
+        @source_boundaries[..],
+        @source_operations[..],
+        @source_targets[..],
         @source_plans[..],
-        @source_demands[..],
+        @source_externals[..],
+        @source_calling[..],
+        @source_callbacks[..],
+        @source_mechanisms[..],
+        @source_clocks[..],
+        @mutable bound_scratch[..],
+        @mutable site_scratch[..],
+        @mutable demand_scratch[..],
+        @mutable key_scratch[..],
+        @mutable derived_mechanisms[..],
+        @mutable derived_clocks[..],
+        @mutable selected_rows[..],
+        @mutable demand_keys[..],
         @source_settlements[..],
         @mutable source_slots[..],
         @mutable source_prepared[..]

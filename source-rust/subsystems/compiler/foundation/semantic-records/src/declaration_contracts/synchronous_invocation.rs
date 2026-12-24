@@ -1,11 +1,13 @@
 // Defines portable synchronous invocation paths and call targets with signature-bounds and canonical-order validation.
 
+use std::sync::Arc;
+
 /// Names in a published invocation step survive moving a declaration between artifacts.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum InvocationStep {
-    Field(String),
+    Field(Arc<str>),
     FixedIndex(u64),
-    Case(String),
+    Case(Arc<str>),
     Referent,
     /// Any element of a collection view or fixed array (for example
     /// `readers[i].read` on `readers: @mutable [Reader]`).
@@ -120,7 +122,7 @@ impl<S> SynchronousInvocation<S> {
     }
 }
 
-impl SynchronousInvocation<String> {
+impl<S: AsRef<str> + Ord> SynchronousInvocation<S> {
     pub fn validate_entries(entries: &[Self], parameter_count: usize) -> Result<(), &'static str> {
         // Strict ascending order (`pair[0] < pair[1]`) enforces both canonical
         // sorting and deduplication in one pass.
@@ -129,7 +131,7 @@ impl SynchronousInvocation<String> {
         }
         for entry in entries {
             entry.validate_parameter(parameter_count)?;
-            if entry.service().is_some_and(|name| name.is_empty()) {
+            if entry.service().is_some_and(|name| name.as_ref().is_empty()) {
                 return Err("synchronous invocation has an empty service identity");
             }
         }

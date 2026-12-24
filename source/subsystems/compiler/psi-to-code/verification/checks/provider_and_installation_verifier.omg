@@ -10,7 +10,8 @@ use {installation_admission}/guards/arrival.omg as inst_arrival;
 use {installation_admission}/resources/cpu.omg as inst_cpu;
 use {native_provider_admission}/admission_and_handles.omg as prov_admission;
 use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as seb;
-use {provider_admission_source_evaluated_bindings}/verify_settlements.omg as source_evidence;
+use {provider_admission_source_imports}/source_imports.omg as imports;
+use checks/source_executions.omg as source_evidence;
 use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as catalog;
 use {provider_correspondence}/boundary.omg as prov_boundary;
 use {provider_correspondence}/callbacks/callbacks.omg as prov_callbacks;
@@ -291,8 +292,23 @@ public machine verify_provider_admission_gates(
     selected_providers: @mutable [|catalog|::CandidateRow],
     source_text: @[u8],
     source_names: @[|seb|::Name],
-    source_plans: @[|seb|::PlanRow],
-    source_demands: @[u32],
+    source_boundaries: @[|imports|::BoundaryInfo],
+    source_operations: @[|imports|::PlanOp],
+    source_targets: @[|imports|::RequirementTarget],
+    source_plans: @[|imports|::SelectedPlanRow],
+    source_externals: @[|imports|::ExternalRow],
+    source_calling: @[|imports|::InstalledCallingRow],
+    source_callbacks: @[|imports|::CallbackProposal],
+    source_mechanisms: @[|imports|::AdmittedMechanismRow],
+    source_clocks: @[u64],
+    bound_scratch: @mutable [|imports|::BoundaryInfo],
+    site_scratch: @mutable [|imports|::CallbackSiteEntry],
+    demand_scratch: @mutable [|imports|::DemandedRow],
+    key_scratch: @mutable [|imports|::ExpectedReqKey],
+    derived_mechanisms: @mutable [|imports|::AdmittedMechanismRow],
+    derived_clocks: @mutable [u64],
+    selected_rows: @mutable [|seb|::PlanRow],
+    demand_keys: @mutable [u32],
     source_settlements: @[|seb|::Settlement],
     source_slots: @mutable [|seb|::Demand],
     source_prepared: @mutable [|seb|::Settlement]
@@ -376,10 +392,28 @@ public machine verify_provider_admission_gates(
                                 true -> refused(PROV_ADM_ERR_CANDIDATE_SELECTION, select_result.status),
                                 false -> {
                                     let valid: bool8 = |source_evidence|::verify(
+                                        review_boundaries,
+                                        mechanism_boundaries,
+                                        native_binding_boundaries,
                                         source_text,
                                         source_names,
+                                        source_boundaries,
+                                        source_operations,
+                                        source_targets,
                                         source_plans,
-                                        source_demands,
+                                        source_externals,
+                                        source_calling,
+                                        source_callbacks,
+                                        source_mechanisms,
+                                        source_clocks,
+                                        bound_scratch,
+                                        site_scratch,
+                                        demand_scratch,
+                                        key_scratch,
+                                        derived_mechanisms,
+                                        derived_clocks,
+                                        selected_rows,
+                                        demand_keys,
                                         source_settlements,
                                         source_slots,
                                         source_prepared

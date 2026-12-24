@@ -97,7 +97,7 @@ impl PackageBuildHandoff {
                 requirement_identity: declaration.requirement_identity.clone(),
                 service_declaration: declaration.service_declaration,
                 target: target_name.to_owned(),
-                producer_identity: declaration.source.producer.callable_identity.clone(),
+                producer_identity: declaration.source.producer.callable_identity.to_string(),
                 supplier_package: self.package(),
                 source_occurrence_digest: declaration.source.source_occurrence_digest,
                 locator: intent.locator.clone(),

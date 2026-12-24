@@ -1201,7 +1201,8 @@ impl<'a> Prover<'a> {
             crate::known::Fact::share_proof_cells(&mut self.facts);
             self.proof_cells_shared = true;
         }
-        let fast_branch_eligible = !self.has_application_equations && {
+        let mut new_def_ids: Vec<ValueId> = Vec::new();
+        let mut fast_branch_eligible = !self.has_application_equations && {
             let mut eligible = true;
             let mut stack: Vec<&Proposition> = Vec::with_capacity(premises.len());
             for &premise in premises {
@@ -1214,14 +1215,45 @@ impl<'a> Prover<'a> {
                             stack.push(conjunct);
                         }
                     }
-                    Proposition::Equal(..)
-                    | Proposition::IntegerMathEqual(..)
-                    | Proposition::Implication { .. }
-                    | Proposition::DeclarationIdentity(_) => {
+                    Proposition::Equal(
+                        ScalarTerm::Value { id, .. },
+                        semantic_vocabulary::scalar_integer_literal!()
+                        | ScalarTerm::Boolean(_)
+                        | ScalarTerm::IeeeFloatLiteral(_),
+                    ) => {
+                        if !self.arrival_equations.is_empty()
+                            || self.definitions.get(*id) != Some(&None)
+                            || new_def_ids.contains(id)
+                            || (self.has_implications
+                                && self.implications().positions.iter().any(|&(_, imp_idx)| {
+                                    matches!(
+                                        self.facts[imp_idx].proposition(),
+                                        Proposition::Implication { premise, .. }
+                                            if premise.as_ref() == part
+                                    )
+                                }))
+                        {
+                            eligible = false;
+                            break;
+                        }
+                        new_def_ids.push(*id);
+                    }
+                    Proposition::Equal(left, right)
+                        if matches!(
+                            left,
+                            ScalarTerm::Value { .. } | ScalarTerm::Application { .. }
+                        ) || matches!(right, ScalarTerm::Application { .. }) =>
+                    {
                         eligible = false;
                         break;
                     }
-                    Proposition::Truth
+                    Proposition::Implication { .. } | Proposition::DeclarationIdentity(_) => {
+                        eligible = false;
+                        break;
+                    }
+                    Proposition::Equal(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::Truth
                     | Proposition::Falsehood
                     | Proposition::Atom(_)
                     | Proposition::CpuSupports(_)
@@ -1263,11 +1295,11 @@ impl<'a> Prover<'a> {
             }
             eligible
         };
+        let mut defined_undo: Vec<ValueId> = Vec::new();
+        let mut prepared_fast_branch: Option<(usize, usize, usize, usize)> = None;
         if fast_branch_eligible {
-            // In-place watermark push/prove/rewind: zero `Vec<Fact>` clones,
-            // zero `Arc` refcount churn, and all parent lazy indexes stay hot.
-            self.activity.started = self.activity.started.saturating_add(1);
             let parent_len = self.facts.len();
+            let parent_eq_len = self.equations.len();
             let local_watermark = self.assumptions.local.len();
             let saved_scoped_depth = std::mem::replace(&mut self.assumptions.scoped_depth, 0);
             self.assumptions.local.resize(
@@ -1284,9 +1316,83 @@ impl<'a> Prover<'a> {
                 base_assumption_index,
                 &mut self.facts,
             );
+            if !new_def_ids.is_empty() {
+                if self.fact_users.is_none() {
+                    self.fact_users = Some(crate::known::Known::build_fact_users(
+                        &self.facts[..parent_len],
+                        &self.definitions,
+                    ));
+                }
+                for fact_idx in parent_len..self.facts.len() {
+                    if let Proposition::Equal(
+                        ScalarTerm::Value { id, .. },
+                        semantic_vocabulary::scalar_integer_literal!()
+                        | ScalarTerm::Boolean(_)
+                        | ScalarTerm::IeeeFloatLiteral(_),
+                    ) = self.facts[fact_idx].proposition()
+                        && new_def_ids.contains(id)
+                        && self.definitions.get(*id) == Some(&None)
+                    {
+                        let eq_idx = self.equations.len();
+                        self.equations.push(fact_idx);
+                        if let Some(slot) = self.definitions.get_mut(*id) {
+                            *slot = Some(eq_idx);
+                        }
+                        defined_undo.push(*id);
+                    }
+                }
+                let imp_indices: Vec<usize> = if self.has_implications {
+                    self.implications()
+                        .positions
+                        .iter()
+                        .map(|&(_, imp_idx)| imp_idx)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let ok = crate::known::Known::normalize_incremental_branch(
+                    self.context,
+                    &mut self.facts,
+                    &self.equations,
+                    &self.definitions,
+                    &mut self.transport,
+                    self.fact_users.as_ref().expect("built above"),
+                    &defined_undo,
+                    parent_len,
+                    &imp_indices,
+                );
+                if !ok {
+                    self.facts.truncate(parent_len);
+                    self.equations.truncate(parent_eq_len);
+                    for id in defined_undo.drain(..) {
+                        if let Some(slot) = self.definitions.get_mut(id) {
+                            *slot = None;
+                        }
+                    }
+                    self.assumptions.local.truncate(local_watermark);
+                    self.assumptions.scoped_depth = saved_scoped_depth;
+                    fast_branch_eligible = false;
+                }
+            }
+            if fast_branch_eligible {
+                prepared_fast_branch = Some((
+                    parent_len,
+                    parent_eq_len,
+                    local_watermark,
+                    saved_scoped_depth,
+                ));
+            }
+        }
+        if let Some((parent_len, parent_eq_len, local_watermark, saved_scoped_depth)) =
+            prepared_fast_branch
+        {
+            // In-place watermark push/prove/rewind: zero `Vec<Fact>` clones,
+            // zero `Arc` refcount churn, and all parent lazy indexes stay hot.
+            self.activity.started = self.activity.started.saturating_add(1);
             let (tail_watermark, saved_first_falsehood) =
                 self.exact_facts.push_range(&self.facts, parent_len);
 
+            let child_scratch = ProverScratchPool::acquire();
             let saved_normalized_premises = std::mem::take(&mut self.normalized_premises);
             let saved_implications = std::mem::take(&mut self.implications);
             let saved_float_integer_equalities = std::mem::take(&mut self.float_integer_equalities);
@@ -1294,7 +1400,8 @@ impl<'a> Prover<'a> {
             let saved_float_meaning_index = std::mem::take(&mut self.float_meaning_index);
             let saved_transport = std::mem::take(&mut self.transport);
             let saved_bounds = self.bounds.take();
-            let saved_scoped_bounds = std::mem::take(&mut self.scoped_bounds);
+            let saved_scoped_bounds =
+                std::mem::replace(&mut self.scoped_bounds, child_scratch.scoped_bounds);
             let saved_bound_facts = std::mem::take(&mut self.bound_facts);
             let saved_bound_search_depth = std::mem::replace(&mut self.bound_search_depth, 0);
             let saved_bound_hit_in_progress =
@@ -1303,13 +1410,11 @@ impl<'a> Prover<'a> {
             let saved_order_contradiction = std::mem::take(&mut self.order_contradiction);
             let saved_fact_relations = std::mem::take(&mut self.fact_relations);
             let saved_integer_relation_facts = std::mem::take(&mut self.integer_relation_facts);
-            let saved_facts_bounding = std::mem::replace(
-                &mut self.facts_bounding,
-                std::array::from_fn(|_| CandidateMap::default()),
-            );
+            let saved_facts_bounding =
+                std::mem::replace(&mut self.facts_bounding, child_scratch.facts_bounding);
             let saved_arithmetic_image_table = std::mem::replace(
                 &mut self.arithmetic_image_table,
-                std::array::from_fn(|_| CandidateMap::default()),
+                child_scratch.arithmetic_image_table,
             );
             let saved_order_graph = std::mem::take(&mut self.order_graph);
             let saved_contradiction_result = self.contradiction_result.take();
@@ -1328,17 +1433,26 @@ impl<'a> Prover<'a> {
                 std::mem::replace(&mut self.subgoal_case_exhausted, false);
             let saved_initial_active_cuts =
                 std::mem::replace(&mut self.initial_active_cuts, self.active_cuts.len());
-            let saved_active_goals = std::mem::take(&mut self.active_goals);
+            let saved_active_goals =
+                std::mem::replace(&mut self.active_goals, child_scratch.active_goals);
             let saved_active_goal_hit_mask = std::mem::replace(&mut self.active_goal_hit_mask, 0);
             let saved_active_goal_hit_overflow =
                 std::mem::replace(&mut self.active_goal_hit_overflow, false);
-            let saved_failed_goals = std::mem::replace(
-                &mut self.failed_goals,
-                std::array::from_fn(|_| CandidateMap::default()),
+            let saved_failed_goals =
+                std::mem::replace(&mut self.failed_goals, child_scratch.failed_goals);
+            let saved_unit_disjunction_state = std::mem::replace(
+                &mut self.unit_disjunction_state,
+                child_scratch.unit_disjunction_state,
             );
-            let saved_unit_disjunction_state = std::mem::take(&mut self.unit_disjunction_state);
-            let saved_scoped_failed_head = std::mem::take(&mut self.scoped_failed_head);
-            let saved_scoped_failed_nodes = std::mem::take(&mut self.scoped_failed_nodes);
+            let saved_scoped_failed_head = std::mem::replace(
+                &mut self.scoped_failed_head,
+                child_scratch.scoped_failed_head,
+            );
+            let saved_scoped_failed_nodes = std::mem::replace(
+                &mut self.scoped_failed_nodes,
+                child_scratch.scoped_failed_nodes,
+            );
+            let child_active_cuts = child_scratch.active_cuts;
             let saved_scoped_failed_live = std::mem::replace(&mut self.scoped_failed_live, 0);
             let saved_slack_search = std::mem::replace(&mut self.slack_search, false);
             let saved_subgoal_landing_truncated =
@@ -1355,6 +1469,12 @@ impl<'a> Prover<'a> {
             let child_subgoal_case_exhausted = self.subgoal_case_exhausted;
 
             self.facts.truncate(parent_len);
+            self.equations.truncate(parent_eq_len);
+            for id in defined_undo {
+                if let Some(slot) = self.definitions.get_mut(id) {
+                    *slot = None;
+                }
+            }
             self.exact_facts
                 .truncate_tail(tail_watermark, saved_first_falsehood);
             self.assumptions.local.truncate(local_watermark);
@@ -1365,8 +1485,31 @@ impl<'a> Prover<'a> {
             self.literal_landings = saved_literal_landings;
             self.float_meaning_index = saved_float_meaning_index;
             self.transport = saved_transport;
+            let recycled = ProverScratchPool {
+                scoped_bounds: std::mem::replace(&mut self.scoped_bounds, saved_scoped_bounds),
+                facts_bounding: std::mem::replace(&mut self.facts_bounding, saved_facts_bounding),
+                arithmetic_image_table: std::mem::replace(
+                    &mut self.arithmetic_image_table,
+                    saved_arithmetic_image_table,
+                ),
+                failed_goals: std::mem::replace(&mut self.failed_goals, saved_failed_goals),
+                active_cuts: child_active_cuts,
+                active_goals: std::mem::replace(&mut self.active_goals, saved_active_goals),
+                unit_disjunction_state: std::mem::replace(
+                    &mut self.unit_disjunction_state,
+                    saved_unit_disjunction_state,
+                ),
+                scoped_failed_head: std::mem::replace(
+                    &mut self.scoped_failed_head,
+                    saved_scoped_failed_head,
+                ),
+                scoped_failed_nodes: std::mem::replace(
+                    &mut self.scoped_failed_nodes,
+                    saved_scoped_failed_nodes,
+                ),
+            };
+            recycled.release();
             self.bounds = saved_bounds;
-            self.scoped_bounds = saved_scoped_bounds;
             self.bound_facts = saved_bound_facts;
             self.bound_search_depth = saved_bound_search_depth;
             self.bound_hit_in_progress = saved_bound_hit_in_progress;
@@ -1374,8 +1517,6 @@ impl<'a> Prover<'a> {
             self.order_contradiction = saved_order_contradiction;
             self.fact_relations = saved_fact_relations;
             self.integer_relation_facts = saved_integer_relation_facts;
-            self.facts_bounding = saved_facts_bounding;
-            self.arithmetic_image_table = saved_arithmetic_image_table;
             self.order_graph = saved_order_graph;
             self.contradiction_result = saved_contradiction_result;
             self.linear_system = saved_linear_system;
@@ -1390,13 +1531,8 @@ impl<'a> Prover<'a> {
             self.subgoal_case_exhausted =
                 saved_subgoal_case_exhausted | child_subgoal_case_exhausted;
             self.initial_active_cuts = saved_initial_active_cuts;
-            self.active_goals = saved_active_goals;
             self.active_goal_hit_mask = saved_active_goal_hit_mask;
             self.active_goal_hit_overflow = saved_active_goal_hit_overflow;
-            self.failed_goals = saved_failed_goals;
-            self.unit_disjunction_state = saved_unit_disjunction_state;
-            self.scoped_failed_head = saved_scoped_failed_head;
-            self.scoped_failed_nodes = saved_scoped_failed_nodes;
             self.scoped_failed_live = saved_scoped_failed_live;
             self.slack_search = saved_slack_search;
             self.subgoal_landing_truncated =
@@ -1409,6 +1545,7 @@ impl<'a> Prover<'a> {
                 && matches!(child_contradiction_result, Some(None))
                 && !child_steps_exhausted
                 && !child_landing_truncated
+                && new_def_ids.is_empty()
             {
                 self.contradiction_result = Some(None);
             }
@@ -1468,20 +1605,25 @@ impl<'a> Prover<'a> {
             branch.active_cuts = std::mem::take(&mut self.active_cuts);
             branch.initial_active_cuts = branch.active_cuts.len();
             let proof = branch.prove(goal);
-            (
+            let returned_active_cuts = std::mem::take(&mut branch.active_cuts);
+            let returned_width_binders = std::mem::take(&mut branch.width_binders);
+            let returned_contradiction = branch.contradiction_result.take();
+            let outcome = (
                 proof,
                 branch.found_scalar_counterexample,
                 branch.equations.len(),
-                branch.contradiction_result,
+                returned_contradiction,
                 branch.steps_exhausted,
                 branch.subgoal_landing_truncated,
                 branch.case_combinations_exhausted,
                 branch.subgoal_case_exhausted,
                 branch.remaining_case_combinations,
                 branch.remaining_steps,
-                branch.active_cuts,
-                branch.width_binders,
-            )
+                returned_active_cuts,
+                returned_width_binders,
+            );
+            branch.recycle_scratch();
+            outcome
         };
         self.active_cuts = returned_active_cuts;
         self.width_binders = returned_width_binders;

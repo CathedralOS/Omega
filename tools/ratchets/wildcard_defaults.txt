@@ -2,15 +2,11 @@
 # in the Omega interpreter and Epsilon-written Omega compiler. Counts may only fall.
 # Written by `./target/release/xtask check-rules --update-wildcard-defaults`.
 5 bootstrap/omega/compiler/alpha/tape.epsilon
-48 bootstrap/omega/compiler/checking/bounds/branch_facts.epsilon
-21 bootstrap/omega/compiler/checking/calls/call_effects.epsilon
-1 bootstrap/omega/compiler/checking/calls/natural_ranking.epsilon
+1 bootstrap/omega/compiler/checking/bounds/branch_facts.epsilon
 2 bootstrap/omega/compiler/checking/contracts/fixture_signatures.epsilon
 2 bootstrap/omega/compiler/checking/contracts/ordinary_traits.epsilon
-144 bootstrap/omega/compiler/checking/contracts/result_contracts.epsilon
 8 bootstrap/omega/compiler/checking/patterns/transition_blocks.epsilon
 1 bootstrap/omega/compiler/checking/storage/constant_arrays.epsilon
-2 bootstrap/omega/compiler/checking/storage/returned_views.epsilon
 2 bootstrap/omega/compiler/checking/storage/terminal_loans.epsilon
 1 bootstrap/omega/compiler/packages/build/build.epsilon
 1 bootstrap/omega/compiler/packages/build/optimizations.epsilon
@@ -18,7 +14,6 @@
 1 bootstrap/omega/compiler/packages/parameters.epsilon
 11 bootstrap/omega/compiler/packages/reachability/declaration_demand.epsilon
 8 bootstrap/omega/compiler/packages/reachability/demand.epsilon
-2 bootstrap/omega/compiler/packages/reachability/dependency_reach.epsilon
 1 bootstrap/omega/compiler/packages/source_set.epsilon
 19 bootstrap/omega/compiler/packages/units.epsilon
 10 bootstrap/omega/compiler/parser/parser.epsilon
@@ -28,5 +23,5 @@
 1 bootstrap/omega/compiler/resolution/file_imports.epsilon
 1 bootstrap/omega/compiler/resolution/services/providers.epsilon
 4 bootstrap/omega/compiler/resolution/services/service_parents.epsilon
-57 bootstrap/omega/compiler/scalar_compilation.epsilon
+47 bootstrap/omega/compiler/scalar_compilation.epsilon
 1 bootstrap/omega/compiler/source-to-tokens/scan.epsilon

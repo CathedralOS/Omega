@@ -279,10 +279,13 @@ machine append_hex_digest_loop(
     transition byte_index < DIGEST_BYTES && cursor.ok {
         false -> cursor,
         true -> {
-            let b: u8 = digest[byte_index];
-            let pair: [u8; 2] = [hex_nibble((b >> 4u8) & 15u8), hex_nibble(b & 15u8)];
-            let next_c: WriteCursor = append_slice(output, cursor, @pair[..], max_bytes);
-            append_hex_digest_loop(output, next_c, digest, byte_index + 1u64, max_bytes)
+            let digest_byte: u8 = digest[byte_index];
+            let pair: [u8; 2] = [
+                hex_nibble((digest_byte >> 4u8) & 15u8),
+                hex_nibble(digest_byte & 15u8)
+            ];
+            let next_cursor: WriteCursor = append_slice(output, cursor, @pair[..], max_bytes);
+            append_hex_digest_loop(output, next_cursor, digest, byte_index + 1u64, max_bytes)
         }
     }
 }
@@ -339,10 +342,10 @@ machine append_row_u64(
 ) -> WriteCursor
     requires cursor.pos <= output.length
     ensures result.pos <= output.length {
-    let c1: WriteCursor = append_slice(output, cursor, label, max_bytes);
-    let c2: WriteCursor = append_slice(output, c1, " ", max_bytes);
-    let c3: WriteCursor = append_u64_decimal(output, c2, value, max_bytes);
-    append_slice(output, c3, "\n", max_bytes)
+    let after_label: WriteCursor = append_slice(output, cursor, label, max_bytes);
+    let after_space: WriteCursor = append_slice(output, after_label, " ", max_bytes);
+    let after_value: WriteCursor = append_u64_decimal(output, after_space, value, max_bytes);
+    append_slice(output, after_value, "\n", max_bytes)
 }
 
 machine encode_rows_loop(
@@ -363,8 +366,8 @@ machine encode_rows_loop(
         false -> cursor,
         true -> {
             let row: CanonicalAcceptanceRow = rows[row_index];
-            let m_off: u64 = row.meaning_offset;
-            let m_len: u64 = row.meaning_length;
+            let meaning_offset: u64 = row.meaning_offset;
+            let meaning_length: u64 = row.meaning_length;
             let order_ok: bool8 = match row_index == 0u64 {
                 true -> true,
                 false -> {
@@ -372,21 +375,21 @@ machine encode_rows_loop(
                     acceptance_row_key_lt(prev.kind, @prev.key, row.kind, @row.key)
                 }
             };
-            transition row.kind <= |lab|::MAX_VALID_ROW_KIND && order_ok && m_len > 0u64 && m_off <= text_pool.length && m_len <= text_pool.length - m_off {
+            transition row.kind <= |lab|::MAX_VALID_ROW_KIND && order_ok && meaning_length > 0u64 && meaning_offset <= text_pool.length && meaning_length <= text_pool.length - meaning_offset {
                 false -> WriteCursor { ok: false, pos: cursor.pos },
                 true -> {
-                    let meaning: @[u8] = slice_span(text_pool, m_off, m_len);
-                    transition meaning[m_len - 1u64] == ASCII_LF {
+                    let meaning: @[u8] = slice_span(text_pool, meaning_offset, meaning_length);
+                    transition meaning[meaning_length - 1u64] == ASCII_LF {
                         false -> WriteCursor { ok: false, pos: cursor.pos },
                         true -> {
-                            let c1: WriteCursor = append_slice(output, cursor, "row ", max_bytes);
-                            let c2: WriteCursor = append_slice(output, c1, row_kind_name(row.kind), max_bytes);
-                            let c3: WriteCursor = append_slice(output, c2, "\nkey ", max_bytes);
-                            let c4: WriteCursor = append_hex_digest_loop(output, c3, @row.key, 0u64, max_bytes);
-                            let c5: WriteCursor = append_slice(output, c4, "\n", max_bytes);
-                            let c6: WriteCursor = append_row_u64(output, c5, "meaning", m_len, max_bytes);
-                            let c7: WriteCursor = append_slice(output, c6, meaning, max_bytes);
-                            encode_rows_loop(output, c7, rows, text_pool, row_index + 1u64, row_count, max_bytes)
+                            let after_row_prefix: WriteCursor = append_slice(output, cursor, "row ", max_bytes);
+                            let after_kind: WriteCursor = append_slice(output, after_row_prefix, row_kind_name(row.kind), max_bytes);
+                            let after_key_prefix: WriteCursor = append_slice(output, after_kind, "\nkey ", max_bytes);
+                            let after_digest: WriteCursor = append_hex_digest_loop(output, after_key_prefix, @row.key, 0u64, max_bytes);
+                            let after_key_newline: WriteCursor = append_slice(output, after_digest, "\n", max_bytes);
+                            let after_meaning_header: WriteCursor = append_row_u64(output, after_key_newline, "meaning", meaning_length, max_bytes);
+                            let after_meaning: WriteCursor = append_slice(output, after_meaning_header, meaning, max_bytes);
+                            encode_rows_loop(output, after_meaning, rows, text_pool, row_index + 1u64, row_count, max_bytes)
                         }
                     }
                 }
@@ -410,6 +413,31 @@ machine consume_acceptance_budget(
     }
 }
 
+machine consume_row_budget(
+    remaining: u64,
+    kind_length: u64,
+    digits_length: u64,
+    meaning_length: u64
+) -> AcceptanceBudget {
+    let after_fixed: AcceptanceBudget = consume_acceptance_budget(remaining, 83u64);
+    match !after_fixed.fits {
+        true -> AcceptanceBudget { fits: false, remaining: 0u64 },
+        false -> {
+            let after_kind: AcceptanceBudget = consume_acceptance_budget(after_fixed.remaining, kind_length);
+            match !after_kind.fits {
+                true -> AcceptanceBudget { fits: false, remaining: 0u64 },
+                false -> {
+                    let after_digits: AcceptanceBudget = consume_acceptance_budget(after_kind.remaining, digits_length);
+                    match !after_digits.fits {
+                        true -> AcceptanceBudget { fits: false, remaining: 0u64 },
+                        false -> consume_acceptance_budget(after_digits.remaining, meaning_length)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine measure_encode_rows_loop(
     rows: @[CanonicalAcceptanceRow],
     text_pool: @[u8],
@@ -424,8 +452,8 @@ machine measure_encode_rows_loop(
         false -> "end_acceptance\n".length <= remaining,
         true -> {
             let row: CanonicalAcceptanceRow = rows[row_index];
-            let m_off: u64 = row.meaning_offset;
-            let m_len: u64 = row.meaning_length;
+            let meaning_offset: u64 = row.meaning_offset;
+            let meaning_length: u64 = row.meaning_length;
             let order_ok: bool8 = match row_index == 0u64 {
                 true -> true,
                 false -> {
@@ -433,38 +461,22 @@ machine measure_encode_rows_loop(
                     acceptance_row_key_lt(prev.kind, @prev.key, row.kind, @row.key)
                 }
             };
-            transition row.kind <= |lab|::MAX_VALID_ROW_KIND && order_ok && m_len > 0u64 && m_off <= text_pool.length && m_len <= text_pool.length - m_off {
-                false -> false,
-                true -> {
-                    let meaning: @[u8] = slice_span(text_pool, m_off, m_len);
-                    transition meaning[m_len - 1u64] == ASCII_LF {
-                        false -> false,
-                        true -> {
-                            // "row " (4) + kind_name + "\nkey " (5) + 64 hex + "\nmeaning " (9) + digits + "\n" (1) + m_len
-                            let kind_len: u64 = row_kind_name(row.kind).length;
-                            let digits_len: u64 = count_decimal_digits_loop(m_len, 1u64);
-                            let b1: AcceptanceBudget = consume_acceptance_budget(remaining, 83u64);
-                            transition b1.fits {
-                                false -> false,
-                                true -> {
-                                    let b2: AcceptanceBudget = consume_acceptance_budget(b1.remaining, kind_len);
-                                    transition b2.fits {
-                                        false -> false,
-                                        true -> {
-                                            let b3: AcceptanceBudget = consume_acceptance_budget(b2.remaining, digits_len);
-                                            transition b3.fits {
-                                                false -> false,
-                                                true -> {
-                                                    let b4: AcceptanceBudget = consume_acceptance_budget(b3.remaining, m_len);
-                                                    transition b4.fits {
-                                                        false -> false,
-                                                        true -> measure_encode_rows_loop(rows, text_pool, row_index + 1u64, row_count, b4.remaining)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+            let row_bounds_ok: bool8 = row.kind <= |lab|::MAX_VALID_ROW_KIND && order_ok && meaning_length > 0u64 && meaning_offset <= text_pool.length
+                && meaning_length <= text_pool.length - meaning_offset;
+            match !row_bounds_ok {
+                true -> false,
+                false -> {
+                    let meaning: @[u8] = slice_span(text_pool, meaning_offset, meaning_length);
+                    match meaning[meaning_length - 1u64] != ASCII_LF {
+                        true -> false,
+                        false -> {
+                            // "row " (4) + kind_name + "\nkey " (5) + 64 hex + "\nmeaning " (9) + digits + "\n" (1) + meaning_length
+                            let kind_length: u64 = row_kind_name(row.kind).length;
+                            let digits_length: u64 = count_decimal_digits_loop(meaning_length, 1u64);
+                            let next_budget: AcceptanceBudget = consume_row_budget(remaining, kind_length, digits_length, meaning_length);
+                            match !next_budget.fits {
+                                true -> false,
+                                false -> measure_encode_rows_loop(rows, text_pool, row_index + 1u64, row_count, next_budget.remaining)
                             }
                         }
                     }
@@ -496,17 +508,17 @@ public machine encode_acceptance_section(
             let rows_digits: u64 = count_decimal_digits_loop(row_count, 1u64);
             // "acceptance_schema " (18) + schema_digits + "\n" (1) + "rows " (5) + rows_digits + "\n" (1) = 25 + schema_digits + rows_digits
             let header_need: u64 = 25u64 + schema_digits + rows_digits;
-            let b0: AcceptanceBudget = consume_acceptance_budget(effective_limit, header_need);
-            transition b0.fits && measure_encode_rows_loop(rows, text_pool, 0u64, row_count, b0.remaining) {
+            let after_header_budget: AcceptanceBudget = consume_acceptance_budget(effective_limit, header_need);
+            transition after_header_budget.fits && measure_encode_rows_loop(rows, text_pool, 0u64, row_count, after_header_budget.remaining) {
                 false -> AcceptanceEncodeResult { status: |lab|::ERR_INVALID_FRAMING, written: 0u64 },
                 true -> {
-                    let c0: WriteCursor = WriteCursor { ok: true, pos: 0u64 };
-                    let c1: WriteCursor = append_row_u64(output, c0, "acceptance_schema", |lab|::CURRENT_ACCEPTANCE_SCHEMA, max_bytes);
-                    let c2: WriteCursor = append_row_u64(output, c1, "rows", row_count, max_bytes);
-                    let c3: WriteCursor = encode_rows_loop(output, c2, rows, text_pool, 0u64, row_count, max_bytes);
-                    let c4: WriteCursor = append_slice(output, c3, "end_acceptance\n", max_bytes);
-                    transition c4.ok {
-                        true -> AcceptanceEncodeResult { status: |lab|::TEXT_OK, written: c4.pos },
+                    let initial_cursor: WriteCursor = WriteCursor { ok: true, pos: 0u64 };
+                    let after_schema: WriteCursor = append_row_u64(output, initial_cursor, "acceptance_schema", |lab|::CURRENT_ACCEPTANCE_SCHEMA, max_bytes);
+                    let after_row_count: WriteCursor = append_row_u64(output, after_schema, "rows", row_count, max_bytes);
+                    let after_rows: WriteCursor = encode_rows_loop(output, after_row_count, rows, text_pool, 0u64, row_count, max_bytes);
+                    let after_trailer: WriteCursor = append_slice(output, after_rows, "end_acceptance\n", max_bytes);
+                    transition after_trailer.ok {
+                        true -> AcceptanceEncodeResult { status: |lab|::TEXT_OK, written: after_trailer.pos },
                         false -> AcceptanceEncodeResult { status: |lab|::ERR_INVALID_FRAMING, written: 0u64 }
                     }
                 }
@@ -740,6 +752,96 @@ machine read_framed_section(
     }
 }
 
+data ParsedAcceptanceRow [copy] {
+    ok: bool8;
+    row: CanonicalAcceptanceRow;
+    next_offset: u64;
+}
+
+machine parsed_acceptance_row_err(
+    offset: u64
+) -> ParsedAcceptanceRow
+    ensures result.next_offset == offset {
+    ParsedAcceptanceRow {
+        ok: false,
+        row: CanonicalAcceptanceRow {
+            kind: 0u64,
+            key: zero_value::<[u8; 32]>(),
+            meaning_offset: 0u64,
+            meaning_length: 0u64
+        },
+        next_offset: offset
+    }
+}
+
+machine parse_acceptance_row_meaning(
+    text: @[u8],
+    offset: u64,
+    meaning_start: u64,
+    kind: u64,
+    digest: [u8; 32]
+) -> ParsedAcceptanceRow
+    requires offset <= text.length
+    requires meaning_start <= text.length
+    ensures result.next_offset <= text.length {
+    let meaning_sec: SectionReadResult = read_framed_section(text, meaning_start, "meaning", MAXIMUM_ACCEPTANCE_TEXT_BYTES);
+    match !(meaning_sec.ok && meaning_sec.payload_length > 0u64) {
+        true -> parsed_acceptance_row_err(offset),
+        false -> {
+            let meaning: @[u8] = slice_span(text, meaning_sec.payload_offset, meaning_sec.payload_length);
+            match meaning[meaning_sec.payload_length - 1u64] != ASCII_LF {
+                true -> parsed_acceptance_row_err(offset),
+                false ->
+                    ParsedAcceptanceRow {
+                        ok: true,
+                        row: CanonicalAcceptanceRow {
+                            kind: kind,
+                            key: digest,
+                            meaning_offset: meaning_sec.payload_offset,
+                            meaning_length: meaning_sec.payload_length
+                        },
+                        next_offset: meaning_sec.next_offset
+                    }
+            }
+        }
+    }
+}
+
+machine parse_next_acceptance_row(
+    text: @[u8],
+    offset: u64,
+    has_prev: bool8,
+    prev_kind: u64,
+    prev_key: [u8; 32]
+) -> ParsedAcceptanceRow
+    requires offset <= text.length
+    ensures result.next_offset <= text.length {
+    let row_line: LineSplit = parse_labeled_field(text, offset, "row");
+    match !(row_line.found && 3u64 < row_line.line_end - offset) {
+        true -> parsed_acceptance_row_err(offset),
+        false -> {
+            let kind: u64 = parse_row_kind_name(field_value_slice(text, offset, row_line.line_end, 3u64));
+            let key_start: u64 = row_line.next_offset;
+            let key_line: LineSplit = parse_labeled_field(text, key_start, "key");
+            match {
+                kind > |lab|::MAX_VALID_ROW_KIND -> parsed_acceptance_row_err(offset),
+                !(key_line.found && 3u64 < key_line.line_end - key_start) -> parsed_acceptance_row_err(offset),
+                _ -> {
+                    let key_res: HexDigestResult = parse_hex_digest(field_value_slice(text, key_start, key_line.line_end, 3u64));
+                    let order_ok: bool8 = match has_prev {
+                        false -> true,
+                        true -> acceptance_row_key_lt(prev_kind, @prev_key, kind, @key_res.digest)
+                    };
+                    match !key_res.ok || !order_ok {
+                        true -> parsed_acceptance_row_err(offset),
+                        false -> parse_acceptance_row_meaning(text, offset, key_line.next_offset, kind, key_res.digest)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine verify_rows_loop(
     text: @[u8],
     offset: u64,
@@ -756,64 +858,10 @@ machine verify_rows_loop(
     transition row_index < row_count {
         false -> RowLoopResult { status: |lab|::TEXT_OK, next_offset: offset },
         true -> {
-            let row_line: LineSplit = parse_labeled_field(text, offset, "row");
-            transition row_line.found && 3u64 < row_line.line_end - offset {
-                false -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
-                true -> {
-                    let kind: u64 = parse_row_kind_name(field_value_slice(text, offset, row_line.line_end, 3u64));
-                    transition kind <= |lab|::MAX_VALID_ROW_KIND {
-                        false -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
-                        true -> {
-                            let key_start: u64 = row_line.next_offset;
-                            let key_line: LineSplit = parse_labeled_field(text, key_start, "key");
-                            transition key_line.found && 3u64 < key_line.line_end - key_start {
-                                false -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
-                                true -> {
-                                    let key_res: HexDigestResult = parse_hex_digest(field_value_slice(text, key_start, key_line.line_end, 3u64));
-                                    transition !key_res.ok {
-                                        true -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
-                                        false -> {
-                                            let order_ok: bool8 = match has_prev {
-                                                false -> true,
-                                                true -> acceptance_row_key_lt(prev_kind, @prev_key, kind, @key_res.digest)
-                                            };
-                                            transition !order_ok {
-                                                true -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
-                                                false -> {
-                                                    let meaning_sec: SectionReadResult = read_framed_section(
-                                                        text,
-                                                        key_line.next_offset,
-                                                        "meaning",
-                                                        MAXIMUM_ACCEPTANCE_TEXT_BYTES
-                                                    );
-                                                    transition meaning_sec.ok && meaning_sec.payload_length > 0u64 {
-                                                        false -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
-                                                        true -> {
-                                                            let meaning: @[u8] = slice_span(text, meaning_sec.payload_offset, meaning_sec.payload_length);
-                                                            transition meaning[meaning_sec.payload_length - 1u64] == ASCII_LF {
-                                                                false -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
-                                                                true ->
-                                                                    verify_rows_loop(
-                                                                        text,
-                                                                        meaning_sec.next_offset,
-                                                                        row_index + 1u64,
-                                                                        row_count,
-                                                                        true,
-                                                                        kind,
-                                                                        key_res.digest
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let parsed: ParsedAcceptanceRow = parse_next_acceptance_row(text, offset, has_prev, prev_kind, prev_key);
+            match !parsed.ok {
+                true -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
+                false -> verify_rows_loop(text, parsed.next_offset, row_index + 1u64, row_count, true, parsed.row.kind, parsed.row.key)
             }
         }
     }
@@ -834,65 +882,21 @@ machine recover_rows_loop(
     transition row_index < row_count {
         false -> RowLoopResult { status: |lab|::TEXT_OK, next_offset: offset },
         true -> {
-            let row_line: LineSplit = parse_labeled_field(text, offset, "row");
-            transition row_line.found && 3u64 < row_line.line_end - offset {
-                false -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
-                true -> {
-                    let kind: u64 = parse_row_kind_name(field_value_slice(text, offset, row_line.line_end, 3u64));
-                    transition kind <= |lab|::MAX_VALID_ROW_KIND {
-                        false -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
-                        true -> {
-                            let key_start: u64 = row_line.next_offset;
-                            let key_line: LineSplit = parse_labeled_field(text, key_start, "key");
-                            transition key_line.found && 3u64 < key_line.line_end - key_start {
-                                false -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
-                                true -> {
-                                    let key_res: HexDigestResult = parse_hex_digest(field_value_slice(text, key_start, key_line.line_end, 3u64));
-                                    transition !key_res.ok {
-                                        true -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
-                                        false -> {
-                                            let order_ok: bool8 = match row_index == 0u64 {
-                                                true -> true,
-                                                false -> {
-                                                    let prev: CanonicalAcceptanceRow = rows_out[row_index - 1u64];
-                                                    acceptance_row_key_lt(prev.kind, @prev.key, kind, @key_res.digest)
-                                                }
-                                            };
-                                            transition !order_ok {
-                                                true -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
-                                                false -> {
-                                                    let meaning_sec: SectionReadResult = read_framed_section(
-                                                        text,
-                                                        key_line.next_offset,
-                                                        "meaning",
-                                                        MAXIMUM_ACCEPTANCE_TEXT_BYTES
-                                                    );
-                                                    transition meaning_sec.ok && meaning_sec.payload_length > 0u64 {
-                                                        false -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
-                                                        true -> {
-                                                            let meaning: @[u8] = slice_span(text, meaning_sec.payload_offset, meaning_sec.payload_length);
-                                                            transition meaning[meaning_sec.payload_length - 1u64] == ASCII_LF {
-                                                                false -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
-                                                                true -> {
-                                                                    rows_out[row_index] = CanonicalAcceptanceRow {
-                                                                        kind: kind,
-                                                                        key: key_res.digest,
-                                                                        meaning_offset: meaning_sec.payload_offset,
-                                                                        meaning_length: meaning_sec.payload_length
-                                                                    };
-                                                                    recover_rows_loop(text, meaning_sec.next_offset, row_index + 1u64, row_count, rows_out)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+            let has_prev: bool8 = row_index > 0u64;
+            let prev_kind: u64 = match has_prev {
+                true -> rows_out[row_index - 1u64].kind,
+                false -> 0u64
+            };
+            let prev_key: [u8; 32] = match has_prev {
+                true -> rows_out[row_index - 1u64].key,
+                false -> zero_value::<[u8; 32]>()
+            };
+            let parsed: ParsedAcceptanceRow = parse_next_acceptance_row(text, offset, has_prev, prev_kind, prev_key);
+            match !parsed.ok {
+                true -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
+                false -> {
+                    rows_out[row_index] = parsed.row;
+                    recover_rows_loop(text, parsed.next_offset, row_index + 1u64, row_count, rows_out)
                 }
             }
         }
@@ -906,6 +910,83 @@ machine recovery_err(
     AcceptanceWireRecoveryResult { status: status, row_count: 0u64, owned_bytes: 0u64 }
 }
 
+data AcceptanceHeaderResult [copy] {
+    status: u64;
+    row_count: u64;
+    rows_offset: u64;
+}
+
+machine acceptance_header_err(
+    status: u64
+) -> AcceptanceHeaderResult
+    ensures result.rows_offset == 0u64 {
+    AcceptanceHeaderResult { status: status, row_count: 0u64, rows_offset: 0u64 }
+}
+
+machine parse_acceptance_header(
+    text: @[u8]
+) -> AcceptanceHeaderResult
+    ensures result.rows_offset <= text.length {
+    let schema_line: LineSplit = parse_labeled_field(text, 0u64, "acceptance_schema");
+    match !(schema_line.found && 17u64 < schema_line.line_end) {
+        true -> acceptance_header_err(|lab|::ERR_INVALID_FRAMING),
+        false -> {
+            let schema_res: U64ParseResult = parse_canonical_u64(field_value_slice(text, 0u64, schema_line.line_end, 17u64));
+            let rows_start: u64 = schema_line.next_offset;
+            let rows_line: LineSplit = parse_labeled_field(text, rows_start, "rows");
+            match {
+                !schema_res.ok -> acceptance_header_err(|lab|::ERR_INVALID_FRAMING),
+                schema_res.value != |lab|::CURRENT_ACCEPTANCE_SCHEMA -> acceptance_header_err(|lab|::ERR_UNSUPPORTED_VERSION),
+                !(rows_line.found && 4u64 < rows_line.line_end - rows_start) -> acceptance_header_err(|lab|::ERR_INVALID_FRAMING),
+                _ -> {
+                    let count_res: U64ParseResult = parse_canonical_u64(field_value_slice(text, rows_start, rows_line.line_end, 4u64));
+                    match !count_res.ok {
+                        true -> acceptance_header_err(|lab|::ERR_INVALID_FRAMING),
+                        false -> AcceptanceHeaderResult {
+                                status: |lab|::TEXT_OK,
+                                row_count: count_res.value,
+                                rows_offset: rows_line.next_offset
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine recover_verified_acceptance_rows(
+    text: @[u8],
+    rows_offset: u64,
+    row_count: u64,
+    owned_bytes: u64,
+    rows_out: @mutable [CanonicalAcceptanceRow]
+) -> AcceptanceWireRecoveryResult
+    requires rows_offset <= text.length
+    requires row_count <= rows_out.length
+    ensures result.row_count <= rows_out.length {
+    let verify_res: RowLoopResult = verify_rows_loop(text, rows_offset, 0u64, row_count, false, 0u64, zero_value::<[u8; 32]>());
+    match verify_res.status != |lab|::TEXT_OK {
+        true -> recovery_err(verify_res.status),
+        false -> {
+            let verify_trailer: @[u8] = @text[verify_res.next_offset..text.length];
+            match !bytes_equal(verify_trailer, "end_acceptance\n") {
+                true -> recovery_err(|lab|::ERR_INVALID_FRAMING),
+                false -> {
+                    let loop_res: RowLoopResult = recover_rows_loop(text, rows_offset, 0u64, row_count, rows_out);
+                    match loop_res.status != |lab|::TEXT_OK {
+                        true -> recovery_err(loop_res.status),
+                        false -> AcceptanceWireRecoveryResult {
+                                status: |lab|::TEXT_OK,
+                                row_count: row_count,
+                                owned_bytes: owned_bytes
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Parses and validates canonical lockfile `acceptance` section bytes matching
 // `lockfile/text/acceptance.rs::read`.
 public machine recover_acceptance_section(
@@ -915,95 +996,22 @@ public machine recover_acceptance_section(
     rows_out: @mutable [CanonicalAcceptanceRow]
 ) -> AcceptanceWireRecoveryResult
     ensures result.row_count <= rows_out.length {
-    let schema_line: LineSplit = parse_labeled_field(text, 0u64, "acceptance_schema");
-    transition schema_line.found && 17u64 < schema_line.line_end {
-        false -> recovery_err(|lab|::ERR_INVALID_FRAMING),
-        true -> {
-            let schema_res: U64ParseResult = parse_canonical_u64(field_value_slice(text, 0u64, schema_line.line_end, 17u64));
-            transition !schema_res.ok {
-                true -> recovery_err(|lab|::ERR_INVALID_FRAMING),
-                false -> {
-                    transition schema_res.value != |lab|::CURRENT_ACCEPTANCE_SCHEMA {
-                        true -> recovery_err(|lab|::ERR_UNSUPPORTED_VERSION),
-                        false -> {
-                            let rows_start: u64 = schema_line.next_offset;
-                            let rows_line: LineSplit = parse_labeled_field(text, rows_start, "rows");
-                            transition rows_line.found && 4u64 < rows_line.line_end - rows_start {
-                                false -> recovery_err(|lab|::ERR_INVALID_FRAMING),
-                                true -> {
-                                    let count_res: U64ParseResult = parse_canonical_u64(field_value_slice(text, rows_start, rows_line.line_end, 4u64));
-                                    transition !count_res.ok {
-                                        true -> recovery_err(|lab|::ERR_INVALID_FRAMING),
-                                        false -> {
-                                            let count: u64 = count_res.value;
-                                            transition count > maximum_rows {
-                                                true -> recovery_err(|lab|::ERR_COUNT_LIMIT_EXCEEDED),
-                                                false -> {
-                                                    transition count > 1000000u64 || text.length > 1073741824u64 {
-                                                        true -> recovery_err(|lab|::ERR_ALLOC_LIMIT),
-                                                        false -> {
-                                                            let row_bytes: u64 = count * |lab|::ACCEPTANCE_ROW_OWNED_BYTES;
-                                                            let owned: u64 = row_bytes + text.length;
-                                                            transition owned > maximum_owned {
-                                                                true -> recovery_err(|lab|::ERR_ALLOC_LIMIT),
-                                                                false -> {
-                                                                    transition count > text.length / |lab|::MIN_ACCEPTANCE_ROW_TEXT_BYTES {
-                                                                        true -> recovery_err(|lab|::ERR_INVALID_FRAMING),
-                                                                        false -> {
-                                                                            transition count > rows_out.length {
-                                                                                true -> recovery_err(|lab|::ERR_COUNT_LIMIT_EXCEEDED),
-                                                                                false -> {
-                                                                                    let verify_res: RowLoopResult = verify_rows_loop(
-                                                                                        text,
-                                                                                        rows_line.next_offset,
-                                                                                        0u64,
-                                                                                        count,
-                                                                                        false,
-                                                                                        0u64,
-                                                                                        zero_value::<[u8; 32]>()
-                                                                                    );
-                                                                                    transition verify_res.status != |lab|::TEXT_OK {
-                                                                                        true -> recovery_err(verify_res.status),
-                                                                                        false -> {
-                                                                                            let verify_trailer: @[u8] = @text[verify_res.next_offset..text.length];
-                                                                                            transition !bytes_equal(verify_trailer, "end_acceptance\n") {
-                                                                                                true -> recovery_err(|lab|::ERR_INVALID_FRAMING),
-                                                                                                false -> {
-                                                                                                    let loop_res: RowLoopResult = recover_rows_loop(
-                                                                                                        text,
-                                                                                                        rows_line.next_offset,
-                                                                                                        0u64,
-                                                                                                        count,
-                                                                                                        rows_out
-                                                                                                    );
-                                                                                                    transition loop_res.status != |lab|::TEXT_OK {
-                                                                                                        true -> recovery_err(loop_res.status),
-                                                                                                        false ->
-                                                                                                            AcceptanceWireRecoveryResult {
-                                                                                                                status: |lab|::TEXT_OK,
-                                                                                                                row_count: count,
-                                                                                                                owned_bytes: owned
-                                                                                                            }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+    let header: AcceptanceHeaderResult = parse_acceptance_header(text);
+    match header.status != |lab|::TEXT_OK {
+        true -> recovery_err(header.status),
+        false -> {
+            let row_count: u64 = header.row_count;
+            match {
+                row_count > maximum_rows -> recovery_err(|lab|::ERR_COUNT_LIMIT_EXCEEDED),
+                row_count > 1000000u64 || text.length > 1073741824u64 -> recovery_err(|lab|::ERR_ALLOC_LIMIT),
+                _ -> {
+                    let row_bytes: u64 = row_count * |lab|::ACCEPTANCE_ROW_OWNED_BYTES;
+                    let owned_bytes: u64 = row_bytes + text.length;
+                    match {
+                        owned_bytes > maximum_owned -> recovery_err(|lab|::ERR_ALLOC_LIMIT),
+                        row_count > text.length / |lab|::MIN_ACCEPTANCE_ROW_TEXT_BYTES -> recovery_err(|lab|::ERR_INVALID_FRAMING),
+                        row_count > rows_out.length -> recovery_err(|lab|::ERR_COUNT_LIMIT_EXCEEDED),
+                        _ -> recover_verified_acceptance_rows(text, header.rows_offset, row_count, owned_bytes, rows_out)
                     }
                 }
             }
