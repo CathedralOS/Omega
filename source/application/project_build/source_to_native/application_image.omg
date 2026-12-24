@@ -38,6 +38,7 @@ public data Workspace {
     wasm_workspace: |native|::WasmWorkspace;
     has_optimization_override: bool8;
     optimization_mask: u128;
+    last_written: u64;
 }
 
 // Off-stack verification workspace for `omega run <program.psi>` so saved
@@ -237,6 +238,7 @@ machine finish_application(
         false -> published
     };
     mutable imports: |native|::ExternalImports = |native|::no_imports();
+    workspace.last_written = 0u64;
     transition {
         portable -> verify_portable_application(application, slot.owner, workspace),
         !application.ok || application.written == 0 || application.written > workspace.artifact.length -> Outcome::PublicationFailed,
@@ -246,7 +248,8 @@ machine finish_application(
                 code: |native|::BRIDGE_ERR_UNSUPPORTED_SHAPE,
                 site: 0u64
             },
-        _ ->
+        _ -> {
+            workspace.last_written = application.written;
             emit_image(
                 imports,
                 @workspace.artifact[..application.written],
@@ -261,6 +264,7 @@ machine finish_application(
                 @mutable workspace.verification.state.inspection,
                 image
             )
+        }
     }
 }
 
@@ -288,10 +292,13 @@ public machine verify_portable_application(
                             @summary.program_fingerprint,
                             @published.fingerprint
                         ) {
-                        true -> Outcome::Portable {
+                        true -> {
+                            workspace.last_written = published.written;
+                            Outcome::Portable {
                                 length: published.written,
                                 manifest: summary.artifact_identity
-                            },
+                            }
+                        },
                         false -> Outcome::IdentityMismatch
                     }
                 }

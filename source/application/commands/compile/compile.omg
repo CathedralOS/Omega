@@ -3,6 +3,9 @@ use commands/compile/profiles.omg;
 use {compiler_facade_installed_entry}/selected_sources.omg;
 use commands/compile/report.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use saved_program/identities.omg as index_pages;
 use saved_program/input.omg as snapshot;
 use read_file.omg as pages;
@@ -54,6 +57,238 @@ public machine list_profiles(
         },
         true -> blocks? |parsed|::inspect(|parsed|::Query::BuildProfiles, @argument[..end])
     }
+}
+
+data DumpScratch {
+    ids: [|prefix|::IdentitySlot; 1024];
+    declarations: [u8; 65536];
+    metadata: |mi|::EntryMetadataBuffer;
+    tables: |catalog|::ModuleCatalogTables;
+}
+
+machine write_hex32_stderr(
+    digest: @[u8; 32]
+)
+    reaches |process|::StandardError {
+    let digits: @[u8] = "0123456789abcdef";
+    mutable out: [u8; 64];
+    fill_hex32(digest, digits, @mutable out[..], 0u64);
+    |err|::ErrorConsole::write(@out[..]);
+
+    machine fill_hex32(
+        src: @[u8; 32],
+        digits: @[u8],
+        dst: @mutable [u8],
+        index: u64
+    )
+        requires index <= 32u64
+        requires digits.length == 16u64
+        requires dst.length == 64u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
+            false -> {},
+            true -> {
+                let byte: u64 = src[index] as u64;
+                dst[index * 2u64] = digits[(byte >> 4u64) & 15u64];
+                dst[index * 2u64 + 1u64] = digits[byte & 15u64];
+                fill_hex32(src, digits, dst, index + 1u64)
+            }
+        }
+    }
+}
+
+machine write_entry_stderr(
+    entry: |prefix|::CallableEntry
+)
+    reaches |process|::StandardError {
+    match entry {
+        |prefix|::CallableEntry::None -> |err|::ErrorConsole::write("none"),
+        |prefix|::CallableEntry::Machine { id } -> {
+            |err|::ErrorConsole::write("machine:");
+            write_u64_stderr(id);
+        },
+        |prefix|::CallableEntry::Boundary { id } -> {
+            |err|::ErrorConsole::write("boundary:");
+            write_u64_stderr(id);
+        }
+    };
+}
+
+machine has_any_dump(
+    request: |compile|::ProjectBuildRequest
+) -> bool8 {
+    request.dump_psi || request.dump_checked || request.dump_psi_opt || request.dump_published
+}
+
+machine emit_psi_dumps_in_slot(
+    scope: @[u8],
+    artifact: @[u8],
+    request: |compile|::ProjectBuildRequest,
+    emission: @|executable|::Workspace,
+    slot: @mutable DumpScratch
+) -> bool8
+    reaches |process|::StandardError
+    terminates?
+    crashes? Trap {
+    match |mi|::read_for_execution(
+            artifact,
+            |closed|::default_load_limits(),
+            @mutable slot.ids[..],
+            @mutable slot.declarations[..],
+            @mutable slot.metadata,
+            @mutable slot.tables
+        ) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            write_dump_sections(scope, @summary, request, emission);
+            true
+        },
+        _ -> {
+            |err|::ErrorConsole::write_line("omega: could not inspect published Psi artifact for --dump-*");
+            false
+        }
+    }
+}
+
+machine emit_psi_dumps_in_slots(
+    scope: @[u8],
+    artifact: @[u8],
+    request: |compile|::ProjectBuildRequest,
+    emission: @|executable|::Workspace,
+    slots: @mutable [DumpScratch]
+) -> bool8
+    reaches |process|::StandardError
+    terminates?
+    crashes? Trap {
+    transition slots.length > 0u64 {
+        false -> false,
+        true -> emit_psi_dumps_in_slot(scope, artifact, request, emission, @mutable slots[0])
+    }
+}
+
+machine emit_psi_dumps(
+    scope: @[u8],
+    artifact: @[u8],
+    request: |compile|::ProjectBuildRequest,
+    emission: @|executable|::Workspace
+) -> bool8
+    reaches |process|::StandardError + |vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
+    transition !has_any_dump(request) || artifact.length == 0u64 {
+        true -> true,
+        false -> {
+            transition |vm_pages|::allocate_zeroed::<DumpScratch>(1u64) {
+                |vm_pages|::ZeroedAllocation::Failed -> {
+                    |err|::ErrorConsole::write_line("omega: could not allocate --dump-* inspection buffer");
+                    false
+                },
+                |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+                    mutable storage: |vm_pages|::PageBuffer<DumpScratch> = move owned;
+                    let ok: bool8 = emit_psi_dumps_in_slots(scope, artifact, request, emission, |vm_pages|::as_mut_slice::<DumpScratch>(@mutable storage));
+                    |vm_pages|::release_plain::<DumpScratch>(move storage);
+                    ok
+                }
+            }
+        }
+    }
+}
+
+machine write_dump_sections(
+    scope: @[u8],
+    summary: @|mi|::ModuleSummary,
+    request: |compile|::ProjectBuildRequest,
+    emission: @|executable|::Workspace
+)
+    reaches |process|::StandardError {
+    match request.dump_psi {
+        true -> {
+            |err|::ErrorConsole::write("=== dump-psi (");
+            |err|::ErrorConsole::write(scope);
+            |err|::ErrorConsole::write_line(") ===");
+            |err|::ErrorConsole::write("psi fingerprint=");
+            write_hex32_stderr(@summary.identity.program_fingerprint);
+            |err|::ErrorConsole::write(" machines=");
+            write_u64_stderr(summary.counts.machine_count);
+            |err|::ErrorConsole::write(" types=");
+            write_u64_stderr(summary.counts.structural_type_count);
+            |err|::ErrorConsole::write(" domains=");
+            write_u64_stderr(summary.counts.structural_domain_count);
+            |err|::ErrorConsole::write(" services=");
+            write_u64_stderr(summary.counts.service_count);
+            |err|::ErrorConsole::write(" boundaries=");
+            write_u64_stderr(summary.counts.boundary_machine_count);
+            |err|::ErrorConsole::write(" entry=");
+            write_entry_stderr(summary.entry);
+            |err|::ErrorConsole::write_line("");
+        },
+        false -> {}
+    };
+    match request.dump_checked {
+        true -> {
+            |err|::ErrorConsole::write("=== dump-checked (");
+            |err|::ErrorConsole::write(scope);
+            |err|::ErrorConsole::write_line(") ===");
+            |err|::ErrorConsole::write("checked machines=");
+            write_u64_stderr(summary.counts.machine_count);
+            |err|::ErrorConsole::write(" evidence_seals=");
+            write_u64_stderr(summary.seal_count);
+            |err|::ErrorConsole::write(" matched_seals=");
+            write_u64_stderr(summary.matched_seal_count);
+            |err|::ErrorConsole::write(" provider_candidates=");
+            write_u64_stderr(summary.counts.provider_candidate_count);
+            |err|::ErrorConsole::write(" boundaries=");
+            write_u64_stderr(summary.counts.boundary_machine_count);
+            |err|::ErrorConsole::write(" entry=");
+            write_entry_stderr(summary.entry);
+            |err|::ErrorConsole::write_line("");
+        },
+        false -> {}
+    };
+    match request.dump_psi_opt {
+        true -> {
+            |err|::ErrorConsole::write("=== dump-psi-opt (");
+            |err|::ErrorConsole::write(scope);
+            |err|::ErrorConsole::write_line(") ===");
+            |err|::ErrorConsole::write("psi-opt opt=");
+            match emission.has_optimization_override && emission.optimization_mask == 0u128 {
+                true -> |err|::ErrorConsole::write("bypassed"),
+                false -> |err|::ErrorConsole::write("enabled")
+            };
+            |err|::ErrorConsole::write(" optimization_bytes=");
+            write_u64_stderr(summary.sections.optimization_len);
+            |err|::ErrorConsole::write(" input_semantic=");
+            write_hex32_stderr(@summary.identity.program_fingerprint);
+            |err|::ErrorConsole::write(" optimization_identity=");
+            write_hex32_stderr(@summary.optimization_identity);
+            |err|::ErrorConsole::write_line("");
+        },
+        false -> {}
+    };
+    match request.dump_published {
+        true -> {
+            |err|::ErrorConsole::write("=== dump-published (");
+            |err|::ErrorConsole::write(scope);
+            |err|::ErrorConsole::write_line(") ===");
+            |err|::ErrorConsole::write("published semantic_bytes=");
+            write_u64_stderr(summary.sections.semantic_len);
+            |err|::ErrorConsole::write(" optimization_bytes=");
+            write_u64_stderr(summary.sections.optimization_len);
+            |err|::ErrorConsole::write(" machines=");
+            write_u64_stderr(summary.counts.machine_count);
+            |err|::ErrorConsole::write(" types=");
+            write_u64_stderr(summary.counts.structural_type_count);
+            |err|::ErrorConsole::write(" domains=");
+            write_u64_stderr(summary.counts.structural_domain_count);
+            |err|::ErrorConsole::write(" services=");
+            write_u64_stderr(summary.counts.service_count);
+            |err|::ErrorConsole::write(" boundaries=");
+            write_u64_stderr(summary.counts.boundary_machine_count);
+            |err|::ErrorConsole::write(" entry=");
+            write_entry_stderr(summary.entry);
+            |err|::ErrorConsole::write_line("");
+        },
+        false -> {}
+    };
 }
 
 machine write_u64_stderr(
@@ -412,10 +647,6 @@ public machine run_build(
     let unsupported: bool8 = match {
         request.validator_mask != 0u8 || request.every_validator -> {
             |err|::ErrorConsole::write_line("omega: stage-output validators (--validator, --every-validator) are not yet wired in the hosted compiler");
-            true
-        },
-        request.dump_psi || request.dump_checked || request.dump_psi_opt || request.dump_published -> {
-            |err|::ErrorConsole::write_line("omega: IR dumps (--dump-*) are not yet wired in the hosted compiler");
             true
         },
         request.disabled_opt_count > 0u64 || request.disabled_opt_overflow -> {
@@ -1237,7 +1468,20 @@ machine plan_targets(
                         }
                     }
             };
-            match ok && !request.input.saved && request.mode in |compile|::ProjectBuildModeKind::Check {
+            let dumped_ok: bool8 = match ok && has_any_dump(request) && !(request.mode in |compile|::ProjectBuildModeKind::Check) {
+                true ->
+                    match request.input.saved {
+                        true -> emit_psi_dumps(name, artifact, request, emission),
+                        false ->
+                            match emission.last_written > 0u64 && emission.last_written <= emission.artifact.length {
+                                true -> emit_psi_dumps(name, @emission.artifact[..emission.last_written], request, emission),
+                                false -> true
+                            }
+                    },
+                false -> ok
+            };
+            let target_ok: bool8 = ok && dumped_ok;
+            match target_ok && !request.input.saved && request.mode in |compile|::ProjectBuildModeKind::Check {
                 true -> {
                     let selected: u64 = selected_file_count(project);
                     match selected > 0 {
@@ -1252,8 +1496,8 @@ machine plan_targets(
                 },
                 false -> {}
             };
-            failed[index] = !ok;
-            match batch && !request.input.saved && !ok {
+            failed[index] = !target_ok;
+            match batch && !request.input.saved && !target_ok {
                 true -> {
                     |out|::Console::write("target ");
                     |out|::Console::write(name);
@@ -1261,7 +1505,7 @@ machine plan_targets(
                 },
                 false -> {}
             };
-            transition ok {
+            transition target_ok {
                 true ->
                     blocks? plan_targets(
                         artifact,
