@@ -2712,6 +2712,11 @@ impl<'input> SideTableTyper<'input> {
             let return_type = self
                 .lower_type_reference(entry_state.return_type, machine.name.source_span())
                 .unwrap_or(TypeId::UNIT);
+            self.lower_service_clause_type_arguments(
+                machine.service_reaches,
+                machine.name.source_span(),
+            );
+            self.lower_service_clause_type_arguments(machine.invokes, machine.name.source_span());
             self.typed
                 .type_pool
                 .intern_machine(&parameter_types, return_type)
@@ -3143,6 +3148,8 @@ impl<'input> SideTableTyper<'input> {
         let return_type = self
             .lower_type_reference(signature.return_type, span)
             .unwrap_or(TypeId::UNIT);
+        self.lower_service_clause_type_arguments(signature.service_reaches, span);
+        self.lower_service_clause_type_arguments(signature.invokes, span);
         self.active_generic_params.truncate(saved_generics);
         self.active_lifetimes.truncate(saved_lifetimes);
         let machine_ty = self
@@ -3150,5 +3157,23 @@ impl<'input> SideTableTyper<'input> {
             .type_pool
             .intern_machine(&parameter_types, return_type);
         (machine_ty, sig_owner)
+    }
+
+    fn lower_service_clause_type_arguments(
+        &mut self,
+        clauses: arena::HandleSpan<TypeReferenceHandle>,
+        span: SourceSpan,
+    ) {
+        let clause_handles = self.ast.type_references.type_reference_handles(clauses);
+        for &clause_handle in clause_handles {
+            if let TypeReferenceNode::Generic { arguments, .. } =
+                self.ast.type_references.type_reference(clause_handle)
+            {
+                let argument_handles = self.ast.type_references.type_reference_handles(*arguments);
+                for &argument_handle in argument_handles {
+                    let _ = self.lower_type_reference(argument_handle, span);
+                }
+            }
+        }
     }
 }
