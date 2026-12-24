@@ -30,8 +30,8 @@ machine init_local_states(
                 true -> 64u32,
                 false -> width
             };
-            states.initialized[slot] = program.locals[slot].is_param;
-            states.ranges[slot] = |cverdict|::Interval { .. };
+            |check_workspace|::set_state_init(states, slot, program.locals[slot].is_param);
+            |check_workspace|::set_state_range(states, slot, |cverdict|::Interval { .. });
             match program.locals[slot].entry_range {
                 |lpir|::EntryRange::Unrestricted -> {},
                 |lpir|::EntryRange::Bounded { minimum, maximum } -> {
@@ -61,7 +61,7 @@ machine init_local_states(
                         || (is_collection && |integer_bounds|::within(range, 0i128, 18446744073709551615i128)));
                     match valid_entry_range {
                         true -> {
-                            states.ranges[slot] = range;
+                            |check_workspace|::set_state_range(states, slot, range);
                         },
                         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, 0, 0, program.locals[slot].sym_id)
                     };
@@ -90,7 +90,7 @@ machine init_local_states(
                                             match |integer_bounds|::within(dom_range, carrier.minimum, carrier.maximum) {
                                                 false -> {},
                                                 true -> {
-                                                    let prior: |cverdict|::Interval = states.ranges[slot];
+                                                    let prior: |cverdict|::Interval = |check_workspace|::state_range_at(states, slot);
                                                     let lo: i128 = match prior.known && prior.minimum > minimum {
                                                         true -> prior.minimum,
                                                         false -> minimum
@@ -101,7 +101,11 @@ machine init_local_states(
                                                     };
                                                     match lo <= hi {
                                                         true -> {
-                                                            states.ranges[slot] = |cverdict|::Interval { known: true, minimum: lo, maximum: hi };
+                                                            |check_workspace|::set_state_range(
+                                                                states,
+                                                                slot,
+                                                                |cverdict|::Interval { known: true, minimum: lo, maximum: hi }
+                                                            );
                                                         },
                                                         false ->
                                                             |cverdict|::record_refusal(
@@ -131,9 +135,7 @@ machine init_local_states(
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, 0, 0, program.locals[slot].sym_id),
                 false -> {}
             };
-            states.kb_mask[slot] = multiple -| 1;
-            states.kb_value[slot] = 0u64;
-            states.kb_width[slot] = effective_width;
+            |check_workspace|::set_state_kb(states, slot, multiple -| 1, 0u64, effective_width);
             init_local_states(program, facts, local_start, offset + 1u64, count, states, machine_idx, verdict)
         },
         false -> {}
@@ -182,10 +184,14 @@ machine tighten_immutable_param_comparisons(
         match width > 0u32 && width <= 64u32 && carrier.known {
             false -> {},
             true -> {
-                let left_valid: bool8 = left_slot > 0u64 && left_slot <= program.locals.length && left_slot <= states.ranges.length && program.locals[left_slot - 1u64].is_param
-                    && (pair.left_length || !program.locals[left_slot - 1u64].is_mutable);
-                let right_valid: bool8 = right_slot > 0u64 && right_slot <= program.locals.length && right_slot <= states.ranges.length && program.locals[right_slot - 1u64].is_param
-                    && (pair.right_length || !program.locals[right_slot - 1u64].is_mutable);
+                let left_valid: bool8 = left_slot > 0u64 && left_slot <= program.locals.length && |check_workspace|::state_slot_in_window(
+                    states,
+                    left_slot - 1u64
+                ) && program.locals[left_slot - 1u64].is_param && (pair.left_length || !program.locals[left_slot - 1u64].is_mutable);
+                let right_valid: bool8 = right_slot > 0u64 && right_slot <= program.locals.length && |check_workspace|::state_slot_in_window(
+                    states,
+                    right_slot - 1u64
+                ) && program.locals[right_slot - 1u64].is_param && (pair.right_length || !program.locals[right_slot - 1u64].is_mutable);
                 let left_inner: u8 = match left_valid {
                     true -> |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[left_slot - 1u64].type_id)),
                     false -> 0u8
@@ -200,12 +206,12 @@ machine tighten_immutable_param_comparisons(
                     || (!pair.left_length && program.locals[left_slot - 1u64].type_id == pair.carrier));
                 let right_scalar: bool8 = left_valid && right_valid && ((pair.right_length && right_is_col && pair.carrier == |lowered_types|::TYPE_U64)
                     || (!pair.right_length && program.locals[right_slot - 1u64].type_id == pair.carrier));
-                let left_cur: |cverdict|::Interval = match left_valid && states.ranges[left_slot - 1u64].known {
-                    true -> states.ranges[left_slot - 1u64],
+                let left_cur: |cverdict|::Interval = match left_valid && |check_workspace|::state_range_at(states, left_slot - 1u64).known {
+                    true -> |check_workspace|::state_range_at(states, left_slot - 1u64),
                     false -> carrier
                 };
-                let right_cur: |cverdict|::Interval = match right_valid && states.ranges[right_slot - 1u64].known {
-                    true -> states.ranges[right_slot - 1u64],
+                let right_cur: |cverdict|::Interval = match right_valid && |check_workspace|::state_range_at(states, right_slot - 1u64).known {
+                    true -> |check_workspace|::state_range_at(states, right_slot - 1u64),
                     false -> carrier
                 };
                 let is_lt: bool8 = pair.relation in |lpir|::ParameterRelation::Less;
@@ -232,7 +238,11 @@ machine tighten_immutable_param_comparisons(
                         };
                         match tightened_lo <= tightened_hi && tightened_hi <= carrier.maximum {
                             true -> {
-                                states.ranges[left_slot - 1u64] = |cverdict|::Interval { known: true, minimum: tightened_lo, maximum: tightened_hi };
+                                |check_workspace|::set_state_range(
+                                    states,
+                                    left_slot - 1u64,
+                                    |cverdict|::Interval { known: true, minimum: tightened_lo, maximum: tightened_hi }
+                                );
                             },
                             false -> {}
                         };
@@ -260,7 +270,11 @@ machine tighten_immutable_param_comparisons(
                         };
                         match tightened_lo >= carrier.minimum && tightened_lo <= tightened_hi {
                             true -> {
-                                states.ranges[right_slot - 1u64] = |cverdict|::Interval { known: true, minimum: tightened_lo, maximum: tightened_hi };
+                                |check_workspace|::set_state_range(
+                                    states,
+                                    right_slot - 1u64,
+                                    |cverdict|::Interval { known: true, minimum: tightened_lo, maximum: tightened_hi }
+                                );
                             },
                             false -> {}
                         };
@@ -417,8 +431,8 @@ machine tighten_immutable_dominator_branches(
         let left_slot: u64 = edge.left.local as u64;
         let right_slot: u64 = edge.right.local as u64;
         let shape_ok: bool8 = left_slot > 0u64 && right_slot > 0u64 && left_slot != right_slot && left_slot <= program.locals.length && right_slot <= program.locals.length
-            && left_slot <= states.ranges.length && right_slot <= states.ranges.length && edge.left.delta == 0i128 && edge.right.delta == 0i128
-            && edge.left.float_kind == 0u8 && edge.right.float_kind == 0u8;
+            && |check_workspace|::state_slot_in_window(states, left_slot - 1u64) && |check_workspace|::state_slot_in_window(states, right_slot - 1u64)
+            && edge.left.delta == 0i128 && edge.right.delta == 0i128 && edge.left.float_kind == 0u8 && edge.right.float_kind == 0u8;
         transition shape_ok {
             false -> false,
             true -> {
@@ -429,8 +443,11 @@ machine tighten_immutable_dominator_branches(
                 let width: u32 = |scalar_facts|::int_type_bit_width(facts, left_ty);
                 let signed: bool8 = |scalar_facts|::int_type_is_signed(facts, left_ty);
                 let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, signed);
-                let ready: bool8 = states.initialized[left_idx] && states.initialized[right_idx] && left_ty != |lowered_types|::TYPE_NONE && left_ty == right_ty
-                    && carrier.known && (states.ranges[left_idx].known || states.ranges[right_idx].known);
+                let ready: bool8 = |check_workspace|::state_init_at(states, left_idx) && |check_workspace|::state_init_at(states, right_idx) && left_ty != |lowered_types|::TYPE_NONE
+                    && left_ty == right_ty && carrier.known && (|check_workspace|::state_range_at(states, left_idx).known || |check_workspace|::state_range_at(
+                    states,
+                    right_idx
+                ).known);
                 transition ready {
                     false -> false,
                     true -> {
@@ -457,13 +474,13 @@ machine tighten_immutable_dominator_branches(
         is_eq: bool8,
         states: @mutable |check_workspace|::LocalStateTable
     ) -> bool8
-        requires lo_idx < states.ranges.length && hi_idx < states.ranges.length {
-        let lo_cur: |cverdict|::Interval = match states.ranges[lo_idx].known {
-            true -> states.ranges[lo_idx],
+        requires lo_idx < |lpir|::MAX_LOWERED_LOCALS && hi_idx < |lpir|::MAX_LOWERED_LOCALS {
+        let lo_cur: |cverdict|::Interval = match |check_workspace|::state_range_at(states, lo_idx).known {
+            true -> |check_workspace|::state_range_at(states, lo_idx),
             false -> carrier
         };
-        let hi_cur: |cverdict|::Interval = match states.ranges[hi_idx].known {
-            true -> states.ranges[hi_idx],
+        let hi_cur: |cverdict|::Interval = match |check_workspace|::state_range_at(states, hi_idx).known {
+            true -> |check_workspace|::state_range_at(states, hi_idx),
             false -> carrier
         };
         let lo_max_bound: i128 = match {
@@ -483,7 +500,7 @@ machine tighten_immutable_dominator_branches(
             || lo_new_hi != lo_cur.maximum);
         match lo_changed {
             true -> {
-                states.ranges[lo_idx] = |cverdict|::Interval { known: true, minimum: lo_new_lo, maximum: lo_new_hi };
+                |check_workspace|::set_state_range(states, lo_idx, |cverdict|::Interval { known: true, minimum: lo_new_lo, maximum: lo_new_hi });
             },
             false -> {}
         };
@@ -504,7 +521,7 @@ machine tighten_immutable_dominator_branches(
             || hi_new_hi != hi_cur.maximum);
         match hi_changed {
             true -> {
-                states.ranges[hi_idx] = |cverdict|::Interval { known: true, minimum: hi_new_lo, maximum: hi_new_hi };
+                |check_workspace|::set_state_range(states, hi_idx, |cverdict|::Interval { known: true, minimum: hi_new_lo, maximum: hi_new_hi });
             },
             false -> {}
         };
@@ -538,11 +555,11 @@ machine snapshot_block_exit_states(
             true -> {
                 let global_slot: u64 = local_start + offset;
                 let cell_slot: u64 = row_base + offset;
-                workspace.exit_init[cell_slot] = states.initialized[global_slot];
-                workspace.exit_ranges[cell_slot] = states.ranges[global_slot];
-                workspace.exit_kb_mask[cell_slot] = states.kb_mask[global_slot];
-                workspace.exit_kb_value[cell_slot] = states.kb_value[global_slot];
-                workspace.exit_kb_width[cell_slot] = states.kb_width[global_slot];
+                workspace.exit_init[cell_slot] = |check_workspace|::state_init_at(states, global_slot);
+                workspace.exit_ranges[cell_slot] = |check_workspace|::state_range_at(states, global_slot);
+                workspace.exit_kb_mask[cell_slot] = |check_workspace|::state_kb_mask_at(states, global_slot);
+                workspace.exit_kb_value[cell_slot] = |check_workspace|::state_kb_value_at(states, global_slot);
+                workspace.exit_kb_width[cell_slot] = |check_workspace|::state_kb_width_at(states, global_slot);
                 copy_step(local_start, offset + 1u64, local_count, row_base, states, workspace)
             },
             false -> {}
@@ -683,17 +700,21 @@ machine merge_predecessor_local_states(
         terminates by pred_end - edge_index {
         transition edge_index < pred_end {
             false -> {
-                states.initialized[global_slot] = has_seed && acc_reached.kind == |s6_reach|::REACHED_ESTABLISHED;
-                states.ranges[global_slot] = acc_range;
-                states.kb_mask[global_slot] = match has_seed {
-                    true -> acc_kb_mask,
-                    false -> 0u64
-                };
-                states.kb_value[global_slot] = match has_seed {
-                    true -> acc_kb_value,
-                    false -> 0u64
-                };
-                states.kb_width[global_slot] = acc_kb_width;
+                |check_workspace|::set_state_init(states, global_slot, has_seed && acc_reached.kind == |s6_reach|::REACHED_ESTABLISHED);
+                |check_workspace|::set_state_range(states, global_slot, acc_range);
+                |check_workspace|::set_state_kb(
+                    states,
+                    global_slot,
+                    match has_seed {
+                        true -> acc_kb_mask,
+                        false -> 0u64
+                    },
+                    match has_seed {
+                        true -> acc_kb_value,
+                        false -> 0u64
+                    },
+                    acc_kb_width
+                );
                 true
             },
             true -> {
@@ -863,10 +884,10 @@ machine tighten_from_linear_guards(
         hi: i128
     ) {
         let idx: u64 = local_id as u64;
-        match idx > 0u64 && idx <= states.ranges.length && lo <= hi {
+        match idx > 0u64 && |check_workspace|::state_slot_in_window(states, idx - 1u64) && lo <= hi {
             false -> {},
             true -> {
-                let prior: |cverdict|::Interval = states.ranges[idx - 1u64];
+                let prior: |cverdict|::Interval = |check_workspace|::state_range_at(states, idx - 1u64);
                 let new_lo: i128 = match prior.known && prior.minimum > lo {
                     true -> prior.minimum,
                     false -> lo
@@ -877,7 +898,7 @@ machine tighten_from_linear_guards(
                 };
                 match new_lo <= new_hi {
                     true -> {
-                        states.ranges[idx - 1u64] = |cverdict|::Interval { known: true, minimum: new_lo, maximum: new_hi };
+                        |check_workspace|::set_state_range(states, idx - 1u64, |cverdict|::Interval { known: true, minimum: new_lo, maximum: new_hi });
                     },
                     false -> {}
                 }
@@ -896,20 +917,25 @@ machine tighten_from_linear_guards(
         let a_idx: u64 = a_loc as u64;
         let b_idx: u64 = b_loc as u64;
         let r_idx: u64 = r_loc as u64;
+        let r_iv: |cverdict|::Interval = match r_idx > 0u64 {
+            true -> |check_workspace|::state_range_at(states, r_idx - 1u64),
+            false -> |cverdict|::Interval { .. }
+        };
         let rhs: |cverdict|::Interval = match {
             r_idx == 0u64 -> |cverdict|::unsigned_interval(r_const, r_const),
-            r_idx <= states.ranges.length && states.ranges[r_idx - 1u64].known && states.ranges[r_idx - 1u64].minimum >= 0i128 && states.ranges[r_idx - 1u64].maximum <= 18446744073709551615i128 ->
+            r_iv.known && r_iv.minimum >= 0i128 && r_iv.maximum <= 18446744073709551615i128 ->
                 |cverdict|::Interval {
                     known: true,
-                    minimum: states.ranges[r_idx - 1u64].minimum +% (r_const as i128),
-                    maximum: states.ranges[r_idx - 1u64].maximum +% (r_const as i128)
+                    minimum: r_iv.minimum +% (r_const as i128),
+                    maximum: r_iv.maximum +% (r_const as i128)
                 },
             _ -> |cverdict|::Interval { .. }
         };
-        match rhs.known && rhs.minimum >= 0i128 && rhs.maximum >= 0i128 && a_idx > 0u64 && a_idx <= states.ranges.length && b_idx > 0u64 && b_idx <= states.ranges.length {
+        match rhs.known && rhs.minimum >= 0i128 && rhs.maximum >= 0i128 && a_idx > 0u64 && |check_workspace|::state_slot_in_window(states, a_idx - 1u64)
+                && b_idx > 0u64 && |check_workspace|::state_slot_in_window(states, b_idx - 1u64) {
             false -> {},
             true -> {
-                let b_iv: |cverdict|::Interval = states.ranges[b_idx - 1u64];
+                let b_iv: |cverdict|::Interval = |check_workspace|::state_range_at(states, b_idx - 1u64);
                 let b_lo: i128 = match b_iv.known && b_iv.minimum >= 0i128 {
                     true -> b_iv.minimum,
                     false -> 0i128
@@ -924,7 +950,7 @@ machine tighten_from_linear_guards(
                     },
                     false -> {}
                 };
-                let a_iv: |cverdict|::Interval = states.ranges[a_idx - 1u64];
+                let a_iv: |cverdict|::Interval = |check_workspace|::state_range_at(states, a_idx - 1u64);
                 let a_lo: i128 = match a_iv.known && a_iv.minimum >= 0i128 {
                     true -> a_iv.minimum,
                     false -> 0i128

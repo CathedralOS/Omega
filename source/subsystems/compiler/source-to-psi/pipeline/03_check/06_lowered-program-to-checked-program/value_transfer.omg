@@ -254,7 +254,7 @@ machine transfer_value(
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
                 position == 0 && !local_store(program, slot, inst_id, source.type_id, resident, block_idx) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
-                !states.initialized[resident] ->
+                !|check_workspace|::state_init_at(states, resident) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, root),
                 field && ((source.imm_u64 != 0 && verdict.payload_case[slot] == 0) || !owned_field(program, facts, source, root, slot, block_idx)) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
@@ -272,7 +272,7 @@ machine transfer_value(
                     );
                     match |cverdict|::is_ok(verdict) {
                         true -> {
-                            states.initialized[resident] = false;
+                            |check_workspace|::set_state_init(states, resident, false);
                             match position == 0 {
                                 true -> {
                                     verdict.moved_into_local[slot] = inst_id;

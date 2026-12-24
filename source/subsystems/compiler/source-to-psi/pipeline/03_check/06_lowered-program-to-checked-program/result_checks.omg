@@ -110,12 +110,13 @@ machine proves_deref_ensures(
                     let row: |lpir|::LoweredMachine = program.machines[owner - 1u64];
                     let param: u64 = post.param_local as u64;
                     let first: u64 = row.param_start as u64;
-                    transition param <= first || param > first + (row.param_count as u64) || param > states.ranges.length {
+                    transition param <= first || param > first + (row.param_count as u64) || !|check_workspace|::state_slot_in_window(states, param - 1u64) {
                         true -> false,
                         false ->
                             match post.range {
                                 |lpir|::EntryRange::Unrestricted -> true,
-                                |lpir|::EntryRange::Bounded { minimum, maximum } -> |integer_bounds|::within(states.ranges[param - 1u64], minimum, maximum)
+                                |lpir|::EntryRange::Bounded { minimum, maximum } ->
+                                    |integer_bounds|::within(|check_workspace|::state_range_at(states, param - 1u64), minimum, maximum)
                             }
                     }
                 }
@@ -134,11 +135,11 @@ machine proves_parameter_exits(
     let slot: u64 = (row.param_start as u64) + ((remaining as u64) -| 1);
     transition {
         remaining == 0 -> true,
-        slot >= program.locals.length || slot >= states.ranges.length || slot >= (program.local_count as u64) -> false,
+        slot >= program.locals.length || !|check_workspace|::state_slot_in_window(states, slot) || slot >= (program.local_count as u64) -> false,
         _ -> {
             let restored: bool8 = match program.locals[slot].restoration {
                 |lpir|::EntryRange::Unrestricted -> true,
-                |lpir|::EntryRange::Bounded { minimum, maximum } -> |integer_bounds|::within(states.ranges[slot], minimum, maximum)
+                |lpir|::EntryRange::Bounded { minimum, maximum } -> |integer_bounds|::within(|check_workspace|::state_range_at(states, slot), minimum, maximum)
             };
             let established: bool8 = match program.locals[slot].truth_on_return {
                 |lpir|::TruthOnReturn::Unspecified -> true,
@@ -147,7 +148,7 @@ machine proves_parameter_exits(
                         true -> 1i128,
                         false -> 0i128
                     };
-                    |integer_bounds|::within(states.ranges[slot], expected, expected)
+                    |integer_bounds|::within(|check_workspace|::state_range_at(states, slot), expected, expected)
                 }
             };
             transition restored && established {
@@ -228,8 +229,12 @@ machine apply_post(
                                             let target_slot: u64 = target_local -| 1u64;
                                             match src_inst.op == |lpir|::OP_LOAD_LOCAL && target_local > 0u64 && target_slot < |lpir|::MAX_LOWERED_LOCALS {
                                                 true -> {
-                                                    states.ranges[target_slot] = |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum };
-                                                    states.kb_mask[target_slot] = 0u64;
+                                                    |check_workspace|::set_state_range(
+                                                        states,
+                                                        target_slot,
+                                                        |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum }
+                                                    );
+                                                    |check_workspace|::set_state_kb_mask(states, target_slot, 0u64);
                                                 },
                                                 false -> {}
                                             };
@@ -596,7 +601,10 @@ machine proves_result_lower_bound(
                             let param_slot: u64 = (param_local as u64) -| 1u64;
                             let val_local: u32 = stable_or_param_local(program, value_id);
                             let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
-                            let range_ok: bool8 = param_slot < states.ranges.length && val_iv.known && states.ranges[param_slot].known && val_iv.minimum >= states.ranges[param_slot].maximum;
+                            let range_ok: bool8 = |check_workspace|::state_slot_in_window(states, param_slot) && val_iv.known && |check_workspace|::state_range_at(
+                                states,
+                                param_slot
+                            ).known && val_iv.minimum >= |check_workspace|::state_range_at(states, param_slot).maximum;
                             let add_ok: bool8 = lower_add_matches(program, facts, verdict, unwrapped, param_local);
                             let call_ok: bool8 = lower_call_matches(
                                 program,
@@ -675,7 +683,10 @@ machine proves_result_lower_bound(
                 let arm_zero: bool8 = arm_iv.known && arm_iv.minimum == 0i128 && arm_iv.maximum == 0i128;
                 let param_slot: u64 = (param_local as u64) -| 1u64;
                 let arm_unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, arm_val);
-                let arm_range_ok: bool8 = param_slot < states.ranges.length && arm_iv.known && states.ranges[param_slot].known && arm_iv.minimum >= states.ranges[param_slot].maximum;
+                let arm_range_ok: bool8 = |check_workspace|::state_slot_in_window(states, param_slot) && arm_iv.known && |check_workspace|::state_range_at(
+                    states,
+                    param_slot
+                ).known && arm_iv.minimum >= |check_workspace|::state_range_at(states, param_slot).maximum;
                 (arm_zero && allow_zero) || stable_or_param_local(program, arm_val) == param_local || arm_range_ok || lower_add_matches(
                     program,
                     facts,

@@ -351,16 +351,16 @@ machine check_instruction(
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, inst.arg_a),
                 false -> {
                     let at: u64 = (inst.arg_a - 1) as u64;
-                    match states.initialized[at] {
+                    match |check_workspace|::state_init_at(states, at) {
                         true -> {
                             |borrow_checks|::record_local_origin(facts, program.locals[at], inst, inst_slot, workspace);
                             let param_kb: |s6_kb|::KnownBits = |s6_kb|::KnownBits {
-                                mask: states.kb_mask[at],
-                                value: states.kb_value[at],
-                                width: states.kb_width[at]
+                                mask: |check_workspace|::state_kb_mask_at(states, at),
+                                value: |check_workspace|::state_kb_value_at(states, at),
+                                width: |check_workspace|::state_kb_width_at(states, at)
                             };
                             |scalar_facts|::store_value_kb(workspace, verdict, inst_id, param_kb, false, is_signed);
-                            let fact: |cverdict|::Interval = states.ranges[at];
+                            let fact: |cverdict|::Interval = |check_workspace|::state_range_at(states, at);
                             let col_kind: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, inst.type_id));
                             match col_kind == |lowered_types|::TY_KIND_SLICE || col_kind == |lowered_types|::TY_KIND_ARRAY {
                                 true -> {
@@ -397,17 +397,17 @@ machine check_instruction(
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, inst.arg_a),
                 false -> {
                     let local_slot: u64 = (inst.arg_a - 1u32) as u64;
-                    match states.initialized[local_slot] {
+                    match |check_workspace|::state_init_at(states, local_slot) {
                         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, inst.arg_a),
                         true -> {
                             |borrow_checks|::record_local_origin(facts, program.locals[local_slot], inst, inst_slot, workspace);
                             let loaded_kb: |s6_kb|::KnownBits = |s6_kb|::KnownBits {
-                                mask: states.kb_mask[local_slot],
-                                value: states.kb_value[local_slot],
-                                width: states.kb_width[local_slot]
+                                mask: |check_workspace|::state_kb_mask_at(states, local_slot),
+                                value: |check_workspace|::state_kb_value_at(states, local_slot),
+                                width: |check_workspace|::state_kb_width_at(states, local_slot)
                             };
                             |scalar_facts|::store_value_kb(workspace, verdict, inst_id, loaded_kb, false, is_signed);
-                            let fact: |cverdict|::Interval = states.ranges[local_slot];
+                            let fact: |cverdict|::Interval = |check_workspace|::state_range_at(states, local_slot);
                             let col_kind: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, inst.type_id));
                             match col_kind == |lowered_types|::TY_KIND_SLICE || col_kind == |lowered_types|::TY_KIND_ARRAY {
                                 true -> {
@@ -452,12 +452,14 @@ machine check_instruction(
                         false -> {
                             let local_slot: u64 = (inst.arg_a - 1u32) as u64;
                             let local_ty: u32 = program.locals[local_slot].type_id;
-                            let is_deref_ref_write: bool8 = states.initialized[local_slot] && |lowered_types|::type_kind(@facts.pool, local_ty) == |lowered_types|::TY_KIND_REFERENCE
-                                && |instruction_shapes|::reference_allows_write(facts, local_ty) && inst.type_id == |lowered_types|::type_data_a(
+                            let is_deref_ref_write: bool8 = |check_workspace|::state_init_at(states, local_slot) && |lowered_types|::type_kind(
+                                @facts.pool,
+                                local_ty
+                            ) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(facts, local_ty) && inst.type_id == |lowered_types|::type_data_a(
                                 @facts.pool,
                                 local_ty
                             );
-                            match states.initialized[local_slot] && !program.locals[local_slot].is_mutable && !is_deref_ref_write {
+                            match |check_workspace|::state_init_at(states, local_slot) && !program.locals[local_slot].is_mutable && !is_deref_ref_write {
                                 true ->
                                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE, machine_idx, block_idx, inst_id, inst.arg_a),
                                 false -> {
@@ -541,21 +543,29 @@ machine check_instruction(
                                     };
                                     match |cverdict|::is_ok(verdict) {
                                         true -> {
-                                            states.initialized[local_slot] = true;
+                                            |check_workspace|::set_state_init(states, local_slot, true);
                                             match inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
                                                 true -> {
                                                     let val_slot: u64 = (inst.arg_b - 1u32) as u64;
-                                                    states.ranges[local_slot] = match |check_workspace|::collection_length_known_at(workspace, val_slot) {
-                                                        true -> |check_workspace|::collection_length_at(workspace, val_slot),
-                                                        false -> verdict.ranges[val_slot]
-                                                    };
-                                                    states.kb_mask[local_slot] = |check_workspace|::val_kb_mask_at(workspace, val_slot);
-                                                    states.kb_value[local_slot] = |check_workspace|::val_kb_value_at(workspace, val_slot);
+                                                    |check_workspace|::set_state_range(
+                                                        states,
+                                                        local_slot,
+                                                        match |check_workspace|::collection_length_known_at(workspace, val_slot) {
+                                                            true -> |check_workspace|::collection_length_at(workspace, val_slot),
+                                                            false -> verdict.ranges[val_slot]
+                                                        }
+                                                    );
                                                     let stored_kb_width: u32 = |check_workspace|::val_kb_width_at(workspace, val_slot);
-                                                    states.kb_width[local_slot] = match stored_kb_width == 0u32 {
-                                                        true -> 64u32,
-                                                        false -> stored_kb_width
-                                                    };
+                                                    |check_workspace|::set_state_kb(
+                                                        states,
+                                                        local_slot,
+                                                        |check_workspace|::val_kb_mask_at(workspace, val_slot),
+                                                        |check_workspace|::val_kb_value_at(workspace, val_slot),
+                                                        match stored_kb_width == 0u32 {
+                                                            true -> 64u32,
+                                                            false -> stored_kb_width
+                                                        }
+                                                    );
                                                 },
                                                 false -> {}
                                             };
@@ -2252,6 +2262,7 @@ machine check_instruction(
                         verdict,
                         @workspace.branches[..],
                         @states.ranges,
+                        states.local_base,
                         @workspace.dominators[block_local_slot].negative,
                         machine_idx,
                         inst_id,

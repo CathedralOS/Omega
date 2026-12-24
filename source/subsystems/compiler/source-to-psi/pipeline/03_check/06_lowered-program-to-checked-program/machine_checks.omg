@@ -127,8 +127,9 @@ machine loop_machines(
             let block_start: u64 = lowered_machine.block_start as u64;
             let block_count: u64 = lowered_machine.block_count as u64;
 
-            match local_start <= |lpir|::MAX_LOWERED_LOCALS && local_count <= |lpir|::MAX_LOWERED_LOCALS - local_start && block_start <= |lpir|::MAX_LOWERED_BLOCKS
-                    && block_count <= |lpir|::MAX_LOWERED_BLOCKS - block_start && block_count > 0u64 && block_count <= |check_workspace|::MAX_MACHINE_BLOCKS {
+            match local_start <= |lpir|::MAX_LOWERED_LOCALS && local_count <= |lpir|::MAX_LOWERED_LOCALS - local_start && local_count <= |check_workspace|::MAX_MACHINE_LOCALS
+                    && block_start <= |lpir|::MAX_LOWERED_BLOCKS && block_count <= |lpir|::MAX_LOWERED_BLOCKS - block_start && block_count > 0u64
+                    && block_count <= |check_workspace|::MAX_MACHINE_BLOCKS {
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32),
                 true -> {
                     let entry_id: u64 = lowered_machine.entry_block as u64;
@@ -152,7 +153,7 @@ machine loop_machines(
                                 true -> span.start,
                                 false -> 0u64
                             };
-                            let edge_count: u64 = match span_ok && |check_workspace|::reset_machine_workspace(workspace, block_count, inst_base) {
+                            let edge_count: u64 = match span_ok && |check_workspace|::reset_machine_workspace(workspace, block_count, inst_base, local_start) {
                                 true -> |machine_graph|::collect_machine_cfg_edges(program, machine_id, block_start, block_count, workspace, verdict),
                                 false -> {
                                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0, 0, 0);
@@ -303,6 +304,7 @@ machine loop_rpo_blocks(
                     let entry: |local_states|::BlockEntry = match block_local_slot == entry_local_slot {
                         true -> {
                             workspace.normal_entry[block_local_slot] = true;
+                            states.local_base = local_start as u64;
                             |local_states|::init_local_states(program, facts, local_start as u64, 0u64, local_count as u64, states, machine_idx, verdict);
                             |local_states|::tighten_param_ranges_from_comparisons(program, facts, machine_idx, states);
                             |local_states|::BlockEntry::Reached
