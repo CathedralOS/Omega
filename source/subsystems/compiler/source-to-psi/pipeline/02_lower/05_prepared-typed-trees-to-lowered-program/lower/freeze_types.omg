@@ -265,15 +265,30 @@ machine symbols_into(
                 },
                 false -> {}
             };
-            output.boundary_owner[index] = input.boundary_owner[index];
+            match input.boundary_owner[index] != 0u32 {
+                true -> {
+                    _ = |frozen|::set_boundary_owner(output, index, input.boundary_owner[index]);
+                },
+                false -> {}
+            };
             match input.boundary_crashes[index] != 0u8 {
                 true -> {
                     _ = |frozen|::set_boundary_crash(output, index, input.boundary_crashes[index]);
                 },
                 false -> {}
             };
-            output.variant_owner[index] = input.variant_owner[index];
-            output.variant_arity[index] = input.variant_arity[index];
+            match input.variant_owner[index] != 0u32 {
+                true -> {
+                    _ = |frozen|::set_variant_owner(output, index, input.variant_owner[index]);
+                },
+                false -> {}
+            };
+            match input.variant_arity[index] != 0u32 {
+                true -> {
+                    _ = |frozen|::set_variant_arity(output, index, input.variant_arity[index]);
+                },
+                false -> {}
+            };
             match input.domain_predicates[index].byte_mask != 0u8 {
                 true -> {
                     _ = |frozen|::set_domain_predicate_mask(output, index, input.domain_predicates[index].byte_mask);
@@ -466,9 +481,6 @@ machine clear_tail(
             output.publication.next_member[index] = 0u32;
             output.publication.has_body[index] = false;
             output.sym_types[index] = 0;
-            output.boundary_owner[index] = 0;
-            output.variant_owner[index] = 0;
-            output.variant_arity[index] = 0;
             clear_tail(output, index + 1, count)
         }
     }

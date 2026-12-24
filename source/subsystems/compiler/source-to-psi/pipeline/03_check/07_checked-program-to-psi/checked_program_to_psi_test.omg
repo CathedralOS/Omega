@@ -106,7 +106,7 @@ public machine test_extend_reach_requires_installed_declaration_roles()
     types.publication.request_protocol = 5;
     types.publication.symbol_parent[5] = 5;
     types.publication.symbol_kind[5] = |declarations|::KIND_STATE;
-    types.boundary_owner[5] = 5;
+    _ = |facts|::set_boundary_owner(@mutable types, 5, 5);
     types.pool.count = 23;
     types.pool.args_count = 3;
     types.pool.args[0] = 22;

@@ -740,12 +740,15 @@ public data DomainBounds [copy] {
 // Resolution admits at most MAX_DOMAINS declarations. Symbol IDs also cover
 // locals and parameters, so keep only a one-based row ID per symbol.
 public const MAX_DOMAIN_BOUNDS: u64 = 4096;
+public const DOMAIN_BOUND_BUCKETS: u64 = 8192u64;
 
 public data DomainBoundsTable {
-    by_symbol: [u16; MAX_RECORD_SYMBOLS];
+    buckets: [u16; DOMAIN_BOUND_BUCKETS];
+    entry_buckets: [u16; MAX_DOMAIN_BOUNDS];
     owners: [u32; MAX_DOMAIN_BOUNDS];
     rows: [DomainBounds; MAX_DOMAIN_BOUNDS];
     count: u64;
+    overflowed: bool8;
 }
 
 // Element-level bounds on fixed-array domains (`domain [u16; 4]::ZeroTail requires self[3] == 0`).
@@ -844,6 +847,8 @@ public const MAX_SPARSE_DEREF_ENSURES: u64 = 8192u64;
 public const DEREF_ENSURE_BUCKETS: u64 = 16384u64;
 public const MAX_SPARSE_RECORD_FLAGS: u64 = 32768u64;
 public const RECORD_FLAG_BUCKETS: u64 = 65536u64;
+public const MAX_SPARSE_RECORDS: u64 = 32768u64;
+public const SPARSE_RECORD_BUCKETS: u64 = 65536u64;
 
 public data SparseCallableBoundTable {
     count: u64;
@@ -866,6 +871,15 @@ public data SparseLocalEntryRangeTable {
     keys: [u32; MAX_SPARSE_LOCAL_ENTRY_RANGES];
     entry_buckets: [u16; MAX_SPARSE_LOCAL_ENTRY_RANGES];
     values: [EntryRange; MAX_SPARSE_LOCAL_ENTRY_RANGES];
+}
+
+public data SparseSourceRecordTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; SPARSE_RECORD_BUCKETS];
+    keys: [u32; MAX_SPARSE_RECORDS];
+    entry_buckets: [u16; MAX_SPARSE_RECORDS];
+    values: [SourceRecord; MAX_SPARSE_RECORDS];
 }
 
 public data SparseLocalRestorationTable {
@@ -936,7 +950,7 @@ public data LoweredProgram {
     result_embeddings: [u32; MAX_LOWERED_MACHINES];
     // The ownership rule survives release of the declaring syntax page.
     affine_records: SparseRecordFlagTable;
-    records: [SourceRecord; MAX_RECORD_SYMBOLS];
+    records: SparseSourceRecordTable;
     record_plans: |record_layouts|::Plans;
     cases: [SourceCase; MAX_RECORD_CASES];
     case_count: u64;
@@ -1136,10 +1150,10 @@ machine domain_row(
     table: @DomainBoundsTable,
     symbol: u64
 ) -> u64 {
-    transition symbol > 0 && symbol <= table.by_symbol.length {
+    transition symbol > 0 && symbol <= MAX_RECORD_SYMBOLS {
         false -> 0,
         true -> {
-            let row: u64 = table.by_symbol[symbol - 1] as u64;
+            let row: u64 = ir_sparse_find(@table.buckets[..], @table.owners[..], table.count, symbol - 1u64, MAX_RECORD_SYMBOLS);
             transition row > 0 && row <= table.count && row <= table.owners.length && (table.owners[row - 1] as u64) == symbol {
                 true -> row,
                 false -> 0
@@ -1168,16 +1182,36 @@ public machine set_domain_bounds(
     let row: u64 = domain_row(@program.domain_bounds, key);
     let next: u64 = program.domain_bounds.count;
     transition {
-        key == 0 || key > program.domain_bounds.by_symbol.length -> record_refusal(program, LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+        key == 0 || key > MAX_RECORD_SYMBOLS -> record_refusal(program, LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         row > 0 && row <= program.domain_bounds.rows.length -> {
             program.domain_bounds.rows[row - 1] = bounds;
         },
         next >= program.domain_bounds.rows.length -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0, 0, symbol),
         _ -> {
-            program.domain_bounds.by_symbol[key - 1] = (next + 1) as u16;
-            program.domain_bounds.owners[next] = symbol;
-            program.domain_bounds.rows[next] = bounds;
-            program.domain_bounds.count = next + 1;
+            let res: IrSparseInsert = ir_sparse_insert(
+                @mutable program.domain_bounds.buckets[..],
+                @mutable program.domain_bounds.owners[..],
+                @mutable program.domain_bounds.entry_buckets[..],
+                next,
+                key - 1u64,
+                MAX_RECORD_SYMBOLS
+            );
+            match res.ok && res.entry_index < program.domain_bounds.rows.length {
+                true -> {
+                    program.domain_bounds.owners[res.entry_index] = symbol;
+                    program.domain_bounds.rows[res.entry_index] = bounds;
+                    match res.inserted && program.domain_bounds.count < MAX_DOMAIN_BOUNDS {
+                        true -> {
+                            program.domain_bounds.count = program.domain_bounds.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    program.domain_bounds.overflowed = true;
+                    record_refusal(program, LOWER_REFUSAL_CAPACITY, 0, 0, symbol)
+                }
+            }
         }
     }
 }
@@ -1734,7 +1768,24 @@ machine clear_residual_ensures(
 machine clear_records(
     program: @mutable LoweredProgram
 ) {
-    program.records = zero_value::<[SourceRecord; MAX_RECORD_SYMBOLS]>();
+    match program.records.count == 0u64 && !program.records.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match program.records.count <= MAX_SPARSE_RECORDS {
+                true -> program.records.count,
+                false -> MAX_SPARSE_RECORDS
+            };
+            ir_clear_sparse_index(
+                @mutable program.records.buckets[..],
+                @mutable program.records.keys[..],
+                @mutable program.records.entry_buckets[..],
+                0u64,
+                limit
+            );
+            program.records.count = 0u64;
+            program.records.overflowed = false;
+        }
+    }
 }
 
 machine clear_residual_requires(
@@ -1874,15 +1925,8 @@ machine clear_record_symbol_prefix(
     symbol_index: u64,
     symbol_limit: u64
 )
-    requires symbol_limit <= MAX_RECORD_SYMBOLS && symbol_index <= symbol_limit
-    terminates by symbol_limit - symbol_index {
-    transition symbol_index < symbol_limit {
-        false -> {},
-        true -> {
-            program.records[symbol_index] = SourceRecord::Absent;
-            clear_record_symbol_prefix(program, symbol_index + 1u64, symbol_limit)
-        }
-    }
+    requires symbol_limit <= MAX_RECORD_SYMBOLS && symbol_index <= symbol_limit {
+    clear_records(program);
 }
 
 machine clear_all_machine_columns(
@@ -2065,7 +2109,24 @@ machine init_lowered_program_with_extents(
         ProgramExtent::Unknown -> ProgramExtent::Unknown,
         ProgramExtent::Rows { count } -> ProgramExtent::Rows { count: clamp_u64(count, MAX_LOWERED_MACHINES) }
     };
-    program.domain_bounds.count = 0;
+    match program.domain_bounds.count == 0u64 && !program.domain_bounds.overflowed {
+        true -> {},
+        false -> {
+            let dom_limit: u64 = match program.domain_bounds.count <= MAX_DOMAIN_BOUNDS {
+                true -> program.domain_bounds.count,
+                false -> MAX_DOMAIN_BOUNDS
+            };
+            ir_clear_sparse_index(
+                @mutable program.domain_bounds.buckets[..],
+                @mutable program.domain_bounds.owners[..],
+                @mutable program.domain_bounds.entry_buckets[..],
+                0u64,
+                dom_limit
+            );
+            program.domain_bounds.count = 0u64;
+            program.domain_bounds.overflowed = false;
+        }
+    };
     program.record_candidate_count = 0;
     |record_layouts|::reset(@mutable program.record_plans);
     program.requirement_count = 0;
@@ -4137,13 +4198,71 @@ public machine default_fields(
     }
 }
 
+public machine record_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> SourceRecord {
+    let raw: u64 = ir_sparse_find(@program.records.buckets[..], @program.records.keys[..], program.records.count, slot, MAX_RECORD_SYMBOLS);
+    match raw > 0u64 && raw - 1u64 < program.records.values.length {
+        true -> program.records.values[raw - 1u64],
+        false -> SourceRecord::Absent
+    }
+}
+
+public machine set_record_at(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    value: SourceRecord
+) {
+    match value {
+        SourceRecord::Absent -> {
+            let raw: u64 = ir_sparse_find(@program.records.buckets[..], @program.records.keys[..], program.records.count, slot, MAX_RECORD_SYMBOLS);
+            match raw > 0u64 && raw - 1u64 < program.records.values.length {
+                true -> {
+                    program.records.values[raw - 1u64] = SourceRecord::Absent;
+                },
+                false -> {}
+            }
+        },
+        _ -> {
+            let res: IrSparseInsert = ir_sparse_insert(
+                @mutable program.records.buckets[..],
+                @mutable program.records.keys[..],
+                @mutable program.records.entry_buckets[..],
+                program.records.count,
+                slot,
+                MAX_RECORD_SYMBOLS
+            );
+            match res.ok && res.entry_index < program.records.values.length {
+                true -> {
+                    program.records.values[res.entry_index] = value;
+                    match res.inserted && program.records.count < MAX_SPARSE_RECORDS {
+                        true -> {
+                            program.records.count = program.records.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    program.records.overflowed = true;
+                    let sym: u32 = match slot < MAX_RECORD_SYMBOLS {
+                        true -> (slot + 1u64) as u32,
+                        false -> 0u32
+                    };
+                    record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, sym);
+                }
+            }
+        }
+    }
+}
+
 public machine record_for(
     program: @LoweredProgram,
     symbol: u32
 ) -> SourceRecord {
     let id: u64 = symbol as u64;
-    transition id > 0 && id <= program.records.length {
-        true -> program.records[id - 1],
+    transition id > 0 && id <= MAX_RECORD_SYMBOLS {
+        true -> record_at(program, id - 1u64),
         false -> SourceRecord::Absent
     }
 }
@@ -4357,6 +4476,7 @@ machine clear_sparse_record_flag(
 machine clear_program_sparse_tables(
     program: @mutable LoweredProgram
 ) {
+    clear_records(program);
     match program.local_entry_ranges.count == 0u64 && !program.local_entry_ranges.overflowed {
         true -> {},
         false -> {

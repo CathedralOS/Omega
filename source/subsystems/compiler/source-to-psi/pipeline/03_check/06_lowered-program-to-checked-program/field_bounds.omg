@@ -201,8 +201,8 @@ machine is_disjoint_param_field_write(
             let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
             let record_sym: u32 = |lowered_types|::type_data_a(@facts.pool, carrier);
             let record_slot: u64 = (record_sym as u64) -| 1u64;
-            (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && record_sym != 0u32 && record_slot < program.records.length
-                && (program.records[record_slot] in |lpir|::SourceRecord::Fields)
+            (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && record_sym != 0u32 && record_slot < |lpir|::MAX_RECORD_SYMBOLS
+                && (|lpir|::record_at(program, record_slot) in |lpir|::SourceRecord::Fields)
         }
     };
     transition !valid_owner {
@@ -290,12 +290,14 @@ machine ref_param_unmodified_in_entry_block(
             || cand.op == |lpir|::OP_ATOMIC_OP || cand.op == |lpir|::OP_BYTE_WORD_WRITE || (cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == param_local)
             || (cand.op == |lpir|::OP_BORROW && cand.arg_b != |lowered_types|::REF_ACCESS_SHARED);
         transition (mutating) {
-    true -> false,
-    false -> { transition (cursor > start) {
-    true -> scan_clean(program, facts, start, cursor - 1u64, param_local, field_offset_plus_one),
-    false -> true
-} }
-}
+            true -> false,
+            false -> {
+                transition (cursor > start) {
+                    true -> scan_clean(program, facts, start, cursor - 1u64, param_local, field_offset_plus_one),
+                    false -> true
+                }
+            }
+        }
     }
 }
 

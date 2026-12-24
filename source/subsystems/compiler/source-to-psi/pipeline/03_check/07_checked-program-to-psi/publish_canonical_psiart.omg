@@ -594,7 +594,7 @@ machine test_inputs(
     let slot: u64 = (row.sym_id as u64) -| 1;
     transition {
         row.sym_id <= |resolved_table|::ROOT_SYMBOL || slot >= |resolved_table|::MAX_SYMBOLS || slot >= typed.sym_types.length || row.spec_id == 0 -> false,
-        |resolved_table|::machine_attached_data_at(resolved, slot) != 0 || typed.boundary_owner[slot] != 0 -> false,
+        |resolved_table|::machine_attached_data_at(resolved, slot) != 0 || |typed_table|::boundary_owner_at(typed, slot) != 0 -> false,
         _ -> {
             let signature: u32 = typed.sym_types[slot];
             let argument: u64 = |typed_table|::type_data_a(@typed.pool, signature) as u64;
@@ -698,8 +698,8 @@ machine check_callable(
                 true -> CANONICAL_PUB_LOWERING_REFUSED,
                 false ->
                     match id == 0 || machine_id > program.machine_count || id > program.machines.length || symbol == 0 || machine_symbol > resolved.symbol_count
-                            || symbol > resolved.symbol_kind.length || resolved.symbol_kind[symbol - 1] != |resolved_table|::KIND_MACHINE
-                            || program.machines[id - 1].sym_id != machine_symbol || program.machines[id - 1].block_count == 0 {
+                            || symbol > resolved.symbol_kind.length || resolved.symbol_kind[symbol - 1] != |resolved_table|::KIND_MACHINE || program.machines[id - 1].sym_id != machine_symbol
+                            || program.machines[id - 1].block_count == 0 {
                         true -> CANONICAL_PUB_INVALID_ENTRY,
                         false -> CANONICAL_PUB_OK
                     }

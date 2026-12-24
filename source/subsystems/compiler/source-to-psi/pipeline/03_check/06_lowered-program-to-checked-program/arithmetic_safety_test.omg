@@ -29,11 +29,11 @@ public machine test_signed_case_payload_requires_the_whole_converted_range()
     let parcel: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 6, 0, 0);
     program.types.sym_types[5] = parcel;
     program.types.sym_types[6] = parcel;
-    program.types.variant_owner[6] = 6;
-    program.types.variant_arity[6] = 1;
+    _ = |types|::set_variant_owner(@mutable program.types, 6, 6);
+    _ = |types|::set_variant_arity(@mutable program.types, 6, 1);
     program.types.sym_types[7] = |types|::TYPE_I32;
     |ir|::init_lowered_program(@mutable program);
-    program.records[5] = |ir|::SourceRecord::Cases { first: 0, count: 1 };
+    |ir|::set_record_at(@mutable program, 5, |ir|::SourceRecord::Cases { first: 0, count: 1 });
     program.cases[0] = |ir|::SourceCase { symbol: 7, first: 0, count: 1, .. };
     program.case_count = 1;
     program.fields[0] = |ir|::SourceField { symbol: 8, type_id: |types|::TYPE_I32, .. };

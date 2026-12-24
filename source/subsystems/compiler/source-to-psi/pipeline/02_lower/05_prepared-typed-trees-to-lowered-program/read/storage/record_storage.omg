@@ -891,7 +891,7 @@ public machine lower(
     let start: u64 = definition.members.start.arena_index as u64;
     let count: u64 = definition.members.count as u64;
     transition {
-        id == 0 || id > program.records.length || !(|ir|::record_for(program, owner) in |ir|::SourceRecord::Absent) ->
+        id == 0 || id > |ir|::MAX_RECORD_SYMBOLS || !(|ir|::record_for(program, owner) in |ir|::SourceRecord::Absent) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
         count != 0 && (start == 0 || definition.members.start.generation != tables.text.sources[0].generation) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
@@ -908,7 +908,7 @@ public machine lower(
                 definition.supply_mode == |semantics|::SUPPLY_BOUNDARY_OPAQUE && count != 0 ->
                     |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                 definition.supply_mode == |semantics|::SUPPLY_BOUNDARY_OPAQUE && definition.generics.type_parameters.count == 0 && definition.generics.lifetime_parameters.count == 0 && definition.requires_facts.count == 0 && definition.quotient.carrier.arena_index == 0 && definition.access_policy.arena_index == 0 && definition.retired.count == 0 -> {
-                    program.records[id - 1] = |ir|::SourceRecord::Opaque;
+                    |ir|::set_record_at(program, id - 1, |ir|::SourceRecord::Opaque);
                 },
                 count > 0 && base < tables.data_members.length && tables.data_members[base] in |decl|::DataMember::Variant -> {
                     let begin: u64 = program.case_count;
@@ -918,7 +918,7 @@ public machine lower(
                             cases(tables, resolved, typed, prepared, owner, base, 0, count, program);
                             match |ir|::is_ok(program) {
                                 true -> {
-                                    program.records[id - 1] = |ir|::SourceRecord::Cases { first: begin as u32, count: definition.members.count };
+                                    |ir|::set_record_at(program, id - 1, |ir|::SourceRecord::Cases { first: begin as u32, count: definition.members.count });
                                 },
                                 false -> {}
                             };
@@ -1292,7 +1292,7 @@ machine append_fields(
     let id: u64 = owner as u64;
     transition {
         first > program.fields.length || count > program.fields.length - first -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
-        id == 0 || id > program.records.length || (|prep|::get_sym_field_count(prepared, owner) as u64) != count ->
+        id == 0 || id > |ir|::MAX_RECORD_SYMBOLS || (|prep|::get_sym_field_count(prepared, owner) as u64) != count ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
         _ -> {
             let valid: bool8 = fields(tables, resolved, typed, prepared, owner, payload, base, 0, @mutable program.fields[first..first + count]);
@@ -1301,7 +1301,7 @@ machine append_fields(
                 true -> {
                     match !payload {
                         true -> {
-                            program.records[id - 1] = |ir|::SourceRecord::Fields { first: first as u32, count: count as u32 };
+                            |ir|::set_record_at(program, id - 1, |ir|::SourceRecord::Fields { first: first as u32, count: count as u32 });
                         },
                         false -> {}
                     };

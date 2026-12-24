@@ -183,11 +183,11 @@ machine append(
     transition {
         app.member_arguments != 0u32 || app.signature == 0u32 || app.signature != expected_sig -> false,
         implementation == 0u32 || implementation > resolved.symbol_count || body >= resolved.symbol_parent.length || body >= typed.sym_types.length -> false,
-        member >= typed.boundary_owner.length || member >= resolved.symbol_name.length || body >= resolved.symbol_name.length -> false,
+        member >= |types|::MAX_SYMBOLS || member >= resolved.symbol_name.length || body >= resolved.symbol_name.length -> false,
         typed.sym_types[body] != app.signature || resolved.symbol_name[member] != resolved.symbol_name[body] -> false,
         index >= input.candidates.length || candidate == 0u64 || candidate > input.machine_count -> false,
         _ -> {
-            let owner: u32 = typed.boundary_owner[member];
+            let owner: u32 = |types|::boundary_owner_at(typed, member);
             let provider: u32 = resolved.symbol_parent[body];
             let slot: u64 = (provider as u64) -| 1u64;
             transition {

@@ -359,7 +359,7 @@ machine owner_of(
     let primitive: bool8 = service != 0;
     let core_memory: bool8 = lookup_core_memory_execution(@resolved.primitives, row.symbol).found;
     transition {
-        id == 0 || id > resolved.symbol_kind.length || id > typed.boundary_owner.length || id >(resolved.symbol_count as u64) -> 0,
+        id == 0 || id > resolved.symbol_kind.length || id > |types|::MAX_SYMBOLS || id >(resolved.symbol_count as u64) -> 0,
         row.receiver != 0 && (primitive || core_memory || applied || row.member_arguments != 0) -> 0,
         (primitive || core_memory) && resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> 0,
         !primitive && !core_memory && resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
@@ -371,12 +371,12 @@ machine owner_of(
         |types|::waiting_at(typed, id - 1).suspend_modality != |semantics|::MODALITY_NEVER && (program.boundary_provider_selection_count > program.boundary_provider_selections.length || !bound_nonwaiting_provider(typed, program, row.symbol, row.receiver, program.boundary_provider_selection_count)) ->
             0,
         core_memory ->
-            match typed.boundary_owner[id - 1] == 0 && declaration_scope(resolved, resolved.symbol_parent[id - 1]) {
+            match |types|::boundary_owner_at(typed, id - 1) == 0 && declaration_scope(resolved, resolved.symbol_parent[id - 1]) {
                 true -> row.symbol,
                 false -> 0
             },
         _ -> {
-            let owner: u32 = typed.boundary_owner[id - 1];
+            let owner: u32 = |types|::boundary_owner_at(typed, id - 1);
             let index: u64 = (owner as u64) -| 1;
             transition {
                 owner == 0 || owner > resolved.symbol_count || index >= resolved.symbol_kind.length || index >= resolved.parameter_count.length -> 0,
@@ -519,8 +519,8 @@ public machine is_process_exit_call(
         false -> {
             let member: u32 = typed.boundary_applications[application - 1].symbol;
             let slot: u64 = (member as u64) -| 1;
-            let owner: u32 = match member != 0 && slot < typed.boundary_owner.length {
-                true -> typed.boundary_owner[slot],
+            let owner: u32 = match member != 0 && slot < |types|::MAX_SYMBOLS {
+                true -> |types|::boundary_owner_at(typed, slot),
                 false -> 0
             };
             (member != 0 && member == resolved.primitives.process_exit.primitive) || (owner != 0 && owner == resolved.primitives.process_exit.service)

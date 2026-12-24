@@ -901,8 +901,8 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
     |lpir|::set_zeroable_record(@mutable bufs.program, 5u64, true);
     |lpir|::set_callable_bound(@mutable bufs.program, 5u64, |lpir|::CallableBound::Input { maximum: 19u64 });
     |lpir|::set_affine_record(@mutable bufs.program, 5u64, true);
-    bufs.program.records[5u64] = |lpir|::SourceRecord::Fields { first: 1u32, count: 2u32 };
-    bufs.program.records[6u64] = |lpir|::SourceRecord::Opaque;
+    |lpir|::set_record_at(@mutable bufs.program, 5u64, |lpir|::SourceRecord::Fields { first: 1u32, count: 2u32 });
+    |lpir|::set_record_at(@mutable bufs.program, 6u64, |lpir|::SourceRecord::Opaque);
     |lpir|::set_zeroable_application(@mutable bufs.program, 6u64, 77u32);
 
     bufs.program.reach.authored[1u64] = true;
@@ -963,9 +963,9 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
         5u64
     ));
     require_true(|lpir|::callable_bound_at(@bufs.program, 5u64) in |lpir|::CallableBound::Absent);
-    require_true(!|lpir|::is_affine_record(@bufs.program, 5u64) && (bufs.program.records[5u64] in |lpir|::SourceRecord::Absent));
-    // Sparse tables clear all O(count) entries on init; dense records[6] still tests the prefix sentinel.
-    require_true(|lpir|::zeroable_application_at(@bufs.program, 6u64) == 0u32 && (bufs.program.records[6u64] in |lpir|::SourceRecord::Opaque));
+    require_true(!|lpir|::is_affine_record(@bufs.program, 5u64) && (|lpir|::record_at(@bufs.program, 5u64) in |lpir|::SourceRecord::Absent));
+    // Sparse tables clear all O(count) entries on init; dense machine_requirement[2] tests the prefix sentinel.
+    require_true(|lpir|::zeroable_application_at(@bufs.program, 6u64) == 0u32 && (|lpir|::record_at(@bufs.program, 6u64) in |lpir|::SourceRecord::Absent));
 
     require_true(!bufs.program.reach.authored[1u64] && bufs.program.reach.counts[1u64] == 0u64);
     require_true(!bufs.program.entries.authored[1u64] && bufs.program.entries.counts[1u64] == 0u64);
@@ -984,13 +984,13 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
     |lpir|::expose_record_symbol_count(@mutable bufs.program, 7u64);
     |lpir|::expose_machine_count(@mutable bufs.program, 3u64);
     |lpir|::init_lowered_program_for_symbols(@mutable bufs.program, 0u64);
-    require_true((bufs.program.records[6u64] in |lpir|::SourceRecord::Absent) && bufs.program.machine_requirement[2u64] == 0u32);
+    require_true((|lpir|::record_at(@bufs.program, 6u64) in |lpir|::SourceRecord::Absent) && bufs.program.machine_requirement[2u64] == 0u32);
 
     // 3. Fail-closed Unknown extent: init_lowered_program marks extents Unknown so arbitrary
     // direct writes are cleared in full on the next init.
     |lpir|::init_lowered_program(@mutable bufs.program);
-    bufs.program.records[200u64] = |lpir|::SourceRecord::Opaque;
+    |lpir|::set_record_at(@mutable bufs.program, 200u64, |lpir|::SourceRecord::Opaque);
     bufs.program.machine_requirement[200u64] = 99u32;
     |lpir|::init_lowered_program_for_symbols(@mutable bufs.program, 1u64);
-    require_true((bufs.program.records[200u64] in |lpir|::SourceRecord::Absent) && bufs.program.machine_requirement[200u64] == 0u32);
+    require_true((|lpir|::record_at(@bufs.program, 200u64) in |lpir|::SourceRecord::Absent) && bufs.program.machine_requirement[200u64] == 0u32);
 }

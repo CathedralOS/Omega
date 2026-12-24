@@ -1794,12 +1794,12 @@ public machine payload_equal(
     let second_id: u64 = second as u64;
     transition {
         left.op != |ir|::OP_FIELD_READ || right.op != |ir|::OP_FIELD_READ || left.arg_a != right.arg_a || left.type_id != right.type_id -> false,
-        variant == 0 || variant != right.imm_u64 || variant > facts.variant_owner.length -> false,
+        variant == 0 || variant != right.imm_u64 || variant > |types|::MAX_SYMBOLS -> false,
         first_id == 0 || second_id == 0 || first_id > |checks|::MAX_CHECKED_VALUES || second_id > |checks|::MAX_CHECKED_VALUES -> false,
         (|checks|::payload_case_at(verdict, first_id - 1u64) as u64) != variant || (|checks|::payload_case_at(verdict, second_id - 1u64) as u64) != variant ->
             false,
         _ -> {
-            let owner: u32 = facts.variant_owner[variant - 1];
+            let owner: u32 = |types|::variant_owner_at(facts, variant - 1);
             match |ir|::field_bound_index_ready(program) {
                 true ->
                     find_indexed(program, owner, variant, left.arg_b, right.arg_b, |ir|::first_field_bound_for_owner(program, owner), program.field_bound_count),

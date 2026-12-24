@@ -1365,7 +1365,7 @@ machine variants(
             let end: u64 = consumed +| (row.count as u64);
             transition {
                 row.has_retired || id == 0 || id >(resolved.symbol_count as u64) || id > |resolved_table|::MAX_SYMBOLS -> Declaration::Unsupported,
-                resolved.symbol_parent[id - 1] != owner || resolved.symbol_kind[id - 1] != |resolved_table|::KIND_VARIANT || typed.variant_owner[id - 1] != owner || typed.variant_arity[id - 1] != row.count ->
+                resolved.symbol_parent[id - 1] != owner || resolved.symbol_kind[id - 1] != |resolved_table|::KIND_VARIANT || |typed_table|::variant_owner_at(typed, id - 1) != owner || |typed_table|::variant_arity_at(typed, id - 1) != row.count ->
                     Declaration::Unsupported,
                 (row.first as u64) != base +| consumed || end < consumed || end > fields.length -> Declaration::Unsupported,
                 _ -> {

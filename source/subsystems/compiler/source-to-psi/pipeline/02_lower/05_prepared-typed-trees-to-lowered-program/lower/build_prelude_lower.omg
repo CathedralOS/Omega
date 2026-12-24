@@ -95,7 +95,7 @@ public machine ensure_called_prelude_machines(
                 true -> program.inst_count as u64,
                 false -> program.insts.length
             };
-            transition (first_inst as u64) <= inst_limit {
+            transition (first_inst as u64) <= inst_limit && inst_limit <= program.insts.length {
                 true -> scan_insts(resolved, typed, prepared, first_inst as u64, inst_limit, program),
                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
             }
@@ -127,7 +127,7 @@ public machine ensure_called_prelude_machines(
             true -> {},
             false -> {
                 match slot < resolved.build_prelude_data.length && resolved.build_prelude_data[slot] && resolved.symbol_kind[slot] == |rside|::KIND_DATA
-                        && slot < program.records.length && (program.records[slot] in |lpir|::SourceRecord::Absent) {
+                        && slot < |lpir|::MAX_RECORD_SYMBOLS && (|lpir|::record_at(program, slot) in |lpir|::SourceRecord::Absent) {
                     true -> {
                         let owner: u32 = (slot + 1u64) as u32;
                         let case_first: u64 = program.case_count;
@@ -135,7 +135,7 @@ public machine ensure_called_prelude_machines(
                         let case_count: u64 = program.case_count -| case_first;
                         match case_count > 0u64 && case_first <= 4294967295u64 && case_count <= 4294967295u64 {
                             true -> {
-                                program.records[slot] = |lpir|::SourceRecord::Cases { first: case_first as u32, count: case_count as u32 };
+                                |lpir|::set_record_at(program, slot, |lpir|::SourceRecord::Cases { first: case_first as u32, count: case_count as u32 });
                             },
                             false -> {
                                 let field_first: u64 = program.field_count;
@@ -150,7 +150,11 @@ public machine ensure_called_prelude_machines(
                                 let field_count: u64 = program.field_count -| field_first;
                                 match field_count > 0u64 && field_first <= 4294967295u64 && field_count <= 4294967295u64 {
                                     true -> {
-                                        program.records[slot] = |lpir|::SourceRecord::Fields { first: field_first as u32, count: field_count as u32 };
+                                        |lpir|::set_record_at(
+                                            program,
+                                            slot,
+                                            |lpir|::SourceRecord::Fields { first: field_first as u32, count: field_count as u32 }
+                                        );
                                     },
                                     false -> {}
                                 };

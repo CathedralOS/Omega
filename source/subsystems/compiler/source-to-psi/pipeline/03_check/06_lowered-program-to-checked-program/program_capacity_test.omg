@@ -30,7 +30,7 @@ public machine test_field_obligations_after_the_first_2048_instructions()
     |fixture_types|::seed(@mutable program.types);
     let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 2, 0, 0);
     |ir|::init_lowered_program(@mutable program);
-    program.records[1] = |ir|::SourceRecord::Fields { first: 0, count: 1 };
+    |ir|::set_record_at(@mutable program, 1, |ir|::SourceRecord::Fields { first: 0, count: 1 });
     program.fields[0] = |ir|::SourceField { symbol: 3, type_id: |types|::TYPE_U64, .. };
     program.field_count = 1;
     program.field_bounds[0] = |ir|::FieldBound {

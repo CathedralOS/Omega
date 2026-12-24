@@ -34,7 +34,7 @@ machine tests_field(
     let plan: u64 = resolved.build_plan as u64;
     transition {
         loan.op != |ir|::OP_BORROW || loan.arg_b != |types|::REF_ACCESS_SHARED || field == 0 || field >= value || field > program.insts.length -> false,
-        plan == 0 || plan > program.records.length || plan > |symbols|::MAX_SYMBOLS || !|symbols|::build_prelude_data_at(resolved, plan - 1) -> false,
+        plan == 0 || plan > |ir|::MAX_RECORD_SYMBOLS || plan > |symbols|::MAX_SYMBOLS || !|symbols|::build_prelude_data_at(resolved, plan - 1) -> false,
         _ -> {
             let read: |ir|::LoweredInst = program.insts[field - 1];
             let base: u64 = read.arg_a as u64;
@@ -61,9 +61,9 @@ machine field_type(
 ) -> u32 {
     let id: u64 = owner as u64;
     transition {
-        id == 0 || id > program.records.length -> 0,
+        id == 0 || id > |ir|::MAX_RECORD_SYMBOLS -> 0,
         _ ->
-            match program.records[id - 1] {
+            match |ir|::record_at(program, id - 1) {
                 |ir|::SourceRecord::Fields { first, count } -> {
                     let at: u64 = (first as u64) + (index as u64);
                     transition {
@@ -91,9 +91,9 @@ machine field_count(
 ) -> u32 {
     let id: u64 = symbol as u64;
     transition {
-        id == 0 || id > program.records.length -> 0,
+        id == 0 || id > |ir|::MAX_RECORD_SYMBOLS -> 0,
         _ ->
-            match program.records[id - 1] {
+            match |ir|::record_at(program, id - 1) {
                 |ir|::SourceRecord::Fields { count,.. } -> count,
                 _ -> 0
             }

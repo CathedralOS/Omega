@@ -81,7 +81,7 @@ machine check_requirement_ceilings(
                 true -> {
                     let ceiling: |lpir|::RequirementCrashCeiling = |lpir|::lookup_requirement_crash_ceiling(program, req_sym);
                     let req_id: u64 = req_sym as u64;
-                    let boundary: bool8 = req_id > 0 && req_id <= facts.boundary_owner.length && facts.boundary_owner[req_id - 1] != 0;
+                    let boundary: bool8 = req_id > 0 && req_id <= |lowered_types|::MAX_SYMBOLS && |lowered_types|::boundary_owner_at(facts, req_id - 1) != 0;
                     let allowed: u8 = match ceiling.member == req_sym {
                         true -> ceiling.allowed_crashes,
                         false ->

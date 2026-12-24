@@ -89,24 +89,28 @@ machine append_bytes_buf(
         requires dst_slice.length == text.length && index <= text.length
         terminates by text.length - index {
         transition (text.length - index >= 8u64) {
-    true -> {
+            true -> {
                 |byte_obs|::store_u64_le(dst_slice, index, |byte_obs|::load_u64_le(text, index));
                 copy_slice(dst_slice, text, index + 8u64)
             },
-    false -> { transition (text.length - index >= 4u64) {
-    true -> {
-                |byte_obs|::store_u32_le(dst_slice, index, |byte_obs|::load_u32_le(text, index));
-                copy_slice(dst_slice, text, index + 4u64)
-            },
-    false -> { transition (index < text.length) {
-    true -> {
-                dst_slice[index] = text[index];
-                copy_slice(dst_slice, text, index + 1u64)
-            },
-    false -> {}
-} }
-} }
-}
+            false -> {
+                transition (text.length - index >= 4u64) {
+                    true -> {
+                        |byte_obs|::store_u32_le(dst_slice, index, |byte_obs|::load_u32_le(text, index));
+                        copy_slice(dst_slice, text, index + 4u64)
+                    },
+                    false -> {
+                        transition (index < text.length) {
+                            true -> {
+                                dst_slice[index] = text[index];
+                                copy_slice(dst_slice, text, index + 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -447,7 +451,7 @@ machine has_called_selection(
         index >= boundaries.length -> false,
         _ -> {
             let member: u64 = (rows[index].requirement_member as u64) -| 1u64;
-            let matches_group: bool8 = rows[index].requirement_member != 0u32 && member < typed.boundary_owner.length && typed.boundary_owner[member] == owner
+            let matches_group: bool8 = rows[index].requirement_member != 0u32 && member < |types|::MAX_SYMBOLS && |types|::boundary_owner_at(typed, member) == owner
                 && rows[index].receiver == receiver && boundaries[index] != 0u32;
             transition matches_group {
                 true -> true,
@@ -523,7 +527,7 @@ machine members(
                         false -> |types|::applied_boundary_signature(typed, app_id)
                     };
                     transition {
-                        slot >= typed.boundary_owner.length || typed.boundary_owner[slot] != owner || sel_idx >= rows.length -> false,
+                        slot >= |types|::MAX_SYMBOLS || |types|::boundary_owner_at(typed, slot) != owner || sel_idx >= rows.length -> false,
                         provider_of(program, resolved, typed, member, receiver, rows[sel_idx].provider_machine, app_sig) != provider || !method(resolved, typed, member, service_name, app_sig, boundary_id, work) ->
                             false,
                         _ ->
@@ -634,7 +638,7 @@ machine seen_before(
         index == limit -> false,
         _ -> {
             let member: u64 = (rows[index].requirement_member as u64) -| 1u64;
-            let same: bool8 = rows[index].requirement_member != 0u32 && member < typed.boundary_owner.length && typed.boundary_owner[member] == owner
+            let same: bool8 = rows[index].requirement_member != 0u32 && member < |types|::MAX_SYMBOLS && |types|::boundary_owner_at(typed, member) == owner
                 && rows[index].receiver == receiver;
             transition same {
                 true -> true,
@@ -697,9 +701,9 @@ public machine publish(
                 let row: |ir|::BoundaryProviderSelection = rows[index];
                 let member: u64 = (row.requirement_member as u64) -| 1;
                 transition {
-                    row.requirement_member == 0 || member >= typed.boundary_owner.length -> false,
+                    row.requirement_member == 0 || member >= |types|::MAX_SYMBOLS -> false,
                     _ -> {
-                        let owner: u32 = typed.boundary_owner[member];
+                        let owner: u32 = |types|::boundary_owner_at(typed, member);
                         let slot: u64 = (owner as u64) -| 1;
                         transition {
                             member >= resolved.symbol_parent.length || resolved.symbol_parent[member] != owner || member >= resolved.symbol_kind.length || resolved.symbol_kind[member] != |symbols|::KIND_STATE ->
