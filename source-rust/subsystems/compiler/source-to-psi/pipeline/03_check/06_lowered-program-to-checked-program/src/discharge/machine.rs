@@ -2550,12 +2550,14 @@ pub(super) fn fill_contract_facts<'a>(
 /// inside propositions". Each fact cites that identity as its premise.
 /// `statement` is the call's congruence in the callee's names and `bound`
 /// the same statement at this call.
-fn congruent_construction_facts(
+fn congruent_construction_facts<
+    B: super::substitution::Bindings<Error = super::substitution::Unbound> + ?Sized,
+>(
     module: &TerminalModule,
     stated: &[(terminal_check_tables::KnowledgeId, Proposition)],
     statement: &Proposition,
     bound: &Proposition,
-    returned: &mut dyn super::substitution::Bindings<Error = super::substitution::Unbound>,
+    returned: &mut B,
 ) -> Vec<(terminal_check_tables::KnowledgeId, Proposition)> {
     let (Proposition::DeclarationIdentity(callee), Proposition::DeclarationIdentity(caller)) =
         (statement, bound)
@@ -2661,7 +2663,9 @@ fn same_clause_value(left: &ClauseIdentity, at: u32, right: &ClauseIdentity, oth
 /// The scalar facts a constructed value fixes at `path` of the result:
 /// each case it is built in and each scalar it is built from. None when
 /// part of it is not a construction of scalars, so no partial fact is kept.
-fn construction_parts(
+fn construction_parts<
+    B: super::substitution::Bindings<Error = super::substitution::Unbound> + ?Sized,
+>(
     module: &TerminalModule,
     identity: &ClauseIdentity,
     at: u32,
@@ -2669,7 +2673,7 @@ fn construction_parts(
         PlaceId,
         Vec<semantic_vocabulary::CanonicalStructuralPathSegment>,
     ),
-    returned: &mut dyn super::substitution::Bindings<Error = super::substitution::Unbound>,
+    returned: &mut B,
     parts: &mut Vec<Proposition>,
 ) -> Option<()> {
     use semantic_vocabulary::CanonicalStructuralPathSegment as Segment;

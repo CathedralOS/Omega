@@ -581,7 +581,7 @@ impl<'a> Calls<'a> {
         &self,
         elaboration: &terminal_check_tables::program::Elaboration,
         query: CallableValueQuery,
-        parameter: &mut dyn FnMut(
+        parameter: &mut impl FnMut(
             u32,
             &[InvocationPathSegment],
             bool,
@@ -1739,7 +1739,7 @@ fn contribution(
     context: &Calls<'_>,
     envelope: Envelope<'_>,
     applied: Option<crate::static_reach::ReachContribution>,
-    parameter: &mut dyn FnMut(u32, &[InvocationPathSegment], &mut Contributions) -> Checked<()>,
+    parameter: &mut impl FnMut(u32, &[InvocationPathSegment], &mut Contributions) -> Checked<()>,
     (callee, required_contract): (Callee, Option<semantic_vocabulary::ContractId>),
     found: &mut Vec<Excess>,
 ) -> Checked<()> {

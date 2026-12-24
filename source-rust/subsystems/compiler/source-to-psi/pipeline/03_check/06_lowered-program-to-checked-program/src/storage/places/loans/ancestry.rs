@@ -655,7 +655,7 @@ impl<'a> super::super::Storage<'a> {
             DescriptorPosition,
             DescriptorFlowStep,
         >,
-        prove_index: &mut dyn IndexOracle,
+        prove_index: &mut (impl IndexOracle + ?Sized),
     ) -> Checked<()> {
         use terminal_psi::OperationKind;
 
@@ -970,7 +970,7 @@ impl<'a> super::super::Storage<'a> {
             DescriptorPosition,
             DescriptorFlowStep,
         >,
-        prove_index: &mut dyn IndexOracle,
+        prove_index: &mut (impl IndexOracle + ?Sized),
         concerns: Construct,
     ) -> Checked<Option<Vec<terminal_psi::StructuralPathSegment>>> {
         use terminal_psi::{ArrayExtent, StructuralPathSegment, StructuralTypeShape};
@@ -1036,7 +1036,7 @@ impl<'a> super::super::Storage<'a> {
         analyses: &terminal_semantics::ModuleAnalyses<'_>,
         tables: &MachineTables,
         borrow_ends: Option<&[(EdgeId, PlaceId)]>,
-        prove_index: &mut dyn IndexOracle,
+        prove_index: &mut (impl IndexOracle + ?Sized),
     ) -> Checked<FormedLoans> {
         let module = analyses.module();
         let sites = crate::call_contracts::MachineCalls::new(self.lowered, tables)?;
