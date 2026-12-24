@@ -1,4 +1,8 @@
 use x86_peephole.omg as xp;
+use codec.omg;
+use memory_folding.omg as mem;
+use carry.omg;
+use vex_simd.omg as vex;
 
 public trait X86PeepholeTests {
     machine run()
@@ -184,7 +188,7 @@ machine make_row(
     b4: u8,
     b5: u8,
     is_vex_simd: bool8
-) -> |xp|::PeepholeSpanRow {
+) -> |codec|::PeepholeSpanRow {
     mutable bytes: [u8; 16];
     bytes[0u64] = b0;
     bytes[1u64] = b1;
@@ -192,7 +196,7 @@ machine make_row(
     bytes[3u64] = b3;
     bytes[4u64] = b4;
     bytes[5u64] = b5;
-    |xp|::PeepholeSpanRow { len: len, bytes: bytes, is_vex_simd: is_vex_simd }
+    |codec|::PeepholeSpanRow { len: len, bytes: bytes, is_vex_simd: is_vex_simd }
 }
 
 public machine test_avx_stack_lane_forwarding_and_split_reload()
@@ -208,7 +212,7 @@ public machine test_avx_stack_lane_forwarding_and_split_reload()
     //   vmovups ymm5, [rax+0x00]    (c5 fc 10 28)       -> vinsertf128 ymm5, ymm1, xmm2, 1
     //   vmovups [rcx+0x00], ymm5    (c5 fc 11 29)       -- disjoint wide store!
     //   vmovups ymm6, [rax+0x20]    (c5 fc 10 70 20)    -> vinsertf128 ymm6, ymm3, xmm4, 1
-    mutable rows: [|xp|::PeepholeSpanRow; 9] = [
+    mutable rows: [|codec|::PeepholeSpanRow; 9] = [
         make_row(5u8, 0x48u8, 0x8du8, 0x44u8, 0x24u8, 0x20u8, 0u8, false),
         make_row(5u8, 0x48u8, 0x8du8, 0x4cu8, 0x24u8, 0x60u8, 0u8, false),
         make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x4cu8, 0x24u8, 0x20u8, false),
@@ -219,9 +223,9 @@ public machine test_avx_stack_lane_forwarding_and_split_reload()
         make_row(4u8, 0xc5u8, 0xfcu8, 0x11u8, 0x29u8, 0u8, 0u8, false),
         make_row(5u8, 0xc5u8, 0xfcu8, 0x10u8, 0x70u8, 0x20u8, 0u8, false)
     ];
-    assert_true(|xp|::forward_stack_lanes_window(@mutable rows[..]));
-    let exp1: |xp|::EncodedInsn16 = |xp|::encode_vinsertf128_reg(5u8, 1u8, 2u8);
-    let exp2: |xp|::EncodedInsn16 = |xp|::encode_vinsertf128_reg(6u8, 3u8, 4u8);
+    assert_true(|vex|::forward_stack_lanes_window(@mutable rows[..]));
+    let exp1: |codec|::EncodedInsn16 = |vex|::encode_vinsertf128_reg(5u8, 1u8, 2u8);
+    let exp2: |codec|::EncodedInsn16 = |vex|::encode_vinsertf128_reg(6u8, 3u8, 4u8);
     assert_true(rows[6u64].len == 6u8 && rows[6u64].bytes[0u64] == exp1.bytes[0u64] && rows[6u64].bytes[3u64] == 0x18u8 && rows[6u64].bytes[4u64] == exp1.bytes[4u64]
         && rows[6u64].bytes[5u64] == 1u8);
     assert_true(rows[8u64].len == 6u8 && rows[8u64].bytes[3u64] == 0x18u8 && rows[8u64].bytes[4u64] == exp2.bytes[4u64] && rows[8u64].bytes[5u64] == 1u8);
@@ -229,7 +233,7 @@ public machine test_avx_stack_lane_forwarding_and_split_reload()
     // 2. Potentially aliasing unknown-base store splits second reload into 16B VMOVUPS + VINSERTF128 (#17499):
     //   vmovups [rdx], ymm5 (c5 fc 11 2a) -- unknown base rdx sets may_alias=true
     //   vmovups ymm6, [rax+0x20] (c5 fc 10 70 20) -> split into [rax+0x20] + [rax+0x30]
-    mutable alias_rows: [|xp|::PeepholeSpanRow; 8] = [
+    mutable alias_rows: [|codec|::PeepholeSpanRow; 8] = [
         make_row(5u8, 0x48u8, 0x8du8, 0x44u8, 0x24u8, 0x20u8, 0u8, false),
         make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x4cu8, 0x24u8, 0x20u8, false),
         make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x54u8, 0x24u8, 0x30u8, false),
@@ -239,7 +243,7 @@ public machine test_avx_stack_lane_forwarding_and_split_reload()
         make_row(4u8, 0xc5u8, 0xfcu8, 0x11u8, 0x2au8, 0u8, 0u8, false),
         make_row(5u8, 0xc5u8, 0xfcu8, 0x10u8, 0x70u8, 0x20u8, 0u8, false)
     ];
-    assert_true(|xp|::forward_stack_lanes_window(@mutable alias_rows[..]));
+    assert_true(|vex|::forward_stack_lanes_window(@mutable alias_rows[..]));
     // First reload became 6-byte register VINSERTF128; second became 12-byte split (5B VMOVUPS xmm6 + 7B VINSERTF128 ymm6,[rax+0x30],1).
     assert_true(alias_rows[5u64].len == 6u8);
     assert_true(alias_rows[7u64].len == 12u8 && alias_rows[7u64].bytes[0u64] == 0xc5u8 && alias_rows[7u64].bytes[1u64] == 0xf8u8 && alias_rows[7u64].bytes[4u64] == 0x20u8
@@ -247,9 +251,9 @@ public machine test_avx_stack_lane_forwarding_and_split_reload()
 
     // 3. Negative twins: overlapping destination store stops forwarding; disp8 overflow (>111) refuses split.
     let overflow_load: [u8; 5] = [0xc5u8, 0xfcu8, 0x10u8, 0x70u8, 0x78u8];
-    assert_true(|xp|::encode_split_lane_reload(@overflow_load[..]).len == 0u8);
+    assert_true(|vex|::encode_split_lane_reload(@overflow_load[..]).len == 0u8);
 
-    mutable overlap_rows: [|xp|::PeepholeSpanRow; 9] = [
+    mutable overlap_rows: [|codec|::PeepholeSpanRow; 9] = [
         make_row(5u8, 0x48u8, 0x8du8, 0x44u8, 0x24u8, 0x20u8, 0u8, false),
         make_row(5u8, 0x48u8, 0x8du8, 0x4cu8, 0x24u8, 0x5fu8, 0u8, false), // 1-byte overlap with [0x20..0x60)
         make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x4cu8, 0x24u8, 0x20u8, false),
@@ -260,7 +264,7 @@ public machine test_avx_stack_lane_forwarding_and_split_reload()
         make_row(4u8, 0xc5u8, 0xfcu8, 0x11u8, 0x29u8, 0u8, 0u8, false),
         make_row(5u8, 0xc5u8, 0xfcu8, 0x10u8, 0x70u8, 0x20u8, 0u8, false)
     ];
-    assert_true(|xp|::forward_stack_lanes_window(@mutable overlap_rows[..]));
+    assert_true(|vex|::forward_stack_lanes_window(@mutable overlap_rows[..]));
     // First reload was forwarded, second reload was preserved untouched due to overlapping store!
     assert_true(overlap_rows[6u64].len == 6u8);
     assert_true(overlap_rows[8u64].len == 5u8 && overlap_rows[8u64].bytes[2u64] == 0x10u8);
@@ -274,43 +278,43 @@ public machine test_rule_c_load_folding_into_alu_cmp_and_imul()
     // 1. r14 = [rsp+32]; r13 *= r14 (live = r13 only) -> 4c 0f af 6c 24 20.
     let load_r14: [u8; 5] = [0x4cu8, 0x8bu8, 0x74u8, 0x24u8, 0x20u8];
     let mul_r13_r14: [u8; 4] = [0x4du8, 0x0fu8, 0xafu8, 0xeeu8];
-    let f1: |xp|::EncodedInsn16 = |xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_r13_r14[..], 1u16 << 13u16);
+    let f1: |codec|::EncodedInsn16 = |mem|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_r13_r14[..], 1u16 << 13u16);
     assert_true(f1.len == 6u8 && f1.bytes[0u64] == 0x4cu8 && f1.bytes[1u64] == 0x0fu8 && f1.bytes[2u64] == 0xafu8 && f1.bytes[3u64] == 0x6cu8
         && f1.bytes[4u64] == 0x24u8 && f1.bytes[5u64] == 0x20u8);
 
     // 2. Immediate IMUL replaces its own input even when r14 is live after -> 4c 6b 74 24 20 ed.
     let imul_imm8: [u8; 4] = [0x4du8, 0x6bu8, 0xf6u8, 0xedu8];
-    let f2: |xp|::EncodedInsn16 = |xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @imul_imm8[..], 1u16 << 14u16);
+    let f2: |codec|::EncodedInsn16 = |mem|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @imul_imm8[..], 1u16 << 14u16);
     assert_true(f2.len == 6u8 && f2.bytes[0u64] == 0x4cu8 && f2.bytes[1u64] == 0x6bu8 && f2.bytes[2u64] == 0x74u8 && f2.bytes[3u64] == 0x24u8
         && f2.bytes[4u64] == 0x20u8 && f2.bytes[5u64] == 0xedu8);
 
     // 3. 32-bit load with extended address registers + 32-bit immediate IMUL -> 43 69 14 88 01 02 03 04.
     let load_eax_ext: [u8; 4] = [0x43u8, 0x8bu8, 0x04u8, 0x88u8];
     let imul_imm32: [u8; 6] = [0x69u8, 0xd0u8, 1u8, 2u8, 3u8, 4u8];
-    let f3: |xp|::EncodedInsn16 = |xp|::fold_mov_into_alu_or_cmp_pair(@load_eax_ext[..], @imul_imm32[..], 1u16 << 2u16);
+    let f3: |codec|::EncodedInsn16 = |mem|::fold_mov_into_alu_or_cmp_pair(@load_eax_ext[..], @imul_imm32[..], 1u16 << 2u16);
     assert_true(f3.len == 8u8 && f3.bytes[0u64] == 0x43u8 && f3.bytes[1u64] == 0x69u8 && f3.bytes[2u64] == 0x14u8 && f3.bytes[3u64] == 0x88u8
         && f3.bytes[4u64] == 1u8 && f3.bytes[5u64] == 2u8 && f3.bytes[6u64] == 3u8 && f3.bytes[7u64] == 4u8);
 
     // 4. Negative twins from #16580:
     //    (a) loaded register escapes (live = 0xffff)
-    assert_true(|xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_r13_r14[..], 0xffffu16).len == 0u8);
+    assert_true(|mem|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_r13_r14[..], 0xffffu16).len == 0u8);
     //    (b) square reads destination (`imul r14, r14`)
     let mul_sq: [u8; 4] = [0x4du8, 0x0fu8, 0xafu8, 0xf6u8];
-    assert_true(|xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_sq[..], 0u16).len == 0u8);
+    assert_true(|mem|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_sq[..], 0u16).len == 0u8);
     //    (c) different operand widths (64-bit load vs 32-bit imul)
     let mul_w32: [u8; 4] = [0x45u8, 0x0fu8, 0xafu8, 0xeeu8];
-    assert_true(|xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_w32[..], 0u16).len == 0u8);
+    assert_true(|mem|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_w32[..], 0u16).len == 0u8);
     //    (d) load feeds left/destination operand (`imul r14, r13`)
     let mul_left: [u8; 4] = [0x4du8, 0x0fu8, 0xafu8, 0xf5u8];
-    assert_true(|xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_left[..], 0u16).len == 0u8);
+    assert_true(|mem|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_left[..], 0u16).len == 0u8);
 
     // 5. Rule C `test %r14, %r14` -> `cmp $0, [rsp+32]` and `add %r14, %r13` -> `add [rsp+32], %r13`.
     let test_r14: [u8; 3] = [0x4du8, 0x85u8, 0xf6u8];
-    let f_test: |xp|::EncodedInsn16 = |xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @test_r14[..], 0u16);
+    let f_test: |codec|::EncodedInsn16 = |mem|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @test_r14[..], 0u16);
     assert_true(f_test.len == 6u8 && f_test.bytes[0u64] == 0x48u8 && f_test.bytes[1u64] == 0x83u8 && f_test.bytes[2u64] == 0x7cu8 && f_test.bytes[3u64] == 0x24u8
         && f_test.bytes[4u64] == 0x20u8 && f_test.bytes[5u64] == 0x00u8);
     let add_r14_r13: [u8; 3] = [0x4du8, 0x01u8, 0xf5u8];
-    let f_add: |xp|::EncodedInsn16 = |xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @add_r14_r13[..], 1u16 << 13u16);
+    let f_add: |codec|::EncodedInsn16 = |mem|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @add_r14_r13[..], 1u16 << 13u16);
     assert_true(f_add.len == 5u8 && f_add.bytes[0u64] == 0x4cu8 && f_add.bytes[1u64] == 0x03u8 && f_add.bytes[2u64] == 0x6cu8 && f_add.bytes[3u64] == 0x24u8
         && f_add.bytes[4u64] == 0x20u8);
 }
@@ -321,8 +325,8 @@ machine make_liveness(
     writes_gpr: u16,
     reads_flags: bool8,
     writes_flags: bool8
-) -> |xp|::CarryRowLiveness {
-    |xp|::CarryRowLiveness {
+) -> |carry|::CarryRowLiveness {
+    |carry|::CarryRowLiveness {
         is_barrier: is_barrier,
         reads_gpr: reads_gpr,
         writes_gpr: writes_gpr,
@@ -340,26 +344,26 @@ machine check_three_addr_case(
     requires dst < 8u8
     crashes? Trap {
     let modrm_k: u8 = (dst * 8u8) | 4u8;
-    mutable rows: [|xp|::PeepholeSpanRow; 3] = [
+    mutable rows: [|codec|::PeepholeSpanRow; 3] = [
         make_row(6u8, 0x0fu8, 0x92u8, 0xc0u8, 0x0fu8, 0xb6u8, 0xc0u8, false),
         make_row(4u8, 0x48u8, 0x8du8, 0x0cu8, 0x1au8, 0u8, 0u8, false), // rcx = rdx + rbx
         make_row(4u8, 0x48u8, 0x8du8, modrm_k, 0x01u8, 0u8, 0u8, false) // dst = rcx + rax
     ];
-    let liv: [|xp|::CarryRowLiveness; 3] = [
+    let liv: [|carry|::CarryRowLiveness; 3] = [
         make_liveness(true, 0u16, 0u16, true, false),
         make_liveness(false, (1u16 << 2u16) | (1u16 << 3u16), 1u16 << 1u16, false, false),
         make_liveness(false, (1u16 << 1u16) | 1u16, 1u16 << (dst as u16), false, false)
     ];
-    assert_true(!|xp|::fuse_carry_window(@mutable rows[..], @liv[..], false, 0u16));
+    assert_true(!|carry|::fuse_carry_window(@mutable rows[..], @liv[..], false, 0u16));
     match dst != 1u8 {
-        true -> assert_true(!|xp|::fuse_carry_window(@mutable rows[..], @liv[..], true, 2u16)),
+        true -> assert_true(!|carry|::fuse_carry_window(@mutable rows[..], @liv[..], true, 2u16)),
         false -> {}
     };
     match dst != 0u8 {
-        true -> assert_true(!|xp|::fuse_carry_window(@mutable rows[..], @liv[..], true, 1u16)),
+        true -> assert_true(!|carry|::fuse_carry_window(@mutable rows[..], @liv[..], true, 1u16)),
         false -> {}
     };
-    assert_true(|xp|::fuse_carry_window(@mutable rows[..], @liv[..], true, 1u16 << (dst as u16)));
+    assert_true(|carry|::fuse_carry_window(@mutable rows[..], @liv[..], true, 1u16 << (dst as u16)));
     assert_true(rows[0u64].len == 0u8);
     match dst == 2u8 || dst == 3u8 {
         true -> assert_true(rows[1u64].len == 0u8),
@@ -376,58 +380,58 @@ public machine test_high_limb_carry_folding()
     satisfies X86PeepholeTests::run
     crashes? Trap {
     // 1. Two-step ADC: setc al; movzbl al, eax; lea rdx,[rdx+r9]; lea rax,[rdx+rax]
-    mutable adc_rows: [|xp|::PeepholeSpanRow; 4] = [
+    mutable adc_rows: [|codec|::PeepholeSpanRow; 4] = [
         make_row(3u8, 0x0fu8, 0x92u8, 0xc0u8, 0u8, 0u8, 0u8, false),
         make_row(3u8, 0x0fu8, 0xb6u8, 0xc0u8, 0u8, 0u8, 0u8, false),
         make_row(4u8, 0x4au8, 0x8du8, 0x14u8, 0x0au8, 0u8, 0u8, false),
         make_row(4u8, 0x48u8, 0x8du8, 0x04u8, 0x02u8, 0u8, 0u8, false)
     ];
-    let adc_liv: [|xp|::CarryRowLiveness; 4] = [
+    let adc_liv: [|carry|::CarryRowLiveness; 4] = [
         make_liveness(true, 0u16, 0u16, true, false),
         make_liveness(true, 0u16, 0u16, false, false),
         make_liveness(false, (1u16 << 2u16) | (1u16 << 9u16), 1u16 << 2u16, false, false),
         make_liveness(false, (1u16 << 2u16) | 1u16, 1u16, false, false)
     ];
-    assert_true(!|xp|::fuse_carry_window(@mutable adc_rows[..], @adc_liv[..], false, 0u16));
-    assert_true(!|xp|::fuse_carry_window(@mutable adc_rows[..], @adc_liv[..], true, 1u16 << 2u16));
-    assert_true(|xp|::fuse_carry_window(@mutable adc_rows[..], @adc_liv[..], true, 1u16));
+    assert_true(!|carry|::fuse_carry_window(@mutable adc_rows[..], @adc_liv[..], false, 0u16));
+    assert_true(!|carry|::fuse_carry_window(@mutable adc_rows[..], @adc_liv[..], true, 1u16 << 2u16));
+    assert_true(|carry|::fuse_carry_window(@mutable adc_rows[..], @adc_liv[..], true, 1u16));
     assert_true(adc_rows[0u64].len == 0u8 && adc_rows[1u64].len == 0u8);
     assert_true(adc_rows[2u64].len == 3u8 && adc_rows[2u64].bytes[0u64] == 0x4cu8 && adc_rows[2u64].bytes[1u64] == 0x11u8 && adc_rows[2u64].bytes[2u64] == 0xcau8);
     assert_true(adc_rows[3u64].len == 3u8 && adc_rows[3u64].bytes[0u64] == 0x48u8 && adc_rows[3u64].bytes[1u64] == 0x89u8 && adc_rows[3u64].bytes[2u64] == 0xd0u8);
 
     // 2. Fused setc+movzbl two-step SBB: rejects live carry tmp & aliased subtrahend.
-    mutable sbb_rows: [|xp|::PeepholeSpanRow; 3] = [
+    mutable sbb_rows: [|codec|::PeepholeSpanRow; 3] = [
         make_row(6u8, 0x0fu8, 0x92u8, 0xc0u8, 0x0fu8, 0xb6u8, 0xc0u8, false),
         make_row(3u8, 0x49u8, 0x2bu8, 0xd2u8, 0u8, 0u8, 0u8, false), // sub r10, rdx
         make_row(3u8, 0x48u8, 0x2bu8, 0xd0u8, 0u8, 0u8, 0u8, false) // sub rax, rdx
     ];
-    let sbb_liv: [|xp|::CarryRowLiveness; 3] = [
+    let sbb_liv: [|carry|::CarryRowLiveness; 3] = [
         make_liveness(true, 0u16, 0u16, true, false),
         make_liveness(false, (1u16 << 2u16) | (1u16 << 10u16), 1u16 << 2u16, false, true),
         make_liveness(false, (1u16 << 2u16) | 1u16, 1u16 << 2u16, false, true)
     ];
-    assert_true(!|xp|::fuse_carry_window(@mutable sbb_rows[..], @sbb_liv[..], true, 1u16));
+    assert_true(!|carry|::fuse_carry_window(@mutable sbb_rows[..], @sbb_liv[..], true, 1u16));
     // Aliasing subtrahend == carry tmp (`sub rax, rdx` in slot 1) triggers single-operand check,
     // which is rejected if live_at_end keeps rax live; here with live=0 wait: in Rust test
     // r[1] = [0x48, 0x2b, 0xd0] (`sub rax, rdx`) would match single_sub when tmp == 0, EXCEPT
     // slot 2 reads rax! So carry_is_gpr_dead_from(j+1, tmp=0) sees reads_gpr bit 0 at slot 2 -> false!
     sbb_rows[1u64] = make_row(3u8, 0x48u8, 0x2bu8, 0xd0u8, 0u8, 0u8, 0u8, false);
-    assert_true(!|xp|::fuse_carry_window(@mutable sbb_rows[..], @sbb_liv[..], true, 0u16));
+    assert_true(!|carry|::fuse_carry_window(@mutable sbb_rows[..], @sbb_liv[..], true, 0u16));
     sbb_rows[1u64] = make_row(3u8, 0x49u8, 0x2bu8, 0xd2u8, 0u8, 0u8, 0u8, false);
-    assert_true(|xp|::fuse_carry_window(@mutable sbb_rows[..], @sbb_liv[..], true, 0u16));
+    assert_true(|carry|::fuse_carry_window(@mutable sbb_rows[..], @sbb_liv[..], true, 0u16));
     assert_true(sbb_rows[0u64].len == 0u8 && sbb_rows[2u64].len == 0u8);
     assert_true(sbb_rows[1u64].len == 3u8 && sbb_rows[1u64].bytes[0u64] == 0x4cu8 && sbb_rows[1u64].bytes[1u64] == 0x19u8 && sbb_rows[1u64].bytes[2u64] == 0xd2u8);
 
     // 3. Single-operand zero-high-operand carry increment (`adc $0, dst`) and decrement (`sbb $0, dst`).
-    mutable single_add: [|xp|::PeepholeSpanRow; 2] = [
+    mutable single_add: [|codec|::PeepholeSpanRow; 2] = [
         make_row(6u8, 0x0fu8, 0x92u8, 0xc0u8, 0x0fu8, 0xb6u8, 0xc0u8, false),
         make_row(4u8, 0x48u8, 0x8du8, 0x0cu8, 0x02u8, 0u8, 0u8, false) // lea rcx, [rdx + rax]
     ];
-    let single_liv: [|xp|::CarryRowLiveness; 2] = [
+    let single_liv: [|carry|::CarryRowLiveness; 2] = [
         make_liveness(true, 0u16, 0u16, true, false),
         make_liveness(false, (1u16 << 2u16) | 1u16, 1u16 << 1u16, false, false)
     ];
-    assert_true(|xp|::fuse_carry_window(@mutable single_add[..], @single_liv[..], true, 1u16 << 1u16));
+    assert_true(|carry|::fuse_carry_window(@mutable single_add[..], @single_liv[..], true, 1u16 << 1u16));
     // rows[0] becomes `mov rdx, rcx` (`48 89 d1`), rows[1] becomes `adc $0, rcx` (`48 83 d1 00`).
     assert_true(single_add[0u64].len == 3u8 && single_add[0u64].bytes[0u64] == 0x48u8 && single_add[0u64].bytes[1u64] == 0x89u8 && single_add[0u64].bytes[2u64] == 0xd1u8);
     assert_true(single_add[1u64].len == 4u8 && single_add[1u64].bytes[0u64] == 0x48u8 && single_add[1u64].bytes[1u64] == 0x83u8 && single_add[1u64].bytes[2u64] == 0xd1u8
@@ -441,7 +445,7 @@ public machine test_high_limb_carry_folding()
     check_three_addr_case(6u8, 0x48u8, 0x11u8, 0xdeu8);
 
     // 5. Carry survives independent spill traffic only (all 5 rejection cases + positive case).
-    mutable spill_rows: [|xp|::PeepholeSpanRow; 6] = [
+    mutable spill_rows: [|codec|::PeepholeSpanRow; 6] = [
         make_row(3u8, 0x0fu8, 0x92u8, 0xc0u8, 0u8, 0u8, 0u8, false),
         make_row(3u8, 0x0fu8, 0xb6u8, 0xc0u8, 0u8, 0u8, 0u8, false),
         make_row(4u8, 0x48u8, 0x8bu8, 0x14u8, 0x24u8, 0u8, 0u8, false), // mov rdx, [rsp]
@@ -449,7 +453,7 @@ public machine test_high_limb_carry_folding()
         make_row(4u8, 0x4cu8, 0x89u8, 0x14u8, 0x24u8, 0u8, 0u8, false), // mov [rsp], r10
         make_row(4u8, 0x48u8, 0x8du8, 0x04u8, 0x02u8, 0u8, 0u8, false) // lea rax, [rdx+rax]
     ];
-    mutable spill_liv: [|xp|::CarryRowLiveness; 6] = [
+    mutable spill_liv: [|carry|::CarryRowLiveness; 6] = [
         make_liveness(true, 0u16, 0u16, true, false),
         make_liveness(true, 0u16, 0u16, false, false),
         make_liveness(false, 1u16 << 4u16, 1u16 << 2u16, false, false),
@@ -460,27 +464,27 @@ public machine test_high_limb_carry_folding()
     // (a) flag-clobbering add rcx, rbx
     spill_rows[4u64] = make_row(3u8, 0x48u8, 0x01u8, 0xcbu8, 0u8, 0u8, 0u8, false);
     spill_liv[4u64] = make_liveness(false, (1u16 << 1u16) | (1u16 << 3u16), 1u16 << 3u16, false, true);
-    assert_true(!|xp|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
+    assert_true(!|carry|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
     // (b) store of carry tmp rax
     spill_rows[4u64] = make_row(4u8, 0x48u8, 0x89u8, 0x04u8, 0x24u8, 0u8, 0u8, false);
     spill_liv[4u64] = make_liveness(false, (1u16 << 4u16) | 1u16, 0u16, false, false);
-    assert_true(!|xp|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
+    assert_true(!|carry|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
     // (c) store of intermediate h (rdx)
     spill_rows[4u64] = make_row(4u8, 0x48u8, 0x89u8, 0x14u8, 0x24u8, 0u8, 0u8, false);
     spill_liv[4u64] = make_liveness(false, (1u16 << 4u16) | (1u16 << 2u16), 0u16, false, false);
-    assert_true(!|xp|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
+    assert_true(!|carry|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
     // (d) reload overwriting intermediate h (rdx)
     spill_rows[4u64] = make_row(4u8, 0x48u8, 0x8bu8, 0x14u8, 0x24u8, 0u8, 0u8, false);
     spill_liv[4u64] = make_liveness(false, 1u16 << 4u16, 1u16 << 2u16, false, false);
-    assert_true(!|xp|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
+    assert_true(!|carry|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
     // (e) unknown barrier (ud2)
     spill_rows[4u64] = make_row(2u8, 0x0fu8, 0x0bu8, 0u8, 0u8, 0u8, 0u8, false);
     spill_liv[4u64] = make_liveness(true, 0u16, 0u16, false, false);
-    assert_true(!|xp|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
+    assert_true(!|carry|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
     // Positive: unrelated store of r10 passes!
     spill_rows[4u64] = make_row(4u8, 0x4cu8, 0x89u8, 0x14u8, 0x24u8, 0u8, 0u8, false);
     spill_liv[4u64] = make_liveness(false, (1u16 << 4u16) | (1u16 << 10u16), 0u16, false, false);
-    assert_true(|xp|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
+    assert_true(|carry|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
     assert_true(spill_rows[3u64].len == 3u8 && spill_rows[3u64].bytes[0u64] == 0x4cu8 && spill_rows[3u64].bytes[1u64] == 0x11u8 && spill_rows[3u64].bytes[2u64] == 0xcau8);
     assert_true(spill_rows[2u64].len == 4u8 && spill_rows[2u64].bytes[1u64] == 0x8bu8);
     assert_true(spill_rows[4u64].len == 4u8 && spill_rows[4u64].bytes[0u64] == 0x4cu8 && spill_rows[4u64].bytes[1u64] == 0x89u8);
@@ -494,62 +498,62 @@ public machine test_vex_simd_mem_gpr_and_vec_use_def_classification()
     crashes? Trap {
     // 1. `vmovntdq [rsi], xmm1` (`c5 f9 e7 0e`): store to non-SP, reads rsi (bit 6), reads xmm1, writes 0.
     let vmovntdq_rsi: [u8; 4] = [0xc5u8, 0xf9u8, 0xe7u8, 0x0eu8];
-    let eff_nt: |xp|::VexMemEffectResult = |xp|::classify_vex_simd_mem(@vmovntdq_rsi[..]);
-    assert_true(eff_nt.effect == |xp|::VEX_MEM_STORE_OTHER);
-    let gpr_nt: |xp|::VexGprReadsResult = |xp|::decode_vex_simd_gpr_reads(@vmovntdq_rsi[..]);
+    let eff_nt: |vex|::VexMemEffectResult = |vex|::classify_vex_simd_mem(@vmovntdq_rsi[..]);
+    assert_true(eff_nt.effect == |vex|::VEX_MEM_STORE_OTHER);
+    let gpr_nt: |vex|::VexGprReadsResult = |vex|::decode_vex_simd_gpr_reads(@vmovntdq_rsi[..]);
     assert_true(gpr_nt.valid && gpr_nt.gpr_reads == (1u16 << 6u16));
-    let vec_nt: |xp|::VexVecUseDefResult = |xp|::decode_vex_vec_use_def(@vmovntdq_rsi[..]);
+    let vec_nt: |vex|::VexVecUseDefResult = |vex|::decode_vex_vec_use_def(@vmovntdq_rsi[..]);
     assert_true(vec_nt.valid && vec_nt.reads == (1u16 << 1u16) && vec_nt.writes == 0u16);
 
     // 2. `vmovntdq [rsp+16], ymm2` (`c5 fd e7 54 24 10`): 32-byte SP store at offset 16.
     let vmovntdq_sp: [u8; 6] = [0xc5u8, 0xfdu8, 0xe7u8, 0x54u8, 0x24u8, 0x10u8];
-    let eff_nt_sp: |xp|::VexMemEffectResult = |xp|::classify_vex_simd_mem(@vmovntdq_sp[..]);
-    assert_true(eff_nt_sp.effect == |xp|::VEX_MEM_STORE_SP && eff_nt_sp.sp_offset == 16i64 && eff_nt_sp.sp_size == 32u8);
-    let gpr_nt_sp: |xp|::VexGprReadsResult = |xp|::decode_vex_simd_gpr_reads(@vmovntdq_sp[..]);
+    let eff_nt_sp: |vex|::VexMemEffectResult = |vex|::classify_vex_simd_mem(@vmovntdq_sp[..]);
+    assert_true(eff_nt_sp.effect == |vex|::VEX_MEM_STORE_SP && eff_nt_sp.sp_offset == 16i64 && eff_nt_sp.sp_size == 32u8);
+    let gpr_nt_sp: |vex|::VexGprReadsResult = |vex|::decode_vex_simd_gpr_reads(@vmovntdq_sp[..]);
     assert_true(gpr_nt_sp.valid && gpr_nt_sp.gpr_reads == (1u16 << 4u16));
-    let vec_nt_sp: |xp|::VexVecUseDefResult = |xp|::decode_vex_vec_use_def(@vmovntdq_sp[..]);
+    let vec_nt_sp: |vex|::VexVecUseDefResult = |vex|::decode_vex_vec_use_def(@vmovntdq_sp[..]);
     assert_true(vec_nt_sp.valid && vec_nt_sp.reads == (1u16 << 2u16) && vec_nt_sp.writes == 0u16);
 
     // 3. `vmovlps [rsi], xmm3` (`c5 f8 13 1e`): store reading xmm3 and rsi, writing 0.
     let vmovlps_rsi: [u8; 4] = [0xc5u8, 0xf8u8, 0x13u8, 0x1eu8];
-    let eff_lps: |xp|::VexMemEffectResult = |xp|::classify_vex_simd_mem(@vmovlps_rsi[..]);
-    assert_true(eff_lps.effect == |xp|::VEX_MEM_STORE_OTHER);
-    let vec_lps: |xp|::VexVecUseDefResult = |xp|::decode_vex_vec_use_def(@vmovlps_rsi[..]);
+    let eff_lps: |vex|::VexMemEffectResult = |vex|::classify_vex_simd_mem(@vmovlps_rsi[..]);
+    assert_true(eff_lps.effect == |vex|::VEX_MEM_STORE_OTHER);
+    let vec_lps: |vex|::VexVecUseDefResult = |vex|::decode_vex_vec_use_def(@vmovlps_rsi[..]);
     assert_true(vec_lps.valid && vec_lps.reads == (1u16 << 3u16) && vec_lps.writes == 0u16);
 
     // 4. Negative twins: invalid reg-reg `vmovntdq` (`c5 f9 e7 c8`) and `vmovlps` (`c5 f8 13 c8`) fail closed.
     let bad_nt_reg: [u8; 4] = [0xc5u8, 0xf9u8, 0xe7u8, 0xc8u8];
-    assert_true(|xp|::classify_vex_simd_mem(@bad_nt_reg[..]).effect == |xp|::VEX_MEM_UNKNOWN);
-    assert_true(!|xp|::decode_vex_simd_gpr_reads(@bad_nt_reg[..]).valid);
-    assert_true(!|xp|::decode_vex_vec_use_def(@bad_nt_reg[..]).valid);
+    assert_true(|vex|::classify_vex_simd_mem(@bad_nt_reg[..]).effect == |vex|::VEX_MEM_UNKNOWN);
+    assert_true(!|vex|::decode_vex_simd_gpr_reads(@bad_nt_reg[..]).valid);
+    assert_true(!|vex|::decode_vex_vec_use_def(@bad_nt_reg[..]).valid);
     let bad_lps_reg: [u8; 4] = [0xc5u8, 0xf8u8, 0x13u8, 0xc8u8];
-    assert_true(|xp|::classify_vex_simd_mem(@bad_lps_reg[..]).effect == |xp|::VEX_MEM_UNKNOWN);
-    assert_true(!|xp|::decode_vex_simd_gpr_reads(@bad_lps_reg[..]).valid);
-    assert_true(!|xp|::decode_vex_vec_use_def(@bad_lps_reg[..]).valid);
+    assert_true(|vex|::classify_vex_simd_mem(@bad_lps_reg[..]).effect == |vex|::VEX_MEM_UNKNOWN);
+    assert_true(!|vex|::decode_vex_simd_gpr_reads(@bad_lps_reg[..]).valid);
+    assert_true(!|vex|::decode_vex_vec_use_def(@bad_lps_reg[..]).valid);
 
     // 5. Negative twins: `vmaskmovdqu` (`map 1, pp=1, 0xf7`) rejected everywhere (writes `[rdi]`).
-    assert_true(|xp|::vex_simd_mem_op_imm_len(1u8, 1u8, 0xf7u8) == |xp|::VEX_IMM_NONE);
+    assert_true(|vex|::vex_simd_mem_op_imm_len(1u8, 1u8, 0xf7u8) == |vex|::VEX_IMM_NONE);
     let maskmov_reg: [u8; 4] = [0xc5u8, 0xf9u8, 0xf7u8, 0xc8u8];
-    assert_true(|xp|::classify_vex_simd_mem(@maskmov_reg[..]).effect == |xp|::VEX_MEM_UNKNOWN);
-    assert_true(!|xp|::decode_vex_simd_gpr_reads(@maskmov_reg[..]).valid);
-    assert_true(!|xp|::decode_vex_vec_use_def(@maskmov_reg[..]).valid);
+    assert_true(|vex|::classify_vex_simd_mem(@maskmov_reg[..]).effect == |vex|::VEX_MEM_UNKNOWN);
+    assert_true(!|vex|::decode_vex_simd_gpr_reads(@maskmov_reg[..]).valid);
+    assert_true(!|vex|::decode_vex_vec_use_def(@maskmov_reg[..]).valid);
     let maskmov_mem: [u8; 4] = [0xc5u8, 0xf9u8, 0xf7u8, 0x0eu8];
-    assert_true(|xp|::classify_vex_simd_mem(@maskmov_mem[..]).effect == |xp|::VEX_MEM_UNKNOWN);
-    assert_true(!|xp|::decode_vex_simd_gpr_reads(@maskmov_mem[..]).valid);
-    assert_true(!|xp|::decode_vex_vec_use_def(@maskmov_mem[..]).valid);
+    assert_true(|vex|::classify_vex_simd_mem(@maskmov_mem[..]).effect == |vex|::VEX_MEM_UNKNOWN);
+    assert_true(!|vex|::decode_vex_simd_gpr_reads(@maskmov_mem[..]).valid);
+    assert_true(!|vex|::decode_vex_vec_use_def(@maskmov_mem[..]).valid);
 
     // 6. Positive twins: load (`vmovdqu xmm1, [rsi]`), zeroing (`vpxor xmm2, xmm2, xmm2`), 3-op (`vpaddd xmm3, xmm1, xmm2`).
     let vmovdqu_load: [u8; 4] = [0xc5u8, 0xfau8, 0x6fu8, 0x0eu8];
-    assert_true(|xp|::classify_vex_simd_mem(@vmovdqu_load[..]).effect == |xp|::VEX_MEM_NONE_OR_LOAD);
-    let vec_load: |xp|::VexVecUseDefResult = |xp|::decode_vex_vec_use_def(@vmovdqu_load[..]);
+    assert_true(|vex|::classify_vex_simd_mem(@vmovdqu_load[..]).effect == |vex|::VEX_MEM_NONE_OR_LOAD);
+    let vec_load: |vex|::VexVecUseDefResult = |vex|::decode_vex_vec_use_def(@vmovdqu_load[..]);
     assert_true(vec_load.valid && vec_load.reads == 0u16 && vec_load.writes == (1u16 << 1u16));
 
     let vpxor_zero: [u8; 4] = [0xc5u8, 0xe9u8, 0xefu8, 0xd2u8];
-    let vec_zero: |xp|::VexVecUseDefResult = |xp|::decode_vex_vec_use_def(@vpxor_zero[..]);
+    let vec_zero: |vex|::VexVecUseDefResult = |vex|::decode_vex_vec_use_def(@vpxor_zero[..]);
     assert_true(vec_zero.valid && vec_zero.reads == 0u16 && vec_zero.writes == (1u16 << 2u16));
 
     let vpaddd_3op: [u8; 4] = [0xc5u8, 0xf1u8, 0xfeu8, 0xdau8];
-    let vec_add: |xp|::VexVecUseDefResult = |xp|::decode_vex_vec_use_def(@vpaddd_3op[..]);
+    let vec_add: |vex|::VexVecUseDefResult = |vex|::decode_vex_vec_use_def(@vpaddd_3op[..]);
     assert_true(vec_add.valid && vec_add.reads == ((1u16 << 1u16) | (1u16 << 2u16)) && vec_add.writes == (1u16 << 3u16));
 }
 
@@ -559,60 +563,34 @@ public machine test_copied_shift_vex_promotion_and_refusals()
     // Mirrors `#24548` `x86_vex_promote.rs::try_promote_copied_shift`:
     // 1. movdqa xmm13, xmm9; pslld xmm13, 7 -> c4 c1 11 72 f1 07
     let high_imm_shift: [u8; 11] = [
-        0x66u8,
-        0x45u8,
-        0x0fu8,
-        0x6fu8,
-        0xe9u8,
-        0x66u8,
-        0x41u8,
-        0x0fu8,
-        0x72u8,
-        0xf5u8,
-        0x07u8
+        0x66u8, 0x45u8, 0x0fu8, 0x6fu8, 0xe9u8, 0x66u8, 0x41u8, 0x0fu8, 0x72u8, 0xf5u8, 0x07u8
     ];
-    let promoted_imm: |xp|::PromotedVexBytes = |xp|::try_promote_copied_shift(@high_imm_shift[..]);
+    let promoted_imm: |vex|::PromotedVexBytes = |vex|::try_promote_copied_shift(@high_imm_shift[..]);
     assert_true(promoted_imm.promoted && promoted_imm.length == 6u64);
     assert_true(promoted_imm.bytes[0u64] == 0xc4u8 && promoted_imm.bytes[1u64] == 0xc1u8 && promoted_imm.bytes[2u64] == 0x11u8);
     assert_true(promoted_imm.bytes[3u64] == 0x72u8 && promoted_imm.bytes[4u64] == 0xf1u8 && promoted_imm.bytes[5u64] == 0x07u8);
 
     // 2. movdqa xmm2, xmm3; psrld xmm2, xmm1 -> c5 e1 d2 d1
     let reg_shift: [u8; 8] = [0x66u8, 0x0fu8, 0x6fu8, 0xd3u8, 0x66u8, 0x0fu8, 0xd2u8, 0xd1u8];
-    let promoted_reg: |xp|::PromotedVexBytes = |xp|::try_promote_copied_shift(@reg_shift[..]);
+    let promoted_reg: |vex|::PromotedVexBytes = |vex|::try_promote_copied_shift(@reg_shift[..]);
     assert_true(promoted_reg.promoted && promoted_reg.length == 4u64);
     assert_true(promoted_reg.bytes[0u64] == 0xc5u8 && promoted_reg.bytes[1u64] == 0xe1u8);
     assert_true(promoted_reg.bytes[2u64] == 0xd2u8 && promoted_reg.bytes[3u64] == 0xd1u8);
 
     // 3. Self-aliased count: movdqa xmm2, xmm1; psrld xmm2, xmm2 -> c5 f1 d2 d1
     let aliased_count: [u8; 8] = [0x66u8, 0x0fu8, 0x6fu8, 0xd1u8, 0x66u8, 0x0fu8, 0xd2u8, 0xd2u8];
-    let promoted_alias: |xp|::PromotedVexBytes = |xp|::try_promote_copied_shift(@aliased_count[..]);
+    let promoted_alias: |vex|::PromotedVexBytes = |vex|::try_promote_copied_shift(@aliased_count[..]);
     assert_true(promoted_alias.promoted && promoted_alias.length == 4u64);
     assert_true(promoted_alias.bytes[0u64] == 0xc5u8 && promoted_alias.bytes[1u64] == 0xf1u8);
     assert_true(promoted_alias.bytes[2u64] == 0xd2u8 && promoted_alias.bytes[3u64] == 0xd1u8);
 
     // 4. Negative twins: mismatched destination (xmm3 vs xmm2) and trailing byte fail closed.
     let mismatched_dst: [u8; 9] = [
-        0x66u8,
-        0x0fu8,
-        0x6fu8,
-        0xd1u8,
-        0x66u8,
-        0x0fu8,
-        0x72u8,
-        0xf3u8,
-        0x07u8
+        0x66u8, 0x0fu8, 0x6fu8, 0xd1u8, 0x66u8, 0x0fu8, 0x72u8, 0xf3u8, 0x07u8
     ];
-    assert_true(!|xp|::try_promote_copied_shift(@mismatched_dst[..]).promoted);
+    assert_true(!|vex|::try_promote_copied_shift(@mismatched_dst[..]).promoted);
     let trailing_byte: [u8; 9] = [
-        0x66u8,
-        0x0fu8,
-        0x6fu8,
-        0xd3u8,
-        0x66u8,
-        0x0fu8,
-        0xd2u8,
-        0xd1u8,
-        0x90u8
+        0x66u8, 0x0fu8, 0x6fu8, 0xd3u8, 0x66u8, 0x0fu8, 0xd2u8, 0xd1u8, 0x90u8
     ];
-    assert_true(!|xp|::try_promote_copied_shift(@trailing_byte[..]).promoted);
+    assert_true(!|vex|::try_promote_copied_shift(@trailing_byte[..]).promoted);
 }
