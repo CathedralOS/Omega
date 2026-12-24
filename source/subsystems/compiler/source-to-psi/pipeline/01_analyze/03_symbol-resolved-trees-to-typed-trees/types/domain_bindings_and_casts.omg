@@ -41,7 +41,11 @@ machine supplied_domain(
                 0,
             _ -> {
                 let slot: u64 = index - 1;
-                let policy: u32 = policy_integer_domain(typed, slot);
+                let is_cast: bool8 = expressions.nodes[slot] in |exprs|::ExpressionNode::Cast;
+                let policy: u32 = match is_cast {
+                    true -> 0u32,
+                    false -> policy_integer_domain(typed, slot)
+                };
                 transition policy != 0 {
                     true -> policy,
                     false ->
@@ -150,18 +154,18 @@ machine bind_generic_scalar_domain(
                         false -> {}
                     };
                 },
-    |types|::TypeReferenceNode::Unit -> {},
-    |types|::TypeReferenceNode::Callable -> {},
-    |types|::TypeReferenceNode::Named -> {},
-    |types|::TypeReferenceNode::StaticSelection -> {},
-    |types|::TypeReferenceNode::ConstructorCarrier -> {},
-    |types|::TypeReferenceNode::SomeOpening -> {},
-    |types|::TypeReferenceNode::Generic -> {},
-    |types|::TypeReferenceNode::Reference -> {},
-    |types|::TypeReferenceNode::Slice -> {},
-    |types|::TypeReferenceNode::ConstExpression -> {},
-    |types|::TypeReferenceNode::FixedArray -> {}
-};
+                |types|::TypeReferenceNode::Unit -> {},
+                |types|::TypeReferenceNode::Callable -> {},
+                |types|::TypeReferenceNode::Named -> {},
+                |types|::TypeReferenceNode::StaticSelection -> {},
+                |types|::TypeReferenceNode::ConstructorCarrier -> {},
+                |types|::TypeReferenceNode::SomeOpening -> {},
+                |types|::TypeReferenceNode::Generic -> {},
+                |types|::TypeReferenceNode::Reference -> {},
+                |types|::TypeReferenceNode::Slice -> {},
+                |types|::TypeReferenceNode::ConstExpression -> {},
+                |types|::TypeReferenceNode::FixedArray -> {}
+            };
         },
         false -> {}
     }
@@ -530,7 +534,7 @@ machine check_binding_domain(
             let wanted: u32 = typed.binding_domains[slot];
             let supplied: u32 = |queries|::get_expr_type(typed, value);
             match (destination in |tside|::TypeEvidence::None) {
-    true -> {
+                true -> {
                     match actual != 0 {
                         true -> {
                             typed.binding_domains[slot] = actual;
@@ -539,28 +543,30 @@ machine check_binding_domain(
                         false -> {}
                     };
                 },
-    false -> match (actual == 0 && wanted != 0 && resident_result(source, tables, resolved, symbol, value, wanted, carrier, typed)) {
-    true -> {},
-    false -> match (actual != wanted) {
-    true -> {
-                    |tside|::record_refusal(
-                        typed,
-                        |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
-                        |queries|::expr_span_start(tables, value),
-                        |queries|::expr_span_end(tables, value),
-                        carrier,
-                        supplied
-                    );
-                    typed.refusal.evidence = |tside|::TypeEvidence::BindingDomain {
-                        expected: wanted,
-                        supplied: actual,
-                        assigned: destination in |tside|::TypeEvidence::Assigned
-                    };
-                },
-    false -> {}
-}
-}
-};
+                false ->
+                    match (actual == 0 && wanted != 0 && resident_result(source, tables, resolved, symbol, value, wanted, carrier, typed)) {
+                        true -> {},
+                        false ->
+                            match (actual != wanted) {
+                                true -> {
+                                    |tside|::record_refusal(
+                                        typed,
+                                        |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+                                        |queries|::expr_span_start(tables, value),
+                                        |queries|::expr_span_end(tables, value),
+                                        carrier,
+                                        supplied
+                                    );
+                                    typed.refusal.evidence = |tside|::TypeEvidence::BindingDomain {
+                                        expected: wanted,
+                                        supplied: actual,
+                                        assigned: destination in |tside|::TypeEvidence::Assigned
+                                    };
+                                },
+                                false -> {}
+                            }
+                    }
+            };
         },
         false -> check_generic_instance_binding_domains(tables, resolved, symbol, carrier, value, destination, typed)
     }
