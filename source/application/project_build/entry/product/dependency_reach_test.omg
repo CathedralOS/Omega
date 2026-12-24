@@ -11,6 +11,7 @@ use product/dependency_reach.omg as reach;
 use host/dependencies/package_closure.omg as packages;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as types;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
@@ -145,9 +146,9 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     let interface: u32 = frozen_declaration(@mutable program.types.publication, scope, |symbols|::KIND_TRAIT, "Shutdown");
     let imported: u32 = frozen_declaration(@mutable program.types.publication, interface, |symbols|::KIND_STATE, "exit");
     match {
-        imported == 0 || (imported as u64) > program.types.boundary_owner.length -> expect(false),
+        imported == 0 || (imported as u64) > |types|::MAX_SYMBOLS -> expect(false),
         _ -> {
-            program.types.boundary_owner[(imported as u64) - 1] = interface;
+            expect(|types|::set_boundary_owner(@mutable program.types, (imported as u64) - 1, interface));
         }
     };
     program.types.boundary_applications[0].symbol = imported;
@@ -176,9 +177,9 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
     program.types.boundary_applications[0].symbol = write;
     program.requirement_members[0] = write;
     program.native_binding_count = 0;
-    match write != 0 && (write as u64) <= program.types.boundary_owner.length {
+    match write != 0 && (write as u64) <= |types|::MAX_SYMBOLS {
         true -> {
-            program.types.boundary_owner[(write as u64) - 1] = service;
+            expect(|types|::set_boundary_owner(@mutable program.types, (write as u64) - 1, service));
         },
         false -> {
             crash Trap;
