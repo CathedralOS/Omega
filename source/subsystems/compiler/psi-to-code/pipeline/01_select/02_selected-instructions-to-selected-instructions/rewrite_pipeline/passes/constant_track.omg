@@ -29,6 +29,7 @@ data RewriteRules [copy] {
     dead_compares: bool8;
     repeated_compares: bool8;
     equivalent_compares: bool8;
+    leaf_inline: bool8;
 }
 
 machine rewrite_rules(
@@ -47,7 +48,8 @@ machine rewrite_rules(
         stored_loads: scalar || |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_STORED_LOAD_FORWARDING),
         fold_booleans: |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_CONSTANT_BOOLEAN_FOLD),
         dead_compares: |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_DEAD_COMPARE_REMOVAL),
-        fold_branches: |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_CONSTANT_BRANCH_FOLD)
+        fold_branches: |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_CONSTANT_BRANCH_FOLD),
+        leaf_inline: |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING)
     }
 }
 

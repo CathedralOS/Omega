@@ -1,0 +1,330 @@
+// Intra-block dead-store, redundant-store, and dead-definition overwrite elimination.
+// Runs before `eliminate_in_range` in `FunctionPass::Cleanup` under `rules.scalar && !alpha`
+// so dead producers feeding removed stores/overwrites cascade through `trace_uses`.
+//
+// Soundness (fail-closed):
+// - Any memory read (`LOAD_MEM`), call, bulk byte op (`COPY_BYTES`/`ZERO_BYTES`/
+//   `SCAN_BYTE_SEQUENCE`), or `RESULT_POINTER` invalidates the tracked store slot.
+// - Calls, unknown/memory-mutating ops, and `high_result_vreg != 0` clear all tracked
+//   dead-definition candidates.
+// - Instructions that read flags, write flags, carry frame/result storage bytes, or
+//   define `high_result_vreg != 0` are never eliminated.
+use instruction_uses.omg as operands;
+use passes/constant_track.omg as ctrack;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+
+const MAX_VREGS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
+
+public data DeadStoreAndOverwriteState {
+    last_def: [u32; MAX_VREGS];
+    dirty: [u16; MAX_VREGS];
+    dirty_count: u64;
+    is_dirty: [bool8; MAX_VREGS];
+    store_active: bool8;
+    store_val_live: bool8;
+    store_cursor: u64;
+    store_base: u64;
+    store_val: u64;
+    store_offset: u32;
+    store_width: u8;
+    store_class: u8;
+}
+
+machine normalized_width(
+    bytes: u8
+) -> u8 {
+    match bytes == 0u8 {
+        true -> 8u8,
+        false -> bytes
+    }
+}
+
+machine clear_dirty_loop(
+    state: @mutable DeadStoreAndOverwriteState,
+    remaining: u64
+)
+    requires remaining <= MAX_VREGS
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let vreg: u64 = state.dirty[remaining - 1u64] as u64;
+            match vreg < MAX_VREGS {
+                true -> {
+                    state.last_def[vreg] = 0u32;
+                    state.is_dirty[vreg] = false;
+                },
+                false -> {}
+            };
+            clear_dirty_loop(state, remaining - 1u64)
+        }
+    }
+}
+
+machine reset_block(
+    state: @mutable DeadStoreAndOverwriteState
+) {
+    let count: u64 = state.dirty_count;
+    match count <= MAX_VREGS {
+        true -> clear_dirty_loop(state, count),
+        false -> {}
+    };
+    state.dirty_count = 0u64;
+    state.store_active = false;
+    state.store_val_live = false;
+}
+
+machine clear_defs_only(
+    state: @mutable DeadStoreAndOverwriteState
+) {
+    let count: u64 = state.dirty_count;
+    match count <= MAX_VREGS {
+        true -> clear_dirty_loop(state, count),
+        false -> {}
+    };
+    state.dirty_count = 0u64;
+}
+
+machine mark_read(
+    state: @mutable DeadStoreAndOverwriteState,
+    vreg: u64
+) {
+    match vreg < MAX_VREGS && state.last_def[vreg] != 0u32 {
+        true -> {
+            state.last_def[vreg] = 0u32;
+        },
+        false -> {}
+    }
+}
+
+machine record_def(
+    state: @mutable DeadStoreAndOverwriteState,
+    vreg: u64,
+    cursor: u64
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    match vreg < MAX_VREGS {
+        true -> {
+            state.last_def[vreg] = (cursor + 1u64) as u32;
+            match !state.is_dirty[vreg] && state.dirty_count < MAX_VREGS {
+                true -> {
+                    let slot: u64 = state.dirty_count;
+                    state.dirty[slot] = vreg as u16;
+                    state.dirty_count = slot + 1u64;
+                    state.is_dirty[vreg] = true;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    }
+}
+
+machine is_overwritable_row(
+    inst: @|selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    |operands|::removable_row(inst) && !inst.reads_flags && !inst.writes_flags && inst.high_result_vreg == 0u16 && inst.result_storage_bytes == 0u16
+        && inst.local_storage_bytes == 0u16
+}
+
+machine is_memory_or_call_barrier(
+    op: u8
+) -> bool8 {
+    op == |selected_ir|::SEL_OP_LOAD_MEM || op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL || op == |selected_ir|::SEL_OP_COPY_BYTES
+        || op == |selected_ir|::SEL_OP_ZERO_BYTES || op == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE || op == |selected_ir|::SEL_OP_RESULT_POINTER
+}
+
+machine is_full_def_barrier(
+    op: u8
+) -> bool8 {
+    op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL || op == |selected_ir|::SEL_OP_COPY_BYTES || op == |selected_ir|::SEL_OP_ZERO_BYTES
+        || op == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE || op == |selected_ir|::SEL_OP_TRAPPING_INTEGER || op == |selected_ir|::SEL_OP_SATURATING_INTEGER
+}
+
+machine sweep_block_loop(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    cursor: u64,
+    end: u64,
+    state: @mutable DeadStoreAndOverwriteState
+)
+    requires cursor <= end && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by end - cursor {
+    transition cursor >= end {
+        true -> {},
+        false -> {
+            let inst: @|selected_ir|::SelectedInstructionEntry = @program.instructions[cursor];
+            let op: u8 = inst.opcode;
+            let dst: u64 = inst.destination_vreg as u64;
+            let high_dst: u64 = inst.high_result_vreg as u64;
+            let left: u64 = inst.source_left_vreg as u64;
+            let right: u64 = inst.source_right_vreg as u64;
+            let is_store: bool8 = op == |selected_ir|::SEL_OP_STORE_MEM;
+            let mem_off: u32 = inst.memory_offset;
+            let mem_w: u8 = normalized_width(inst.memory_width_bytes);
+            let reg_cls: u8 = inst.register_class;
+            let overwritable: bool8 = is_overwritable_row(inst);
+            let has_dst: bool8 = |operands|::writes_destination(op);
+            let reads_l: bool8 = |operands|::opcode_reads_left_operand(op);
+            let reads_r: bool8 = |operands|::opcode_reads_right_operand(op);
+            let mem_barrier: bool8 = is_memory_or_call_barrier(op);
+            let def_barrier: bool8 = is_full_def_barrier(op);
+            transition op == |selected_ir|::SEL_OP_NOP {
+                true -> sweep_block_loop(program, cursor + 1u64, end, state),
+                false -> {
+                    // 1. Invalidate any tracked dead-def candidates read by this instruction.
+                    match def_barrier {
+                        true -> clear_defs_only(state),
+                        false -> {
+                            match reads_l {
+                                true -> mark_read(state, left),
+                                false -> {}
+                            };
+                            match reads_r {
+                                true -> mark_read(state, right),
+                                false -> {}
+                            };
+                        }
+                    };
+                    // 2. Handle dead-store and redundant-store elimination.
+                    match is_store {
+                        true -> {
+                            let same_slot: bool8 = state.store_active && state.store_base == left && state.store_offset == mem_off && state.store_width == mem_w
+                                && state.store_class == reg_cls;
+                            match same_slot {
+                                true -> {
+                                    match state.store_val_live && state.store_val == right {
+                                        true -> {
+                                            // Redundant identical store: drop the second store.
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_NOP;
+                                            program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
+                                        },
+                                        false -> {
+                                            // Overwriting dead store: drop the earlier store.
+                                            match state.store_cursor < cursor {
+                                                true -> {
+                                                    program.instructions[state.store_cursor].opcode = |selected_ir|::SEL_OP_NOP;
+                                                    program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
+                                                },
+                                                false -> {}
+                                            };
+                                            state.store_cursor = cursor;
+                                            state.store_val = right;
+                                            state.store_val_live = true;
+                                        }
+                                    };
+                                },
+                                false -> {
+                                    state.store_active = true;
+                                    state.store_val_live = true;
+                                    state.store_cursor = cursor;
+                                    state.store_base = left;
+                                    state.store_val = right;
+                                    state.store_offset = mem_off;
+                                    state.store_width = mem_w;
+                                    state.store_class = reg_cls;
+                                }
+                            };
+                        },
+                        false -> {
+                            match mem_barrier {
+                                true -> {
+                                    state.store_active = false;
+                                    state.store_val_live = false;
+                                },
+                                false -> {}
+                            };
+                        }
+                    };
+                    // 3. Handle destination definition: kill earlier overwritten pure def, and invalidate store base/value aliases.
+                    match has_dst && dst < MAX_VREGS {
+                        true -> {
+                            match state.store_active && state.store_base == dst {
+                                true -> {
+                                    state.store_active = false;
+                                    state.store_val_live = false;
+                                },
+                                false -> {
+                                    match state.store_active && state.store_val == dst {
+                                        true -> {
+                                            state.store_val_live = false;
+                                        },
+                                        false -> {}
+                                    };
+                                }
+                            };
+                            match overwritable && high_dst == 0u64 {
+                                true -> {
+                                    let prev_plus_one: u32 = state.last_def[dst];
+                                    match prev_plus_one != 0u32 && ((prev_plus_one as u64) - 1u64) < cursor {
+                                        true -> {
+                                            let prev_idx: u64 = (prev_plus_one as u64) - 1u64;
+                                            match is_overwritable_row(@program.instructions[prev_idx]) {
+                                                true -> {
+                                                    program.instructions[prev_idx].opcode = |selected_ir|::SEL_OP_NOP;
+                                                    program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    record_def(state, dst, cursor);
+                                },
+                                false -> {
+                                    state.last_def[dst] = 0u32;
+                                    match high_dst != 0u64 && high_dst < MAX_VREGS {
+                                        true -> {
+                                            state.last_def[high_dst] = 0u32;
+                                        },
+                                        false -> {}
+                                    };
+                                }
+                            };
+                            match state.store_active && high_dst != 0u64 && state.store_base == high_dst {
+                                true -> {
+                                    state.store_active = false;
+                                    state.store_val_live = false;
+                                },
+                                false -> {
+                                    match state.store_active && high_dst != 0u64 && state.store_val == high_dst {
+                                        true -> {
+                                            state.store_val_live = false;
+                                        },
+                                        false -> {}
+                                    };
+                                }
+                            };
+                        },
+                        false -> {}
+                    };
+                    sweep_block_loop(program, cursor + 1u64, end, state)
+                }
+            }
+        }
+    }
+}
+
+public machine eliminate_in_range(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    block_cursor: u64,
+    block_end: u64,
+    state: @mutable DeadStoreAndOverwriteState
+)
+    requires block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    terminates by block_end - block_cursor {
+    transition block_cursor >= block_end {
+        true -> {},
+        false -> {
+            let start: u64 = program.blocks[block_cursor].instructions_start;
+            let len: u64 = program.blocks[block_cursor].instructions_len;
+            match start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start {
+                true -> {
+                    reset_block(state);
+                    sweep_block_loop(program, start, start + len, state);
+                },
+                false -> {}
+            };
+            eliminate_in_range(program, block_cursor + 1u64, block_end, state)
+        }
+    }
+}

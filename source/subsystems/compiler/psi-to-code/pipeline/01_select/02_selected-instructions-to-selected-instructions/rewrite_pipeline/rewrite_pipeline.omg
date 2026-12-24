@@ -12,6 +12,7 @@ use passes/chain_reassociation.omg as chain;
 use passes/constant_fold_and_bits.omg as cfold;
 use passes/aarch64_fusion_and_memory.omg as a64fuse;
 use passes/trailing_branches_and_cfg.omg as branch_cfg;
+use passes/dead_store_and_overwrite.omg as dso;
 use {native_selected_instructions}/conditions.omg;
 use function_registers.omg as fresh;
 use block_values.omg as values;
@@ -2026,6 +2027,7 @@ data FunctionWorkspace {
     comparisons: |available|::Analysis;
     flags: |flags|::Flow;
     uses: |operands|::Uses;
+    dead_stores: |dso|::DeadStoreAndOverwriteState;
     cleanup_threaded: [bool8; |selected_ir|::MAX_SELECTED_FUNCTIONS];
 }
 
@@ -2103,6 +2105,12 @@ machine rewrite_function(
                             transition cleanup {
                                 false -> true,
                                 true -> {
+                                    match rules.scalar && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA {
+                                        true -> {
+                                            |dso|::eliminate_in_range(program, block_start, block_end, @mutable work.dead_stores);
+                                        },
+                                        false -> {}
+                                    };
                                     |branch_cfg|::eliminate_in_range(program, block_start, block_end, @mutable work.uses);
                                     |branch_cfg|::clear_use_counts(@mutable work.use_counts);
                                     |branch_cfg|::fuse_trailing_and_branches_in_range(program, block_start, block_start, block_end, @mutable work.use_counts);
@@ -2846,7 +2854,8 @@ public machine rewrite_with_workspace(
                 false -> {}
             };
             transition {
-                !alpha && |leaf_inline|::inline_leaf_calls(program) && pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
+                !alpha && rules.leaf_inline && |leaf_inline|::inline_leaf_calls(program) && pack_instructions(program) != |selected_ir|::REWRITE_OK ->
+                    program.refusal_code,
                 local && !rewrite_functions(program, 0, functions, FunctionPass::Local, @mutable workspace.constants, @mutable workspace.functions) ->
                     match program.admitted {
                         false -> program.refusal_code,
