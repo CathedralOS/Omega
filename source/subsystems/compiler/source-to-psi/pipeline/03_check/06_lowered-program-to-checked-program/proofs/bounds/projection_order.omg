@@ -56,12 +56,108 @@ machine at_most(
     mutable search: Search;
     transition {
         low == 0 || high == 0 -> false,
-        _ -> visit(program, history, low, high, high_is_collection, branches, positive, negative, @mutable search, 0)
+        _ -> visit(program, history, low, low, high, high_is_collection, branches, positive, negative, @mutable search, 0)
+    }
+
+    machine seen(
+        program: @|ir|::LoweredProgram,
+        history: @|projection|::History,
+        low: u32,
+        search: @Search,
+        candidate: u32,
+        index: u64
+    ) -> bool8
+        requires index <= search.count && search.count <= search.pending.length
+        terminates by search.count - index {
+        transition {
+            index == 0u64 && same_count(program, history, candidate, low) -> true,
+            index >= search.count -> false,
+            same_count(program, history, candidate, search.pending[index]) -> true,
+            _ -> seen(program, history, low, search, candidate, index + 1u64)
+        }
+    }
+
+    machine push_edge(
+        program: @|ir|::LoweredProgram,
+        history: @|projection|::History,
+        low: u32,
+        value: u32,
+        left: u32,
+        right: u32,
+        op: u8,
+        want_true: bool8,
+        search: @mutable Search
+    ) -> bool8 {
+        let order: |bounds|::Order = |bounds|::order(op, want_true, true);
+        let next: u32 = match {
+            !count(program, left) || !count(program, right) -> 0u32,
+            !order.greater && (order.less || order.equal) && same_count(program, history, value, left) -> right,
+            !order.less && (order.greater || order.equal) && same_count(program, history, value, right) -> left,
+            _ -> 0u32
+        };
+        let n: u64 = search.count;
+        match next != 0u32 && n < search.pending.length && !seen(program, history, low, search, next, 0u64) {
+            true -> {
+                search.pending[n] = next;
+                search.count = n + 1u64;
+                true
+            },
+            false -> false
+        }
+    }
+
+    machine extend_compound(
+        program: @|ir|::LoweredProgram,
+        history: @|projection|::History,
+        low: u32,
+        value: u32,
+        ids: @mutable [u32],
+        dirs: @mutable [bool8],
+        work_count: u64,
+        fuel: u64,
+        search: @mutable Search
+    )
+        requires ids.length == 16u64 && dirs.length == 16u64 && work_count <= 16u64
+        terminates by fuel {
+        transition work_count == 0u64 || fuel == 0u64 {
+            true -> {},
+            false -> {
+                let top: u64 = work_count - 1u64;
+                let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
+                let want_true: bool8 = dirs[top];
+                let idx: u64 = init as u64;
+                transition idx == 0u64 || idx > program.insts.length {
+                    true -> extend_compound(program, history, low, value, ids, dirs, top, fuel - 1u64, search),
+                    false -> {
+                        let row: |ir|::LoweredInst = program.insts[idx - 1u64];
+                        transition {
+                            row.op == |ir|::OP_LOG_NOT -> {
+                                ids[top] = row.arg_a;
+                                dirs[top] = !want_true;
+                                extend_compound(program, history, low, value, ids, dirs, work_count, fuel - 1u64, search)
+                            },
+                            ((want_true && row.op == |ir|::OP_LOG_AND) || (!want_true && row.op == |ir|::OP_LOG_OR)) && top + 2u64 <= 16u64 -> {
+                                ids[top] = row.arg_a;
+                                dirs[top] = want_true;
+                                ids[top + 1u64] = row.arg_b;
+                                dirs[top + 1u64] = want_true;
+                                extend_compound(program, history, low, value, ids, dirs, top + 2u64, fuel - 1u64, search)
+                            },
+                            _ -> {
+                                _ = push_edge(program, history, low, value, row.arg_a, row.arg_b, row.op, want_true, search);
+                                extend_compound(program, history, low, value, ids, dirs, top, fuel - 1u64, search)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine visit(
         program: @|ir|::LoweredProgram,
         history: @|projection|::History,
+        low: u32,
         value: u32,
         high: u32,
         high_is_collection: bool8,
@@ -81,9 +177,9 @@ machine at_most(
             matched -> true,
             cursor >= |flow|::MAX_MACHINE_BLOCKS -> false,
             _ -> {
-                extend(program, history, value, branches, positive, negative, search, 0);
+                extend(program, history, low, value, branches, positive, negative, search, 0);
                 transition cursor < search.count {
-                    true -> visit(program, history, search.pending[cursor], high, high_is_collection, branches, positive, negative, search, cursor + 1),
+                    true -> visit(program, history, low, search.pending[cursor], high, high_is_collection, branches, positive, negative, search, cursor + 1),
                     false -> false
                 }
             }
@@ -93,6 +189,7 @@ machine at_most(
     machine extend(
         program: @|ir|::LoweredProgram,
         history: @|projection|::History,
+        low: u32,
         value: u32,
         branches: @[|bounds|::Branch],
         positive: @|bounds|::BlockSet,
@@ -107,31 +204,35 @@ machine at_most(
             _ -> {
                 let yes: bool8 = |bounds|::has_block(positive, slot);
                 let no: bool8 = |bounds|::has_block(negative, slot);
-                match yes != no && !search.used[slot] {
+                match yes != no {
                     true -> {
                         let branch: |bounds|::Branch = branches[slot];
-                        let left: u32 = branch.left_value;
-                        let right: u32 = branch.right_value;
-                        let order: |bounds|::Order = |bounds|::order(branch.op, yes, true);
-                        let next: u32 = match {
-                            !count(program, left) || !count(program, right) -> 0,
-                            !order.greater && (order.less || order.equal) && same_count(program, history, value, left) -> right,
-                            !order.less && (order.greater || order.equal) && same_count(program, history, value, right) -> left,
-                            _ -> 0
-                        };
-                        let n: u64 = search.count;
-                        match next != 0 && n < search.pending.length {
+                        match (yes && branch.op == |ir|::OP_LOG_AND) || (!yes && branch.op == |ir|::OP_LOG_OR) {
                             true -> {
-                                search.used[slot] = true;
-                                search.pending[n] = next;
-                                search.count = n + 1;
+                                mutable ids: [u32; 16];
+                                mutable dirs: [bool8; 16];
+                                ids[0] = branch.left_value;
+                                dirs[0] = yes;
+                                ids[1] = branch.right_value;
+                                dirs[1] = yes;
+                                extend_compound(program, history, low, value, @mutable ids[..], @mutable dirs[..], 2u64, 32u64, search);
                             },
-                            false -> {}
+                            false ->
+                                match !search.used[slot] {
+                                    true ->
+                                        match push_edge(program, history, low, value, branch.left_value, branch.right_value, branch.op, yes, search) {
+                                            true -> {
+                                                search.used[slot] = true;
+                                            },
+                                            false -> {}
+                                        },
+                                    false -> {}
+                                }
                         };
                     },
                     false -> {}
                 };
-                extend(program, history, value, branches, positive, negative, search, slot + 1)
+                extend(program, history, low, value, branches, positive, negative, search, slot + 1)
             }
         }
     }

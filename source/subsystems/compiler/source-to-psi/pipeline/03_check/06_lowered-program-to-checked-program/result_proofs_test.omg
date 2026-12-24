@@ -7473,3 +7473,143 @@ public machine test_deferred_single_use_local_loan_escaping_return_refuses()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
 }
+
+// Transitive window upper bound through compound `||` guard:
+//   !(used > pool.length || src_start > used) && !(path_start > src_start || path_len > src_start - path_start)
+//   => @pool[path_start..path_start + path_len]
+//   mode 0 (positive): intact 3-hop chain -> ADMITS
+//   mode 1 (negative): broken middle hop (`src_start > other`) -> REFUSES INDEX_OUT_OF_BOUNDS
+//   mode 2 (negative): inverted polarity (`used < pool.length` inside negated `||`) -> REFUSES INDEX_OUT_OF_BOUNDS
+machine build_compound_or_transitive_window_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |fixture_types|::seed(@mutable program.types);
+    let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let shared_slice_ty: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |types|::TY_KIND_REFERENCE,
+        slice_u8_ty,
+        |types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    |ir|::init_lowered_program(program);
+
+    let p_pool: u32 = |ir|::append_local(program, 1060u32, shared_slice_ty, true, false);
+    let p_used: u32 = |ir|::append_local(program, 1061u32, |types|::TYPE_U64, true, false);
+    let p_other: u32 = |ir|::append_local(program, 1062u32, |types|::TYPE_U64, true, false);
+    let p_src_start: u32 = |ir|::append_local(program, 1063u32, |types|::TYPE_U64, true, false);
+    let p_path_start: u32 = |ir|::append_local(program, 1064u32, |types|::TYPE_U64, true, false);
+    let p_path_len: u32 = |ir|::append_local(program, 1065u32, |types|::TYPE_U64, true, false);
+
+    // Block 0: guard `used > pool.length || src_start > used` (false branch -> b1, true -> b_fail)
+    let b0: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, shared_slice_ty, p_pool, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, p_used, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, p_other, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, p_src_start, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, p_path_start, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, p_path_len, 0u32, 0u64);
+
+    let lpool0: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, shared_slice_ty, p_pool, 0u32, 0u64);
+    let plen0: u32 = |ir|::append_inst(program, b0, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, lpool0, 0u32, 0u64);
+    let lused0: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_used, 0u32, 0u64);
+    let cmp_used_op: u8 = match mode == 2u8 {
+        true -> |ir|::OP_LT,
+        false -> |ir|::OP_GT
+    };
+    let c0: u32 = |ir|::append_inst(program, b0, cmp_used_op, |types|::TYPE_BOOL, lused0, plen0, 0u64);
+    let lsrc0: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_src_start, 0u32, 0u64);
+    let lmid0: u32 = |ir|::append_inst(
+        program,
+        b0,
+        |ir|::OP_LOAD_LOCAL,
+        |types|::TYPE_U64,
+        match mode == 1u8 {
+            true -> p_other,
+            false -> p_used
+        },
+        0u32,
+        0u64
+    );
+    let c1: u32 = |ir|::append_inst(program, b0, |ir|::OP_GT, |types|::TYPE_BOOL, lsrc0, lmid0, 0u64);
+    let or0: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOG_OR, |types|::TYPE_BOOL, c0, c1, 0u64);
+
+    // Block 1: guard `path_start > src_start` (false branch -> b2)
+    let b1: u32 = |ir|::append_block(program);
+    let lpstart1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_path_start, 0u32, 0u64);
+    let lsrc1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_src_start, 0u32, 0u64);
+    let c2: u32 = |ir|::append_inst(program, b1, |ir|::OP_GT, |types|::TYPE_BOOL, lpstart1, lsrc1, 0u64);
+
+    // Block 2: guard `path_len > src_start - path_start` (false branch -> b3)
+    let b2: u32 = |ir|::append_block(program);
+    let lsrc2: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_src_start, 0u32, 0u64);
+    let lpstart2: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_path_start, 0u32, 0u64);
+    let rem2: u32 = |ir|::append_inst(program, b2, |ir|::OP_SUB, |types|::TYPE_U64, lsrc2, lpstart2, 0u64);
+    let lplen2: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_path_len, 0u32, 0u64);
+    let c3: u32 = |ir|::append_inst(program, b2, |ir|::OP_GT, |types|::TYPE_BOOL, lplen2, rem2, 0u64);
+
+    // Block 3: slice `@pool[path_start..path_start + path_len]`
+    let b3: u32 = |ir|::append_block(program);
+    let lpool3: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, shared_slice_ty, p_pool, 0u32, 0u64);
+    let lpstart3: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_path_start, 0u32, 0u64);
+    let lplen3: u32 = |ir|::append_inst(program, b3, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_path_len, 0u32, 0u64);
+    let stop3: u32 = |ir|::append_inst(program, b3, |ir|::OP_ADD, |types|::TYPE_U64, lpstart3, lplen3, 0u64);
+    let win3: u32 = |ir|::append_inst(program, b3, |ir|::OP_COLLECTION_WINDOW, shared_slice_ty, lpool3, lpstart3, stop3 as u64);
+    let wlen3: u32 = |ir|::append_inst(program, b3, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, win3, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b3, |ir|::TERM_RETURN, wlen3, 0u32, 0u32, 0u32);
+
+    let b_fail: u32 = |ir|::append_block(program);
+    let zfail: u32 = |ir|::append_inst(program, b_fail, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_fail, |ir|::TERM_RETURN, zfail, 0u32, 0u32, 0u32);
+
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_BRANCH, or0, 0u32, b_fail, b1);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_BRANCH, c2, 0u32, b_fail, b2);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_BRANCH, c3, 0u32, b_fail, b3);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1060u32,
+        spec_id: 1060u32,
+        param_start: 0u32,
+        param_count: 6u32,
+        local_start: 0u32,
+        local_count: 6u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 5u32,
+        ..
+    };
+    program.machine_count = 1u32;
+}
+
+public machine test_compound_or_transitive_window_bound_admits()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_compound_or_transitive_window_program(@mutable program, 0u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_compound_or_transitive_window_bound_broken_chain_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_compound_or_transitive_window_program(@mutable program, 1u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_compound_or_transitive_window_bound_wrong_polarity_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_compound_or_transitive_window_program(@mutable program, 2u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
