@@ -131,17 +131,17 @@ machine collect_predicate_summaries(
                         false -> {}
                     };
                 },
-    |parser|::Root::Data { .. } -> {},
-    |parser|::Root::Measure { .. } -> {},
-    |parser|::Root::Mathematical { .. } -> {},
-    |parser|::Root::Domain { .. } -> {},
-    |parser|::Root::Constant { .. } -> {},
-    |parser|::Root::Conformance { .. } -> {},
-    |parser|::Root::Trait { .. } -> {},
-    |parser|::Root::Capability { .. } -> {},
-    |parser|::Root::Package { .. } -> {},
-    |parser|::Root::Use { .. } -> {}
-};
+                |parser|::Root::Data { .. } -> {},
+                |parser|::Root::Measure { .. } -> {},
+                |parser|::Root::Mathematical { .. } -> {},
+                |parser|::Root::Domain { .. } -> {},
+                |parser|::Root::Constant { .. } -> {},
+                |parser|::Root::Conformance { .. } -> {},
+                |parser|::Root::Trait { .. } -> {},
+                |parser|::Root::Capability { .. } -> {},
+                |parser|::Root::Package { .. } -> {},
+                |parser|::Root::Use { .. } -> {}
+            };
             collect_predicate_summaries(roots, symbols, resolved, typed, prepared, program, index + 1u64)
         }
     }
@@ -174,220 +174,227 @@ machine emit(
         false -> {},
         true -> {
             let root: |parser|::Root = roots.items[index];
-            match (pass, root) {
-                (Pass::Records, |parser|::Root::Data { item }) ->
-                    match item {
-                        |records|::DataItem::Definition { definition } -> {
-                            let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DATA);
-                            |record_storage|::lower(@roots.tables, resolved, typed, prepared, definition, symbol, program);
-                            let first_bound: u64 = program.field_bound_count;
-                            match definition.requires_facts.count > 0 && |lpir|::is_ok(program) {
-                                true -> {
-                                    let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
-                                    |parameter_bounds|::lower_with_source(
-                                        @roots.tables.spellings,
+            match pass {
+                Pass::Records ->
+                    match root {
+                        |parser|::Root::Data { item } ->
+                            match item {
+                                |records|::DataItem::Definition { definition } -> {
+                                    let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DATA);
+                                    |record_storage|::lower(@roots.tables, resolved, typed, prepared, definition, symbol, program);
+                                    let first_bound: u64 = program.field_bound_count;
+                                    match definition.requires_facts.count > 0 && |lpir|::is_ok(program) {
+                                        true -> {
+                                            let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
+                                            |parameter_bounds|::lower_with_source(
+                                                @roots.tables.spellings,
+                                                @roots.tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                @roots.clauses,
+                                                definition.requires_facts,
+                                                |parameter_bounds|::Target::Record { symbol: symbol, subject: subject },
+                                                program
+                                            );
+                                        },
+                                        false -> {}
+                                    };
+                                    |record_storage|::retain_candidate(
+                                        prepared,
+                                        @roots.clauses,
                                         @roots.tables,
                                         resolved,
                                         typed,
-                                        prepared,
-                                        @roots.clauses,
-                                        definition.requires_facts,
-                                        |parameter_bounds|::Target::Record { symbol: symbol, subject: subject },
-                                        program
-                                    );
-                                },
-                                false -> {}
-                            };
-                            |record_storage|::retain_candidate(
-                                prepared,
-                                @roots.clauses,
-                                @roots.tables,
-                                resolved,
-                                typed,
-                                definition,
-                                symbol,
-                                first_bound,
-                                program
-                            );
-                        },
-                        |records|::DataItem::Alias { definition } ->
-                            |callable_bounds|::retain(
-                                @roots.tables.spellings,
-                                @roots.tables,
-                                @roots.signatures,
-                                @roots.parameters,
-                                @roots.clauses,
-                                resolved,
-                                typed,
-                                definition,
-                                program
-                            )
-                    },
-                (Pass::Records, |parser|::Root::Domain { declaration }) -> {
-                    let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DOMAIN);
-                    match symbol > 0 && (symbol as u64) <= typed.domain_predicates.length && (symbol as u64) <= typed.sym_types.length {
-                        true -> {
-                            let slot: u64 = (symbol - 1) as u64;
-                            let carrier: u32 = typed.sym_types[slot];
-                            let carrier_kind: u8 = |tside|::type_kind(@typed.pool, carrier);
-                            let predicate: |tside|::DomainPredicate = typed.domain_predicates[slot];
-                            let inherited: |lpir|::DomainBounds = match carrier_kind == |tside|::TY_KIND_INT && predicate.indices.count == 0 {
-                                true -> |parameter_bounds|::inherited_bounds(resolved, program, symbol, carrier),
-                                false -> |lpir|::DomainBounds { .. }
-                            };
-                            let supported_carrier: bool8 = carrier_kind == |tside|::TY_KIND_INT || carrier_kind == |tside|::TY_KIND_BOOL || carrier_kind == |tside|::TY_KIND_ARRAY
-                                || carrier_kind == |tside|::TY_KIND_DATA || carrier_kind == |tside|::TY_KIND_GENERIC_INSTANCE;
-                            match (supported_carrier && predicate.indices.count == 0 && declaration.requires_facts.count > 0 && predicate.subject != 0) {
-    true -> {
-                                    |lpir|::set_domain_bounds(
-                                        program,
+                                        definition,
                                         symbol,
-                                        |lpir|::DomainBounds {
-                                            carrier: carrier,
-                                            complete: true,
-                                            interval: inherited.interval
-                                        }
+                                        first_bound,
+                                        program
                                     );
-                                    |parameter_bounds|::lower_with_source(
+                                },
+                                |records|::DataItem::Alias { definition } ->
+                                    |callable_bounds|::retain(
                                         @roots.tables.spellings,
+                                        @roots.tables,
+                                        @roots.signatures,
+                                        @roots.parameters,
+                                        @roots.clauses,
+                                        resolved,
+                                        typed,
+                                        definition,
+                                        program
+                                    )
+                            },
+                        |parser|::Root::Domain { declaration } -> {
+                            let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DOMAIN);
+                            match symbol > 0 && (symbol as u64) <= typed.domain_predicates.length && (symbol as u64) <= typed.sym_types.length {
+                                true -> {
+                                    let slot: u64 = (symbol - 1) as u64;
+                                    let carrier: u32 = typed.sym_types[slot];
+                                    let carrier_kind: u8 = |tside|::type_kind(@typed.pool, carrier);
+                                    let predicate: |tside|::DomainPredicate = typed.domain_predicates[slot];
+                                    let inherited: |lpir|::DomainBounds = match carrier_kind == |tside|::TY_KIND_INT && predicate.indices.count == 0 {
+                                        true -> |parameter_bounds|::inherited_bounds(resolved, program, symbol, carrier),
+                                        false -> |lpir|::DomainBounds { .. }
+                                    };
+                                    let supported_carrier: bool8 = carrier_kind == |tside|::TY_KIND_INT || carrier_kind == |tside|::TY_KIND_BOOL
+                                        || carrier_kind == |tside|::TY_KIND_ARRAY || carrier_kind == |tside|::TY_KIND_DATA || carrier_kind == |tside|::TY_KIND_GENERIC_INSTANCE;
+                                    match supported_carrier && predicate.indices.count == 0 && declaration.requires_facts.count > 0 && predicate.subject != 0 {
+                                        true -> {
+                                            |lpir|::set_domain_bounds(
+                                                program,
+                                                symbol,
+                                                |lpir|::DomainBounds {
+                                                    carrier: carrier,
+                                                    complete: true,
+                                                    interval: inherited.interval
+                                                }
+                                            );
+                                            |parameter_bounds|::lower_with_source(
+                                                @roots.tables.spellings,
+                                                @roots.tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                @roots.clauses,
+                                                declaration.requires_facts,
+                                                |parameter_bounds|::Target::Domain { symbol: symbol, subject: predicate.subject },
+                                                program
+                                            );
+                                        },
+                                        false ->
+                                            match inherited.complete {
+                                                true -> |lpir|::set_domain_bounds(program, symbol, inherited),
+                                                false -> {}
+                                            }
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        |parser|::Root::Trait { declaration } -> {
+                            let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_TRAIT);
+                            retain_requirement_crash_ceilings(roots, resolved, declaration.machines, owner, program, 0u32);
+                            match declaration.is_boundary {
+                                true -> {
+                                    |service_ceilings|::retain_requirements(
+                                        @roots.tables.type_references,
+                                        resolved,
+                                        typed,
+                                        @roots.signatures,
+                                        declaration.machines,
+                                        owner,
+                                        program,
+                                        0
+                                    );
+                                    retain_boundary_ensures(roots, resolved, typed, prepared, declaration.machines, owner, program, 0u32);
+                                },
+                                false -> {}
+                            };
+                        },
+                        |parser|::Root::Machine { declaration } -> {
+                            let member: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
+                            let id: u64 = member as u64;
+                            match declaration.bodyless && declaration.clauses.count > 0u32 && member != |rside|::SYMBOL_NONE && id > 0u64 && id <= typed.sym_types.length
+                                    && |tside|::boundary_signature(typed, member) != |tside|::TYPE_NONE {
+                                true -> {
+                                    let ret_ty: u32 = |tside|::type_data_c(@typed.pool, typed.sym_types[id - 1u64]);
+                                    lower_standalone_boundary_clauses(
+                                        roots,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        member,
+                                        ret_ty,
+                                        declaration.parameters,
+                                        declaration.clauses,
+                                        0u32,
+                                        program
+                                    );
+                                },
+                                false -> {}
+                            };
+                        },
+                        |parser|::Root::Measure { .. } -> {},
+                        |parser|::Root::Mathematical { .. } -> {},
+                        |parser|::Root::Constant { .. } -> {},
+                        |parser|::Root::Conformance { .. } -> {},
+                        |parser|::Root::Capability { .. } -> {},
+                        |parser|::Root::Package { .. } -> {},
+                        |parser|::Root::Use { .. } -> {}
+                    },
+                Pass::Machines ->
+                    match root {
+                        |parser|::Root::Trait { declaration } -> {
+                            let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_TRAIT);
+                            match !declaration.is_boundary && owner != |rside|::SYMBOL_NONE {
+                                true -> lower_defaults(source, decoded, roots, resolved, typed, prepared, declaration.machines, owner, values, program, 0),
+                                false -> {}
+                            }
+                        },
+                        |parser|::Root::Conformance { declaration } -> {
+                            let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONFORMANCE);
+                            match owner != |rside|::SYMBOL_NONE && |lpir|::is_ok(program) {
+                                true -> lower_conformance_members(source, decoded, roots, resolved, typed, prepared, declaration, owner, values, program, 0),
+                                false -> {}
+                            };
+                        },
+                        |parser|::Root::Machine { declaration } -> {
+                            let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
+                            match {
+                                |rside|::body_deferred(resolved, symbol) -> {},
+                                !|pside|::body_prepared(resolved, prepared, symbol) -> {},
+                                is_compile_time_access_plan_machine(resolved, typed, symbol) -> {},
+                                symbol == |rside|::SYMBOL_NONE -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+                                _ -> {
+                                    let before: u32 = program.machine_count;
+                                    |stage05|::lower_machine_with_core(
+                                        |stage05|::CoreRankings {
+                                            implicit: true,
+                                            qualified: !resolved.has_file_selection && symbols.length == 0 && bundled_module(
+                                                "math",
+                                                "nat",
+                                                source,
+                                                roots,
+                                                roots.import_count,
+                                                false
+                                            )
+                                        },
+                                        decoded,
                                         @roots.tables,
                                         resolved,
                                         typed,
                                         prepared,
+                                        @roots.parameters,
                                         @roots.clauses,
-                                        declaration.requires_facts,
-                                        |parameter_bounds|::Target::Domain { symbol: symbol, subject: predicate.subject },
+                                        declaration,
+                                        symbol,
+                                        values,
                                         program
                                     );
-                                },
-    false -> match (inherited.complete) {
-    true -> |lpir|::set_domain_bounds(program, symbol, inherited),
-    false -> {}
-}
-};
+                                    let req_sym: u32 = satisfied_requirement_symbol(source, roots, resolved, declaration.satisfies_clause);
+                                    |lpir|::record_machine_requirement(program, before, req_sym);
+                                    let sym_slot: u64 = (symbol as u64) -| 1u64;
+                                    match symbol > 0u32 && sym_slot < typed.result_lifetime_deps.length {
+                                        true -> {
+                                            let deps: |tside|::ResultLifetimeDeps = typed.result_lifetime_deps[sym_slot];
+                                            |lpir|::record_machine_result_lifetime(program, before, deps.has_binder, deps.param_mask);
+                                        },
+                                        false -> {}
+                                    };
+                                }
+                            }
                         },
-                        false -> {}
-                    };
-                },
-                (Pass::Records, |parser|::Root::Trait { declaration }) -> {
-                    let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_TRAIT);
-                    retain_requirement_crash_ceilings(roots, resolved, declaration.machines, owner, program, 0u32);
-                    match declaration.is_boundary {
-                        true -> {
-                            |service_ceilings|::retain_requirements(
-                                @roots.tables.type_references,
-                                resolved,
-                                typed,
-                                @roots.signatures,
-                                declaration.machines,
-                                owner,
-                                program,
-                                0
-                            );
-                            retain_boundary_ensures(roots, resolved, typed, prepared, declaration.machines, owner, program, 0u32);
-                        },
-                        false -> {}
-                    };
-                },
-                (Pass::Records, |parser|::Root::Machine { declaration }) -> {
-                    let member: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
-                    let id: u64 = member as u64;
-                    match declaration.bodyless && declaration.clauses.count > 0u32 && member != |rside|::SYMBOL_NONE && id > 0u64 && id <= typed.sym_types.length
-                            && |tside|::boundary_signature(typed, member) != |tside|::TYPE_NONE {
-                        true -> {
-                            let ret_ty: u32 = |tside|::type_data_c(@typed.pool, typed.sym_types[id - 1u64]);
-                            lower_standalone_boundary_clauses(
-                                roots,
-                                resolved,
-                                typed,
-                                prepared,
-                                member,
-                                ret_ty,
-                                declaration.parameters,
-                                declaration.clauses,
-                                0u32,
-                                program
-                            );
-                        },
-                        false -> {}
-                    };
-                },
-                (Pass::Machines, |parser|::Root::Trait { declaration }) -> {
-                    let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_TRAIT);
-                    match !declaration.is_boundary && owner != |rside|::SYMBOL_NONE {
-                        true -> lower_defaults(source, decoded, roots, resolved, typed, prepared, declaration.machines, owner, values, program, 0),
-                        false -> {}
+                        |parser|::Root::Data { .. } -> {},
+                        |parser|::Root::Measure { .. } -> {},
+                        |parser|::Root::Mathematical { .. } -> {},
+                        |parser|::Root::Domain { .. } -> {},
+                        |parser|::Root::Constant { .. } -> {},
+                        |parser|::Root::Capability { .. } -> {},
+                        |parser|::Root::Package { .. } -> {},
+                        |parser|::Root::Use { .. } -> {}
                     }
-                },
-                (Pass::Machines, |parser|::Root::Conformance { declaration }) -> {
-                    let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONFORMANCE);
-                    match owner != |rside|::SYMBOL_NONE && |lpir|::is_ok(program) {
-                        true -> lower_conformance_members(source, decoded, roots, resolved, typed, prepared, declaration, owner, values, program, 0),
-                        false -> {}
-                    };
-                },
-                (Pass::Machines, |parser|::Root::Machine { declaration }) -> {
-                    let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
-                    match {
-                        |rside|::body_deferred(resolved, symbol) -> {},
-                        !|pside|::body_prepared(resolved, prepared, symbol) -> {},
-                        is_compile_time_access_plan_machine(resolved, typed, symbol) -> {},
-                        symbol == |rside|::SYMBOL_NONE -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
-                        _ -> {
-                            let before: u32 = program.machine_count;
-                            |stage05|::lower_machine_with_core(
-                                |stage05|::CoreRankings {
-                                    implicit: true,
-                                    qualified: !resolved.has_file_selection && symbols.length == 0 && bundled_module(
-                                        "math",
-                                        "nat",
-                                        source,
-                                        roots,
-                                        roots.import_count,
-                                        false
-                                    )
-                                },
-                                decoded,
-                                @roots.tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                @roots.parameters,
-                                @roots.clauses,
-                                declaration,
-                                symbol,
-                                values,
-                                program
-                            );
-                            let req_sym: u32 = satisfied_requirement_symbol(source, roots, resolved, declaration.satisfies_clause);
-                            |lpir|::record_machine_requirement(program, before, req_sym);
-                            let sym_slot: u64 = (symbol as u64) -| 1u64;
-                            match symbol > 0u32 && sym_slot < typed.result_lifetime_deps.length {
-                                true -> {
-                                    let deps: |tside|::ResultLifetimeDeps = typed.result_lifetime_deps[sym_slot];
-                                    |lpir|::record_machine_result_lifetime(program, before, deps.has_binder, deps.param_mask);
-                                },
-                                false -> {}
-                            };
-                        }
-                    }
-                },
-    (Pass::Records, |parser|::Root::Measure { .. }) -> {},
-    (Pass::Records, |parser|::Root::Mathematical { .. }) -> {},
-    (Pass::Records, |parser|::Root::Constant { .. }) -> {},
-    (Pass::Records, |parser|::Root::Conformance { .. }) -> {},
-    (Pass::Records, |parser|::Root::Capability { .. }) -> {},
-    (Pass::Records, |parser|::Root::Package { .. }) -> {},
-    (Pass::Records, |parser|::Root::Use { .. }) -> {},
-    (Pass::Machines, |parser|::Root::Data { .. }) -> {},
-    (Pass::Machines, |parser|::Root::Measure { .. }) -> {},
-    (Pass::Machines, |parser|::Root::Mathematical { .. }) -> {},
-    (Pass::Machines, |parser|::Root::Domain { .. }) -> {},
-    (Pass::Machines, |parser|::Root::Constant { .. }) -> {},
-    (Pass::Machines, |parser|::Root::Capability { .. }) -> {},
-    (Pass::Machines, |parser|::Root::Package { .. }) -> {},
-    (Pass::Machines, |parser|::Root::Use { .. }) -> {}
-};
+            };
             emit(pass, source, decoded, roots, symbols, resolved, typed, prepared, values, program, index + 1)
         }
     }
@@ -559,49 +566,56 @@ machine emit(
                 _ -> {
                     let cslot: u64 = pos - 1u64;
                     match (cslot >= roots.clauses.items.length) {
-    true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
-    false -> match (roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Crashes) {
-    true -> {
-                            let clause: |machine_decl|::OperationalClause = roots.clauses.items[cslot];
-                            let position: u64 = program.boundary_crash_count;
-                            match clause.kind {
-                                |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
-                                    match position < program.boundary_crashes.length {
-                                        true -> {
-                                            let condition: |lpir|::CrashCondition = |parameter_bounds|::crash_condition(
+                        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+                        false ->
+                            match (roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Crashes) {
+                                true -> {
+                                    let clause: |machine_decl|::OperationalClause = roots.clauses.items[cslot];
+                                    let position: u64 = program.boundary_crash_count;
+                                    match clause.kind {
+                                        |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
+                                            match position < program.boundary_crashes.length {
+                                                true -> {
+                                                    let condition: |lpir|::CrashCondition = |parameter_bounds|::crash_condition(
+                                                        @roots.tables,
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        @roots.clauses,
+                                                        clause.facts,
+                                                        member,
+                                                        parameters
+                                                    );
+                                                    program.boundary_crashes[position] = |lpir|::BoundaryCrash {
+                                                        member: member,
+                                                        cause: cause,
+                                                        condition: condition
+                                                    };
+                                                    program.boundary_crash_count = position + 1;
+                                                },
+                                                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, member)
+                                            };
+                                        },
+                                        _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member)
+                                    };
+                                },
+                                false ->
+                                    match (roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Ensures && roots.clauses.items[cslot].facts.count > 0u32) {
+                                        true ->
+                                            |parameter_bounds|::lower(
                                                 @roots.tables,
                                                 resolved,
                                                 typed,
                                                 prepared,
                                                 @roots.clauses,
-                                                clause.facts,
-                                                member,
-                                                parameters
-                                            );
-                                            program.boundary_crashes[position] = |lpir|::BoundaryCrash { member: member, cause: cause, condition: condition };
-                                            program.boundary_crash_count = position + 1;
-                                        },
-                                        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, member)
-                                    };
-                                },
-                                _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member)
-                            };
-                        },
-    false -> match (roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Ensures && roots.clauses.items[cslot].facts.count > 0u32) {
-    true -> |parameter_bounds|::lower(
-                                @roots.tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                @roots.clauses,
-                                roots.clauses.items[cslot].facts,
-                                |parameter_bounds|::Target::Boundary { member: member, return_type: ret_ty, parameters: parameters },
-                                program
-                            ),
-    false -> {}
-}
-}
-};
+                                                roots.clauses.items[cslot].facts,
+                                                |parameter_bounds|::Target::Boundary { member: member, return_type: ret_ty, parameters: parameters },
+                                                program
+                                            ),
+                                        false -> {}
+                                    }
+                            }
+                    };
                     lower_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, parameters, clauses, idx + 1u32, program)
                 }
             }
@@ -775,8 +789,8 @@ machine emit(
                                     }
                                 };
                             },
-    |machine_decl|::ConformanceMember::Selection { .. } -> {}
-};
+                            |machine_decl|::ConformanceMember::Selection { .. } -> {}
+                        };
                         lower_conformance_members(source, decoded, roots, resolved, typed, prepared, declaration, owner, values, program, offset + 1)
                     }
                 }

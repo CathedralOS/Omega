@@ -113,8 +113,8 @@ public machine type_file_headers(
                                     scratch,
                                     typed
                                 ),
-    |records|::DataItem::Alias { .. } -> {}
-},
+                            |records|::DataItem::Alias { .. } -> {}
+                        },
                     |parser|::Root::Domain { declaration } -> {
                         let domain_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
                         match domain_sym > 0u32 && (domain_sym as u64) <= typed.domain_predicates.length {
@@ -133,14 +133,14 @@ public machine type_file_headers(
                         };
                         |stage03_type|::type_domain_predicates_reusing(@roots.tables, resolved, @roots.clauses, declaration.requires_facts, scratch, typed);
                     },
-    |parser|::Root::Mathematical { .. } -> {},
-    |parser|::Root::Conformance { .. } -> {},
-    |parser|::Root::Trait { .. } -> {},
-    |parser|::Root::Capability { .. } -> {},
-    |parser|::Root::Package { .. } -> {},
-    |parser|::Root::Machine { .. } -> {},
-    |parser|::Root::Use { .. } -> {}
-};
+                    |parser|::Root::Mathematical { .. } -> {},
+                    |parser|::Root::Conformance { .. } -> {},
+                    |parser|::Root::Trait { .. } -> {},
+                    |parser|::Root::Capability { .. } -> {},
+                    |parser|::Root::Package { .. } -> {},
+                    |parser|::Root::Machine { .. } -> {},
+                    |parser|::Root::Use { .. } -> {}
+                };
                 type_non_machine_bodies(source, roots, resolved, root_syms, root_index + 1u64, limit, scratch, typed)
             },
             false -> |type_declarations|::check_array_extents(typed)
@@ -434,19 +434,19 @@ machine type_aliases(
                                 }
                             };
                         },
-    |records|::DataItem::Definition { .. } -> {}
-},
-    |parser|::Root::Measure { .. } -> {},
-    |parser|::Root::Mathematical { .. } -> {},
-    |parser|::Root::Domain { .. } -> {},
-    |parser|::Root::Constant { .. } -> {},
-    |parser|::Root::Conformance { .. } -> {},
-    |parser|::Root::Trait { .. } -> {},
-    |parser|::Root::Capability { .. } -> {},
-    |parser|::Root::Package { .. } -> {},
-    |parser|::Root::Machine { .. } -> {},
-    |parser|::Root::Use { .. } -> {}
-};
+                        |records|::DataItem::Definition { .. } -> {}
+                    },
+                |parser|::Root::Measure { .. } -> {},
+                |parser|::Root::Mathematical { .. } -> {},
+                |parser|::Root::Domain { .. } -> {},
+                |parser|::Root::Constant { .. } -> {},
+                |parser|::Root::Conformance { .. } -> {},
+                |parser|::Root::Trait { .. } -> {},
+                |parser|::Root::Capability { .. } -> {},
+                |parser|::Root::Package { .. } -> {},
+                |parser|::Root::Machine { .. } -> {},
+                |parser|::Root::Use { .. } -> {}
+            };
             type_aliases(roots, resolved, root_syms, root_index + 1u64, limit, typed, work)
         },
         false -> {}
@@ -601,8 +601,8 @@ machine type_signatures(
                                         false -> {}
                                     };
                                 },
-    |records|::DataItem::Alias { .. } -> {}
-},
+                                |records|::DataItem::Alias { .. } -> {}
+                            },
                         |parser|::Root::Domain { declaration } -> {
                             let sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
                             let mask: u8 = |byte_domains|::predicate(source, roots, declaration);
@@ -671,10 +671,10 @@ machine type_signatures(
                                 }
                             };
                         },
-    |parser|::Root::Capability { .. } -> {},
-    |parser|::Root::Package { .. } -> {},
-    |parser|::Root::Use { .. } -> {}
-}
+                        |parser|::Root::Capability { .. } -> {},
+                        |parser|::Root::Package { .. } -> {},
+                        |parser|::Root::Use { .. } -> {}
+                    }
             };
             type_signatures(source, roots, resolved, root_syms, root_index + 1u64, limit, member_owner, headers_only, phase, typed)
         },
@@ -893,8 +893,8 @@ machine type_signatures(
                                     _ -> type_signature(roots, resolved, member_decl, member_symbol, headers_only, typed)
                                 };
                             },
-    |machine_decl|::ConformanceMember::Selection { .. } -> {}
-};
+                            |machine_decl|::ConformanceMember::Selection { .. } -> {}
+                        };
                         type_conformance_member_signatures(roots, resolved, members, owner, headers_only, offset + 1, typed)
                     }
                 }
@@ -1076,8 +1076,8 @@ machine type_bodies(
                     match item {
                         |records|::DataItem::Definition { definition } ->
                             |stage03_type|::type_domain_predicates_reusing(@roots.tables, resolved, @roots.clauses, definition.requires_facts, scratch, typed),
-    |records|::DataItem::Alias { .. } -> {}
-},
+                        |records|::DataItem::Alias { .. } -> {}
+                    },
                 |parser|::Root::Domain { declaration } -> {
                     let domain_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
                     match domain_sym > 0u32 && (domain_sym as u64) <= typed.domain_predicates.length {
@@ -1131,11 +1131,11 @@ machine type_bodies(
                         }
                     };
                 },
-    |parser|::Root::Mathematical { .. } -> {},
-    |parser|::Root::Capability { .. } -> {},
-    |parser|::Root::Package { .. } -> {},
-    |parser|::Root::Use { .. } -> {}
-};
+                |parser|::Root::Mathematical { .. } -> {},
+                |parser|::Root::Capability { .. } -> {},
+                |parser|::Root::Package { .. } -> {},
+                |parser|::Root::Use { .. } -> {}
+            };
             type_bodies(source, roots, resolved, root_syms, root_index + 1u64, limit, headers_only, scratch, typed)
         },
         false -> |type_declarations|::check_array_extents(typed)
@@ -1166,12 +1166,23 @@ machine type_bodies(
                 // A default is a machine body in the trait's own scope.
                 // Bodyless requirements still own their contract expressions.
                 match (id == 0 || id > typed.boundary_owner.length) {
-    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, symbol),
-    false -> match (!member.bodyless || member.clauses.count > 0u32) {
-    true -> |stage03_type|::type_machine_body_reusing(@roots.tables, resolved, @roots.parameters, @roots.clauses, member, symbol, scratch, typed),
-    false -> {}
-}
-};
+                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, symbol),
+                    false ->
+                        match (!member.bodyless || member.clauses.count > 0u32) {
+                            true ->
+                                |stage03_type|::type_machine_body_reusing(
+                                    @roots.tables,
+                                    resolved,
+                                    @roots.parameters,
+                                    @roots.clauses,
+                                    member,
+                                    symbol,
+                                    scratch,
+                                    typed
+                                ),
+                            false -> {}
+                        }
+                };
                 type_requirement_bodies(source, roots, resolved, signatures, owner, offset + 1u32, scratch, typed)
             }
         }
@@ -1220,8 +1231,8 @@ machine type_bodies(
                                         )
                                 };
                             },
-    |machine_decl|::ConformanceMember::Selection { .. } -> {}
-};
+                            |machine_decl|::ConformanceMember::Selection { .. } -> {}
+                        };
                         type_conformance_member_bodies(source, roots, resolved, members, owner, offset + 1, scratch, typed)
                     }
                 }
@@ -1861,17 +1872,17 @@ machine retain_policy_operators(
                         false -> {}
                     };
                 },
-    |parser|::Root::Data { .. } -> {},
-    |parser|::Root::Measure { .. } -> {},
-    |parser|::Root::Mathematical { .. } -> {},
-    |parser|::Root::Domain { .. } -> {},
-    |parser|::Root::Constant { .. } -> {},
-    |parser|::Root::Conformance { .. } -> {},
-    |parser|::Root::Trait { .. } -> {},
-    |parser|::Root::Capability { .. } -> {},
-    |parser|::Root::Package { .. } -> {},
-    |parser|::Root::Use { .. } -> {}
-};
+                |parser|::Root::Data { .. } -> {},
+                |parser|::Root::Measure { .. } -> {},
+                |parser|::Root::Mathematical { .. } -> {},
+                |parser|::Root::Domain { .. } -> {},
+                |parser|::Root::Constant { .. } -> {},
+                |parser|::Root::Conformance { .. } -> {},
+                |parser|::Root::Trait { .. } -> {},
+                |parser|::Root::Capability { .. } -> {},
+                |parser|::Root::Package { .. } -> {},
+                |parser|::Root::Use { .. } -> {}
+            };
             retain_policy_operators(source, roots, resolved, symbols, typed, index + 1)
         }
     }
@@ -2240,7 +2251,7 @@ public machine type_imports(
                                     true -> {
                                         let module: u32 = bindings[index].module_scope;
                                         match (|installed|::is_content(bytes, |packed|::source_file(additional, index))) {
-    true -> {
+                                            true -> {
                                                 typed.projection.content = |rside|::find_child_by_name_and_kind(
                                                     resolved,
                                                     module,
@@ -2254,18 +2265,19 @@ public machine type_imports(
                                                     |rside|::KIND_DATA
                                                 );
                                             },
-    false -> match (|installed|::is_nat(bytes, |packed|::source_file(additional, index))) {
-    true -> {
-                                                typed.projection.natural = |rside|::find_child_by_name_and_kind(
-                                                    resolved,
-                                                    module,
-                                                    |rside|::lookup_name_id(@resolved.names, "Nat"),
-                                                    |rside|::KIND_DATA
-                                                );
-                                            },
-    false -> {}
-}
-};
+                                            false ->
+                                                match (|installed|::is_nat(bytes, |packed|::source_file(additional, index))) {
+                                                    true -> {
+                                                        typed.projection.natural = |rside|::find_child_by_name_and_kind(
+                                                            resolved,
+                                                            module,
+                                                            |rside|::lookup_name_id(@resolved.names, "Nat"),
+                                                            |rside|::KIND_DATA
+                                                        );
+                                                    },
+                                                    false -> {}
+                                                }
+                                        };
                                     },
                                     false -> {}
                                 };
@@ -2581,17 +2593,16 @@ machine write_rows(
             transition block < blocks.length && slot < |tside|::MAX_EXPR_TYPES {
                 false -> false,
                 true -> {
-                    let storage: @mutable TypedPage = @mutable blocks[block];
-                    storage.expr_types[slot] = page.expr_types[index];
-                    storage.member_fields[slot] = page.member_fields[index];
-                    storage.initializer_fields[slot] = page.initializer_fields[index];
-                    storage.selection_ids[slot] = page.selection_ids[index];
-                    storage.call_targets[slot] = page.call_targets[index];
-                    storage.inferred_calls[slot] = page.inferred_calls[index];
-                    storage.default_trait_applications[slot] = page.default_trait_applications[index];
-                    storage.membership_domains[slot] = page.membership_domains[index];
-                    storage.expr_meaning_kinds[slot] = page.expr_meaning_kinds[index];
-                    storage.expr_result_routes[slot] = page.expr_result_routes[index];
+                    blocks[block].expr_types[slot] = page.expr_types[index];
+                    blocks[block].member_fields[slot] = page.member_fields[index];
+                    blocks[block].initializer_fields[slot] = page.initializer_fields[index];
+                    blocks[block].selection_ids[slot] = page.selection_ids[index];
+                    blocks[block].call_targets[slot] = page.call_targets[index];
+                    blocks[block].inferred_calls[slot] = page.inferred_calls[index];
+                    blocks[block].default_trait_applications[slot] = page.default_trait_applications[index];
+                    blocks[block].membership_domains[slot] = page.membership_domains[index];
+                    blocks[block].expr_meaning_kinds[slot] = page.expr_meaning_kinds[index];
+                    blocks[block].expr_result_routes[slot] = page.expr_result_routes[index];
                     write_rows(blocks, page, start, count, index + 1)
                 }
             }
@@ -2626,15 +2637,14 @@ machine visit_packed(
                 !(result in ModuleResult::Complete) -> result,
                 !write_rows(blocks, page, start, count, 0) -> ModuleResult::Capacity,
                 _ -> {
-                    let storage: @mutable TypedPage = @mutable blocks[block];
-                    storage.ranges[slot].start = start;
-                    storage.ranges[slot].len = count;
-                    storage.ranges[slot].headers_only = page.headers_only;
-                    storage.ranges[slot].member_owner = page.member_owner;
-                    storage.ranges[slot].source_id = page.source_id;
-                    storage.ranges[slot].generation = page.generation;
-                    storage.ranges[slot].module_scope = page.module_scope;
-                    transition pack_fixed_rows(page, storage, slot) {
+                    blocks[block].ranges[slot].start = start;
+                    blocks[block].ranges[slot].len = count;
+                    blocks[block].ranges[slot].headers_only = page.headers_only;
+                    blocks[block].ranges[slot].member_owner = page.member_owner;
+                    blocks[block].ranges[slot].source_id = page.source_id;
+                    blocks[block].ranges[slot].generation = page.generation;
+                    blocks[block].ranges[slot].module_scope = page.module_scope;
+                    transition pack_fixed_rows(page, @mutable blocks[block], slot) {
                         true -> result,
                         false -> ModuleResult::Capacity
                     }
