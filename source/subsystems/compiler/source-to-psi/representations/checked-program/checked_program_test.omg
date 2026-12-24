@@ -698,3 +698,34 @@ public machine test_verdict_prefix_reset_and_fail_closed_fallback()
         assert_true(pcall.caller == 0u32 && pcall.callee == 0u32 && pcall.component == 0u32);
     }
 }
+
+public machine test_verdict_unsafe_atoms_accessors_and_reset()
+    satisfies VerdictResetTests::run
+    crashes? Trap {
+    mutable verdict: |cpv|::CheckedProgramVerdict;
+    |cpv|::init_checked_verdict_for_values(@mutable verdict, 4u64);
+    |cpv|::set_machine_unsafe_atoms(
+        @mutable verdict,
+        0u64,
+        |cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
+        |cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |cpv|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION
+    );
+    |cpv|::set_machine_unsafe_atoms(@mutable verdict, 2u64, |cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE, |cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE);
+    // Unadmitted verdict fails closed to zero for all queries.
+    assert_true(|cpv|::machine_direct_unsafe_atoms_at(@verdict, 0u64) == 0u8);
+    assert_true(|cpv|::machine_unsafe_atoms_at(@verdict, 0u64) == 0u8);
+    assert_true(|cpv|::program_unsafe_atoms_union(@verdict) == 0u8);
+    // Admitted verdict exposes exact per-machine bitmasks and union.
+    verdict.admitted = true;
+    assert_true(|cpv|::machine_direct_unsafe_atoms_at(@verdict, 0u64) == |cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ);
+    assert_true(|cpv|::machine_unsafe_atoms_at(@verdict, 0u64) == (|cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |cpv|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION));
+    assert_true(|cpv|::machine_unsafe_atoms_at(@verdict, 1u64) == 0u8);
+    assert_true(|cpv|::machine_unsafe_atoms_at(@verdict, 2u64) == |cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE);
+    assert_true(|cpv|::machine_unsafe_atoms_at(@verdict, 3u64) == 0u8);
+    assert_true(|cpv|::program_unsafe_atoms_union(@verdict) == (|cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |cpv|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE | |cpv|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION));
+    // Re-initializing clears all previously populated unsafe-atom rows.
+    |cpv|::init_checked_verdict_for_values(@mutable verdict, 2u64);
+    assert_true(verdict.machine_unsafe_atoms_count == 0u32);
+    assert_true(verdict.machine_direct_unsafe_atoms[0u64] == 0u8 && verdict.machine_unsafe_atoms[0u64] == 0u8);
+    assert_true(verdict.machine_direct_unsafe_atoms[2u64] == 0u8 && verdict.machine_unsafe_atoms[2u64] == 0u8);
+}

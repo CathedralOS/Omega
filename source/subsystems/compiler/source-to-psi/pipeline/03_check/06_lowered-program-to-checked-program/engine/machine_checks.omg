@@ -15,6 +15,7 @@ use dataflow/machine_graph.omg;
 use engine/check_block.omg;
 use engine/verdict_checks.omg;
 use invocations/crash_contracts.omg;
+use invocations/unsafe_atoms.omg;
 
 // The dense proof columns are clear before the machine workspace
 // becomes live. Their reset storage need not share this stack frame.
@@ -203,6 +204,7 @@ machine check_machines_with_prior(
         true -> {
             verdict.checked_machine_count = machine_count as u32;
             carry_forward_skipped_proof_read_edges(machine_count, prior_reused_mask, prior_abi_rev_hdr, prior_abi_rev_offsets, prior_abi_rev_items, workspace);
+            |unsafe_atoms|::export_machine_unsafe_atoms(program, facts, machine_count, true, verdict);
             |verdict_checks|::finalize_canonical_verdict(workspace, verdict);
         },
         false -> {
@@ -227,6 +229,7 @@ machine check_machines_with_prior(
                     ),
                 false -> {}
             };
+            |unsafe_atoms|::export_machine_unsafe_atoms(program, facts, machine_count, has_mask && reused_count > 0u64, verdict);
             transition workspace.unproved_count <= |cverdict|::MAX_CHECKED_VALUES {
                 true -> |verdict_checks|::finalize_canonical_verdict(workspace, verdict),
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0)
