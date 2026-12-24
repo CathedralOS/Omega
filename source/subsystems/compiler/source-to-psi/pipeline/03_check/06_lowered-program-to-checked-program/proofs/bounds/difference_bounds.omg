@@ -95,7 +95,7 @@ public machine branch_difference_bound(
                         want_upper_local,
                         want_upper_length
                     );
-                    match by_call.proved {
+                    let by_join: DifferenceBound = match by_call.proved {
                         true -> by_call,
                         false ->
                             join_result_difference_bound(
@@ -116,7 +116,396 @@ public machine branch_difference_bound(
                                 want_upper_local,
                                 want_upper_length
                             )
+                    };
+                    match by_join.proved {
+                        true -> by_join,
+                        false ->
+                            call_bool_guard_difference_bound(
+                                program,
+                                facts,
+                                verdict,
+                                history,
+                                carrier_ty,
+                                branches,
+                                positive,
+                                negative,
+                                a_val,
+                                b_val,
+                                want_strict,
+                                want_upper_local,
+                                want_upper_length,
+                                limit
+                            )
                     }
+                }
+            }
+        }
+    }
+}
+
+// Consume a dominating Boolean call branch (`span_is_valid(upper, span) == true`)
+// whose callee proved `ResultBoolGuard::DifferenceBound(value, lower, upper)`.
+machine call_bool_guard_difference_bound(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
+    carrier_ty: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    a_val: u32,
+    b_val: u32,
+    want_strict: bool8,
+    want_upper_local: u32,
+    want_upper_length: bool8,
+    limit: u64
+) -> DifferenceBound {
+    let guard_limit: u64 = match program.result_bool_guard_count <= |ir|::MAX_RESULT_BOOL_GUARDS {
+        true -> program.result_bool_guard_count,
+        false -> |ir|::MAX_RESULT_BOOL_GUARDS
+    };
+    let capped: u64 = match limit <= branches.length {
+        true -> limit,
+        false -> branches.length
+    };
+    transition want_strict || guard_limit == 0u64 || capped == 0u64 {
+        true -> DifferenceBound { .. },
+        false ->
+            scan_branches(
+                program,
+                facts,
+                verdict,
+                history,
+                carrier_ty,
+                branches,
+                positive,
+                negative,
+                a_val,
+                b_val,
+                want_upper_local,
+                want_upper_length,
+                guard_limit,
+                0u64,
+                capped
+            )
+    }
+
+    machine call_arg(
+        program: @|ir|::LoweredProgram,
+        callee: |ir|::LoweredMachine,
+        call_inst: |ir|::LoweredInst,
+        param_local: u32
+    ) -> u32 {
+        let p_id: u64 = param_local as u64;
+        let pstart: u64 = callee.param_start as u64;
+        let off: u64 = (p_id -| pstart) -| 1u64;
+        let pos: u64 = (call_inst.arg_b as u64) +| off;
+        match p_id > pstart && off < (callee.param_count as u64) && pos < (program.arg_count as u64) && pos < program.args.length {
+            true -> program.args[pos],
+            false -> 0u32
+        }
+    }
+
+    machine matches_call_subject(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        val_id: u32,
+        arg_id: u32,
+        subj: |ir|::GuardSubject
+    ) -> bool8 {
+        let unwrapped: u32 = |bounds|::unique_immutable_init(program, val_id);
+        let id: u64 = match unwrapped != 0u32 {
+            true -> unwrapped as u64,
+            false -> val_id as u64
+        };
+        transition {
+            val_id == 0u32 || arg_id == 0u32 || id == 0u64 || id > program.insts.length -> false,
+            subj.is_length ->
+                program.insts[id - 1u64].op == |ir|::OP_COLLECTION_LENGTH && |projection|::same_collection_with_types(
+                    program,
+                    facts,
+                    history,
+                    program.insts[id - 1u64].arg_a,
+                    arg_id
+                ),
+            subj.field == 0u32 ->
+                val_id == arg_id || |projection|::same_index(program, val_id, arg_id) || |projection|::same_path_with_types(
+                    program,
+                    facts,
+                    history,
+                    val_id,
+                    arg_id,
+                    0u64,
+                    program.insts.length
+                ),
+            _ -> {
+                let row: |ir|::LoweredInst = program.insts[id - 1u64];
+                row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b < 4294967295u32 && row.arg_b + 1u32 == subj.field && (row.arg_a == arg_id
+                    || |projection|::same_index(program, row.arg_a, arg_id) || |projection|::same_path_with_types(
+                    program,
+                    facts,
+                    history,
+                    row.arg_a,
+                    arg_id,
+                    0u64,
+                    program.insts.length
+                ))
+            }
+        }
+    }
+
+    machine try_call(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projection|::History,
+        carrier_ty: u32,
+        call_id: u32,
+        a_val: u32,
+        b_val: u32,
+        want_upper_local: u32,
+        want_upper_length: bool8,
+        guard_limit: u64
+    ) -> DifferenceBound
+        requires guard_limit <= |ir|::MAX_RESULT_BOOL_GUARDS {
+        let cslot: u64 = (call_id as u64) -| 1u64;
+        transition call_id == 0u32 || cslot >= program.insts.length || program.insts[cslot].op != |ir|::OP_CALL {
+            true -> DifferenceBound { .. },
+            false -> {
+                let call_inst: |ir|::LoweredInst = program.insts[cslot];
+                let cid: u64 = |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+                transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.residual_ensures.length
+                        || program.residual_ensures[cid - 1u64] {
+                    true -> DifferenceBound { .. },
+                    false ->
+                        scan_guards(
+                            program,
+                            facts,
+                            verdict,
+                            history,
+                            carrier_ty,
+                            program.machines[cid - 1u64],
+                            cid - 1u64,
+                            call_inst,
+                            a_val,
+                            b_val,
+                            want_upper_local,
+                            want_upper_length,
+                            0u64,
+                            guard_limit
+                        )
+                }
+            }
+        }
+    }
+
+    machine scan_guards(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projection|::History,
+        carrier_ty: u32,
+        callee: |ir|::LoweredMachine,
+        callee_slot: u64,
+        call_inst: |ir|::LoweredInst,
+        a_val: u32,
+        b_val: u32,
+        want_upper_local: u32,
+        want_upper_length: bool8,
+        index: u64,
+        limit: u64
+    ) -> DifferenceBound
+        requires index <= limit && limit <= |ir|::MAX_RESULT_BOOL_GUARDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> DifferenceBound { .. },
+            false -> {
+                let row: |ir|::ResultBoolGuard = program.result_bool_guards[index];
+                let found: DifferenceBound = match row.owner == callee_slot && |bounds|::unwrap_integer_carrier(facts, row.carrier) == carrier_ty {
+                    false -> DifferenceBound { .. },
+                    true ->
+                        match row.predicate {
+                            |ir|::ScalarGuard::DifferenceBound { value, lower, upper } if upper.field == 0u32 -> {
+                                let arg_v: u32 = call_arg(program, callee, call_inst, value.local);
+                                let arg_l: u32 = call_arg(program, callee, call_inst, lower.local);
+                                let arg_u: u32 = call_arg(program, callee, call_inst, upper.local);
+                                let pair_ok: bool8 = arg_v != 0u32 && arg_l != 0u32 && arg_u != 0u32 && ((matches_call_subject(
+                                    program,
+                                    facts,
+                                    history,
+                                    a_val,
+                                    arg_l,
+                                    lower
+                                ) && matches_call_subject(program, facts, history, b_val, arg_v, value)) || (matches_call_subject(
+                                    program,
+                                    facts,
+                                    history,
+                                    a_val,
+                                    arg_v,
+                                    value
+                                ) && matches_call_subject(program, facts, history, b_val, arg_l, lower)));
+                                match pair_ok {
+                                    false -> DifferenceBound { .. },
+                                    true -> build_upper_bound(program, facts, verdict, arg_u, upper.is_length, want_upper_local, want_upper_length)
+                                }
+                            },
+                            |ir|::ScalarGuard::DifferenceBound { .. } -> DifferenceBound { .. },
+                            |ir|::ScalarGuard::Ordered { .. } -> DifferenceBound { .. },
+                            |ir|::ScalarGuard::Alternative { .. } -> DifferenceBound { .. },
+                            |ir|::ScalarGuard::Affine { .. } -> DifferenceBound { .. },
+                            |ir|::ScalarGuard::EmbeddedSum { .. } -> DifferenceBound { .. },
+                            |ir|::ScalarGuard::LengthBound { .. } -> DifferenceBound { .. },
+                            |ir|::ScalarGuard::Window { .. } -> DifferenceBound { .. },
+                            |ir|::ScalarGuard::NotEqual { .. } -> DifferenceBound { .. },
+                            |ir|::ScalarGuard::NoWrap { .. } -> DifferenceBound { .. },
+                            |ir|::ScalarGuard::LinearRelation { .. } -> DifferenceBound { .. }
+                        }
+                };
+                transition found.proved {
+                    true -> found,
+                    false ->
+                        scan_guards(
+                            program,
+                            facts,
+                            verdict,
+                            history,
+                            carrier_ty,
+                            callee,
+                            callee_slot,
+                            call_inst,
+                            a_val,
+                            b_val,
+                            want_upper_local,
+                            want_upper_length,
+                            index + 1u64,
+                            limit
+                        )
+                }
+            }
+        }
+    }
+
+    machine build_upper_bound(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        arg_u: u32,
+        param_is_length: bool8,
+        want_upper_local: u32,
+        want_upper_length: bool8
+    ) -> DifferenceBound {
+        let u_op: |bounds|::Operand = match param_is_length {
+            true -> |bounds|::Operand {
+                    local: |bounds|::stable_collection_local(program, facts, arg_u),
+                    ..
+                },
+            false -> |bounds|::affine_operand(program, facts, verdict, arg_u)
+        };
+        let u_is_len: bool8 = param_is_length || is_length_expr(program, arg_u);
+        let u_slot: u64 = (arg_u as u64) -| 1u64;
+        let u_range: |checks|::Interval = match {
+            u_op.range.known -> u_op.range,
+            !param_is_length && arg_u > 0u32 && u_slot < verdict.ranges.length -> verdict.ranges[u_slot],
+            _ -> |checks|::Interval { .. }
+        };
+        let upper_ok: bool8 = u_op.float_kind == |bounds|::FLOAT_NONE && u_op.delta == 0i128 && (want_upper_local == 0u32 || (u_op.local == want_upper_local
+            && (!want_upper_length || u_is_len)));
+        match upper_ok {
+            true -> DifferenceBound {
+                    proved: true,
+                    strict: false,
+                    upper_local: u_op.local,
+                    upper_is_length: u_is_len,
+                    upper_range: u_range
+                },
+            false -> DifferenceBound { .. }
+        }
+    }
+
+    machine scan_branches(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projection|::History,
+        carrier_ty: u32,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        a_val: u32,
+        b_val: u32,
+        want_upper_local: u32,
+        want_upper_length: bool8,
+        guard_limit: u64,
+        slot: u64,
+        capped: u64
+    ) -> DifferenceBound
+        requires guard_limit <= |ir|::MAX_RESULT_BOOL_GUARDS && slot <= capped && capped <= branches.length
+        terminates by capped - slot {
+        transition slot >= capped {
+            true -> DifferenceBound { .. },
+            false -> {
+                let yes: bool8 = |bounds|::has_block(positive, slot);
+                let no: bool8 = |bounds|::has_block(negative, slot);
+                let br: |bounds|::Branch = branches[slot];
+                let hit: DifferenceBound = match {
+                    yes && !no && br.op == |ir|::OP_CALL ->
+                        try_call(program, facts, verdict, history, carrier_ty, br.left_value, a_val, b_val, want_upper_local, want_upper_length, guard_limit),
+                    yes && !no && br.op == |ir|::OP_LOG_AND -> {
+                        let first: DifferenceBound = try_call(
+                            program,
+                            facts,
+                            verdict,
+                            history,
+                            carrier_ty,
+                            br.left_value,
+                            a_val,
+                            b_val,
+                            want_upper_local,
+                            want_upper_length,
+                            guard_limit
+                        );
+                        match first.proved {
+                            true -> first,
+                            false ->
+                                try_call(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    history,
+                                    carrier_ty,
+                                    br.right_value,
+                                    a_val,
+                                    b_val,
+                                    want_upper_local,
+                                    want_upper_length,
+                                    guard_limit
+                                )
+                        }
+                    },
+                    _ -> DifferenceBound { .. }
+                };
+                transition hit.proved {
+                    true -> hit,
+                    false ->
+                        scan_branches(
+                            program,
+                            facts,
+                            verdict,
+                            history,
+                            carrier_ty,
+                            branches,
+                            positive,
+                            negative,
+                            a_val,
+                            b_val,
+                            want_upper_local,
+                            want_upper_length,
+                            guard_limit,
+                            slot + 1u64,
+                            capped
+                        )
                 }
             }
         }

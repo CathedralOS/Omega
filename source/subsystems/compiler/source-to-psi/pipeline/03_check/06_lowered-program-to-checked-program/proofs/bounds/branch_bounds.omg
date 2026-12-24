@@ -592,6 +592,13 @@ machine comparison(
                         variant: test.imm_u64,
                         ..
                     },
+                op == |ir|::OP_CALL && condition <= 4294967295 -> Branch {
+                        positive: yes,
+                        negative: no,
+                        op: op,
+                        left_value: condition as u32,
+                        ..
+                    },
                 op == |ir|::OP_BYTE_PREDICATE && (test.arg_b as u64) < |byte_pred|::PRED_COUNT ->
                     Branch {
                         positive: yes,

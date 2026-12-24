@@ -1890,6 +1890,174 @@ machine retain_result_zero_or_lower(
     }
 }
 
+// Lower `ensures !result || <conjunction>` on a Boolean-returning machine into
+// `program.result_bool_guards` rows (`ScalarGuard::Ordered` / `DifferenceBound`).
+// Fails closed and rolls back partial rows if any conjunct is unsupported.
+machine retain_result_bool_guard_disjunction(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: |ir|::LoweredMachine,
+    owner: u64,
+    generation: u32,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let left_neg_res: bool8 = is_negated_bool_result(tables, resolved, typed, target, generation, left_slot);
+    let right_neg_res: bool8 = !left_neg_res && is_negated_bool_result(tables, resolved, typed, target, generation, right_slot);
+    let body_slot: u64 = match left_neg_res {
+        true -> right_slot,
+        false -> left_slot
+    };
+    transition !|tside|::is_boolean_type(@typed.pool, target.return_type) || (!left_neg_res && !right_neg_res) {
+        true -> false,
+        false -> {
+            let saved: u64 = program.result_bool_guard_count;
+            mutable stack: [u64; 16];
+            stack[0] = body_slot;
+            let ok: bool8 = lower_conjunction(tables, resolved, typed, prepared, owner, @mutable stack[..], 1u64, program, 32u64);
+            match ok {
+                true -> true,
+                false -> {
+                    program.result_bool_guard_count = saved;
+                    false
+                }
+            }
+        }
+    }
+
+    machine is_negated_bool_result(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        target: |ir|::LoweredMachine,
+        generation: u32,
+        slot: u64
+    ) -> bool8 {
+        transition slot >= tables.expressions.nodes.length {
+            true -> false,
+            false ->
+                match tables.expressions.nodes[slot] {
+                    |exprs|::ExpressionNode::Unary { expression } ->
+                        expression.operator in |exprs|::UnaryOperator::LogicalNot && is_result_expr(
+                            resolved,
+                            typed,
+                            target,
+                            target.return_type,
+                            generation,
+                            expression.operand
+                        ),
+                    _ -> false
+                }
+        }
+    }
+
+    machine lower_conjunction(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        owner: u64,
+        stack: @mutable [u64],
+        count: u64,
+        program: @mutable |ir|::LoweredProgram,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            count == 0u64 -> true,
+            remaining == 0u64 || count > stack.length -> false,
+            _ -> {
+                let top: u64 = count - 1u64;
+                let slot: u64 = stack[top];
+                transition slot >= tables.expressions.nodes.length {
+                    true -> false,
+                    false -> {
+                        let pair: Pair = binary_pair(tables, typed, slot);
+                        transition {
+                            pair.valid && pair.operator in |exprs|::BinaryOperator::And -> {
+                                transition top + 1u64 >= stack.length {
+                                    true -> false,
+                                    false -> {
+                                        stack[top] = pair.right;
+                                        stack[top + 1u64] = pair.left;
+                                        lower_conjunction(tables, resolved, typed, prepared, owner, stack, top + 2u64, program, remaining - 1u64)
+                                    }
+                                }
+                            },
+                            lower_leaf(tables, resolved, typed, prepared, owner, slot, program) ->
+                                lower_conjunction(tables, resolved, typed, prepared, owner, stack, top, program, remaining - 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_leaf(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        owner: u64,
+        slot: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8 {
+        let pair: Pair = binary_pair(tables, typed, slot);
+        let is_le: bool8 = pair.valid && pair.operator in |exprs|::BinaryOperator::LessOrEqual;
+        let is_ge: bool8 = pair.valid && pair.operator in |exprs|::BinaryOperator::GreaterOrEqual;
+        let low_slot: u64 = match is_le {
+            true -> pair.left,
+            false -> pair.right
+        };
+        let high_slot: u64 = match is_le {
+            true -> pair.right,
+            false -> pair.left
+        };
+        transition (!is_le && !is_ge) || low_slot >= typed.expr_types.length || high_slot >= typed.expr_types.length {
+            true -> false,
+            false -> {
+                let carrier: u32 = typed.expr_types[low_slot];
+                let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
+                let unsigned_ok: bool8 = carrier == typed.expr_types[high_slot] && |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT
+                    && |tside|::type_data_a(@typed.pool, carrier) == 0u32 && width > 0u32 && width <= 64u32;
+                transition !unsigned_ok {
+                    true -> false,
+                    false -> {
+                        let param_target: Target = Target::Machine { machine_index: owner, postcondition: false };
+                        let lhs: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, param_target, low_slot);
+                        let diff: Pair = binary_pair(tables, typed, high_slot);
+                        transition diff.valid && diff.suffix == 0u64 && diff.operator in |exprs|::BinaryOperator::Subtract {
+                            true -> {
+                                let upper: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, param_target, diff.left);
+                                let lower: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, param_target, diff.right);
+                                lhs.local != 0u32 && lower.local != 0u32 && upper.local != 0u32 && upper.field == 0u32 && |ir|::append_result_bool_guard(
+                                    program,
+                                    owner,
+                                    carrier,
+                                    |ir|::ScalarGuard::DifferenceBound { value: lhs, lower: lower, upper: upper }
+                                )
+                            },
+                            false -> {
+                                let rhs: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, param_target, high_slot);
+                                lhs.local != 0u32 && rhs.local != 0u32 && |ir|::append_result_bool_guard(
+                                    program,
+                                    owner,
+                                    carrier,
+                                    |ir|::ScalarGuard::Ordered { lower: lhs, upper: rhs, upper_prefix: 0u32 }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 data UpperParamTarget [copy] {
     param_local: u32;
     is_length: bool8;
@@ -2552,7 +2720,7 @@ machine collect(
                                     ),
                                 Target::Machine { machine_index, postcondition } ->
                                     machine_index < (program.machine_count as u64) && machine_index < program.machines.length && ((postcondition
-                                        && retain_result_zero_or_lower(
+                                        && (retain_result_zero_or_lower(
                                         tables,
                                         resolved,
                                         typed,
@@ -2563,7 +2731,18 @@ machine collect(
                                         a - 1,
                                         b - 1,
                                         program
-                                    )) || |embed_equations|::retain_embed_disjunction(
+                                    ) || retain_result_bool_guard_disjunction(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        program.machines[machine_index],
+                                        machine_index,
+                                        generation,
+                                        a - 1,
+                                        b - 1,
+                                        program
+                                    ))) || |embed_equations|::retain_embed_disjunction(
                                         tables,
                                         resolved,
                                         typed,
