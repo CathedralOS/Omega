@@ -169,20 +169,192 @@ machine select(
 
 // Formations are searched by source occurrence. Keep the events in
 // execution order, including repeated execution of the same request.
-machine insert(
-    rows: @mutable [|policy|::AuthoredFormationRow],
-    count: u64,
-    row: |policy|::AuthoredFormationRow
+machine rows_non_decreasing(
+    rows: @[|policy|::AuthoredFormationRow],
+    idx: u64
+) -> bool8
+    requires idx <= rows.length
+    terminates by rows.length - idx {
+    match rows.length <= 1 || idx >= rows.length - 1 {
+        true -> true,
+        false ->
+            match |policy|::occurrence_key_less(rows[idx + 1].occurrence, rows[idx].occurrence) {
+                true -> false,
+                false -> rows_non_decreasing(rows, idx + 1)
+            }
+    }
+}
+
+machine row_order_less(
+    rows: @[|policy|::AuthoredFormationRow],
+    left_orig: u64,
+    right_orig: u64
+) -> bool8 {
+    match left_orig < rows.length && right_orig < rows.length {
+        false -> false,
+        true ->
+            |policy|::occurrence_key_less(rows[left_orig].occurrence, rows[right_orig].occurrence) || (!|policy|::occurrence_key_less(
+                rows[right_orig].occurrence,
+                rows[left_orig].occurrence
+            ) && left_orig < right_orig)
+    }
+}
+
+machine sift_down_row_order(
+    rows: @[|policy|::AuthoredFormationRow],
+    order: @mutable [u16],
+    heap_len: u64,
+    root: u64,
+    steps_left: u64
 )
-    requires count < rows.length
-    terminates by count {
+    requires heap_len <= order.length
+    requires root < heap_len
+    terminates by steps_left {
+    match steps_left == 0 {
+        true -> {},
+        false -> {
+            let left: u64 = (root +| root) +| 1;
+            match left >= heap_len {
+                true -> {},
+                false -> {
+                    let right: u64 = left +| 1;
+                    let best: u64 = match right < heap_len && row_order_less(rows, order[left] as u64, order[right] as u64) {
+                        true -> right,
+                        false -> left
+                    };
+                    match row_order_less(rows, order[root] as u64, order[best] as u64) {
+                        false -> {},
+                        true -> {
+                            let tmp: u16 = order[root];
+                            order[root] = order[best];
+                            order[best] = tmp;
+                            sift_down_row_order(rows, order, heap_len, best, steps_left - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify_row_order_loop(
+    rows: @[|policy|::AuthoredFormationRow],
+    order: @mutable [u16],
+    heap_len: u64,
+    rem: u64
+)
+    requires heap_len <= order.length
+    requires rem <= heap_len
+    terminates by rem {
+    match rem == 0 {
+        true -> {},
+        false -> {
+            let idx: u64 = rem - 1;
+            sift_down_row_order(rows, order, heap_len, idx, heap_len);
+            heapify_row_order_loop(rows, order, heap_len, idx)
+        }
+    }
+}
+
+machine heapsort_row_order_extract_loop(
+    rows: @[|policy|::AuthoredFormationRow],
+    order: @mutable [u16],
+    end: u64
+)
+    requires end <= order.length
+    terminates by end {
+    match end <= 1 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1;
+            let top: u16 = order[0];
+            order[0] = order[last];
+            order[last] = top;
+            sift_down_row_order(rows, order, last, 0, last);
+            heapsort_row_order_extract_loop(rows, order, last)
+        }
+    }
+}
+
+machine init_row_perm_loop(
+    order: @mutable [u16],
+    pos_of_orig: @mutable [u16],
+    orig_at_pos: @mutable [u16],
+    count: u64,
+    idx: u64
+)
+    requires count <= 512 && count <= order.length && count <= pos_of_orig.length && count <= orig_at_pos.length && idx <= count
+    terminates by count - idx {
+    match idx == count {
+        true -> {},
+        false -> {
+            let id: u16 = idx as u16;
+            order[idx] = id;
+            pos_of_orig[idx] = id;
+            orig_at_pos[idx] = id;
+            init_row_perm_loop(order, pos_of_orig, orig_at_pos, count, idx + 1)
+        }
+    }
+}
+
+machine apply_row_perm_loop(
+    rows: @mutable [|policy|::AuthoredFormationRow],
+    order: @[u16],
+    pos_of_orig: @mutable [u16],
+    orig_at_pos: @mutable [u16],
+    count: u64,
+    idx: u64
+)
+    requires count <= 512 && count <= rows.length && count <= order.length && count <= pos_of_orig.length && count <= orig_at_pos.length && idx <= count
+    terminates by count - idx {
+    match idx == count {
+        true -> {},
+        false -> {
+            let target_orig: u64 = order[idx] as u64;
+            match target_orig < count {
+                false -> {},
+                true -> {
+                    let src_pos: u64 = pos_of_orig[target_orig] as u64;
+                    match src_pos == idx || src_pos >= count {
+                        true -> apply_row_perm_loop(rows, order, pos_of_orig, orig_at_pos, count, idx + 1),
+                        false -> {
+                            let cur_orig: u64 = orig_at_pos[idx] as u64;
+                            match cur_orig < count {
+                                false -> {},
+                                true -> {
+                                    let tmp: |policy|::AuthoredFormationRow = rows[idx];
+                                    rows[idx] = rows[src_pos];
+                                    rows[src_pos] = tmp;
+                                    orig_at_pos[idx] = target_orig as u16;
+                                    orig_at_pos[src_pos] = cur_orig as u16;
+                                    pos_of_orig[target_orig] = idx as u16;
+                                    pos_of_orig[cur_orig] = src_pos as u16;
+                                    apply_row_perm_loop(rows, order, pos_of_orig, orig_at_pos, count, idx + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sort_rows_stable(
+    rows: @mutable [|policy|::AuthoredFormationRow]
+) {
+    let count: u64 = rows.length;
     transition {
-        count == 0 || !|policy|::occurrence_key_less(row.occurrence, rows[count - 1].occurrence) -> {
-            rows[count] = row;
-        },
+        count <= 1 || count > 512 -> {},
+        rows_non_decreasing(@rows[..], 0) -> {},
         _ -> {
-            rows[count] = rows[count - 1];
-            insert(rows, count - 1, row)
+            mutable order: [u16; 512];
+            mutable pos_of_orig: [u16; 512];
+            mutable orig_at_pos: [u16; 512];
+            init_row_perm_loop(@mutable order[..], @mutable pos_of_orig[..], @mutable orig_at_pos[..], count, 0);
+            heapify_row_order_loop(@rows[..], @mutable order[..count], count, count / 2);
+            heapsort_row_order_extract_loop(@rows[..], @mutable order[..count], count);
+            apply_row_perm_loop(rows, @order[..], @mutable pos_of_orig[..], @mutable orig_at_pos[..], count, 0);
         }
     }
 }
@@ -346,7 +518,10 @@ public machine admit_pages<'a>(
             );
             transition status == |policy|::DECL_OK {
                 false -> refused(status),
-                true -> |policy|::admit_test_groups(|tickets|::returned_to(@session.host.roots, session.groups.owner) == true, @rows[..n], @events[..n], output)
+                true -> {
+                    sort_rows_stable(@mutable rows[..n]);
+                    |policy|::admit_test_groups(|tickets|::returned_to(@session.host.roots, session.groups.owner) == true, @rows[..n], @events[..n], output)
+                }
             }
         }
     }
@@ -473,7 +648,7 @@ machine collect<'a>(
                         shape_valid: |types|::valid_test_group(typed, original),
                         ..
                     };
-                    insert(rows, index, authored);
+                    rows[index] = authored;
                     events[index] = |policy|::ExecutedDeclarationEvent {
                         occurrence: |policy|::DeclarationOccurrenceKey {
                             source_id: saved.source_id,
