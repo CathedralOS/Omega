@@ -330,7 +330,7 @@ impl FunctionHomeReuse {
         register_environment: TargetRegisterEnvironmentIdentity,
         index: usize,
         legality: &Arc<FunctionAllocationLegality>,
-        refined_legality: Option<&FunctionAllocationLegality>,
+        refined_legality: Option<FunctionAllocationLegality>,
         ranges: &Arc<FunctionLiveRanges>,
         selected: Option<&SelectedFunction>,
         physical: &ValidatedPhysicalRegisterModel,
@@ -341,19 +341,19 @@ impl FunctionHomeReuse {
             self.failures.clear();
             self.ipra.clear();
         }
+        let refined_ref = refined_legality.as_ref();
         if let Some(Some(prior)) = self.functions.get(index)
-            && prior.matches_inputs(legality, refined_legality, ranges)
+            && prior.matches_inputs(legality, refined_ref, ranges)
         {
             return Ok(());
         }
         if let Some(Some(prior)) = self.failures.get(index)
-            && prior.matches_inputs(legality, refined_legality, ranges)
+            && prior.matches_inputs(legality, refined_ref, ranges)
         {
             self.pressure.extend(prior.pressure.iter().cloned());
             return Err(prior.error.clone());
         }
-        let effective = refined_legality.unwrap_or(legality.as_ref());
-        let stored_refined = refined_legality.map(|refined| Arc::new(refined.clone()));
+        let effective = refined_ref.unwrap_or(legality.as_ref());
         let mut local_pressure = Vec::new();
         let homes = match compute_function_with_avoided_views_and_scratch(
             PlacementInputs {
@@ -377,7 +377,7 @@ impl FunctionHomeReuse {
                     self.pressure.extend(local_pressure.iter().cloned());
                     self.failures[index] = Some(ReusableFunctionFailure {
                         legality: Arc::clone(legality),
-                        refined_legality: stored_refined,
+                        refined_legality: refined_legality.map(Arc::new),
                         ranges: Arc::clone(ranges),
                         error: error.clone(),
                         pressure: local_pressure,
@@ -393,7 +393,7 @@ impl FunctionHomeReuse {
         }
         self.functions[index] = Some(ReusableFunctionHomes {
             legality: Arc::clone(legality),
-            refined_legality: stored_refined,
+            refined_legality: refined_legality.map(Arc::new),
             ranges: Arc::clone(ranges),
             homes,
         });
@@ -546,7 +546,7 @@ impl FunctionHomeReuse {
                 register_environment,
                 index,
                 legality,
-                refined.as_ref(),
+                refined,
                 ranges,
                 selected,
                 physical,

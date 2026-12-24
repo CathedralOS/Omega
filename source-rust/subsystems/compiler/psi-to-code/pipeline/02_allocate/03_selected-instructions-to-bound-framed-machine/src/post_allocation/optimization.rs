@@ -9,10 +9,11 @@ use optimization_core::{
 };
 use post_allocation_machine::{PostAllocationMachineFunction, PostAllocationMachineInstruction};
 use register_model::RegisterUnitId;
+#[cfg(test)]
+use selected_instructions::FunctionMachineEffects;
 use selected_instructions::{
-    FunctionMachineEffects, MachineAlternative, MachineAlternativeApplicability,
-    MachineAlternativeKey, SelectedFunction, SelectedInstructionId, SelectedInstructionKind,
-    terminator_successors,
+    MachineAlternative, MachineAlternativeApplicability, MachineAlternativeKey, SelectedFunction,
+    SelectedInstructionId, SelectedInstructionKind, terminator_successors,
 };
 use semantic_vocabulary::IntegerValue;
 use target::Architecture;
@@ -64,25 +65,30 @@ impl DeclaredFormRules {
         })
     }
 
-    /// Apply every selected rule to one freshly lowered function.
-    pub(crate) fn run(
+    /// Return whether any selected rule may rewrite an instruction with `kind`.
+    #[inline]
+    pub(crate) fn admits(&self, kind: SelectedInstructionKind) -> bool {
+        self.executors.iter().any(|rule| (rule.admits)(kind))
+    }
+
+    /// Apply every selected rule to one freshly lowered function using only the
+    /// candidate instructions recorded during streaming lowering.
+    pub(crate) fn run_with_candidates(
         &self,
         function_index: usize,
         selected: &SelectedFunction,
         function: &mut PostAllocationMachineFunction,
-        effects: &FunctionMachineEffects,
+        candidates: &[(
+            usize,
+            usize,
+            std::sync::Arc<[std::sync::Arc<MachineAlternative>]>,
+        )],
     ) -> Result<FunctionRuleRun, PostAllocationMachineOptimizationError> {
         let mut usage = OptimizationWorkUsage::default();
         if self.executors.is_empty() {
             return Ok((Vec::new(), usage));
         }
-        let any_candidate = effects.blocks.iter().any(|block| {
-            block
-                .instructions
-                .iter()
-                .any(|inst| self.executors.iter().any(|rule| (rule.admits)(inst.kind)))
-        });
-        if !any_candidate {
+        if candidates.is_empty() {
             let executions = self
                 .executors
                 .iter()
@@ -99,11 +105,12 @@ impl DeclaredFormRules {
             .executors
             .iter()
             .map(|rule| {
-                rewrite_declared_forms(
+                rewrite_declared_forms_for_candidates(
                     rule.optimization,
                     function_index,
+                    selected,
                     function,
-                    effects,
+                    candidates,
                     &successors,
                     &mut usage,
                     rule.admits,
@@ -346,6 +353,101 @@ fn function_successors(
     Ok(FunctionSuccessors { offsets, targets })
 }
 
+fn rewrite_declared_forms_for_candidates(
+    optimization: Optimization,
+    function_index: usize,
+    selected: &SelectedFunction,
+    function: &mut PostAllocationMachineFunction,
+    candidate_rows: &[(
+        usize,
+        usize,
+        std::sync::Arc<[std::sync::Arc<MachineAlternative>]>,
+    )],
+    successors: &FunctionSuccessors,
+    usage: &mut OptimizationWorkUsage,
+    admits: fn(SelectedInstructionKind) -> bool,
+) -> Result<PostAllocationMachineRuleExecution, PostAllocationMachineOptimizationError> {
+    let mut candidates = 0_u64;
+    let mut actions = Vec::new();
+    if selected.blocks.len() != function.blocks.len() || successors.len() != function.blocks.len() {
+        return Err(PostAllocationMachineOptimizationError::RosterMismatch {
+            function: function_index,
+            block: 0,
+        });
+    }
+    let mut table: Option<(Vec<RegisterUnitId>, UnitLivenessTable)> = None;
+    let mut extra = Vec::new();
+    for &(block_index, index, ref alternatives) in candidate_rows {
+        let sel_block = &selected.blocks[block_index];
+        let sel_inst = if index < sel_block.instructions.len() {
+            &sel_block.instructions[index]
+        } else {
+            selected_instructions::terminator_instruction(&sel_block.terminator)
+        };
+        if !admits(sel_inst.kind) {
+            continue;
+        }
+        let block_instruction_count = function.blocks[block_index].instructions.len();
+        candidates = candidates.saturating_add(1);
+        usage.candidates = usage.candidates.saturating_add(1);
+        let form = declared_form(optimization, alternatives).ok_or(
+            PostAllocationMachineOptimizationError::MissingDeclaredForm {
+                optimization,
+                function: function_index,
+                instruction: sel_inst.id.0,
+            },
+        )?;
+        let instruction = &function.blocks[block_index].instructions[index];
+        if instruction.alternative.key == form.key {
+            continue;
+        }
+        fill_extra_units(instruction, form, &mut extra);
+        let (live, scanned) = if extra.is_empty() {
+            (false, (block_instruction_count - index - 1) as u64)
+        } else {
+            if table.as_ref().is_none_or(|(units, _)| *units != extra) {
+                table = Some((
+                    extra.clone(),
+                    UnitLivenessTable::compute(function, successors, &extra),
+                ));
+            }
+            table
+                .as_ref()
+                .map(|(_, table)| {
+                    table.live_after(function, successors, block_index, index, &extra)
+                })
+                .expect("the table was built for these units above")
+        };
+        usage.validation_steps = usage.validation_steps.saturating_add(scanned);
+        if live {
+            continue;
+        }
+        let instruction = &mut function.blocks[block_index].instructions[index];
+        let baseline_family = instruction.alternative.key.family;
+        actions.push(PostAllocationMachineAction {
+            function: function_index,
+            block: block_index,
+            instruction: instruction.instruction,
+            baseline: instruction.alternative.key,
+            selected: form.key,
+        });
+        apply_form(instruction, form);
+        if !form.encoded.implicit_unit_uses.is_empty()
+            || may_preserve_clobbers_family(baseline_family)
+                != may_preserve_clobbers_family(form.key.family)
+        {
+            table = None;
+        }
+        usage.commits = usage.commits.saturating_add(1);
+    }
+    Ok(PostAllocationMachineRuleExecution {
+        optimization,
+        candidates,
+        actions,
+    })
+}
+
+#[cfg(test)]
 fn rewrite_declared_forms(
     optimization: Optimization,
     function_index: usize,

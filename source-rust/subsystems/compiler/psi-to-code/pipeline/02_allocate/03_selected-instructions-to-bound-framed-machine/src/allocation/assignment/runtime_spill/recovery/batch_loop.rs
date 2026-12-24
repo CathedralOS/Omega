@@ -78,6 +78,7 @@ pub(super) fn recover_before_legality(
     search: selected_instruction_analyses::RecoverySearch,
     retain_liveness: bool,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
+    let base_flows = ranges.compact_flows().cloned();
     let source = RuntimeSpillSource::PreLegalityLiveRanges {
         ranges,
         availability,
@@ -91,7 +92,7 @@ pub(super) fn recover_before_legality(
             .map(RuntimeSpillStepRewrite::FixedOccurrences)
             .map_err(RuntimeSpillAllocationError::FixedOccurrences)?;
         let recorded = vec![rewrite.transformation()];
-        let partial = PartialLegalityRecoveryFacts::analyze_from_live_ranges_reusing(
+        let partial = PartialLegalityRecoveryFacts::analyze_from_live_ranges_reusing_with_flows(
             resolved.liveness,
             resolved.ranges,
             &resolved.base,
@@ -100,10 +101,12 @@ pub(super) fn recover_before_legality(
             environment.physical(),
             environment.reservations(),
             &cached_legality,
+            base_flows.as_ref(),
         )
         .map_err(map_reanalysis_error)?;
         (rewrite, partial, recorded)
     };
+    drop(base_flows);
     let released = source.released();
     crate::allocation::while_releasing(
         || {

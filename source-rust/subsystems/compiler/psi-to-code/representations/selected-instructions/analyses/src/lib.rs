@@ -111,10 +111,11 @@ pub use legality::{
     stage_optimized_allocation_legality, stage_optimized_allocation_legality_for_recovery,
 };
 pub use live_ranges::{
-    CompactLiveRangeStageError, LiveRangeAnchorCounts, LiveRangeError, LiveRangeValidationReceipt,
-    OptimizedLiveRangeCustodyError, StagedOptimizedLiveRangeCustodyReceipt,
-    StagedOptimizedLiveRanges, ValidatedLiveRanges, admit_optimized_live_ranges,
-    analyze_live_ranges, stage_optimized_live_ranges, stage_optimized_live_ranges_compact,
+    CompactFlows, CompactLiveRangeStageError, LiveRangeAnchorCounts, LiveRangeError,
+    LiveRangeValidationReceipt, OptimizedLiveRangeCustodyError,
+    StagedOptimizedLiveRangeCustodyReceipt, StagedOptimizedLiveRanges, ValidatedLiveRanges,
+    admit_optimized_live_ranges, analyze_live_ranges, stage_optimized_live_ranges,
+    stage_optimized_live_ranges_compact,
 };
 pub use liveness::{
     LivenessError, LivenessValidationReceipt, OptimizedLivenessCustodyError,

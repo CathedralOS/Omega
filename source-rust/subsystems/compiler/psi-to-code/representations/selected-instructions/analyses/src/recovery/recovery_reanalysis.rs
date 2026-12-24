@@ -83,6 +83,34 @@ impl PartialLegalityRecoveryFacts {
         reservations: &register_model::ValidatedRegisterReservationProfile,
         cached_legality: &[Option<Arc<register_homes::FunctionAllocationLegality>>],
     ) -> Result<Self, RecoveryReanalysisError> {
+        Self::analyze_from_live_ranges_reusing_with_flows(
+            base_liveness,
+            base_ranges,
+            previous,
+            selected,
+            availability,
+            physical,
+            reservations,
+            cached_legality,
+            None,
+        )
+    }
+
+    /// Same as `analyze_from_live_ranges_reusing`, reusing precomputed compact
+    /// `FunctionFlow` snapshots for functions that only received pure intra-block
+    /// fixed-occurrence register copies (zero implicit/clobber units, unchanged CFG).
+    #[allow(clippy::too_many_arguments)]
+    pub fn analyze_from_live_ranges_reusing_with_flows(
+        base_liveness: &ValidatedLiveness,
+        base_ranges: &ValidatedLiveRanges,
+        previous: &impl SelectedProgramView,
+        selected: &impl SelectedProgramView,
+        availability: &ValidatedAllocatorAvailability,
+        physical: &register_model::ValidatedPhysicalRegisterModel,
+        reservations: &register_model::ValidatedRegisterReservationProfile,
+        cached_legality: &[Option<Arc<register_homes::FunctionAllocationLegality>>],
+        base_flows: Option<&crate::live_ranges::CompactFlows>,
+    ) -> Result<Self, RecoveryReanalysisError> {
         let prev_plan = previous.selected_plan();
         let next_plan = selected.selected_plan();
         let prev_shared = previous.shared_selected_plan();
@@ -98,6 +126,8 @@ impl PartialLegalityRecoveryFacts {
                 AllocationLegalityError::RootMismatch,
             ));
         }
+        let trusted_flows =
+            base_flows.filter(|_| Arc::ptr_eq(&base_ranges.plan().selected, &prev_shared));
         let count = next_plan.functions.len();
         let base_liveness_functions = &base_liveness.plan().functions;
         let base_range_functions = &base_ranges.plan().functions;
@@ -130,23 +160,38 @@ impl PartialLegalityRecoveryFacts {
                     Arc::clone(&base_range_functions[index]),
                 )
             } else {
-                let mut flow = scratch.flow.take_flow();
-                liveness::compute::compute_function_flow_compact_into(
-                    &mut flow,
-                    index,
-                    function,
-                    &mut scratch.flow,
-                )
-                .map_err(RecoveryReanalysisError::Liveness)?;
-                let ranges_result = live_ranges::compute::compute_function_from_flow_with_scratch(
-                    index,
-                    function,
-                    &flow,
-                    abi,
-                    &mut scratch.from_flow,
-                );
-                liveness::compute::recycle_function_flow(&mut scratch.flow, flow);
-                let ranges = ranges_result.map_err(RecoveryReanalysisError::Ranges)?;
+                let reused_flow = trusted_flows
+                    .and_then(|flows| flows.get(index))
+                    .filter(|flow| flow.blocks.len() == function.blocks.len());
+                let ranges = if let Some(flow) = reused_flow {
+                    live_ranges::compute::compute_function_from_flow_with_scratch(
+                        index,
+                        function,
+                        flow,
+                        abi,
+                        &mut scratch.from_flow,
+                    )
+                    .map_err(RecoveryReanalysisError::Ranges)?
+                } else {
+                    let mut flow = scratch.flow.take_flow();
+                    liveness::compute::compute_function_flow_compact_into(
+                        &mut flow,
+                        index,
+                        function,
+                        &mut scratch.flow,
+                    )
+                    .map_err(RecoveryReanalysisError::Liveness)?;
+                    let ranges_result =
+                        live_ranges::compute::compute_function_from_flow_with_scratch(
+                            index,
+                            function,
+                            &flow,
+                            abi,
+                            &mut scratch.from_flow,
+                        );
+                    liveness::compute::recycle_function_flow(&mut scratch.flow, flow);
+                    ranges_result.map_err(RecoveryReanalysisError::Ranges)?
+                };
                 let placeholder = selected_instructions::FunctionLiveness {
                     machine: function.machine,
                     entry_definitions: Vec::new(),

@@ -37,7 +37,7 @@ pub fn analyze_live_ranges<S: SelectedProgramView>(
 mod staging;
 pub use staging::StagedOptimizedLiveRanges;
 pub use staging::{
-    CompactLiveRangeStageError, OptimizedLiveRangeCustodyError,
+    CompactFlows, CompactLiveRangeStageError, OptimizedLiveRangeCustodyError,
     StagedOptimizedLiveRangeCustodyReceipt, admit_optimized_live_ranges,
     stage_optimized_live_ranges, stage_optimized_live_ranges_compact,
 };

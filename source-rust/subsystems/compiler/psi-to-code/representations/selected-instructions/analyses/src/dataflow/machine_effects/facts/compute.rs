@@ -77,39 +77,41 @@ impl<'a> MachineEffectDerivation<'a> {
         self.roots
     }
 
+    /// Prepare per-function call indices so a consumer can validate and stream
+    /// instruction alternatives without materializing `FunctionMachineEffects`.
+    pub fn prepare_function(
+        &self,
+        function_index: usize,
+    ) -> Result<PreparedFunctionEffects<'_, 'a>, MachineEffectError> {
+        let function = &self.source.functions[function_index];
+        let calls = SortedCalls::build(&function.calls)?;
+        let foreign_calls = ForeignCallIndex::build(&function.normalized_foreign_calls);
+        Ok(PreparedFunctionEffects {
+            function,
+            calls,
+            foreign_calls,
+            physical: self.physical,
+            constraints_by_key: &self.constraints_by_key,
+            declarations_by_key: &self.declarations_by_key,
+        })
+    }
+
     /// Check every instruction of one function against its constraint and
     /// declaration, and return its effects in roster order.
     pub fn function(
         &self,
         function_index: usize,
     ) -> Result<FunctionMachineEffects, MachineEffectError> {
-        let function = &self.source.functions[function_index];
-        let calls = SortedCalls::build(&function.calls)?;
-        let foreign_calls = ForeignCallIndex::build(&function.normalized_foreign_calls);
+        let prepared = self.prepare_function(function_index)?;
+        let function = prepared.function;
         let mut blocks = Vec::with_capacity(function.blocks.len());
         for block in &function.blocks {
             let mut instructions = Vec::with_capacity(block.instructions.len() + 1);
             for instruction in &block.instructions {
-                instructions.push(compute_instruction(
-                    function,
-                    instruction,
-                    &calls,
-                    &foreign_calls,
-                    self.physical,
-                    &self.constraints_by_key,
-                    &self.declarations_by_key,
-                )?);
+                instructions.push(prepared.compute_instruction(instruction)?);
             }
             let terminator = selected_instructions::terminator_instruction(&block.terminator);
-            instructions.push(compute_instruction(
-                function,
-                terminator,
-                &calls,
-                &foreign_calls,
-                self.physical,
-                &self.constraints_by_key,
-                &self.declarations_by_key,
-            )?);
+            instructions.push(prepared.compute_instruction(terminator)?);
             blocks.push(BlockMachineEffects {
                 block: block.id,
                 instructions,
@@ -134,6 +136,125 @@ impl<'a> MachineEffectDerivation<'a> {
             functions,
             ..self.roots
         })
+    }
+}
+
+/// Reusable per-function validation context for streaming machine-effect alternatives
+/// without allocating `BlockMachineEffects` or `InstructionMachineEffects`.
+pub struct PreparedFunctionEffects<'derivation, 'plan> {
+    function: &'plan SelectedFunction,
+    calls: SortedCalls<'plan>,
+    foreign_calls: ForeignCallIndex<'plan>,
+    physical: &'plan ValidatedPhysicalRegisterModel,
+    constraints_by_key: &'derivation ConstraintLookupTable<'plan>,
+    declarations_by_key: &'derivation DeclarationLookupTable<'plan>,
+}
+
+impl<'derivation, 'plan> PreparedFunctionEffects<'derivation, 'plan> {
+    /// Validate one instruction against its register constraint and effect
+    /// declaration, passing its borrowed encoding alternatives to `consume`.
+    #[inline]
+    pub fn for_instruction<T>(
+        &self,
+        instruction: &SelectedInstruction,
+        consume: impl FnOnce(&[std::sync::Arc<MachineAlternative>]) -> T,
+    ) -> Result<T, MachineEffectError> {
+        let declaration = self.validate_instruction(instruction)?;
+        Ok(consume(&declaration.alternatives))
+    }
+
+    fn compute_instruction(
+        &self,
+        instruction: &SelectedInstruction,
+    ) -> Result<InstructionMachineEffects, MachineEffectError> {
+        let declaration = self.validate_instruction(instruction)?;
+        let unit_list = |slice: &[register_model::RegisterUnitId]| {
+            if slice.is_empty() {
+                register_model::RegisterUnitList::new()
+            } else {
+                register_model::RegisterUnitList::from_slice(slice)
+            }
+        };
+        Ok(InstructionMachineEffects {
+            instruction: instruction.id,
+            kind: instruction.kind,
+            constraint: instruction.constraint,
+            unit_uses: unit_list(&instruction.implicit_uses),
+            unit_defs: unit_list(&instruction.implicit_defs),
+            unit_clobbers: unit_list(&instruction.clobbers),
+            memory: declaration.memory,
+            trap: declaration.trap,
+            barrier: declaration.barrier,
+            call: declaration.call,
+            cleanup: declaration.cleanup,
+            provenance: instruction.provenance.clone(),
+            alternatives: std::sync::Arc::clone(&declaration.alternatives),
+        })
+    }
+
+    #[inline]
+    fn validate_instruction(
+        &self,
+        instruction: &SelectedInstruction,
+    ) -> Result<std::borrow::Cow<'derivation, MachineEffectDeclaration>, MachineEffectError> {
+        if matches!(instruction.kind, SelectedInstructionKind::Store { byte_size, .. } if !matches!(byte_size, 1 | 2 | 4 | 8))
+        {
+            return Err(MachineEffectError::ConstraintEffectMismatch {
+                instruction: instruction.id,
+            });
+        }
+        if !instruction.provenance.work_settles_only_claimed_sites() {
+            return Err(MachineEffectError::WorkProvenanceMismatch {
+                instruction: instruction.id,
+            });
+        }
+        let record = instruction
+            .kind
+            .call_target()
+            .and_then(|_| self.calls.find(instruction.id));
+        if record.is_some_and(|r| {
+            Some(selected_instructions::SelectedCallTarget::from_native(
+                r.call.target,
+            )) != instruction.kind.call_target()
+        }) {
+            return Err(MachineEffectError::ConstraintEffectMismatch {
+                instruction: instruction.id,
+            });
+        }
+        let foreign_record = self.foreign_calls.resolve(self.function, instruction);
+        let constraint = super::foreign_call::constraint(
+            self.function,
+            instruction,
+            record,
+            foreign_record,
+            self.physical,
+            self.constraints_by_key,
+        )?;
+        check_operands(self.function, &instruction.operands, &constraint.operands).map_err(
+            |detail| MachineEffectError::ConstraintOperandMismatch {
+                machine: self.function.machine,
+                instruction: instruction.id,
+                semantic: machine_semantic_kind(instruction.kind),
+                constraint: instruction.constraint,
+                detail,
+            },
+        )?;
+        if instruction.implicit_uses != constraint.implicit_uses
+            || instruction.implicit_defs != constraint.implicit_defs
+            || instruction.clobbers != constraint.clobbers
+        {
+            return Err(MachineEffectError::ConstraintEffectMismatch {
+                instruction: instruction.id,
+            });
+        }
+        super::foreign_call::declaration(
+            instruction,
+            record,
+            foreign_record,
+            self.physical,
+            &constraint,
+            exact_declaration(self.function.machine, instruction, self.declarations_by_key)?,
+        )
     }
 }
 
@@ -349,97 +470,6 @@ impl<'a> ForeignCallIndex<'a> {
         };
         is_unique.then_some(record)
     }
-}
-
-fn compute_instruction(
-    function: &SelectedFunction,
-    instruction: &SelectedInstruction,
-    calls: &SortedCalls<'_>,
-    foreign_calls: &ForeignCallIndex<'_>,
-    physical: &ValidatedPhysicalRegisterModel,
-    constraints: &ConstraintLookupTable<'_>,
-    declarations_by_key: &DeclarationLookupTable<'_>,
-) -> Result<InstructionMachineEffects, MachineEffectError> {
-    if matches!(instruction.kind, SelectedInstructionKind::Store { byte_size, .. } if !matches!(byte_size, 1 | 2 | 4 | 8))
-    {
-        return Err(MachineEffectError::ConstraintEffectMismatch {
-            instruction: instruction.id,
-        });
-    }
-    if !instruction.provenance.work_settles_only_claimed_sites() {
-        return Err(MachineEffectError::WorkProvenanceMismatch {
-            instruction: instruction.id,
-        });
-    }
-    let record = instruction
-        .kind
-        .call_target()
-        .and_then(|_| calls.find(instruction.id));
-    if record.is_some_and(|r| {
-        Some(selected_instructions::SelectedCallTarget::from_native(
-            r.call.target,
-        )) != instruction.kind.call_target()
-    }) {
-        return Err(MachineEffectError::ConstraintEffectMismatch {
-            instruction: instruction.id,
-        });
-    }
-    let foreign_record = foreign_calls.resolve(function, instruction);
-    let constraint = super::foreign_call::constraint(
-        function,
-        instruction,
-        record,
-        foreign_record,
-        physical,
-        constraints,
-    )?;
-    check_operands(function, &instruction.operands, &constraint.operands).map_err(|detail| {
-        MachineEffectError::ConstraintOperandMismatch {
-            machine: function.machine,
-            instruction: instruction.id,
-            semantic: machine_semantic_kind(instruction.kind),
-            constraint: instruction.constraint,
-            detail,
-        }
-    })?;
-    if instruction.implicit_uses != constraint.implicit_uses
-        || instruction.implicit_defs != constraint.implicit_defs
-        || instruction.clobbers != constraint.clobbers
-    {
-        return Err(MachineEffectError::ConstraintEffectMismatch {
-            instruction: instruction.id,
-        });
-    }
-    let declaration = super::foreign_call::declaration(
-        instruction,
-        record,
-        foreign_record,
-        physical,
-        &constraint,
-        exact_declaration(function.machine, instruction, declarations_by_key)?,
-    )?;
-    let unit_list = |slice: &[register_model::RegisterUnitId]| {
-        if slice.is_empty() {
-            register_model::RegisterUnitList::new()
-        } else {
-            register_model::RegisterUnitList::from_slice(slice)
-        }
-    };
-    Ok(InstructionMachineEffects {
-        instruction: instruction.id,
-        kind: instruction.kind,
-        constraint: instruction.constraint,
-        unit_uses: unit_list(&instruction.implicit_uses),
-        unit_defs: unit_list(&instruction.implicit_defs),
-        unit_clobbers: unit_list(&instruction.clobbers),
-        memory: declaration.memory,
-        trap: declaration.trap,
-        barrier: declaration.barrier,
-        call: declaration.call,
-        cleanup: declaration.cleanup,
-        provenance: instruction.provenance.clone(),
-        alternatives: std::sync::Arc::clone(&declaration.alternatives),
-    })
 }
 
 fn exact_declaration<'a>(
