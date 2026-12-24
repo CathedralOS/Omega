@@ -98,15 +98,8 @@ machine failed_emit(
 // table. Callers supply their text storage for the entire batch sequence.
 public data EmitPipelineWorkspace {
     text_bytes: [u8; |bound_ir|::MAX_BOUND_INSTRUCTIONS * 128u64];
-    functions: [|physical|::PhysicalStackFunction; DEFAULT_FUNCTION_TABLE_CAPACITY];
     function_offsets: [u32; DEFAULT_FUNCTION_TABLE_CAPACITY];
-    slot_calls: [|thk|::SlotCallSite; DEFAULT_CALL_PATCH_CAPACITY];
     call_patch_offsets: [u32; DEFAULT_CALL_PATCH_CAPACITY];
-    calls: [|physical|::PhysicalStackCall; DEFAULT_CALL_PATCH_CAPACITY];
-    nodes: [|demand|::VisitNode; DEFAULT_FUNCTION_TABLE_CAPACITY];
-    stack: [|demand|::DfsFrame; DEFAULT_FUNCTION_TABLE_CAPACITY];
-    path: [u64; DEFAULT_FUNCTION_TABLE_CAPACITY];
-    contributors: [u64; DEFAULT_FUNCTION_TABLE_CAPACITY];
     state: EmitScratch;
 }
 
