@@ -238,6 +238,36 @@ machine read(
     }
 }
 
+machine same_leaf(
+    program: @|ir|::LoweredProgram,
+    history: @|projections|::History,
+    value: Read,
+    actual: Read
+) -> bool8 {
+    transition {
+        value.length != actual.length || value.id == 0 || actual.id == 0 -> false,
+        value.id == actual.id -> true,
+        value.length -> |projections|::same_collection(program, history, value.id, actual.id),
+        _ -> |projections|::same_index(program, value.id, actual.id) || |projections|::same_path(program, history, value.id, actual.id, 0, program.insts.length)
+    }
+}
+
+machine same_subtraction(
+    program: @|ir|::LoweredProgram,
+    history: @|projections|::History,
+    left: u32,
+    right: u32
+) -> bool8 {
+    let a: |ir|::LoweredInst = |records|::instruction(program, left);
+    let b: |ir|::LoweredInst = |records|::instruction(program, right);
+    a.op == |ir|::OP_SUB && b.op == |ir|::OP_SUB && a.type_id == b.type_id && a.imm_u64 == b.imm_u64 && same_leaf(
+        program,
+        history,
+        read(program, a.arg_a),
+        read(program, b.arg_a)
+    ) && same_leaf(program, history, read(program, a.arg_b), read(program, b.arg_b))
+}
+
 machine same(
     program: @|ir|::LoweredProgram,
     history: @|projections|::History,
@@ -246,9 +276,8 @@ machine same(
 ) -> bool8 {
     let value: Read = read(program, observed);
     transition {
-        value.length != actual.length || value.id == 0 || actual.id == 0 -> false,
-        value.id == actual.id -> true,
-        value.length -> |projections|::same_collection(program, history, value.id, actual.id),
-        _ -> |projections|::same_index(program, value.id, actual.id) || |projections|::same_path(program, history, value.id, actual.id, 0, program.insts.length)
+        same_leaf(program, history, value, actual) -> true,
+        !value.length && !actual.length && value.id != 0 && actual.id != 0 -> same_subtraction(program, history, value.id, actual.id),
+        _ -> false
     }
 }

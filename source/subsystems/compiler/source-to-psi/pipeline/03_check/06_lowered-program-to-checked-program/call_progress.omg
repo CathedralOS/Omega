@@ -819,12 +819,209 @@ machine compare_ranks(
         _ -> {
             let source: Rank = rank_at_call(program, facts, workspace, caller, block, index);
             let target: Rank = rank(program, facts, callee, index);
-            let order: Comparison = match {
+            let base_order: Comparison = match {
                 source.local == 0 || target.local == 0 -> Comparison::Unknown,
                 prefix in Comparison::Decreasing -> prefix,
                 _ -> compare(@mutable workspace.calls, program, verdict, source, target, call)
             };
+            let order: Comparison = match base_order in Comparison::Unknown && source.local != 0 && target.local != 0 {
+                true -> compare_with_dominators(workspace, program, facts, verdict, caller, block, source, target, call),
+                false -> base_order
+            };
             compare_ranks(workspace, program, facts, verdict, caller, callee, block, call, index + 1, count, order)
+        }
+    }
+}
+
+// Discharge strict scalar rank decrease (`arg < source.local`) from call-site
+// dominating branches, unwinding `OP_BLOCK_PARAM` joins so every reachable
+// incoming arm must decrease the rank strictly.
+machine compare_with_dominators(
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checked|::CheckedProgramVerdict,
+    caller: u64,
+    block: u64,
+    source: Rank,
+    target: Rank,
+    call: |ir|::LoweredInst
+) -> Comparison
+    requires caller < |ir|::MAX_LOWERED_MACHINES {
+    let argument: u64 = (call.arg_b as u64) +| target.parameter;
+    let owner: |ir|::LoweredMachine = program.machines[caller];
+    let block_start: u64 = owner.block_start as u64;
+    let block_slot: u64 = block -| block_start;
+    let plain_scalar: bool8 = !source.length && !target.length && source.fixed_limit == 0 && target.fixed_limit == 0 && !source.bounded_distance
+        && !target.bounded_distance && source.upper_local == 0 && target.upper_local == 0 && source.carrier == target.carrier;
+    transition !plain_scalar || target.parameter >= call.imm_u64 || argument >= program.args.length || argument >= (program.arg_count as u64)
+            || block < block_start || block_slot >= (owner.block_count as u64) || block_slot >= workspace.dominators.length {
+        true -> Comparison::Unknown,
+        false -> {
+            let unsigned_rank: bool8 = |types|::type_kind(@facts.pool, source.carrier) == |types|::TY_KIND_INT && |types|::type_data_a(
+                @facts.pool,
+                source.carrier
+            ) == 0u32;
+            let arg_val: u32 = program.args[argument];
+            let ok: bool8 = value_strictly_below_rank(
+                workspace,
+                program,
+                facts,
+                verdict,
+                owner,
+                block_slot,
+                source.local,
+                source.carrier,
+                unsigned_rank,
+                arg_val
+            );
+            match ok {
+                true -> Comparison::Decreasing,
+                false -> Comparison::Unknown
+            }
+        }
+    }
+
+    machine leaf_strictly_below_rank(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checked|::CheckedProgramVerdict,
+        block_slot: u64,
+        rank_local: u32,
+        carrier: u32,
+        unsigned_rank: bool8,
+        val: u32
+    ) -> bool8
+        requires block_slot < workspace.dominators.length {
+        let vid: u64 = val as u64;
+        transition vid == 0u64 || vid > program.insts.length || vid > verdict.ranges.length || program.insts[vid - 1u64].type_id != carrier {
+            true -> false,
+            false -> {
+                let guard: |check_workspace|::Dominators = workspace.dominators[block_slot];
+                let src_op: |branch_bounds|::Operand = |branch_bounds|::Operand { local: rank_local, .. };
+                let range: |checked|::Interval = verdict.ranges[vid - 1u64];
+                let is_zero: bool8 = unsigned_rank && range.known && range.minimum == 0i128 && range.maximum == 0i128;
+                let zero_below: bool8 = is_zero && !|branch_bounds|::relative(
+                    @workspace.branches[..],
+                    @guard.positive,
+                    @guard.negative,
+                    |branch_bounds|::zero(),
+                    src_op
+                ).equal;
+                let op_v: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, val);
+                let ord: |branch_bounds|::Order = |branch_bounds|::relative(@workspace.branches[..], @guard.positive, @guard.negative, op_v, src_op);
+                zero_below || (ord.less && !ord.equal && !ord.greater)
+            }
+        }
+    }
+
+    machine value_strictly_below_rank(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checked|::CheckedProgramVerdict,
+        owner: |ir|::LoweredMachine,
+        block_slot: u64,
+        rank_local: u32,
+        carrier: u32,
+        unsigned_rank: bool8,
+        val: u32
+    ) -> bool8
+        requires block_slot < workspace.dominators.length {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, val);
+        let id: u64 = match unwrapped != 0u32 {
+            true -> unwrapped as u64,
+            false -> val as u64
+        };
+        transition {
+            leaf_strictly_below_rank(workspace, program, facts, verdict, block_slot, rank_local, carrier, unsigned_rank, val) -> true,
+            id == 0u64 || id > program.insts.length || id > workspace.val_def_block.length || program.insts[id - 1u64].op != |ir|::OP_BLOCK_PARAM || program.insts[id - 1u64].type_id != carrier ->
+                false,
+            _ -> {
+                let def_block: u64 = workspace.val_def_block[id - 1u64] as u64;
+                transition def_block == 0u64 || def_block >(owner.block_count as u64) || def_block >= workspace.pred_offsets.length {
+                    true -> false,
+                    false -> {
+                        let start: u64 = workspace.pred_offsets[def_block - 1u64];
+                        let end: u64 = workspace.pred_offsets[def_block];
+                        transition start >= end || end > workspace.pred_sources.length {
+                            true -> false,
+                            false ->
+                                check_arms(workspace, program, facts, verdict, owner, block_slot, rank_local, carrier, unsigned_rank, id, start, end, false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_arms(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checked|::CheckedProgramVerdict,
+        owner: |ir|::LoweredMachine,
+        block_slot: u64,
+        rank_local: u32,
+        carrier: u32,
+        unsigned_rank: bool8,
+        param_id: u64,
+        edge: u64,
+        end: u64,
+        saw_live: bool8
+    ) -> bool8
+        requires block_slot < workspace.dominators.length && edge <= end && end <= workspace.pred_sources.length
+        terminates by end - edge {
+        transition edge == end {
+            true -> saw_live,
+            false -> {
+                let src_local: u64 = workspace.pred_sources[edge];
+                let src_abs: u64 = (owner.block_start as u64) +| src_local;
+                transition {
+                    src_local >= (owner.block_count as u64) || src_local >= workspace.normal_exit.length || src_abs >= program.blocks.length -> false,
+                    !workspace.normal_exit[src_local] ->
+                        check_arms(
+                            workspace,
+                            program,
+                            facts,
+                            verdict,
+                            owner,
+                            block_slot,
+                            rank_local,
+                            carrier,
+                            unsigned_rank,
+                            param_id,
+                            edge + 1u64,
+                            end,
+                            saw_live
+                        ),
+                    _ -> {
+                        let jump: |ir|::LoweredBlock = program.blocks[src_abs];
+                        let arm_ok: bool8 = jump.terminator_kind == |ir|::TERM_JUMP && jump.term_val_a != 0u32 && (jump.term_val_a as u64) < param_id
+                            && leaf_strictly_below_rank(workspace, program, facts, verdict, block_slot, rank_local, carrier, unsigned_rank, jump.term_val_a);
+                        transition arm_ok {
+                            false -> false,
+                            true ->
+                                check_arms(
+                                    workspace,
+                                    program,
+                                    facts,
+                                    verdict,
+                                    owner,
+                                    block_slot,
+                                    rank_local,
+                                    carrier,
+                                    unsigned_rank,
+                                    param_id,
+                                    edge + 1u64,
+                                    end,
+                                    true
+                                )
+                        }
+                    }
+                }
+            }
         }
     }
 }
