@@ -319,24 +319,24 @@ public machine expression_error(
             here(stream, cursor, Reason::Dispatch { error: |blocks|::Issue::Excess { expected: expected as u64 } }),
         |expressions|::ExpressionError::DuplicateTupleBinding { name } ->
             here(stream, cursor, Reason::Dispatch { error: |blocks|::Issue::Duplicate { name: name } }),
-        |expressions|::ExpressionError::NonCallableDescription { span } ->
+        |expressions|::ExpressionError::NonCallableDescription { start, end } ->
             ParseError {
-                start: span.start,
-                end: span.end,
+                start: start as u64,
+                end: end as u64,
                 reason: Reason::Expression { issue: issue },
                 ..
             },
-        |expressions|::ExpressionError::RetiredRootBinding { span } ->
+        |expressions|::ExpressionError::RetiredRootBinding { start, end } ->
             ParseError {
-                start: span.start,
-                end: span.end,
+                start: start as u64,
+                end: end as u64,
                 reason: Reason::Expression { issue: issue },
                 ..
             },
-        |expressions|::ExpressionError::ConstantPolicy { span, spelling_end } ->
+        |expressions|::ExpressionError::ConstantPolicy { start, end,.. } ->
             ParseError {
-                start: span.start,
-                end: span.end,
+                start: start as u64,
+                end: end as u64,
                 reason: Reason::Expression { issue: issue },
                 ..
             },
@@ -1344,10 +1344,12 @@ public machine error_message(
                     let last: u64 = |src|::append_bytes(out, suggestion, sign);
                     |src|::append_bytes(out, last, " ...`")
                 },
-                |expressions|::ExpressionError::ConstantPolicy { span, spelling_end } -> {
+                |expressions|::ExpressionError::ConstantPolicy { start, spelling_end,.. } -> {
                     let first: u64 = |src|::append_bytes(out, 0, "the policy operator `");
-                    let after: u64 = match span.start <= spelling_end && spelling_end <= source.length {
-                        true -> |src|::append_bytes(out, first, @source[span.start..spelling_end]),
+                    let start_u64: u64 = start as u64;
+                    let end_u64: u64 = spelling_end as u64;
+                    let after: u64 = match start_u64 <= end_u64 && end_u64 <= source.length {
+                        true -> |src|::append_bytes(out, first, @source[start_u64..end_u64]),
                         false -> first
                     };
                     |src|::append_bytes(out, after, |expressions|::error_message(issue))
@@ -1534,7 +1536,11 @@ machine clause_message(
         |clauses|::Issue::StackOnOrdinary ->
             |src|::append_bytes(out, 0, "`stack N bytes` is allowed only on a `boundary machine` or `boundary trait` requirement"),
         |clauses|::Issue::InvalidCallbackDelegation ->
-            |src|::append_bytes(out, 0, "`from <Callback>` delegation is allowed only on relaxed `?` clauses of bodyless `boundary machine` or `boundary trait` declarations"),
+            |src|::append_bytes(
+                out,
+                0,
+                "`from <Callback>` delegation is allowed only on relaxed `?` clauses of bodyless `boundary machine` or `boundary trait` declarations"
+            ),
         |clauses|::Issue::SignatureRank ->
             |src|::append_bytes(
                 out,
