@@ -315,7 +315,7 @@ machine encode_opt_access_byte(
 ) {
     transition has_access {
         true -> |de|::dde_byte(enc, access),
-        _ -> |de|::dde_byte(enc, 0u8)
+        false -> |de|::dde_byte(enc, 0u8)
     }
 }
 
@@ -330,7 +330,7 @@ public machine encode_field_type(
             let len: u64 = ft.refinement_pred_len as u64;
             transition start > pred_bytes.length || len > pred_bytes.length - start {
                 true -> false,
-                _ -> {
+                false -> {
                     |de|::dde_byte(enc, FTYPE_REFINED_SCALAR);
                     |idc|::encode_scalar_type(enc, ft.scalar_tag, ft.scalar_int, ft.scalar_float_fmt, ft.scalar_callable_contract);
                     |de|::dde_bytes(enc, @pred_bytes[start..start + len]);
@@ -399,7 +399,7 @@ machine encode_ieee_float_field_tag(
 ) {
     transition float_fmt == |idc|::WIRE_FLOAT_BINARY32 {
         true -> |de|::dde_byte(enc, 1u8),
-        _ -> |de|::dde_byte(enc, 2u8)
+        false -> |de|::dde_byte(enc, 2u8)
     }
 }
 
@@ -416,7 +416,7 @@ machine encode_fragments_loop(
     terminates by end - idx {
     transition idx >= end {
         true -> {},
-        _ -> {
+        false -> {
             let f: WireBitFragment = frags[idx];
             |de|::dde_u32(enc, f.container_byte_offset);
             |de|::dde_u16(enc, f.container_width_bits);
@@ -465,7 +465,7 @@ public machine encode_authored_field_storage(
             let len: u64 = stor.fragments_len as u64;
             transition start > frags.length || len > frags.length - start {
                 true -> false,
-                _ -> {
+                false -> {
                     |de|::dde_byte(enc, FSTOR_FRAGMENTED);
                     |idc|::encode_len(enc, len);
                     encode_fragments_loop(enc, frags, start, start + len);
@@ -489,7 +489,7 @@ machine encode_structural_fields_loop(
     terminates by end - idx {
     transition idx >= end {
         true -> true,
-        _ -> {
+        false -> {
             let f: WireStructuralField = fields[idx];
             |de|::dde_u64(enc, f.id);
             |de|::dde_u64(enc, f.identity);
@@ -498,7 +498,7 @@ machine encode_structural_fields_loop(
             |de|::dde_byte(enc, f.relevance);
             transition !encode_field_type(enc, f.field_type, pred_bytes) {
                 true -> false,
-                _ -> encode_structural_fields_loop(enc, fields, pred_bytes, idx + 1u64, end)
+                false -> encode_structural_fields_loop(enc, fields, pred_bytes, idx + 1u64, end)
             }
         }
     }
@@ -513,7 +513,7 @@ public machine encode_structural_fields(
 ) -> bool8 {
     transition start > fields.length || len > fields.length - start {
         true -> false,
-        _ -> {
+        false -> {
             |idc|::encode_len(enc, len);
             encode_structural_fields_loop(enc, fields, pred_bytes, start, start + len)
         }
@@ -532,10 +532,10 @@ machine encode_fields_storage_loop(
     terminates by end - idx {
     transition idx >= end {
         true -> true,
-        _ -> {
+        false -> {
             transition !encode_authored_field_storage(enc, fields[idx].storage, frags) {
                 true -> false,
-                _ -> encode_fields_storage_loop(enc, fields, frags, idx + 1u64, end)
+                false -> encode_fields_storage_loop(enc, fields, frags, idx + 1u64, end)
             }
         }
     }
@@ -633,7 +633,7 @@ machine encode_nominal_cleanup_opt(
             |de|::dde_u64(enc, decl_id);
             |de|::dde_u64(enc, machine_id);
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -648,7 +648,7 @@ public machine encode_element_view_shape(
     |de|::dde_bool(enc, has_access_ceiling == true);
     transition has_access_ceiling {
         true -> encode_access(enc, access),
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -666,18 +666,18 @@ public machine encode_record_shape(
 ) -> bool8 {
     transition fields_start > fields.length || fields_len > fields.length - fields_start {
         true -> false,
-        _ -> {
+        false -> {
             let needs_authored_storage: bool8 = shape_tag == SHAPE_RECORD_AUTHORED || shape_tag == SHAPE_RECORD_ACCESS_VIEW || shape_tag == SHAPE_RECORD_ACCESSOR;
             let header_ok: bool8 = encode_record_storage_header(enc, shape_tag, byte_size, byte_alignment, target_layout_app);
             transition !header_ok {
                 true -> false,
-                _ -> {
+                false -> {
                     transition !encode_structural_fields(enc, fields, fields_start, fields_len, pred_bytes) {
                         true -> false,
-                        _ -> {
+                        false -> {
                             transition needs_authored_storage {
                                 true -> encode_fields_storage_loop(enc, fields, frags, fields_start, fields_start + fields_len),
-                                _ -> true
+                                false -> true
                             }
                         }
                     }
@@ -761,7 +761,7 @@ public machine encode_content_algebra(
 ) -> bool8 {
     transition kind != ALGEBRA_INTERVAL_SET && kind != ALGEBRA_COUNTED_QUANTITY {
         true -> false,
-        _ -> {
+        false -> {
             |de|::dde_byte(enc, kind);
             |cfi|::encode_string(enc, param_bytes);
             true
@@ -785,7 +785,7 @@ public machine encode_result_establishments(
         terminates by rows.length - idx {
         transition idx >= rows.length {
             true -> {},
-            _ -> {
+            false -> {
                 let r: WireResultEstablishment = rows[idx];
                 |de|::dde_u64(enc, r.domain_id);
                 |de|::dde_u32(enc, r.route);
@@ -831,7 +831,7 @@ public machine encode_ownership_ids_event(
 ) -> bool8 {
     transition kind != OWN_CLAIM_TRANSFER && kind != OWN_STRUCTURAL_RETURN && kind != OWN_CRASH_FRONTIER && kind != OWN_EXTERNAL_COMPLETION_FRONTIER {
         true -> false,
-        _ -> {
+        false -> {
             |de|::dde_byte(enc, kind);
             |idc|::encode_ids(enc, claim_ids);
             true
@@ -852,7 +852,7 @@ machine encode_sum_fields_range(
     terminates by end - idx {
     transition idx >= end {
         true -> {},
-        _ -> {
+        false -> {
             let f: WireSumFieldOffset = fields[idx];
             |idc|::encode_shape(enc, f.shape);
             |de|::dde_u32(enc, f.byte_offset);
@@ -873,13 +873,13 @@ machine encode_sum_cases_range(
     terminates by end - idx {
     transition idx >= end {
         true -> true,
-        _ -> {
+        false -> {
             let c: WireSumCaseSlice = cases[idx];
             let s: u64 = c.fields_start as u64;
             let l: u64 = c.fields_len as u64;
             transition s > case_fields.length || l > case_fields.length - s {
                 true -> false,
-                _ -> {
+                false -> {
                     |idc|::encode_len(enc, l);
                     encode_sum_fields_range(enc, case_fields, s, s + l);
                     encode_sum_cases_range(enc, cases, case_fields, idx + 1u64, end)
@@ -900,7 +900,7 @@ machine encode_u64_slice_range(
     terminates by end - idx {
     transition idx >= end {
         true -> {},
-        _ -> {
+        false -> {
             |de|::dde_u64(enc, values[idx]);
             encode_u64_slice_range(enc, values, idx + 1u64, end)
         }
@@ -925,7 +925,7 @@ public machine encode_conventional_sum_layout(
     transition layout.discriminant > SUM_DISC_TAGGED_WITH_VALUES || ct_s > case_tags.length || ct_l > case_tags.length - ct_s || cf_s > common_fields.length
             || cf_l > common_fields.length - cf_s || cs_s > cases.length || cs_l > cases.length - cs_s {
         true -> false,
-        _ -> {
+        false -> {
             |idc|::encode_shape(enc, layout.shape);
             |de|::dde_byte(enc, layout.discriminant);
             encode_case_tags_if_present(enc, layout.discriminant, case_tags, ct_s, ct_l);
@@ -954,7 +954,7 @@ machine encode_case_tags_if_present(
             |idc|::encode_len(enc, len);
             encode_u64_slice_range(enc, case_tags, start, start + len);
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -965,7 +965,7 @@ public machine encode_runtime_indices(
 ) -> bool8 {
     transition indices.length > 4294967295u64 {
         true -> false,
-        _ -> {
+        false -> {
             |de|::dde_u32(enc, indices.length as u32);
             encode_rt_loop(enc, indices, 0u64);
             true
@@ -981,7 +981,7 @@ public machine encode_runtime_indices(
         terminates by indices.length - idx {
         transition idx >= indices.length {
             true -> {},
-            _ -> {
+            false -> {
                 let row: WireRuntimeIndexOperand = indices[idx];
                 |de|::dde_u64(enc, row.value_id);
                 |idc|::encode_scalar_type(enc, row.scalar_tag, row.scalar_int, row.scalar_float_fmt, row.scalar_callable_contract);
@@ -1034,7 +1034,7 @@ public machine encode_access_call_bindings(
         terminates by bindings.length - idx {
         transition idx >= bindings.length {
             true -> {},
-            _ -> {
+            false -> {
                 let b: WireAccessCallBinding = bindings[idx];
                 encode_access_input(enc, b.input);
                 |de|::dde_u32(enc, b.argument_index);
@@ -1054,7 +1054,7 @@ public machine encode_access_call_bindings(
                 |de|::dde_u64(enc, b.captured_schema);
                 |de|::dde_u64(enc, b.captured_carrier);
             },
-            _ -> {
+            false -> {
                 |de|::dde_byte(enc, ACCESS_ASSOC_CALLER_FORMAL);
                 encode_access_input(enc, b.caller_formal);
             }

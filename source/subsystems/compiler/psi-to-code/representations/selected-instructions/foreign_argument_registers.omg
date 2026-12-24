@@ -47,7 +47,7 @@ public machine collect_foreign_argument_registers(
             false -> {
                 match remaining == 0u64 {
                     true -> RegisterOrder { ok: true, count: count },
-                    _ -> RegisterOrder { ok: false, count: 0u64 }
+                    false -> RegisterOrder { ok: false, count: 0u64 }
                 }
             },
             true -> {
@@ -105,7 +105,7 @@ public machine collect_foreign_argument_registers(
                 dst[j] = ForeignArgReg { operand_position: operand, register_id: regs[j] };
                 copy_registers(regs, dst, operand, j + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

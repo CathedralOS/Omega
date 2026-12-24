@@ -99,7 +99,7 @@ public machine encode_option_u64(
             |de|::dde_byte(enc, 1u8);
             |de|::dde_u64(enc, value);
         },
-        _ -> {
+        false -> {
             |de|::dde_byte(enc, 0u8);
         }
     }
@@ -125,7 +125,7 @@ public machine encode_ids(
                 |de|::dde_u64(enc, values[i]);
                 write_each(enc, values, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -140,7 +140,7 @@ public machine encode_integer(
             |de|::dde_byte(enc, 1u8);
             |de|::dde_u64(enc, value.raw_bits);
         },
-        _ -> {
+        false -> {
             |de|::dde_byte(enc, 0u8);
             |de|::dde_u64(enc, value.raw_bits);
         }
@@ -155,7 +155,7 @@ public machine encode_register(
     |de|::dde_byte(enc, reg.tag);
     transition reg.tag >= REG_X86_XMM {
         true -> |de|::dde_byte(enc, reg.index),
-        _ -> |de|::dde_byte(enc, 0u8)
+        false -> |de|::dde_byte(enc, 0u8)
     }
 }
 
@@ -180,13 +180,13 @@ public machine encode_scalar_type(
     |de|::dde_byte(enc, tag);
     transition tag == WIRE_SCALAR_INTEGER {
         true -> encode_closed_integer_type(enc, integer),
-        _ -> {
+        false -> {
             transition tag == WIRE_SCALAR_FLOAT {
                 true -> |de|::dde_byte(enc, float_format),
-                _ -> {
+                false -> {
                     transition tag == WIRE_SCALAR_CALLABLE {
                         true -> |de|::dde_u64(enc, callable_contract),
-                        _ -> {}
+                        false -> {}
                     }
                 }
             }
@@ -217,7 +217,7 @@ public machine encode_work(
                 |de|::dde_u64(enc, row.units);
                 write_each(enc, work, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -238,13 +238,13 @@ public machine encode_shape(
         |de|::dde_byte(enc, shape.class_tag);
         transition shape.class_tag == CLASS_HFA {
             true -> |de|::dde_byte(enc, shape.class_arg0),
-            _ -> {
+            false -> {
                 transition shape.class_tag == CLASS_SYSV_AGGREGATE {
                     true -> {
                         |de|::dde_byte(enc, shape.class_arg0);
                         |de|::dde_byte(enc, shape.class_arg1);
                     },
-                    _ -> {}
+                    false -> {}
                 }
             }
         }
@@ -259,7 +259,7 @@ public machine encode_suspension_site(
 ) {
     transition some {
         true -> |de|::dde_u64(enc, crossing_id),
-        _ -> |de|::dde_u64(enc, 0u64)
+        false -> |de|::dde_u64(enc, 0u64)
     }
 }
 
@@ -271,7 +271,7 @@ public machine code_catalog_encoded_len(
         true -> {
             8u64 + callable_bytes_len
         },
-        _ -> 18446744073709551615u64
+        false -> 18446744073709551615u64
     }
 }
 

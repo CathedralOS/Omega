@@ -41,17 +41,17 @@ machine derive_loop(
             let item: OptU64 = alts[i];
             match !item.some {
                 true -> derive_loop(alts, i + 1u64, end, has_sel, sel, true),
-                _ ->
+                false ->
                     match has_sel && sel != item.value {
                         true -> DeriveOutcome { status: DERIVE_CONFLICT, value: 0u64 },
-                        _ -> derive_loop(alts, i + 1u64, end, true, item.value, incomplete)
+                        false -> derive_loop(alts, i + 1u64, end, true, item.value, incomplete)
                     }
             }
         },
-        _ ->
+        false ->
             match incomplete || !has_sel {
                 true -> DeriveOutcome { status: DERIVE_INCOMPLETE, value: 0u64 },
-                _ -> DeriveOutcome { status: DERIVE_OK, value: sel }
+                false -> DeriveOutcome { status: DERIVE_OK, value: sel }
             }
     }
 }
@@ -63,7 +63,7 @@ public machine derive_interpretations(
 ) -> DeriveOutcome {
     match offset <= alts.length && count <= alts.length - offset {
         true -> derive_loop(alts, offset, offset + count, false, 0u64, false),
-        _ -> DeriveOutcome { status: DERIVE_INCOMPLETE, value: 0u64 }
+        false -> DeriveOutcome { status: DERIVE_INCOMPLETE, value: 0u64 }
     }
 }
 
@@ -82,14 +82,14 @@ machine agree_loop(
             let item: OptU64 = alts[i];
             match !item.some {
                 true -> OptU64 { some: false, value: 0u64 },
-                _ ->
+                false ->
                     match has_sel && sel != item.value {
                         true -> OptU64 { some: false, value: 0u64 },
-                        _ -> agree_loop(alts, i + 1u64, true, item.value)
+                        false -> agree_loop(alts, i + 1u64, true, item.value)
                     }
             }
         },
-        _ -> OptU64 { some: has_sel, value: sel }
+        false -> OptU64 { some: has_sel, value: sel }
     }
 }
 
@@ -106,20 +106,20 @@ public machine reconcile_interpretations(
 ) -> OptU64 {
     match private_outcome.status != DERIVE_INCOMPLETE && private_outcome.status != DERIVE_OK {
         true -> OptU64 { some: false, value: 0u64 },
-        _ ->
+        false ->
             match public_interp.some && private_outcome.status == DERIVE_OK {
                 true ->
                     match public_interp.value == private_outcome.value {
                         true -> OptU64 { some: true, value: private_outcome.value },
-                        _ -> OptU64 { some: false, value: 0u64 }
+                        false -> OptU64 { some: false, value: 0u64 }
                     },
-                _ ->
+                false ->
                     match public_interp.some {
                         true -> public_interp,
-                        _ ->
+                        false ->
                             match private_outcome.status == DERIVE_OK {
                                 true -> OptU64 { some: true, value: private_outcome.value },
-                                _ -> OptU64 { some: false, value: 0u64 }
+                                false -> OptU64 { some: false, value: 0u64 }
                             }
                     }
             }
@@ -142,14 +142,14 @@ machine find_unique_slot_loop(
                 true ->
                     match match_count > 0u64 {
                         true -> DeriveOutcome { status: DERIVE_CONFLICT, value: 0u64 },
-                        _ -> find_unique_slot_loop(slots, path_hash, i + 1u64, 1u64, i)
+                        false -> find_unique_slot_loop(slots, path_hash, i + 1u64, 1u64, i)
                     },
-                _ -> find_unique_slot_loop(slots, path_hash, i + 1u64, match_count, found_idx)
+                false -> find_unique_slot_loop(slots, path_hash, i + 1u64, match_count, found_idx)
             },
-        _ ->
+        false ->
             match match_count == 1u64 {
                 true -> DeriveOutcome { status: DERIVE_OK, value: found_idx },
-                _ -> DeriveOutcome { status: DERIVE_INCOMPLETE, value: 0u64 }
+                false -> DeriveOutcome { status: DERIVE_INCOMPLETE, value: 0u64 }
             }
     }
 }
@@ -165,7 +165,7 @@ public machine resolve_result_slot(
             let slot: SlotDescriptor = slots[found.value];
             derive_interpretations(sources, slot.source_offset, slot.source_count)
         },
-        _ -> found
+        false -> found
     }
 }
 
@@ -251,10 +251,10 @@ machine visited_contains_slice_loop(
             let f: CaseWorkItem = visited[i];
             match f.value_id == value_id && f.block_id == block_id && f.node_idx == node_idx {
                 true -> true,
-                _ -> visited_contains_slice_loop(visited, len, i + 1u64, value_id, block_id, node_idx)
+                false -> visited_contains_slice_loop(visited, len, i + 1u64, value_id, block_id, node_idx)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -272,10 +272,10 @@ machine interval_unchanged_loop(
             let m: CaseMutatingNode = mutating[i];
             match m.block_id == block_id && m.node_idx >= start_node && m.node_idx < end_node {
                 true -> false,
-                _ -> interval_unchanged_loop(mutating, block_id, start_node, end_node, i + 1u64)
+                false -> interval_unchanged_loop(mutating, block_id, start_node, end_node, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -291,9 +291,9 @@ machine find_value_def_loop(
         true ->
             match defs[i].value_id == value_id {
                 true -> i,
-                _ -> find_value_def_loop(defs, value_id, i + 1u64)
+                false -> find_value_def_loop(defs, value_id, i + 1u64)
             },
-        _ -> defs.length
+        false -> defs.length
     }
 }
 
@@ -317,7 +317,7 @@ machine push_incoming_edges_slice_loop(
                 true ->
                     match edge.has_structural_bindings || edge.param_value != param_value || sp >= worklist.length {
                         true -> PushEdgesResult { ok: false, new_sp: sp, matched_count: matched },
-                        _ -> {
+                        false -> {
                             worklist[sp] = CaseWorkItem {
                                 value_id: edge.arg_value,
                                 block_id: edge.source_block,
@@ -326,15 +326,15 @@ machine push_incoming_edges_slice_loop(
                             };
                             let next_matched: u64 = match matched < worklist.length {
                                 true -> matched + 1u64,
-                                _ -> matched
+                                false -> matched
                             };
                             push_incoming_edges_slice_loop(edges, target_block, param_value, flip, e_idx + 1u64, sp + 1u64, next_matched, worklist)
                         }
                     },
-                _ -> push_incoming_edges_slice_loop(edges, target_block, param_value, flip, e_idx + 1u64, sp, matched, worklist)
+                false -> push_incoming_edges_slice_loop(edges, target_block, param_value, flip, e_idx + 1u64, sp, matched, worklist)
             }
         },
-        _ -> PushEdgesResult { ok: matched > 0u64, new_sp: sp, matched_count: matched }
+        false -> PushEdgesResult { ok: matched > 0u64, new_sp: sp, matched_count: matched }
     }
 }
 
@@ -365,7 +365,7 @@ machine trace_worklist_slice_loop(
                         case_id: 0u64,
                         truth: false
                     },
-                _ -> {
+                false -> {
                     visited[vlen] = item;
                     let next_vlen: u64 = vlen + 1u64;
                     let def_idx: u64 = find_value_def_loop(defs, item.value_id, 0u64);
@@ -400,7 +400,7 @@ machine trace_worklist_slice_loop(
                                                         case_id: 0u64,
                                                         truth: false
                                                     },
-                                                _ ->
+                                                false ->
                                                     trace_worklist_slice_loop(
                                                         defs,
                                                         edges,
@@ -415,7 +415,8 @@ machine trace_worklist_slice_loop(
                                                     )
                                             }
                                         },
-                                        _ -> CapturedCaseTest {
+                                        false ->
+                                            CapturedCaseTest {
                                                 found: false,
                                                 obs_block: 0u64,
                                                 obs_node: 0u64,
@@ -424,7 +425,7 @@ machine trace_worklist_slice_loop(
                                                 truth: false
                                             }
                                     },
-                                _ ->
+                                false ->
                                     match def.kind == DEF_BOOL_NOT {
                                         true ->
                                             match def.block_id == item.block_id && def.node_idx < item.node_idx && interval_unchanged_loop(
@@ -454,7 +455,7 @@ machine trace_worklist_slice_loop(
                                                         visited
                                                     )
                                                 },
-                                                _ ->
+                                                false ->
                                                     CapturedCaseTest {
                                                         found: false,
                                                         obs_block: 0u64,
@@ -464,7 +465,7 @@ machine trace_worklist_slice_loop(
                                                         truth: false
                                                     }
                                             },
-                                        _ ->
+                                        false ->
                                             match def.kind == DEF_BLOCK_PARAM && def.block_id == item.block_id && interval_unchanged_loop(
                                                     mutating,
                                                     item.block_id,
@@ -497,7 +498,7 @@ machine trace_worklist_slice_loop(
                                                                 worklist,
                                                                 visited
                                                             ),
-                                                        _ ->
+                                                        false ->
                                                             CapturedCaseTest {
                                                                 found: false,
                                                                 obs_block: 0u64,
@@ -508,7 +509,7 @@ machine trace_worklist_slice_loop(
                                                             }
                                                     }
                                                 },
-                                                _ ->
+                                                false ->
                                                     CapturedCaseTest {
                                                         found: false,
                                                         obs_block: 0u64,
@@ -521,7 +522,7 @@ machine trace_worklist_slice_loop(
                                     }
                             }
                         },
-                        _ -> CapturedCaseTest {
+                        false -> CapturedCaseTest {
                                 found: false,
                                 obs_block: 0u64,
                                 obs_node: 0u64,
@@ -533,10 +534,10 @@ machine trace_worklist_slice_loop(
                 }
             }
         },
-        _ ->
+        false ->
             match sp == 0u64 && has_sel {
                 true -> sel,
-                _ -> CapturedCaseTest {
+                false -> CapturedCaseTest {
                         found: false,
                         obs_block: 0u64,
                         obs_node: 0u64,
@@ -570,7 +571,7 @@ public machine trace_case_condition_slices(
     };
     match worklist_scratch.length == 0u64 || visited_scratch.length == 0u64 {
         true -> empty,
-        _ -> {
+        false -> {
             worklist_scratch[0u64] = CaseWorkItem {
                 value_id: cond_value,
                 block_id: block_id,
@@ -622,10 +623,10 @@ public machine build_kv_table(
                     out.count = res.count;
                     true
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -635,7 +636,7 @@ public machine lookup_kv(
 ) -> OptU64 {
     match table.count <= MAX_KV_ROWS {
         true -> lookup_kv_slices(@table.rows[..], table.count, key),
-        _ -> OptU64 { some: false, value: 0u64 }
+        false -> OptU64 { some: false, value: 0u64 }
     }
 }
 
@@ -664,7 +665,7 @@ machine kv_slices_copy(
             dst[i] = src[i];
             kv_slices_copy(src, dst, len, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -682,12 +683,12 @@ machine kv_is_strictly_ascending(
                 true ->
                     match rows[i].key < rows[next].key {
                         true -> kv_is_strictly_ascending(rows, len, next),
-                        _ -> false
+                        false -> false
                     },
-                _ -> true
+                false -> true
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -705,12 +706,12 @@ machine kv_is_non_decreasing(
                 true ->
                     match rows[i].key <= rows[next].key {
                         true -> kv_is_non_decreasing(rows, len, next),
-                        _ -> false
+                        false -> false
                     },
-                _ -> true
+                false -> true
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -738,29 +739,29 @@ machine merge_two_kv_runs(
                             dst[out_i] = src[left_i];
                             merge_two_kv_runs(src, dst, left_i + 1u64, left_end, right_i, right_end, out_i + 1u64, rem - 1u64)
                         },
-                        _ -> {
+                        false -> {
                             dst[out_i] = src[right_i];
                             merge_two_kv_runs(src, dst, left_i, left_end, right_i + 1u64, right_end, out_i + 1u64, rem - 1u64)
                         }
                     }
                 },
-                _ ->
+                false ->
                     match left_i < left_end {
                         true -> {
                             dst[out_i] = src[left_i];
                             merge_two_kv_runs(src, dst, left_i + 1u64, left_end, right_i, right_end, out_i + 1u64, rem - 1u64)
                         },
-                        _ ->
+                        false ->
                             match right_i < right_end {
                                 true -> {
                                     dst[out_i] = src[right_i];
                                     merge_two_kv_runs(src, dst, left_i, left_end, right_i + 1u64, right_end, out_i + 1u64, rem - 1u64)
                                 },
-                                _ -> {}
+                                false -> {}
                             }
                     }
             },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -773,7 +774,7 @@ machine add_clamped_kv(
     ensures result >= base && result <= limit {
     match delta <= limit - base {
         true -> base + delta,
-        _ -> limit
+        false -> limit
     }
 }
 
@@ -794,7 +795,7 @@ machine merge_pass_kv(
             merge_two_kv_runs(src, dst, start, mid, mid, right, start, right - start);
             merge_pass_kv(src, dst, len, width, right, rem - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -813,11 +814,11 @@ machine stable_mergesort_kv_loop(
             kv_slices_copy(@scratch[..], out, len, 0u64);
             let next_w: u64 = match width <= 500000u64 {
                 true -> width * 2u64,
-                _ -> len
+                false -> len
             };
             stable_mergesort_kv_loop(out, scratch, len, next_w, rem - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -840,17 +841,17 @@ machine compact_kv_slices_loop(
                         true -> {
                             out[write_i - 1u64] = cur;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     compact_kv_slices_loop(out, read_i + 1u64, write_i, len, last_wins)
                 },
-                _ -> {
+                false -> {
                     out[write_i] = cur;
                     compact_kv_slices_loop(out, read_i + 1u64, write_i + 1u64, len, last_wins)
                 }
             }
         },
-        _ -> write_i
+        false -> write_i
     }
 }
 
@@ -869,19 +870,19 @@ public machine build_kv_slices(
             kv_slices_copy(src, out, n, 0u64);
             match n <= 1u64 || kv_is_strictly_ascending(@out[..], n, 0u64) {
                 true -> KvBuildResult { ok: true, count: n },
-                _ -> {
+                false -> {
                     match !kv_is_non_decreasing(@out[..], n, 0u64) {
                         true -> {
                             stable_mergesort_kv_loop(out, scratch, n, 1u64, 24u64);
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     let compacted: u64 = compact_kv_slices_loop(out, 0u64, 0u64, n, last_wins);
                     KvBuildResult { ok: true, count: compacted }
                 }
             }
         },
-        _ -> KvBuildResult { ok: false, count: 0u64 }
+        false -> KvBuildResult { ok: false, count: 0u64 }
     }
 }
 
@@ -900,14 +901,14 @@ machine lookup_kv_slices_binary(
             let row: KvPair = rows[mid];
             match row.key == key {
                 true -> OptU64 { some: true, value: row.value },
-                _ ->
+                false ->
                     match row.key < key {
                         true -> lookup_kv_slices_binary(rows, key, mid + 1u64, hi, rem - 1u64),
-                        _ -> lookup_kv_slices_binary(rows, key, lo, mid, rem - 1u64)
+                        false -> lookup_kv_slices_binary(rows, key, lo, mid, rem - 1u64)
                     }
             }
         },
-        _ -> OptU64 { some: false, value: 0u64 }
+        false -> OptU64 { some: false, value: 0u64 }
     }
 }
 
@@ -921,6 +922,6 @@ public machine lookup_kv_slices(
     requires count <= rows.length {
     match key > 0u64 && key - 1u64 < count && rows[key - 1u64].key == key {
         true -> OptU64 { some: true, value: rows[key - 1u64].value },
-        _ -> lookup_kv_slices_binary(rows, key, 0u64, count, 64u64)
+        false -> lookup_kv_slices_binary(rows, key, 0u64, count, 64u64)
     }
 }

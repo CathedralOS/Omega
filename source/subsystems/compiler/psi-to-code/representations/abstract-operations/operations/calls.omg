@@ -95,7 +95,7 @@ public machine boundary_result_scalar(
 ) -> OptAbstractResult {
     transition res.kind == RESULT_SCALAR {
         true -> OptAbstractResult { some: true, result: res.scalar },
-        _ -> OptAbstractResult {
+        false -> OptAbstractResult {
                 some: false,
                 result: AbstractResult { value_id: 0u64, scalar_type_tag: 0u8 }
             }
@@ -107,7 +107,7 @@ public machine structural_call_result_scalar(
 ) -> OptAbstractResult {
     transition res.kind == RESULT_SCALAR {
         true -> OptAbstractResult { some: true, result: res.scalar },
-        _ -> OptAbstractResult {
+        false -> OptAbstractResult {
                 some: false,
                 result: AbstractResult { value_id: 0u64, scalar_type_tag: 0u8 }
             }
@@ -135,7 +135,7 @@ public machine sig_scalar_result(
 ) -> OptScalarType {
     transition sig.result_kind == RESULT_SCALAR {
         true -> OptScalarType { some: true, scalar_type_tag: sig.result_scalar_type },
-        _ -> OptScalarType { some: false, scalar_type_tag: 0u8 }
+        false -> OptScalarType { some: false, scalar_type_tag: 0u8 }
     }
 }
 
@@ -147,7 +147,7 @@ public machine structural_parameter_position(
     ensures result <= parameters.length {
     match place == 0u64 {
         true -> parameters.length,
-        _ -> scan(parameters, place, 0u64)
+        false -> scan(parameters, place, 0u64)
     }
 
     machine scan(
@@ -202,7 +202,7 @@ public machine call_source(
                 }
             }
         },
-        _ -> CallSourceResult { .. }
+        false -> CallSourceResult { .. }
     }
 
     machine copy_slice(
@@ -218,7 +218,7 @@ public machine call_source(
                 dst[dst_off + i] = src[i];
                 copy_slice(src, dst, dst_off, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

@@ -44,7 +44,7 @@ public machine vi_push(
                                         header: VirtualInterferencesHeader { run_count: header.run_count, edge_count: new_end }
                                     }
                                 },
-                                _ -> {
+                                false -> {
                                     transition header.run_count < lower_ids.length && header.run_count < run_ends.length {
                                         true -> {
                                             higher_ids[header.edge_count] = pair.higher;
@@ -55,13 +55,13 @@ public machine vi_push(
                                                 header: VirtualInterferencesHeader { run_count: header.run_count + 1u64, edge_count: new_end }
                                             }
                                         },
-                                        _ -> PushResult { ok: false, header: header }
+                                        false -> PushResult { ok: false, header: header }
                                     }
                                 }
                             }
                     }
                 },
-                _ -> {
+                false -> {
                     transition header.edge_count == 0u64 && header.run_count < lower_ids.length && header.run_count < run_ends.length {
                         true -> {
                             higher_ids[header.edge_count] = pair.higher;
@@ -72,12 +72,12 @@ public machine vi_push(
                                 header: VirtualInterferencesHeader { run_count: 1u64, edge_count: new_end }
                             }
                         },
-                        _ -> PushResult { ok: false, header: header }
+                        false -> PushResult { ok: false, header: header }
                     }
                 }
             }
         },
-        _ -> PushResult { ok: false, header: header }
+        false -> PushResult { ok: false, header: header }
     }
 }
 
@@ -100,16 +100,16 @@ machine partition_point_u64_le(
                             let rem: u64 = span - half;
                             transition rem >= 1u64 {
                                 true -> partition_point_u64_le(arr, target, mid + 1u64, rem - 1u64),
-                                _ -> lo
+                                false -> lo
                             }
                         },
-                        _ -> partition_point_u64_le(arr, target, lo, half)
+                        false -> partition_point_u64_le(arr, target, lo, half)
                     }
                 },
-                _ -> lo
+                false -> lo
             }
         },
-        _ -> lo
+        false -> lo
     }
 }
 
@@ -130,23 +130,23 @@ machine bsearch_u32_index(
                     let cur: u32 = arr[mid];
                     match cur == target {
                         true -> mid,
-                        _ ->
+                        false ->
                             match cur < target {
                                 true -> {
                                     let rem: u64 = span - half;
                                     transition rem >= 1u64 {
                                         true -> bsearch_u32_index(arr, target, mid + 1u64, rem - 1u64),
-                                        _ -> arr.length
+                                        false -> arr.length
                                     }
                                 },
-                                _ -> bsearch_u32_index(arr, target, lo, half)
+                                false -> bsearch_u32_index(arr, target, lo, half)
                             }
                     }
                 },
-                _ -> arr.length
+                false -> arr.length
             }
         },
-        _ -> arr.length
+        false -> arr.length
     }
 }
 
@@ -165,7 +165,7 @@ machine run_ends_strictly_valid(
             let end: u64 = run_ends[run];
             match prev_end < end && end <= edge_count {
                 true -> run_ends_strictly_valid(run_ends, run_count, edge_count, run + 1u64, end),
-                _ -> false
+                false -> false
             }
         }
     }
@@ -189,13 +189,13 @@ public machine vi_get(
                         found: true,
                         pair: |intf|::InterferencePair { lower: lower_ids[run], higher: higher_ids[index] }
                     },
-                _ -> PairLookupResult {
+                false -> PairLookupResult {
                         found: false,
                         pair: |intf|::InterferencePair { lower: 0u32, higher: 0u32 }
                     }
             }
         },
-        _ -> PairLookupResult {
+        false -> PairLookupResult {
                 found: false,
                 pair: |intf|::InterferencePair { lower: 0u32, higher: 0u32 }
             }
@@ -213,12 +213,12 @@ machine find_lower_run(
         true ->
             match lower_ids[probe] == lower {
                 true -> probe,
-                _ -> {
+                false -> {
                     let lowers: @[u32] = @lower_ids[0u64..run_count];
                     bsearch_u32_index(lowers, lower, 0u64, run_count)
                 }
             },
-        _ -> {
+        false -> {
             let lowers: @[u32] = @lower_ids[0u64..run_count];
             bsearch_u32_index(lowers, lower, 0u64, run_count)
         }
@@ -237,7 +237,7 @@ machine linear_contains_u32(
         true ->
             match arr[idx] == target {
                 true -> true,
-                _ -> linear_contains_u32(arr, target, idx + 1u64)
+                false -> linear_contains_u32(arr, target, idx + 1u64)
             }
     }
 }
@@ -258,7 +258,7 @@ machine vi_contains_linear_runs(
         true -> {
             let start: u64 = match run == 0u64 {
                 true -> 0u64,
-                _ -> run_ends[run - 1u64]
+                false -> run_ends[run - 1u64]
             };
             let end: u64 = run_ends[run];
             let matched_here: bool8 = match lower_ids[run] == pair.lower && start <= end && end <= edge_count && end <= higher_ids.length {
@@ -266,11 +266,11 @@ machine vi_contains_linear_runs(
                     let run_highers: @[u32] = @higher_ids[start..end];
                     linear_contains_u32(run_highers, pair.higher, 0u64)
                 },
-                _ -> false
+                false -> false
             };
             match matched_here {
                 true -> true,
-                _ -> vi_contains_linear_runs(lower_ids, run_ends, higher_ids, run_count, edge_count, pair, run + 1u64)
+                false -> vi_contains_linear_runs(lower_ids, run_ends, higher_ids, run_count, edge_count, pair, run + 1u64)
             }
         }
     }
@@ -288,7 +288,7 @@ public machine vi_contains_sorted(
 ) -> bool8 {
     transition pair.lower == pair.higher {
         true -> false,
-        _ -> {
+        false -> {
             transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count <= higher_ids.length && run_ends_strictly_valid(
                     run_ends,
                     header.run_count,
@@ -304,7 +304,7 @@ public machine vi_contains_sorted(
                                 true -> {
                                     let start: u64 = match run == 0u64 {
                                         true -> 0u64,
-                                        _ -> run_ends[run - 1u64]
+                                        false -> run_ends[run - 1u64]
                                     };
                                     let end: u64 = run_ends[run];
                                     transition start <= end && end <= header.edge_count && end <= higher_ids.length {
@@ -313,15 +313,15 @@ public machine vi_contains_sorted(
                                             let hit: u64 = bsearch_u32_index(run_highers, pair.higher, 0u64, run_highers.length);
                                             hit < run_highers.length
                                         },
-                                        _ -> true
+                                        false -> true
                                     }
                                 },
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> vi_contains_linear_runs(lower_ids, run_ends, higher_ids, header.run_count, header.edge_count, pair, 0u64)
+                        false -> vi_contains_linear_runs(lower_ids, run_ends, higher_ids, header.run_count, header.edge_count, pair, 0u64)
                     },
-                _ -> true
+                false -> true
             }
         }
     }
@@ -339,12 +339,12 @@ machine is_strictly_increasing_u32(
                 true ->
                     match arr[idx - 1u64] >= arr[idx] {
                         true -> false,
-                        _ -> is_strictly_increasing_u32(arr, idx + 1u64)
+                        false -> is_strictly_increasing_u32(arr, idx + 1u64)
                     },
-                _ -> is_strictly_increasing_u32(arr, idx + 1u64)
+                false -> is_strictly_increasing_u32(arr, idx + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -363,7 +363,7 @@ machine check_runs_strictly_sorted(
         true -> {
             let lower_ok: bool8 = match run > 0u64 {
                 true -> lower_ids[run - 1u64] < lower_ids[run],
-                _ -> true
+                false -> true
             };
             let end: u64 = run_ends[run];
             transition lower_ok && prev_end < end && end <= edge_count && end <= higher_ids.length {
@@ -371,13 +371,13 @@ machine check_runs_strictly_sorted(
                     let slice: @[u32] = @higher_ids[prev_end..end];
                     match is_strictly_increasing_u32(slice, 0u64) {
                         true -> check_runs_strictly_sorted(lower_ids, run_ends, higher_ids, run_count, edge_count, run + 1u64, end),
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> {
+        false -> {
             prev_end == edge_count
         }
     }
@@ -392,7 +392,7 @@ public machine vi_is_strictly_sorted(
 ) -> bool8 {
     transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count <= higher_ids.length {
         true -> check_runs_strictly_sorted(lower_ids, run_ends, higher_ids, header.run_count, header.edge_count, 0u64, 0u64),
-        _ -> false
+        false -> false
     }
 }
 
@@ -410,12 +410,12 @@ machine is_non_decreasing_u32(
                 true ->
                     match slice[element_index - 1u64] > slice[element_index] {
                         true -> false,
-                        _ -> is_non_decreasing_u32(slice, element_index + 1u64)
+                        false -> is_non_decreasing_u32(slice, element_index + 1u64)
                     },
-                _ -> is_non_decreasing_u32(slice, element_index + 1u64)
+                false -> is_non_decreasing_u32(slice, element_index + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -434,12 +434,12 @@ machine insert_u32_asc(
                     slice[position] = previous_value;
                     insert_u32_asc(slice, position - 1u64, key)
                 },
-                _ -> {
+                false -> {
                     slice[position] = key;
                 }
             }
         },
-        _ -> {
+        false -> {
             slice[0u64] = key;
         }
     }
@@ -464,13 +464,13 @@ machine insertion_sort_u32_slice(
                             insert_u32_asc(slice, previous_index, key);
                             insertion_sort_u32_slice(slice, element_index + 1u64)
                         },
-                        _ -> insertion_sort_u32_slice(slice, element_index + 1u64)
+                        false -> insertion_sort_u32_slice(slice, element_index + 1u64)
                     }
                 },
-                _ -> insertion_sort_u32_slice(slice, element_index + 1u64)
+                false -> insertion_sort_u32_slice(slice, element_index + 1u64)
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -491,10 +491,10 @@ machine heap_sift_down_u32(
                     let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match slice[right_child] > slice[left_child] {
                         true -> right_child,
-                        _ -> left_child
+                        false -> left_child
                     }
                 },
-                _ -> left_child
+                false -> left_child
             };
             transition largest_child > root_index && heap_length - largest_child < heap_length - root_index && slice[largest_child] > slice[root_index] {
                 true -> {
@@ -503,10 +503,10 @@ machine heap_sift_down_u32(
                     slice[largest_child] = root_value;
                     heap_sift_down_u32(slice, largest_child, heap_length)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -523,7 +523,7 @@ machine heapify_u32_loop(
             heap_sift_down_u32(slice, parent_index, total_length);
             heapify_u32_loop(slice, parent_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -543,7 +543,7 @@ machine heap_extract_u32_loop(
             heap_sift_down_u32(slice, 0u64, last_index);
             heap_extract_u32_loop(slice, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -555,10 +555,10 @@ machine sort_u32_slice(
         true -> {
             transition total_length <= SMALL_RUN_INSERTION_SORT_LIMIT {
                 true -> insertion_sort_u32_slice(slice, 1u64),
-                _ -> {
+                false -> {
                     match is_non_decreasing_u32(@slice[..], 0u64) {
                         true -> {},
-                        _ -> {
+                        false -> {
                             heapify_u32_loop(slice, total_length / 2u64);
                             heap_extract_u32_loop(slice, total_length)
                         }
@@ -566,7 +566,7 @@ machine sort_u32_slice(
                 }
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -589,14 +589,14 @@ machine compact_run_dedup(
                         true -> {
                             higher_ids[write_idx] = cur;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     compact_run_dedup(higher_ids, read_idx + 1u64, end, write_idx + 1u64, true, cur)
                 },
-                _ -> compact_run_dedup(higher_ids, read_idx + 1u64, end, write_idx, true, last_val)
+                false -> compact_run_dedup(higher_ids, read_idx + 1u64, end, write_idx, true, last_val)
             }
         },
-        _ -> write_idx
+        false -> write_idx
     }
 }
 
@@ -622,14 +622,14 @@ machine dedup_runs_in_place_loop(
                             run_ends[run] = end;
                             dedup_runs_in_place_loop(run_ends, higher_ids, run_count, edge_count, run + 1u64, end, end)
                         },
-                        _ -> {
+                        false -> {
                             match already_strict {
                                 true -> {},
-                                _ -> {
+                                false -> {
                                     let sub: @mutable [u32] = @mutable higher_ids[prev_end..end];
                                     match sub.length > 1u64 {
                                         true -> sort_u32_slice(sub),
-                                        _ -> {}
+                                        false -> {}
                                     };
                                 }
                             };
@@ -639,15 +639,15 @@ machine dedup_runs_in_place_loop(
                                     run_ends[run] = next_write;
                                     dedup_runs_in_place_loop(run_ends, higher_ids, run_count, edge_count, run + 1u64, end, next_write)
                                 },
-                                _ -> write_idx
+                                false -> write_idx
                             }
                         }
                     }
                 },
-                _ -> write_idx
+                false -> write_idx
             }
         },
-        _ -> write_idx
+        false -> write_idx
     }
 }
 
@@ -673,9 +673,9 @@ public machine vi_sort_and_dedup_strict_lowers_in_place(
                     let new_edges: u64 = dedup_runs_in_place_loop(run_ends, higher_ids, header.run_count, header.edge_count, 0u64, 0u64, 0u64);
                     VirtualInterferencesHeader { run_count: header.run_count, edge_count: new_edges }
                 },
-                _ -> header
+                false -> header
             }
         },
-        _ -> header
+        false -> header
     }
 }

@@ -77,12 +77,12 @@ public machine borrow_crossing_admissible(
 ) -> bool8 {
     transition !is_valid_borrow_access(granted_access) || !is_valid_borrow_access(requested_access) {
         true -> false,
-        _ -> {
+        false -> {
             let access_ok: bool8 = granted_access == requested_access || (granted_access == |ops|::ACCESS_EXCLUSIVE && (requested_access == |ops|::ACCESS_SHARED
                 || requested_access == |si|::ACCESS_WRITE_ONLY_BORROW));
             transition access_ok {
                 false -> false,
-                _ -> !(granted_access == |si|::ACCESS_WRITE_ONLY_BORROW && has_more_referents)
+                true -> !(granted_access == |si|::ACCESS_WRITE_ONLY_BORROW && has_more_referents)
             }
         }
     }
@@ -133,7 +133,7 @@ public machine scalar_access_within_storage(
 ) -> bool8 {
     transition root_is_descriptor_frame {
         true -> true,
-        _ -> |si|::runtime_span_within_storage(offset as u64, bytes as u64, elements, root_byte_size as u64)
+        false -> |si|::runtime_span_within_storage(offset as u64, bytes as u64, elements, root_byte_size as u64)
     }
 }
 
@@ -147,13 +147,13 @@ public machine whole_representation_length_scale(
 ) -> OptU64 {
     transition source_size == 0u64 || target_size == 0u64 || !is_power_of_two_u64(source_align) || !is_power_of_two_u64(target_align) {
         true -> OptU64 { some: false, value: 0u64 },
-        _ -> {
+        false -> {
             transition source_size % target_size != 0u64 {
                 true -> OptU64 { some: false, value: 0u64 },
-                _ -> {
+                false -> {
                     transition source_align < target_align || !layouts_match {
                         true -> OptU64 { some: false, value: 0u64 },
-                        _ -> OptU64 { some: true, value: source_size / target_size }
+                        false -> OptU64 { some: true, value: source_size / target_size }
                     }
                 }
             }
@@ -175,18 +175,18 @@ public machine apply_borrowed_element_index(
     requires !has_selector || geom.element_count < elements.length {
     let count: u64 = match has_selector {
         true -> 1u64,
-        _ -> 0u64
+        false -> 0u64
     };
     let indices_fit: bool8 = slot_indices_can_shift(@slots[..], 0u64, geom.pointer_slot_count, count);
     transition !indices_fit {
         true -> ApplyBorrowedResult { ok: false, geometry: geom },
-        _ -> {
+        false -> {
             transition geom.pointer_slot_count > 0u64 {
                 true -> {
                     let first: PointerSlot = slots[0u64];
                     transition first.byte_offset > 4294967295u32 - fixed_offset {
                         true -> ApplyBorrowedResult { ok: false, geometry: geom },
-                        _ -> {
+                        false -> {
                             shift_slot_indices(slots, 0u64, geom.pointer_slot_count, count);
                             let shifted_first: PointerSlot = slots[0u64];
                             slots[0u64] = PointerSlot {
@@ -199,10 +199,10 @@ public machine apply_borrowed_element_index(
                         }
                     }
                 },
-                _ -> {
+                false -> {
                     transition geom.byte_offset > 4294967295u32 - fixed_offset {
                         true -> ApplyBorrowedResult { ok: false, geometry: geom },
-                        _ -> finish(geom, slots, elements, geom.byte_offset + fixed_offset, has_selector, sel_el)
+                        false -> finish(geom, slots, elements, geom.byte_offset + fixed_offset, has_selector, sel_el)
                     }
                 }
             }
@@ -223,10 +223,10 @@ public machine apply_borrowed_element_index(
                 let ok_here: bool8 = s.indices_start <= 18446744073709551615u64 - delta && s.indices_end <= 18446744073709551615u64 - delta;
                 transition ok_here {
                     false -> false,
-                    _ -> slot_indices_can_shift(slots, i + 1u64, len, delta)
+                    true -> slot_indices_can_shift(slots, i + 1u64, len, delta)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -243,11 +243,11 @@ public machine apply_borrowed_element_index(
                 let s: PointerSlot = slots[i];
                 let new_start: u64 = match s.indices_start <= 18446744073709551615u64 - delta {
                     true -> s.indices_start + delta,
-                    _ -> s.indices_start
+                    false -> s.indices_start
                 };
                 let new_end: u64 = match s.indices_end <= 18446744073709551615u64 - delta {
                     true -> s.indices_end + delta,
-                    _ -> s.indices_end
+                    false -> s.indices_end
                 };
                 slots[i] = PointerSlot {
                     byte_offset: s.byte_offset,
@@ -257,7 +257,7 @@ public machine apply_borrowed_element_index(
                 };
                 shift_slot_indices(slots, i + 1u64, len, delta)
             },
-            _ -> done()
+            false -> done()
         }
     }
 
@@ -272,7 +272,7 @@ public machine apply_borrowed_element_index(
                 slots[idx] = slots[idx - 1u64];
                 shift_slots_right(slots, idx - 1u64)
             },
-            _ -> done()
+            false -> done()
         }
     }
 
@@ -287,7 +287,7 @@ public machine apply_borrowed_element_index(
                 elements[idx] = elements[idx - 1u64];
                 shift_elements_right(elements, idx - 1u64)
             },
-            _ -> done()
+            false -> done()
         }
     }
 
@@ -338,7 +338,7 @@ public machine apply_borrowed_element_index(
                 elements[0u64] = sel_el;
                 el_count + 1u64
             },
-            _ -> el_count
+            false -> el_count
         }
     }
 
@@ -374,20 +374,20 @@ public machine compute_collection_window(
         true -> {
             transition extent_kind != EXTENT_FIXED {
                 true -> fail_res,
-                _ -> {
+                false -> {
                     transition win_start > win_end {
                         true -> fail_res,
-                        _ -> {
+                        false -> {
                             transition win_end > extent_val {
                                 true -> fail_res,
-                                _ -> {
+                                false -> {
                                     let prod: |si|::MulU64Res = |si|::checked_mul_u64(win_start, element_stride as u64);
                                     transition prod.ok {
                                         false -> fail_res,
-                                        _ -> {
+                                        true -> {
                                             transition prod.value > 4294967295u64 {
                                                 true -> fail_res,
-                                                _ ->
+                                                false ->
                                                     finish_window(
                                                         prod.value as u32,
                                                         win_end - win_start,
@@ -411,7 +411,7 @@ public machine compute_collection_window(
                 }
             }
         },
-        _ -> {
+        false -> {
             transition extent_kind == EXTENT_LIVE_LENGTH {
                 true ->
                     finish_window(
@@ -427,7 +427,7 @@ public machine compute_collection_window(
                         base_offset,
                         selected_size
                     ),
-                _ -> {
+                false -> {
                     transition extent_kind == EXTENT_FIXED {
                         true ->
                             finish_window(
@@ -443,7 +443,7 @@ public machine compute_collection_window(
                                 base_offset,
                                 selected_size
                             ),
-                        _ -> {
+                        false -> {
                             transition extent_kind == EXTENT_STORED_LENGTH {
                                 true ->
                                     finish_window(
@@ -459,7 +459,7 @@ public machine compute_collection_window(
                                         base_offset,
                                         selected_size
                                     ),
-                                _ -> fail_res
+                                false -> fail_res
                             }
                         }
                     }
@@ -491,7 +491,7 @@ public machine compute_collection_window(
         };
         transition base_offset > 4294967295u32 - window_offset {
             true -> fail_res,
-            _ -> {
+            false -> {
                 let offset: u32 = base_offset + window_offset;
                 let size_res: |si|::MulU64Res = compute_storage_size(
                     storage_kind,
@@ -504,15 +504,15 @@ public machine compute_collection_window(
                 );
                 transition size_res.ok {
                     false -> fail_res,
-                    _ -> {
+                    true -> {
                         let win_off64: u64 = window_offset as u64;
                         transition size_res.value > 18446744073709551615u64 - win_off64 {
                             true -> fail_res,
-                            _ -> {
+                            false -> {
                                 let end: u64 = win_off64 + size_res.value;
                                 transition end > selected_size as u64 {
                                     true -> fail_res,
-                                    _ ->
+                                    false ->
                                         CollectionWindowResult {
                                             ok: true,
                                             offset: offset,
@@ -543,20 +543,20 @@ public machine compute_collection_window(
             true -> {
                 let sz: u64 = match out_extent_kind == EXTENT_STORED_LENGTH {
                     true -> 16u64,
-                    _ -> 8u64
+                    false -> 8u64
                 };
                 |si|::MulU64Res { ok: true, value: sz }
             },
-            _ -> {
+            false -> {
                 transition storage_kind == STORAGE_INLINE {
                     false -> |si|::MulU64Res { ok: false, value: 0u64 },
-                    _ -> {
+                    true -> {
                         transition has_rep_source_stride {
                             true -> |si|::checked_mul_u64(element_count, rep_source_stride),
-                            _ -> {
+                            false -> {
                                 transition has_rep {
                                     true -> |si|::MulU64Res { ok: true, value: element_count },
-                                    _ -> |si|::checked_mul_u64(element_count, element_stride as u64)
+                                    false -> |si|::checked_mul_u64(element_count, element_stride as u64)
                                 }
                             }
                         }
@@ -576,7 +576,7 @@ public machine case_projection_admissible(
     requires geom.pointer_slot_count <= slots.length {
     transition geom.selected != endpoint || !geom.readable || geom.element_count != 0u64 {
         true -> false,
-        _ -> no_scalar_descriptor(slots, 0u64, geom.pointer_slot_count)
+        false -> no_scalar_descriptor(slots, 0u64, geom.pointer_slot_count)
     }
 
     machine no_scalar_descriptor(
@@ -590,10 +590,10 @@ public machine case_projection_admissible(
             true -> {
                 transition slots[i].scalar_descriptor {
                     true -> false,
-                    _ -> no_scalar_descriptor(slots, i + 1u64, len)
+                    false -> no_scalar_descriptor(slots, i + 1u64, len)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

@@ -97,9 +97,9 @@ public machine fn_block_index_slice(
         true ->
             match block_ids[idx] == block_id {
                 true -> OptionalIndex { present: true, index: idx },
-                _ -> OptionalIndex { present: false, index: 0u64 }
+                false -> OptionalIndex { present: false, index: 0u64 }
             },
-        _ -> OptionalIndex { present: false, index: 0u64 }
+        false -> OptionalIndex { present: false, index: 0u64 }
     }
 }
 
@@ -134,10 +134,10 @@ public machine fn_ids_are_positions_slice(
             true -> {
                 transition (block_ids[i] as u64) == i {
                     true -> check_blocks(block_ids, i + 1u64, limit),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -152,10 +152,10 @@ public machine fn_ids_are_positions_slice(
             true -> {
                 transition (vregs[i].id as u64) == i {
                     true -> check_vregs(vregs, i + 1u64, limit),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -171,14 +171,14 @@ public machine fn_ids_are_positions_slice(
                 let non_empty: bool8 = param_blocks[i].row_count > 0u64;
                 let ordered: bool8 = match i > 0u64 {
                     true -> param_blocks[i - 1u64].block_id < param_blocks[i].block_id,
-                    _ -> true
+                    false -> true
                 };
                 transition non_empty && ordered {
                     true -> check_params(param_blocks, i + 1u64, limit),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -195,10 +195,10 @@ public machine fn_is_entry_register_header(
 ) -> bool8 {
     match reg.origin_kind == VREG_ORIGIN_ENTRY_PARAM || reg.origin_kind == VREG_ORIGIN_STRUCTURAL_PARAM {
         true -> true,
-        _ ->
+        false ->
             match reg.origin_kind == VREG_ORIGIN_ABI_TRANSPORT && reg.inst_id == 0u32 && reg.byte_offset == 0u32 {
                 true -> reg.has_entry_fixed_view && !reg.has_definition_site && f.has_structural_result && f.structural_result_place == reg.place_id,
-                _ -> false
+                false -> false
             }
     }
 }
@@ -233,7 +233,7 @@ machine clamp_page_len(
     ensures result <= SF_PAGE_SIZE {
     match raw <= SF_PAGE_SIZE {
         true -> raw,
-        _ -> SF_PAGE_SIZE
+        false -> SF_PAGE_SIZE
     }
 }
 
@@ -261,15 +261,15 @@ machine count_changed_page_entries(
         true -> {
             let same: bool8 = match e < b_len {
                 true -> cur_entries[cur_base + e].storage_id == base_entries[base_base + e].storage_id,
-                _ -> false
+                false -> false
             };
             let next_acc: u64 = match !same && acc < SF_PAGE_SIZE {
                 true -> acc + 1u64,
-                _ -> acc
+                false -> acc
             };
             count_changed_page_entries(cur_entries, cur_base, c_len, base_entries, base_base, b_len, e + 1u64, next_acc)
         },
-        _ -> acc
+        false -> acc
     }
 }
 
@@ -284,7 +284,7 @@ public machine functions_table_push_slice(
     let e_idx: u64 = n % SF_PAGE_SIZE;
     match n < entries.length && p_idx < page_metas.length && tbl.next_storage_id < 18446744073709551610u64 {
         false -> false,
-        _ -> {
+        true -> {
             let fn_sid: u64 = tbl.next_storage_id;
             tbl.next_storage_id = fn_sid + 1u64;
             match e_idx == 0u64 {
@@ -294,7 +294,7 @@ public machine functions_table_push_slice(
                     page_metas[p_idx] = FunctionPageMeta { page_storage_id: page_sid, len: 1u64 };
                     tbl.page_count = p_idx + 1u64;
                 },
-                _ -> {
+                false -> {
                     let prev_sid: u64 = page_metas[p_idx].page_storage_id;
                     page_metas[p_idx] = FunctionPageMeta { page_storage_id: prev_sid, len: e_idx + 1u64 };
                 }
@@ -320,12 +320,12 @@ public machine functions_table_replace_shared_slice(
     let p_idx: u64 = index / SF_PAGE_SIZE;
     match index < tbl.len && tbl.len <= entries.length && p_idx < page_metas.length && tbl.next_storage_id < 18446744073709551610u64 {
         false -> false,
-        _ -> {
+        true -> {
             let cur_sid: u64 = entries[index].storage_id;
             let cur_mid: u64 = entries[index].machine_id;
             match cur_sid == new_storage_id && cur_mid == machine_id {
                 true -> true,
-                _ -> {
+                false -> {
                     let page_sid: u64 = tbl.next_storage_id;
                     tbl.next_storage_id = page_sid + 1u64;
                     let page_len: u64 = page_metas[p_idx].len;
@@ -350,11 +350,11 @@ public machine functions_table_count_changed_since_slice(
 ) -> u64 {
     let p_limit: u64 = match cur_page_count <= cur_page_metas.length {
         true -> cur_page_count,
-        _ -> cur_page_metas.length
+        false -> cur_page_metas.length
     };
     let b_limit: u64 = match base_page_count <= base_page_metas.length {
         true -> base_page_count,
-        _ -> base_page_metas.length
+        false -> base_page_metas.length
     };
     scan_pages(cur_page_metas, cur_entries, base_page_metas, base_entries, 0u64, p_limit, b_limit, 0u64)
 
@@ -369,7 +369,7 @@ public machine functions_table_count_changed_since_slice(
         let rem: u64 = slice_len - base;
         match clamped <= rem {
             true -> clamped,
-            _ -> rem
+            false -> rem
         }
     }
 
@@ -396,7 +396,7 @@ public machine functions_table_count_changed_since_slice(
                             true ->
                                 match cur_page_metas[p].page_storage_id == base_page_metas[p].page_storage_id {
                                     true -> 0u64,
-                                    _ ->
+                                    false ->
                                         match page_base <= base_entries.length {
                                             false -> c_len,
                                             true -> {
@@ -405,13 +405,13 @@ public machine functions_table_count_changed_since_slice(
                                             }
                                         }
                                 },
-                            _ -> c_len
+                            false -> c_len
                         }
                     }
                 };
                 scan_pages(cur_page_metas, cur_entries, base_page_metas, base_entries, p + 1u64, p_limit, b_limit, acc +| delta)
             },
-            _ -> acc
+            false -> acc
         }
     }
 }
@@ -433,7 +433,7 @@ public machine functions_table_push(
     let n: u64 = tbl.len;
     match n < SF_MAX_FUNCTIONS && tbl.next_storage_id < 18446744073709551610u64 {
         false -> false,
-        _ -> {
+        true -> {
             let fn_sid: u64 = tbl.next_storage_id;
             tbl.next_storage_id = fn_sid + 1u64;
             let p_idx: u64 = n / SF_PAGE_SIZE;
@@ -446,7 +446,7 @@ public machine functions_table_push(
                     tbl.pages[p_idx].len = 0u64;
                     tbl.page_count = p_idx + 1u64;
                 },
-                _ -> {}
+                false -> {}
             };
             tbl.pages[p_idx].entries[e_idx] = FunctionSlotRef { machine_id: machine_id, storage_id: fn_sid };
             tbl.pages[p_idx].len = e_idx + 1u64;
@@ -466,13 +466,13 @@ public machine functions_table_replace_shared(
 ) -> bool8 {
     match index < tbl.len && tbl.len <= SF_MAX_FUNCTIONS && tbl.next_storage_id < 18446744073709551610u64 {
         false -> false,
-        _ -> {
+        true -> {
             let p_idx: u64 = index / SF_PAGE_SIZE;
             let e_idx: u64 = index % SF_PAGE_SIZE;
             let cur: FunctionSlotRef = tbl.pages[p_idx].entries[e_idx];
             match cur.storage_id == new_storage_id && cur.machine_id == machine_id {
                 true -> true,
-                _ -> {
+                false -> {
                     let page_sid: u64 = tbl.next_storage_id;
                     tbl.next_storage_id = page_sid + 1u64;
                     tbl.pages[p_idx].page_storage_id = page_sid;
@@ -490,11 +490,11 @@ public machine functions_table_count_changed_since(
 ) -> u64 {
     let p_limit: u64 = match cur.page_count <= SF_MAX_PAGES {
         true -> cur.page_count,
-        _ -> SF_MAX_PAGES
+        false -> SF_MAX_PAGES
     };
     let b_limit: u64 = match baseline.page_count <= SF_MAX_PAGES {
         true -> baseline.page_count,
-        _ -> SF_MAX_PAGES
+        false -> SF_MAX_PAGES
     };
     scan_pages(cur, baseline, 0u64, p_limit, b_limit, 0u64)
 
@@ -515,20 +515,20 @@ public machine functions_table_count_changed_since(
                     true ->
                         match cur.pages[p].page_storage_id == baseline.pages[p].page_storage_id {
                             true -> 0u64,
-                            _ -> {
+                            false -> {
                                 let b_len: u64 = clamp_page_len(baseline.pages[p].len);
                                 count_changed_page_entries(@cur.pages[p].entries[..], 0u64, c_len, @baseline.pages[p].entries[..], 0u64, b_len, 0u64, 0u64)
                             }
                         },
-                    _ -> c_len
+                    false -> c_len
                 };
                 let next_acc: u64 = match delta <= SF_MAX_FUNCTIONS - acc {
                     true -> acc + delta,
-                    _ -> SF_MAX_FUNCTIONS
+                    false -> SF_MAX_FUNCTIONS
                 };
                 scan_pages(cur, baseline, p + 1u64, p_limit, b_limit, next_acc)
             },
-            _ -> acc
+            false -> acc
         }
     }
 }

@@ -27,11 +27,11 @@ public machine find_block_index(
 ) -> |lp|::IndexLookup {
     let sorted_ok: bool8 = match blocks.length <= 1u64 {
         true -> true,
-        _ -> blocks_strictly_sorted(blocks, 1u64)
+        false -> blocks_strictly_sorted(blocks, 1u64)
     };
     transition !sorted_ok {
         true -> |lp|::IndexLookup { found: false, index: 0u64 },
-        _ -> {
+        false -> {
             transition block_id > 0u64 {
                 true -> {
                     let probe: u64 = block_id - 1u64;
@@ -39,13 +39,13 @@ public machine find_block_index(
                         true -> {
                             transition blocks[probe].block_id == block_id {
                                 true -> |lp|::IndexLookup { found: true, index: probe },
-                                _ -> bsearch(blocks, 0u64, blocks.length, block_id)
+                                false -> bsearch(blocks, 0u64, blocks.length, block_id)
                             }
                         },
-                        _ -> bsearch(blocks, 0u64, blocks.length, block_id)
+                        false -> bsearch(blocks, 0u64, blocks.length, block_id)
                     }
                 },
-                _ -> bsearch(blocks, 0u64, blocks.length, block_id)
+                false -> bsearch(blocks, 0u64, blocks.length, block_id)
             }
         }
     }
@@ -60,10 +60,10 @@ public machine find_block_index(
             true -> {
                 transition rows[i - 1u64].block_id < rows[i].block_id {
                     false -> false,
-                    _ -> blocks_strictly_sorted(rows, i + 1u64)
+                    true -> blocks_strictly_sorted(rows, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -85,18 +85,18 @@ public machine find_block_index(
                         let cur: u64 = rows[mid].block_id;
                         transition cur == target {
                             true -> |lp|::IndexLookup { found: true, index: mid },
-                            _ -> {
+                            false -> {
                                 transition cur < target {
                                     true -> bsearch(rows, mid + 1u64, span_m1 - half, target),
-                                    _ -> bsearch(rows, lo, half, target)
+                                    false -> bsearch(rows, lo, half, target)
                                 }
                             }
                         }
                     },
-                    _ -> |lp|::IndexLookup { found: false, index: 0u64 }
+                    false -> |lp|::IndexLookup { found: false, index: 0u64 }
                 }
             },
-            _ -> |lp|::IndexLookup { found: false, index: 0u64 }
+            false -> |lp|::IndexLookup { found: false, index: 0u64 }
         }
     }
 }
@@ -108,11 +108,11 @@ public machine find_structural_producers(
 ) -> ProducerSpan {
     let sorted_ok: bool8 = match sorted_rows.length <= 1u64 {
         true -> true,
-        _ -> rows_nondecreasing(sorted_rows, 1u64)
+        false -> rows_nondecreasing(sorted_rows, 1u64)
     };
     transition !sorted_ok {
         true -> ProducerSpan { start: 0u64, end: 0u64 },
-        _ -> {
+        false -> {
             let first: u64 = lower_bound(sorted_rows, 0u64, sorted_rows.length, place_id);
             let end: u64 = scan_end(sorted_rows, first, place_id);
             ProducerSpan { start: first, end: end }
@@ -129,10 +129,10 @@ public machine find_structural_producers(
             true -> {
                 transition rows[i - 1u64].place_id > rows[i].place_id {
                     true -> false,
-                    _ -> rows_nondecreasing(rows, i + 1u64)
+                    false -> rows_nondecreasing(rows, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -154,13 +154,13 @@ public machine find_structural_producers(
                         let mid: u64 = lo + half;
                         transition rows[mid].place_id < target {
                             true -> lower_bound(rows, mid + 1u64, span_m1 - half, target),
-                            _ -> lower_bound(rows, lo, half, target)
+                            false -> lower_bound(rows, lo, half, target)
                         }
                     },
-                    _ -> lo
+                    false -> lo
                 }
             },
-            _ -> lo
+            false -> lo
         }
     }
 
@@ -175,10 +175,10 @@ public machine find_structural_producers(
             true -> {
                 transition rows[i].place_id == target {
                     true -> scan_end(rows, i + 1u64, target),
-                    _ -> i
+                    false -> i
                 }
             },
-            _ -> i
+            false -> i
         }
     }
 }

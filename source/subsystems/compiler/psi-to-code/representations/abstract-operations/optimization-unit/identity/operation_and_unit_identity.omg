@@ -249,7 +249,7 @@ public machine encode_memory_ordering(
 ) -> bool8 {
     transition ord < MEM_ORD_NONE || ord > MEM_ORD_GLOBAL {
         true -> false,
-        _ -> {
+        false -> {
             |de|::dde_byte(enc, ord);
             true
         }
@@ -274,19 +274,19 @@ public machine encode_atomic_event(
         true -> {
             transition evt.fence_ord < ATOMIC_FENCE_RECEIVE || evt.fence_ord > ATOMIC_FENCE_RECEIVE_PUBLISH {
                 true -> false,
-                _ -> {
+                false -> {
                     |de|::dde_byte(enc, ATOMIC_EVT_FENCE);
                     |de|::dde_byte(enc, evt.fence_ord);
                     true
                 }
             }
         },
-        _ -> {
+        false -> {
             let s: u64 = evt.loc_raw_start as u64;
             let l: u64 = evt.loc_raw_len as u64;
             transition s > loc_raw_bytes.length || l > loc_raw_bytes.length - s {
                 true -> false,
-                _ -> {
+                false -> {
                     transition {
                         evt.kind == ATOMIC_EVT_LOAD -> {
                             |de|::dde_byte(enc, ATOMIC_EVT_LOAD);
@@ -294,7 +294,7 @@ public machine encode_atomic_event(
                             |de|::dde_raw(enc, @loc_raw_bytes[s..s + l]);
                             transition !encode_memory_ordering(enc, evt.ordering_a) {
                                 true -> false,
-                                _ -> encode_abstract_result(enc, evt.abstract_res)
+                                false -> encode_abstract_result(enc, evt.abstract_res)
                             }
                         },
                         evt.kind == ATOMIC_EVT_STORE -> {
@@ -303,7 +303,7 @@ public machine encode_atomic_event(
                             |de|::dde_raw(enc, @loc_raw_bytes[s..s + l]);
                             transition !encode_memory_ordering(enc, evt.ordering_a) {
                                 true -> false,
-                                _ -> {
+                                false -> {
                                     |de|::dde_u64(enc, evt.val_a);
                                     true
                                 }
@@ -312,14 +312,14 @@ public machine encode_atomic_event(
                         evt.kind == ATOMIC_EVT_RMW -> {
                             transition evt.rmw_op < ATOMIC_RMW_ADD || evt.rmw_op > ATOMIC_RMW_AND {
                                 true -> false,
-                                _ -> {
+                                false -> {
                                     |de|::dde_byte(enc, ATOMIC_EVT_RMW);
                                     |de|::dde_u64(enc, evt.loc_root);
                                     |de|::dde_raw(enc, @loc_raw_bytes[s..s + l]);
                                     |de|::dde_byte(enc, evt.rmw_op);
                                     transition !encode_memory_ordering(enc, evt.ordering_a) {
                                         true -> false,
-                                        _ -> {
+                                        false -> {
                                             |de|::dde_u64(enc, evt.val_a);
                                             encode_abstract_result(enc, evt.abstract_res)
                                         }
@@ -333,7 +333,7 @@ public machine encode_atomic_event(
                             |de|::dde_raw(enc, @loc_raw_bytes[s..s + l]);
                             transition !encode_memory_ordering(enc, evt.ordering_a) {
                                 true -> false,
-                                _ -> {
+                                false -> {
                                     |de|::dde_u64(enc, evt.val_a);
                                     encode_abstract_result(enc, evt.abstract_res)
                                 }
@@ -345,7 +345,7 @@ public machine encode_atomic_event(
                             |de|::dde_raw(enc, @loc_raw_bytes[s..s + l]);
                             transition !encode_memory_ordering(enc, evt.ordering_a) || !encode_memory_ordering(enc, evt.ordering_b) {
                                 true -> false,
-                                _ -> {
+                                false -> {
                                     |de|::dde_u64(enc, evt.val_a);
                                     |de|::dde_u64(enc, evt.val_b);
                                     encode_abstract_result(enc, evt.abstract_res)
@@ -356,13 +356,13 @@ public machine encode_atomic_event(
                             transition evt.cas_attempt < CAS_ATTEMPT_DECISIVE || evt.cas_attempt > CAS_ATTEMPT_SINGLE || evt.cas_obs < CAS_OBS_OBSERVING
                                     || evt.cas_obs > CAS_OBS_NON_OBSERVING || evt.cas_outcome < CAS_OUTCOME_EXCHANGE || evt.cas_outcome > CAS_OUTCOME_TRY_EXCHANGE_ONCE {
                                 true -> false,
-                                _ -> {
+                                false -> {
                                     |de|::dde_byte(enc, ATOMIC_EVT_CAS_ONCE);
                                     |de|::dde_u64(enc, evt.loc_root);
                                     |de|::dde_raw(enc, @loc_raw_bytes[s..s + l]);
                                     transition !encode_memory_ordering(enc, evt.ordering_a) || !encode_memory_ordering(enc, evt.ordering_b) {
                                         true -> false,
-                                        _ -> {
+                                        false -> {
                                             |de|::dde_u64(enc, evt.val_a);
                                             |de|::dde_u64(enc, evt.val_b);
                                             |de|::dde_raw(enc, outcome_raw_bytes);
@@ -394,7 +394,7 @@ machine encode_residency_sources_loop(
     terminates by end - idx {
     transition idx >= end {
         true -> true,
-        _ -> {
+        false -> {
             let src: WireResidencySource = sources[idx];
             transition {
                 src.kind == RES_SRC_INITIAL -> {
@@ -432,7 +432,7 @@ public machine encode_atomic_residency_edge(
             let l: u64 = edge.sources_len as u64;
             transition s > sources.length || l > sources.length - s {
                 true -> false,
-                _ -> {
+                false -> {
                     |de|::dde_byte(enc, RES_EDGE_ALTERNATIVES);
                     |de|::dde_u64(enc, l);
                     encode_residency_sources_loop(enc, sources, s, s + l)
@@ -460,7 +460,7 @@ public machine encode_packed_int_unary(
 ) -> bool8 {
     transition tag > 81u8 {
         true -> false,
-        _ -> {
+        false -> {
             |de|::dde_byte(enc, tag);
             encode_imm_if_needed(enc, packed_int_unary_has_imm(tag), imm);
             true
@@ -475,7 +475,7 @@ machine encode_imm_if_needed(
 ) {
     transition needed {
         true -> |de|::dde_byte(enc, imm),
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -487,19 +487,17 @@ public machine encode_packed_int_binary(
 ) -> bool8 {
     transition tag > 157u8 {
         true -> false,
-        _ -> {
+        false -> {
             |de|::dde_byte(enc, tag);
-            transition {
-                tag == 2u8 -> {
-                    |de|::dde_raw(enc, @shuffle_lanes[..]);
-                    true
-                },
-                tag == 67u8 || tag == 148u8 || tag == 149u8 -> {
-                    |de|::dde_byte(enc, imm);
-                    true
-                },
-                _ -> true
-            }
+            match tag == 2u8 {
+                true -> |de|::dde_raw(enc, @shuffle_lanes[..]),
+                false ->
+                    match tag == 67u8 || tag == 148u8 || tag == 149u8 {
+                        true -> |de|::dde_byte(enc, imm),
+                        false -> {}
+                    }
+            };
+            true
         }
     }
 }
@@ -511,7 +509,7 @@ public machine encode_packed_float_unary(
 ) -> bool8 {
     transition tag > 26u8 {
         true -> false,
-        _ -> {
+        false -> {
             |de|::dde_byte(enc, tag);
             encode_imm_if_needed(enc, tag == 7u8, control);
             true
@@ -525,7 +523,7 @@ public machine encode_packed_float_binary(
 ) -> bool8 {
     transition tag > 26u8 || tag == 3u8 || tag == 7u8 {
         true -> false,
-        _ -> {
+        false -> {
             |de|::dde_byte(enc, tag);
             true
         }
@@ -538,7 +536,7 @@ public machine encode_packed_int_ternary(
 ) -> bool8 {
     transition tag > 9u8 {
         true -> false,
-        _ -> {
+        false -> {
             |de|::dde_byte(enc, tag);
             true
         }
@@ -551,7 +549,7 @@ public machine encode_packed_float_ternary(
 ) -> bool8 {
     transition tag != 0u8 && tag != 3u8 && tag != 5u8 && tag != 6u8 && tag != 7u8 {
         true -> false,
-        _ -> {
+        false -> {
             |de|::dde_byte(enc, tag);
             true
         }
@@ -564,7 +562,7 @@ public machine encode_int_arithmetic(
 ) -> bool8 {
     transition arith.operator > ARITH_OP_REM || arith.policy > OVERFLOW_SATURATING {
         true -> false,
-        _ -> {
+        false -> {
             |de|::dde_byte(enc, arith.operator);
             |de|::dde_byte(enc, arith.policy);
             encode_opt_u64(enc, arith.has_obligation, arith.obligation_id);
@@ -583,7 +581,7 @@ machine encode_opt_u64(
             |de|::dde_byte(enc, 1u8);
             |de|::dde_u64(enc, val);
         },
-        _ -> |de|::dde_byte(enc, 0u8)
+        false -> |de|::dde_byte(enc, 0u8)
     }
 }
 
@@ -627,7 +625,7 @@ machine encode_ram_fields_loop(
     terminates by end - idx {
     transition idx >= end {
         true -> true,
-        _ -> {
+        false -> {
             let f: WireRamFieldCodec = fields[idx];
             |de|::dde_u32(enc, f.access_slot);
             |de|::dde_u64(enc, f.source_field);
@@ -639,10 +637,10 @@ machine encode_ram_fields_loop(
                     |de|::dde_u64(enc, f.structural_type);
                     encode_ram_fields_loop(enc, fields, idx + 1u64, end)
                 },
-                _ -> {
+                false -> {
                     transition !|pi|::encode_scalar_type(enc, f.logical_scalar) || !|pi|::encode_scalar_type(enc, f.stored_scalar) {
                         true -> false,
-                        _ -> encode_ram_fields_loop(enc, fields, idx + 1u64, end)
+                        false -> encode_ram_fields_loop(enc, fields, idx + 1u64, end)
                     }
                 }
             }
@@ -661,7 +659,7 @@ public machine encode_access_ref_backing(
             let l: u64 = b.fields_len as u64;
             transition s > fields.length || l > fields.length - s {
                 true -> false,
-                _ -> {
+                false -> {
                     |de|::dde_byte(enc, ACCESS_BACKING_ORDINARY_RAM);
                     |de|::dde_u64(enc, b.schema);
                     |de|::dde_u64(enc, b.carrier);
@@ -715,7 +713,7 @@ public machine encode_accepted_obligation_fact(
     transition fact.owner_kind > |iu|::FACT_OWNER_TERMINATOR || ps > prop_pool.length || pl > prop_pool.length - ps || (fact.has_scalar_receiving
             && (rs > recv_pool.length || rl > recv_pool.length - rs)) {
         true -> false,
-        _ -> {
+        false -> {
             |de|::dde_raw(enc, @fact.identity[..]);
             |de|::dde_u16(enc, fact.vocabulary_marker);
             |de|::dde_raw(enc, @fact.program_fingerprint[..]);
@@ -731,7 +729,7 @@ public machine encode_accepted_obligation_fact(
                     |de|::dde_bytes(enc, @recv_pool[rs..rs + rl]);
                     true
                 },
-                _ -> {
+                false -> {
                     |de|::dde_byte(enc, 0u8);
                     true
                 }
@@ -749,7 +747,7 @@ machine encode_seq_bounds_loop(
     terminates by rows.length - idx {
     transition idx >= rows.length {
         true -> {},
-        _ -> {
+        false -> {
             let r: WireOwnedSeqBound = rows[idx];
             |de|::dde_u64(enc, r.type_id);
             |de|::dde_u64(enc, r.bound);
@@ -767,7 +765,7 @@ machine encode_u64_ids_loop(
     terminates by ids.length - idx {
     transition idx >= ids.length {
         true -> {},
-        _ -> {
+        false -> {
             |de|::dde_u64(enc, ids[idx]);
             encode_u64_ids_loop(enc, ids, idx + 1u64)
         }
@@ -783,7 +781,7 @@ machine encode_exec_owners_loop(
     terminates by rows.length - idx {
     transition idx >= rows.length {
         true -> {},
-        _ -> {
+        false -> {
             let r: WireExecOwner = rows[idx];
             |de|::dde_u64(enc, r.type_id);
             |de|::dde_u32(enc, r.bytes);
@@ -802,7 +800,7 @@ machine encode_referents_loop(
     terminates by rows.length - idx {
     transition idx >= rows.length {
         true -> {},
-        _ -> {
+        false -> {
             let r: WireReferentRow = rows[idx];
             |de|::dde_u64(enc, r.id);
             |de|::dde_u32(enc, r.identity);
@@ -843,11 +841,11 @@ machine encode_accessor_ops_loop(
     terminates by end - idx {
     transition idx >= end {
         true -> true,
-        _ -> {
+        false -> {
             let op: WireAccessorOpRow = ops[idx];
             transition op.kind > ACCESSOR_SWAP {
                 true -> false,
-                _ -> {
+                false -> {
                     |de|::dde_u64(enc, op.boundary_id);
                     |de|::dde_byte(enc, op.kind);
                     encode_accessor_ops_loop(enc, ops, idx + 1u64, end)
@@ -869,13 +867,13 @@ machine encode_access_view_fields_loop(
     terminates by end - idx {
     transition idx >= end {
         true -> true,
-        _ -> {
+        false -> {
             let f: WireAccessViewFieldRow = fields[idx];
             let s: u64 = f.ops_start as u64;
             let l: u64 = f.ops_len as u64;
             transition s > ops.length || l > ops.length - s {
                 true -> false,
-                _ -> {
+                false -> {
                     |de|::dde_u32(enc, f.access_slot);
                     |de|::dde_u32(enc, f.view_field);
                     |de|::dde_u32(enc, f.schema_field);
@@ -883,7 +881,7 @@ machine encode_access_view_fields_loop(
                     |de|::dde_u64(enc, l);
                     transition !encode_accessor_ops_loop(enc, ops, s, s + l) {
                         true -> false,
-                        _ -> encode_access_view_fields_loop(enc, fields, ops, idx + 1u64, end)
+                        false -> encode_access_view_fields_loop(enc, fields, ops, idx + 1u64, end)
                     }
                 }
             }
@@ -902,13 +900,13 @@ machine encode_access_view_plans_loop(
     terminates by plans.length - idx {
     transition idx >= plans.length {
         true -> true,
-        _ -> {
+        false -> {
             let p: WireAccessViewPlanRow = plans[idx];
             let s: u64 = p.fields_start as u64;
             let l: u64 = p.fields_len as u64;
             transition s > fields.length || l > fields.length - s {
                 true -> false,
-                _ -> {
+                false -> {
                     |de|::dde_u64(enc, p.carrier);
                     |de|::dde_u64(enc, p.schema);
                     |de|::dde_u32(enc, p.view_identity);
@@ -919,7 +917,7 @@ machine encode_access_view_plans_loop(
                     |de|::dde_u64(enc, l);
                     transition !encode_access_view_fields_loop(enc, fields, ops, s, s + l) {
                         true -> false,
-                        _ -> encode_access_view_plans_loop(enc, plans, fields, ops, idx + 1u64)
+                        false -> encode_access_view_plans_loop(enc, plans, fields, ops, idx + 1u64)
                     }
                 }
             }

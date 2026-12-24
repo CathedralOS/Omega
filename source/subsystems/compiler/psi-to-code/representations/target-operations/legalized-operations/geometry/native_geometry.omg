@@ -48,42 +48,42 @@ public machine catalog_key_lt(
         true -> {
             a.decl_ptr < b.decl_ptr
         },
-        _ -> {
+        false -> {
             transition a.decl_len != b.decl_len {
                 true -> {
                     a.decl_len < b.decl_len
                 },
-                _ -> {
+                false -> {
                     transition a.seq_ptr != b.seq_ptr {
                         true -> {
                             a.seq_ptr < b.seq_ptr
                         },
-                        _ -> {
+                        false -> {
                             transition a.seq_len != b.seq_len {
                                 true -> {
                                     a.seq_len < b.seq_len
                                 },
-                                _ -> {
+                                false -> {
                                     transition a.pkg_ptr != b.pkg_ptr {
                                         true -> {
                                             a.pkg_ptr < b.pkg_ptr
                                         },
-                                        _ -> {
+                                        false -> {
                                             transition a.pkg_len != b.pkg_len {
                                                 true -> {
                                                     a.pkg_len < b.pkg_len
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     transition a.exec_ptr != b.exec_ptr {
                                                         true -> {
                                                             a.exec_ptr < b.exec_ptr
                                                         },
-                                                        _ -> {
+                                                        false -> {
                                                             transition a.exec_len != b.exec_len {
                                                                 true -> {
                                                                     a.exec_len < b.exec_len
                                                                 },
-                                                                _ -> {
+                                                                false -> {
                                                                     !a.disable_x86_vec128 && b.disable_x86_vec128
                                                                 }
                                                             }
@@ -112,17 +112,17 @@ public machine find_catalog_key(
     requires len <= keys.length {
     transition len == 0u64 {
         true -> CatalogLookup { found: false, index: 0u64 },
-        _ -> {
+        false -> {
             transition len == 1u64 {
                 true ->
                     match catalog_key_eq(keys[0u64], target) {
                         true -> CatalogLookup { found: true, index: 0u64 },
-                        _ -> CatalogLookup { found: false, index: 0u64 }
+                        false -> CatalogLookup { found: false, index: 0u64 }
                     },
-                _ -> {
+                false -> {
                     transition keys_strictly_sorted(keys, len, 1u64) {
                         false -> CatalogLookup { found: false, index: 0u64 },
-                        _ -> search(keys, 0u64, len, target)
+                        true -> search(keys, 0u64, len, target)
                     }
                 }
             }
@@ -140,10 +140,10 @@ public machine find_catalog_key(
             true -> {
                 transition catalog_key_lt(keys[i - 1u64], keys[i]) {
                     false -> false,
-                    _ -> keys_strictly_sorted(keys, len, i + 1u64)
+                    true -> keys_strictly_sorted(keys, len, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -165,7 +165,7 @@ public machine find_catalog_key(
                         let k: CatalogSliceKey = keys[mid];
                         transition catalog_key_eq(k, target) {
                             true -> CatalogLookup { found: true, index: mid },
-                            _ -> {
+                            false -> {
                                 transition catalog_key_lt(k, target) {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
@@ -175,14 +175,14 @@ public machine find_catalog_key(
                                             false -> CatalogLookup { found: false, index: 0u64 }
                                         }
                                     },
-                                    _ -> search(keys, low_index, half_span, target)
+                                    false -> search(keys, low_index, half_span, target)
                                 }
                             }
                         }
                     }
                 }
             },
-            _ -> CatalogLookup { found: false, index: 0u64 }
+            false -> CatalogLookup { found: false, index: 0u64 }
         }
     }
 }
@@ -206,10 +206,10 @@ public machine sort_structural_producers(
     requires len <= rows.length {
     transition len <= 1u64 {
         true -> {},
-        _ -> {
+        false -> {
             transition is_sorted(rows, len, 1u64) {
                 true -> {},
-                _ -> {
+                false -> {
                     heap_build(rows, len, len / 2u64);
                     heap_extract(rows, len);
                 }
@@ -228,10 +228,10 @@ public machine sort_structural_producers(
             true -> {
                 transition rows[i - 1u64].place_id > rows[i].place_id {
                     true -> false,
-                    _ -> is_sorted(rows, len, i + 1u64)
+                    false -> is_sorted(rows, len, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -317,7 +317,7 @@ public machine find_structural_producers_range(
     requires len <= rows.length {
     transition len <= 1u64 || rows_nondecreasing(rows, len, 1u64) {
         false -> ProducerRange { start: 0u64, len: 0u64 },
-        _ -> {
+        true -> {
             let first: u64 = lower_bound(rows, len, 0u64, len, place_id);
             let count: u64 = count_matching(rows, len, place_id, first, 0u64);
             ProducerRange { start: first, len: count }
@@ -333,10 +333,10 @@ public machine find_structural_producers_range(
         terminates by len - i {
         transition i < len {
             false -> true,
-            _ -> {
+            true -> {
                 transition rows[i - 1u64].place_id > rows[i].place_id {
                     true -> false,
-                    _ -> rows_nondecreasing(rows, len, i + 1u64)
+                    false -> rows_nondecreasing(rows, len, i + 1u64)
                 }
             }
         }
@@ -361,13 +361,13 @@ public machine find_structural_producers_range(
                         let mid: u64 = lo + half;
                         transition rows[mid].place_id < target {
                             true -> lower_bound(rows, limit, mid + 1u64, span_m1 - half, target),
-                            _ -> lower_bound(rows, limit, lo, half, target)
+                            false -> lower_bound(rows, limit, lo, half, target)
                         }
                     },
-                    _ -> lo
+                    false -> lo
                 }
             },
-            _ -> lo
+            false -> lo
         }
     }
 
@@ -384,10 +384,10 @@ public machine find_structural_producers_range(
             true -> {
                 transition rows[i].place_id == target {
                     true -> count_matching(rows, len, target, i + 1u64, acc + 1u64),
-                    _ -> acc
+                    false -> acc
                 }
             },
-            _ -> acc
+            false -> acc
         }
     }
 }

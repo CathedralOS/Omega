@@ -214,7 +214,7 @@ machine append_u64_compacting(
     let n: u64 = $count;
     transition n > arr.length {
         true -> BS_ERR_CAPACITY,
-        _ ->
+        false ->
             match n < arr.length {
                 true -> {
                     arr[n] = val;
@@ -257,13 +257,13 @@ machine collect_boundary_results_loop(
                     let st: u8 = append_u64_compacting(out_results, out_count, b.result_type_id);
                     transition st != BS_OK {
                         true -> st,
-                        _ -> collect_boundary_results_loop(boundaries, i + 1u64, out_results, out_count)
+                        false -> collect_boundary_results_loop(boundaries, i + 1u64, out_results, out_count)
                     }
                 },
-                _ -> collect_boundary_results_loop(boundaries, i + 1u64, out_results, out_count)
+                false -> collect_boundary_results_loop(boundaries, i + 1u64, out_results, out_count)
             }
         },
-        _ -> BS_OK
+        false -> BS_OK
     }
 }
 
@@ -288,16 +288,16 @@ machine collect_result_referents_loop(
                             let st: u8 = append_u64_compacting(out_roots, out_root_count, ty.referent_type_id);
                             transition st != BS_OK {
                                 true -> st,
-                                _ -> collect_result_referents_loop(types, results, result_count, i + 1u64, out_roots, out_root_count)
+                                false -> collect_result_referents_loop(types, results, result_count, i + 1u64, out_roots, out_root_count)
                             }
                         },
-                        _ -> collect_result_referents_loop(types, results, result_count, i + 1u64, out_roots, out_root_count)
+                        false -> collect_result_referents_loop(types, results, result_count, i + 1u64, out_roots, out_root_count)
                     }
                 },
-                _ -> collect_result_referents_loop(types, results, result_count, i + 1u64, out_roots, out_root_count)
+                false -> collect_result_referents_loop(types, results, result_count, i + 1u64, out_roots, out_root_count)
             }
         },
-        _ -> BS_OK
+        false -> BS_OK
     }
 }
 
@@ -316,10 +316,10 @@ machine insert_u64_slice_into_roots_loop(
             let st: u8 = append_u64_compacting(out_roots, out_root_count, src[start + i]);
             transition st != BS_OK {
                 true -> st,
-                _ -> insert_u64_slice_into_roots_loop(src, start, len, i + 1u64, out_roots, out_root_count)
+                false -> insert_u64_slice_into_roots_loop(src, start, len, i + 1u64, out_roots, out_root_count)
             }
         },
-        _ -> BS_OK
+        false -> BS_OK
     }
 }
 
@@ -342,10 +342,10 @@ machine collect_boundary_param_slice_loop(
             let st: u8 = append_u64_compacting(out_roots, out_root_count, p.structural_type_id);
             transition st != BS_OK {
                 true -> st,
-                _ -> collect_boundary_param_slice_loop(params, start, len, i + 1u64, needs_backing, out_roots, out_root_count)
+                false -> collect_boundary_param_slice_loop(params, start, len, i + 1u64, needs_backing, out_roots, out_root_count)
             }
         },
-        _ -> BS_OK
+        false -> BS_OK
     }
 }
 
@@ -366,21 +366,21 @@ machine collect_all_boundary_params_loop(
             let pl: u64 = b.params_len;
             transition ps > params.length {
                 true -> BS_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     transition pl > params.length - ps {
                         true -> BS_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             let st: u8 = collect_boundary_param_slice_loop(params, ps, pl, 0u64, needs_backing, out_roots, out_root_count);
                             transition st != BS_OK {
                                 true -> st,
-                                _ -> collect_all_boundary_params_loop(boundaries, params, bi + 1u64, needs_backing, out_roots, out_root_count)
+                                false -> collect_all_boundary_params_loop(boundaries, params, bi + 1u64, needs_backing, out_roots, out_root_count)
                             }
                         }
                     }
                 }
             }
         },
-        _ -> BS_OK
+        false -> BS_OK
     }
 }
 
@@ -403,18 +403,18 @@ machine collect_backing_functions_loop(
             let ml: u64 = f.mat_results_len;
             transition os > owned_param_types.length || ms > mat_result_types.length {
                 true -> BS_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     transition ol > owned_param_types.length - os || ml > mat_result_types.length - ms {
                         true -> BS_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             let st1: u8 = insert_u64_slice_into_roots_loop(owned_param_types, os, ol, 0u64, out_roots, out_root_count);
                             transition st1 != BS_OK {
                                 true -> st1,
-                                _ -> {
+                                false -> {
                                     let st2: u8 = insert_u64_slice_into_roots_loop(mat_result_types, ms, ml, 0u64, out_roots, out_root_count);
                                     transition st2 != BS_OK {
                                         true -> st2,
-                                        _ ->
+                                        false ->
                                             collect_backing_functions_loop(functions, owned_param_types, mat_result_types, fi + 1u64, out_roots, out_root_count)
                                     }
                                 }
@@ -424,7 +424,7 @@ machine collect_backing_functions_loop(
                 }
             }
         },
-        _ -> BS_OK
+        false -> BS_OK
     }
 }
 
@@ -439,10 +439,10 @@ machine find_type_entry_loop(
         true -> {
             transition types[i].id == type_id {
                 true -> i,
-                _ -> find_type_entry_loop(types, type_id, i + 1u64)
+                false -> find_type_entry_loop(types, type_id, i + 1u64)
             }
         },
-        _ -> types.length
+        false -> types.length
     }
 }
 
@@ -464,10 +464,10 @@ machine check_dense_ids_loop(
         true -> {
             transition types[i].id != i + 1u64 {
                 true -> false,
-                _ -> check_dense_ids_loop(types, i + 1u64)
+                false -> check_dense_ids_loop(types, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -488,10 +488,10 @@ machine seal_roots_loop(
             transition tidx < types.length && types[tidx].has_native_layout {
                 true ->
                     seal_roots_loop(types, roots, root_count, i + 1u64, layout_count + 1u64, mix_digest(mix_digest(digest_acc, tid), types[tidx].layout_digest)),
-                _ -> seal_roots_loop(types, roots, root_count, i + 1u64, layout_count, digest_acc)
+                false -> seal_roots_loop(types, roots, root_count, i + 1u64, layout_count, digest_acc)
             }
         },
-        _ -> AdmittedBorrowedStorageSummary {
+        false -> AdmittedBorrowedStorageSummary {
                 status: BS_OK,
                 root_count: root_count,
                 sealed_layout_count: layout_count,
@@ -513,7 +513,7 @@ public machine resolve_borrowed_storage(
                 sealed_layout_count: 0u64,
                 sealed_digest: 0u64
             },
-        _ -> {
+        false -> {
             let dense: bool8 = check_dense_ids_loop(types, 0u64);
             transition !dense {
                 true -> AdmittedBorrowedStorageSummary {
@@ -522,7 +522,7 @@ public machine resolve_borrowed_storage(
                         sealed_layout_count: 0u64,
                         sealed_digest: 0u64
                     },
-                _ -> seal_roots_loop(types, roots, root_count, 0u64, 0u64, 14695981039346656037u64)
+                false -> seal_roots_loop(types, roots, root_count, 0u64, 0u64, 14695981039346656037u64)
             }
         }
     }
@@ -547,7 +547,7 @@ public machine admit_borrowed_storage_from_plan_slice(
                 sealed_layout_count: 0u64,
                 sealed_digest: 0u64
             },
-        _ -> {
+        false -> {
             result_count = sort_dedup_u64(result_types_buf, result_count);
             mutable root_count: u64 = 0u64;
             let st_ref: u8 = maybe_collect_result_referents_and_results(types, @result_types_buf[..], result_count, roots_buf, @mutable root_count);
@@ -558,7 +558,7 @@ public machine admit_borrowed_storage_from_plan_slice(
                         sealed_layout_count: 0u64,
                         sealed_digest: 0u64
                     },
-                _ -> {
+                false -> {
                     mutable needs_backing: bool8 = false;
                     let st_bp: u8 = collect_all_boundary_params_loop(boundaries, boundary_params, 0u64, @mutable needs_backing, roots_buf, @mutable root_count);
                     transition st_bp != BS_OK {
@@ -568,7 +568,7 @@ public machine admit_borrowed_storage_from_plan_slice(
                                 sealed_layout_count: 0u64,
                                 sealed_digest: 0u64
                             },
-                        _ -> {
+                        false -> {
                             let st_bk: u8 = maybe_collect_backing(needs_backing, functions, owned_param_types, mat_result_types, roots_buf, @mutable root_count);
                             transition st_bk != BS_OK || root_count > roots_buf.length {
                                 true ->
@@ -578,7 +578,7 @@ public machine admit_borrowed_storage_from_plan_slice(
                                         sealed_layout_count: 0u64,
                                         sealed_digest: 0u64
                                     },
-                                _ -> {
+                                false -> {
                                     root_count = sort_dedup_u64(roots_buf, root_count);
                                     resolve_borrowed_storage(types, @roots_buf[..], root_count)
                                 }
@@ -622,11 +622,11 @@ machine maybe_collect_result_referents_and_results(
     requires result_count <= results.length {
     transition result_count == 0u64 {
         true -> BS_OK,
-        _ -> {
+        false -> {
             let st1: u8 = collect_result_referents_loop(types, results, result_count, 0u64, out_roots, out_root_count);
             transition st1 != BS_OK {
                 true -> st1,
-                _ -> insert_u64_slice_into_roots_loop(results, 0u64, result_count, 0u64, out_roots, out_root_count)
+                false -> insert_u64_slice_into_roots_loop(results, 0u64, result_count, 0u64, out_roots, out_root_count)
             }
         }
     }
@@ -642,6 +642,6 @@ machine maybe_collect_backing(
 ) -> u8 {
     transition needs_backing {
         true -> collect_backing_functions_loop(functions, owned_param_types, mat_result_types, 0u64, out_roots, out_root_count),
-        _ -> BS_OK
+        false -> BS_OK
     }
 }

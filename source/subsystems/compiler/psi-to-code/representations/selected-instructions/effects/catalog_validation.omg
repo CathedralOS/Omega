@@ -1388,7 +1388,7 @@ machine append_unique_slice(
                 push_unique_key_slice(out_keys, cursor, src[idx]);
                 loop (src, out_keys, cursor, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1413,7 +1413,7 @@ machine append_raw_slice(
                 push_raw_key_slice(out_keys, cursor, src[idx]);
                 loop (src, out_keys, cursor, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

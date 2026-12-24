@@ -9,40 +9,8 @@ use {function_identity}/function_identity.omg as fi;
 
 // Domain tag: "omega.native-publication-facts.v3\0" (34 bytes including trailing NUL).
 public const NATIVE_PUBLICATION_DOMAIN: [u8; 34] = [
-    111u8,
-    109u8,
-    101u8,
-    103u8,
-    97u8,
-    46u8,
-    110u8,
-    97u8,
-    116u8,
-    105u8,
-    118u8,
-    101u8,
-    45u8,
-    112u8,
-    117u8,
-    98u8,
-    108u8,
-    105u8,
-    99u8,
-    97u8,
-    116u8,
-    105u8,
-    111u8,
-    110u8,
-    45u8,
-    102u8,
-    97u8,
-    99u8,
-    116u8,
-    115u8,
-    46u8,
-    118u8,
-    51u8,
-    0u8
+    111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 110u8, 97u8, 116u8, 105u8, 118u8, 101u8, 45u8, 112u8, 117u8, 98u8, 108u8, 105u8, 99u8, 97u8, 116u8, 105u8, 111u8,
+    110u8, 45u8, 102u8, 97u8, 99u8, 116u8, 115u8, 46u8, 118u8, 51u8, 0u8
 ];
 
 // Entry custody error codes.
@@ -186,17 +154,17 @@ public machine entry_facts_selected_terminal_entry(
                 has_machine: false,
                 machine_id: 0u64
             },
-        _ -> {
+        false -> {
             transition !facts.has_deployment {
                 true -> SelectedEntryResult { error: ENTRY_OK, has_machine: false, machine_id: 0u64 },
-                _ -> {
+                false -> {
                     transition !facts.deployment.profile_ok {
                         true -> SelectedEntryResult {
                                 error: ENTRY_ERR_UNKNOWN_PROFILE,
                                 has_machine: false,
                                 machine_id: 0u64
                             },
-                        _ -> {
+                        false -> {
                             let has_real: bool8 = |tp|::profile_has_native_realization(facts.deployment.profile);
                             let real_target: |tp|::NativeTarget = |tp|::profile_native_target(facts.deployment.profile, host_target);
                             transition !has_real || !|tp|::native_target_eq(real_target, native_target) {
@@ -205,14 +173,14 @@ public machine entry_facts_selected_terminal_entry(
                                         has_machine: false,
                                         machine_id: 0u64
                                     },
-                                _ -> {
+                                false -> {
                                     transition !facts.deployment.machine_ok {
                                         true -> SelectedEntryResult {
                                                 error: ENTRY_ERR_MISSING_MACHINE,
                                                 has_machine: false,
                                                 machine_id: 0u64
                                             },
-                                        _ -> SelectedEntryResult {
+                                        false -> SelectedEntryResult {
                                                 error: ENTRY_OK,
                                                 has_machine: true,
                                                 machine_id: facts.deployment.machine_id
@@ -240,7 +208,7 @@ public machine entry_facts_admits_hosted_entry(
             let same_term: bool8 = |entry_contract|::terminal_id_eq(facts.deployment.terminal, identity);
             same_term && facts.deployment.profile_ok && facts.deployment.profile == profile && facts.deployment.machine_ok && facts.deployment.machine_id == entry
         },
-        _ -> {
+        false -> {
             facts.has_original_machine && facts.original_machine == entry
         }
     }
@@ -264,13 +232,13 @@ public machine entry_facts_native_execution_scope_for(
 ) -> ScopeCustodyResult {
     transition !facts.has_execution_scope {
         true -> ScopeCustodyResult { error: ENTRY_OK, has_scope: false },
-        _ -> {
+        false -> {
             transition !facts.has_deployment {
                 true -> ScopeCustodyResult { error: ENTRY_ERR_NO_SCOPE_CUSTODY, has_scope: false },
-                _ -> {
+                false -> {
                     transition !facts.deployment.profile_ok {
                         true -> ScopeCustodyResult { error: ENTRY_ERR_UNKNOWN_PROFILE, has_scope: false },
-                        _ -> {
+                        false -> {
                             let has_real: bool8 = |tp|::profile_has_native_realization(facts.deployment.profile);
                             let prof_target: |tp|::NativeTarget = |tp|::profile_native_target(facts.deployment.profile, host_target);
                             let same_self_term: bool8 = |entry_contract|::terminal_id_eq(facts.terminal, terminal);
@@ -283,7 +251,7 @@ public machine entry_facts_native_execution_scope_for(
                                 && facts.entry == entry && same_closure;
                             transition !all_match {
                                 true -> ScopeCustodyResult { error: ENTRY_ERR_SCOPE_MISMATCH, has_scope: false },
-                                _ -> ScopeCustodyResult { error: ENTRY_OK, has_scope: true }
+                                false -> ScopeCustodyResult { error: ENTRY_OK, has_scope: true }
                             }
                         }
                     }
@@ -300,7 +268,7 @@ public machine emission_facts_issue_target_audit(
 ) -> bool8 {
     transition facts.has_target_audit {
         true -> false,
-        _ -> {
+        false -> {
             facts.has_target_audit = true;
             facts.target_audit_token = fresh_token;
             true
@@ -354,13 +322,13 @@ public machine find_unique_primitive_local(
                     true -> {
                         transition seen {
                             true -> PrimitiveLocalLookup { found: false, index: 0u64 },
-                            _ -> scan(rows, place_id, i + 1u64, true, i)
+                            false -> scan(rows, place_id, i + 1u64, true, i)
                         }
                     },
-                    _ -> scan(rows, place_id, i + 1u64, seen, found_idx)
+                    false -> scan(rows, place_id, i + 1u64, seen, found_idx)
                 }
             },
-            _ -> PrimitiveLocalLookup { found: seen, index: found_idx }
+            false -> PrimitiveLocalLookup { found: seen, index: found_idx }
         }
     }
 }
@@ -373,7 +341,7 @@ public machine site_lt(
 ) -> bool8 {
     match a_kind != b_kind {
         true -> a_kind < b_kind,
-        _ -> a_id < b_id
+        false -> a_id < b_id
     }
 }
 
@@ -385,11 +353,11 @@ public machine publication_site_ordinal(
 ) -> OptU32 {
     let ordered: bool8 = match sites.length <= 1u64 {
         true -> true,
-        _ -> sites_strictly_ordered(sites, 1u64)
+        false -> sites_strictly_ordered(sites, 1u64)
     };
     transition !ordered {
         true -> OptU32 { some: false, value: 0u32 },
-        _ -> search(sites, 0u64, sites.length, kind, id)
+        false -> search(sites, 0u64, sites.length, kind, id)
     }
 
     machine sites_strictly_ordered(
@@ -402,10 +370,10 @@ public machine publication_site_ordinal(
             true -> {
                 transition site_lt(sites[i - 1u64].kind, sites[i - 1u64].id, sites[i].kind, sites[i].id) {
                     false -> false,
-                    _ -> sites_strictly_ordered(sites, i + 1u64)
+                    true -> sites_strictly_ordered(sites, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -428,7 +396,7 @@ public machine publication_site_ordinal(
                         let row: PublicationSiteRow = sites[mid];
                         transition row.kind == kind && row.id == id {
                             true -> OptU32 { some: true, value: row.ordinal },
-                            _ -> {
+                            false -> {
                                 transition site_lt(row.kind, row.id, kind, id) {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
@@ -438,14 +406,14 @@ public machine publication_site_ordinal(
                                             false -> OptU32 { some: false, value: 0u32 }
                                         }
                                     },
-                                    _ -> search(sites, low_index, half_span, kind, id)
+                                    false -> search(sites, low_index, half_span, kind, id)
                                 }
                             }
                         }
                     }
                 }
             },
-            _ -> OptU32 { some: false, value: 0u32 }
+            false -> OptU32 { some: false, value: 0u32 }
         }
     }
 }
@@ -471,7 +439,7 @@ public machine seal_publication_facts(
     let val_err: u8 = validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, 0u64);
     transition val_err != PUB_OK {
         true -> PublicationSealResult { error: val_err, identity: zero },
-        _ -> {
+        false -> {
             let dig: [u8; 32] = hash_publication(enc, functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, callable_catalog_bytes);
             PublicationSealResult { error: PUB_OK, identity: dig }
         }
@@ -492,31 +460,31 @@ public machine seal_publication_facts(
                 let f: PublicationFunctionSpan = functions[i];
                 let ordered_ok: bool8 = match i > 0u64 {
                     true -> functions[i - 1u64].machine_id < f.machine_id,
-                    _ -> true
+                    false -> true
                 };
                 transition !ordered_ok {
                     true -> PUB_ERR_FUNCTIONS_UNORDERED,
-                    _ -> {
+                    false -> {
                         let bounds_ok: bool8 = f.sites_start <= sites_pool.length && f.sites_len <= sites_pool.length - f.sites_start && f.literals_start <= literals_pool.length
                             && f.literals_len <= literals_pool.length - f.literals_start && f.calls_start <= calls_pool.length && f.calls_len <= calls_pool.length - f.calls_start;
                         transition !bounds_ok {
                             true -> PUB_ERR_BOUNDS,
-                            _ -> {
+                            false -> {
                                 let sites: @[PublicationSiteRow] = sites_pool[f.sites_start..f.sites_start + f.sites_len];
                                 let s_err: u8 = validate_sites(sites, f.operation_count, 0u64);
                                 transition s_err != PUB_OK {
                                     true -> s_err,
-                                    _ -> {
+                                    false -> {
                                         let calls: @[PublicationCallTargetRow] = calls_pool[f.calls_start..f.calls_start + f.calls_len];
                                         let c_err: u8 = validate_calls(calls, sites, 0u64);
                                         transition c_err != PUB_OK {
                                             true -> c_err,
-                                            _ -> {
+                                            false -> {
                                                 let lits: @[PublicationLiteralRow] = literals_pool[f.literals_start..f.literals_start + f.literals_len];
                                                 let l_err: u8 = validate_literals(lits, literal_bytes_pool, sites, 0u64);
                                                 transition l_err != PUB_OK {
                                                     true -> l_err,
-                                                    _ -> validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, i + 1u64)
+                                                    false -> validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, i + 1u64)
                                                 }
                                             }
                                         }
@@ -527,7 +495,7 @@ public machine seal_publication_facts(
                     }
                 }
             },
-            _ -> PUB_OK
+            false -> PUB_OK
         }
     }
 
@@ -544,24 +512,24 @@ public machine seal_publication_facts(
                 let kind_ok: bool8 = row.kind == PROV_OPERATION || row.kind == PROV_EDGE;
                 transition !kind_ok {
                     true -> PUB_ERR_INVALID_TAG,
-                    _ -> {
+                    false -> {
                         let ord_ok: bool8 = match i > 0u64 {
                             true -> site_lt(sites[i - 1u64].kind, sites[i - 1u64].id, row.kind, row.id),
-                            _ -> true
+                            false -> true
                         };
                         transition !ord_ok {
                             true -> PUB_ERR_SITES_UNORDERED,
-                            _ -> {
+                            false -> {
                                 transition row.ordinal >= op_count {
                                     true -> PUB_ERR_ORDINAL_OOB,
-                                    _ -> validate_sites(sites, op_count, i + 1u64)
+                                    false -> validate_sites(sites, op_count, i + 1u64)
                                 }
                             }
                         }
                     }
                 }
             },
-            _ -> PUB_OK
+            false -> PUB_OK
         }
     }
 
@@ -578,19 +546,19 @@ public machine seal_publication_facts(
                 let kind_ok: bool8 = row.target_kind == CALL_TARGET_MACHINE || row.target_kind == CALL_TARGET_CALLABLE;
                 transition !kind_ok {
                     true -> PUB_ERR_INVALID_TAG,
-                    _ -> {
+                    false -> {
                         let ord_ok: bool8 = match i > 0u64 {
                             true -> calls[i - 1u64].operation_id < row.operation_id,
-                            _ -> true
+                            false -> true
                         };
                         transition !ord_ok || !publication_site_ordinal(sites, PROV_OPERATION, row.operation_id).some {
                             true -> PUB_ERR_CALLS_INVALID,
-                            _ -> validate_calls(calls, sites, i + 1u64)
+                            false -> validate_calls(calls, sites, i + 1u64)
                         }
                     }
                 }
             },
-            _ -> PUB_OK
+            false -> PUB_OK
         }
     }
 
@@ -607,20 +575,20 @@ public machine seal_publication_facts(
                 let row: PublicationLiteralRow = lits[i];
                 let ord_ok: bool8 = match i > 0u64 {
                     true -> lits[i - 1u64].operation_id < row.operation_id,
-                    _ -> true
+                    false -> true
                 };
                 transition !ord_ok {
                     true -> PUB_ERR_LITERALS_UNORDERED,
-                    _ -> {
+                    false -> {
                         transition !publication_site_ordinal(sites, PROV_OPERATION, row.operation_id).some {
                             true -> PUB_ERR_LITERAL_NO_SITE,
-                            _ -> {
+                            false -> {
                                 transition !is_valid_literal_alignment(row.alignment) {
                                     true -> PUB_ERR_LITERAL_ALIGNMENT,
-                                    _ -> {
+                                    false -> {
                                         transition row.bytes_start > bytes_pool.length || row.bytes_len > bytes_pool.length - row.bytes_start {
                                             true -> PUB_ERR_BOUNDS,
-                                            _ -> validate_literals(lits, bytes_pool, sites, i + 1u64)
+                                            false -> validate_literals(lits, bytes_pool, sites, i + 1u64)
                                         }
                                     }
                                 }
@@ -629,7 +597,7 @@ public machine seal_publication_facts(
                     }
                 }
             },
-            _ -> PUB_OK
+            false -> PUB_OK
         }
     }
 
@@ -671,7 +639,7 @@ public machine seal_publication_facts(
                 hash_func_calls(enc, calls_pool, f.calls_start, f.calls_len);
                 hash_funcs(enc, functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, i + 1u64)
             },
-            _ -> done()
+            false -> done()
         }
 
         machine done() {
@@ -691,10 +659,10 @@ public machine seal_publication_facts(
                         |de|::dde_u64(enc, len);
                         hash_sites(enc, sites_pool[start..start + len], 0u64)
                     },
-                    _ -> done()
+                    false -> done()
                 }
             },
-            _ -> done()
+            false -> done()
         }
 
         machine done() {
@@ -715,10 +683,10 @@ public machine seal_publication_facts(
                         |de|::dde_u64(enc, len);
                         hash_literals(enc, literals_pool[start..start + len], literal_bytes_pool, 0u64)
                     },
-                    _ -> done()
+                    false -> done()
                 }
             },
-            _ -> done()
+            false -> done()
         }
 
         machine done() {
@@ -738,10 +706,10 @@ public machine seal_publication_facts(
                         |de|::dde_u64(enc, len);
                         hash_calls(enc, calls_pool[start..start + len], 0u64)
                     },
-                    _ -> done()
+                    false -> done()
                 }
             },
-            _ -> done()
+            false -> done()
         }
 
         machine done() {
@@ -763,7 +731,7 @@ public machine seal_publication_facts(
                 |de|::dde_u32(enc, row.ordinal);
                 hash_sites(enc, sites, i + 1u64)
             },
-            _ -> done()
+            false -> done()
         }
 
         machine done() {
@@ -782,10 +750,10 @@ public machine seal_publication_facts(
                     true -> {
                         |de|::dde_bytes(enc, bytes_pool[start..start + len]);
                     },
-                    _ -> done()
+                    false -> done()
                 }
             },
-            _ -> done()
+            false -> done()
         }
 
         machine done() {
@@ -809,7 +777,7 @@ public machine seal_publication_facts(
                 hash_lit_bytes(enc, bytes_pool, row.bytes_start, row.bytes_len);
                 hash_literals(enc, lits, bytes_pool, i + 1u64)
             },
-            _ -> done()
+            false -> done()
         }
 
         machine done() {
@@ -825,7 +793,7 @@ public machine seal_publication_facts(
             true -> {
                 |de|::dde_u64(enc, contract_id);
             },
-            _ -> done()
+            false -> done()
         }
 
         machine done() {
@@ -848,7 +816,7 @@ public machine seal_publication_facts(
                 hash_call_contract(enc, row.target_kind, row.contract_id);
                 hash_calls(enc, calls, i + 1u64)
             },
-            _ -> done()
+            false -> done()
         }
 
         machine done() {
