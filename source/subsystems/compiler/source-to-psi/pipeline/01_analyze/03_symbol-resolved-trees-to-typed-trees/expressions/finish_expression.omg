@@ -234,9 +234,12 @@ machine finish_expression_type(
                                             |tside|::TYPE_NONE
                                         },
                                         false -> {
-                                            match work.kind != |work|::WORK_PATTERN_FINISH && |tside|::is_variant(typed, sym) {
+                                            match |tside|::is_variant(typed, sym) {
                                                 true -> {
-                                                    |calls|::check_case_arity(sym, 0, false, span_start, span_end, typed);
+                                                    match work.kind != |work|::WORK_PATTERN_FINISH {
+                                                        true -> |calls|::check_case_arity(sym, 0, false, span_start, span_end, typed),
+                                                        false -> {}
+                                                    };
                                                     applied_variant_type(tables, resolved, sym, sym_ty, application, typed)
                                                 },
                                                 false -> sym_ty
@@ -499,8 +502,12 @@ machine finish_expression_type(
                                         true -> |tside|::REF_ACCESS_MUTABLE,
                                         false -> |tside|::REF_ACCESS_SHARED
                                     };
+                                    let val_idx: u64 = expression.value.arena_index as u64;
+                                    let policy_value_cast: bool8 = kind == |tside|::TY_KIND_POLICY_INTEGER && expression.form.tag == |semantics|::CAST_FORM_VALUE
+                                        && val_idx > 0u64 && val_idx <= tables.expressions.nodes.length && (tables.expressions.nodes[val_idx - 1u64] in |exprs|::ExpressionNode::Name
+                                        || tables.expressions.nodes[val_idx - 1u64] in |exprs|::ExpressionNode::Cast);
                                     match {
-                                        src_ty == |tside|::TYPE_NONE || dst_ty == |tside|::TYPE_NONE || kind == |tside|::TY_KIND_POLICY_INTEGER || invalid_proof || (recast && !|compatibility|::view_recast_admitted(@typed.pool, expression, src_ty, dst_ty)) -> {
+                                        src_ty == |tside|::TYPE_NONE || dst_ty == |tside|::TYPE_NONE || policy_value_cast || invalid_proof || (recast && !|compatibility|::view_recast_admitted(@typed.pool, expression, src_ty, dst_ty)) -> {
                                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_CAST, span_start, span_end, dst_ty, src_ty);
                                             |tside|::TYPE_NONE
                                         },
