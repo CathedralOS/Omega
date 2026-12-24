@@ -28,6 +28,7 @@ pub(super) fn frame_permissions(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn validate_preservation_writes(
     machine: &ExitRowRequirements,
     unit_pool: &[RegisterUnitId],
@@ -40,7 +41,52 @@ pub(super) fn validate_preservation_writes(
     modified_callee_saved: &mut UnitSet,
     encoded: &machine_code::SelectedFormEncodedRowStore,
 ) -> Result<(), WholeFunctionExitContractError> {
+    let empty_stack = UnitSet::default();
+    let mut unused_addrs = [0usize; 0];
+    validate_writes_and_check_stack(
+        machine,
+        unit_pool,
+        encoding,
+        callee_saved,
+        link_units,
+        &empty_stack,
+        allowed_callee_saved,
+        allow_link_write,
+        instruction,
+        modified_callee_saved,
+        encoded,
+        None,
+        &mut unused_addrs,
+        false,
+    )?;
+    Ok(())
+}
+
+/// Combined single-pass preservation + stack-unit check using `clean_footprint_addrs`
+/// (which holds only footprints whose implicit defs/clobbers are all `< 128` and
+/// disjoint from `callee_saved | link_units | stack_units`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn validate_writes_and_check_stack(
+    machine: &ExitRowRequirements,
+    unit_pool: &[RegisterUnitId],
+    encoding: &ExitInstructionEncoding,
+    callee_saved: &UnitSet,
+    link_units: &UnitSet,
+    stack_units: &UnitSet,
+    allowed_callee_saved: &UnitSet,
+    allow_link_write: bool,
+    instruction: SelectedInstructionId,
+    modified_callee_saved: &mut UnitSet,
+    encoded: &machine_code::SelectedFormEncodedRowStore,
+    fast_restricted_low: Option<u128>,
+    clean_footprint_addrs: &mut [usize],
+    check_stack_writes: bool,
+) -> Result<bool, WholeFunctionExitContractError> {
+    let mut touches_stack = false;
     let mut validate = |unit: &RegisterUnitId| {
+        if check_stack_writes && stack_units.contains(unit) {
+            touches_stack = true;
+        }
         if callee_saved.contains(unit) {
             if !allowed_callee_saved.contains(unit) {
                 return Err(WholeFunctionExitContractError::CalleeSavedWrite {
@@ -57,17 +103,48 @@ pub(super) fn validate_preservation_writes(
         }
         Ok(())
     };
-    let defs_start = machine.unit_defs.start as usize;
-    let defs_end = defs_start + machine.unit_defs.len as usize;
-    let clobbers_start = machine.unit_clobbers.start as usize;
-    let clobbers_end = clobbers_start + machine.unit_clobbers.len as usize;
-    for unit in unit_pool[defs_start..defs_end]
-        .iter()
-        .chain(&unit_pool[clobbers_start..clobbers_end])
-    {
-        validate(unit)?;
+    if machine.unit_defs.len != 0 {
+        let defs_start = machine.unit_defs.start as usize;
+        let defs_end = defs_start + machine.unit_defs.len as usize;
+        for unit in &unit_pool[defs_start..defs_end] {
+            validate(unit)?;
+        }
+    }
+    if machine.unit_clobbers.len != 0 {
+        let clobbers_start = machine.unit_clobbers.start as usize;
+        let clobbers_end = clobbers_start + machine.unit_clobbers.len as usize;
+        for unit in &unit_pool[clobbers_start..clobbers_end] {
+            validate(unit)?;
+        }
     }
     if let Some(footprint) = encoded.footprint(encoding.footprint) {
+        if footprint.implicit_defs.is_empty() && footprint.implicit_clobbers.is_empty() {
+            return Ok(touches_stack);
+        }
+        if let Some(restricted_low) = fast_restricted_low
+            && !clean_footprint_addrs.is_empty()
+        {
+            let addr = std::ptr::from_ref(footprint) as usize;
+            let slot = (addr >> 4) & (clean_footprint_addrs.len() - 1);
+            if clean_footprint_addrs[slot] == addr {
+                return Ok(touches_stack);
+            }
+            let mut all_clean_low = true;
+            for unit in footprint
+                .implicit_defs
+                .iter()
+                .chain(&footprint.implicit_clobbers)
+            {
+                if (unit.0 as usize) >= 128 || (restricted_low & (1u128 << unit.0)) != 0 {
+                    all_clean_low = false;
+                }
+                validate(unit)?;
+            }
+            if all_clean_low {
+                clean_footprint_addrs[slot] = addr;
+            }
+            return Ok(touches_stack);
+        }
         for unit in footprint
             .implicit_defs
             .iter()
@@ -76,7 +153,7 @@ pub(super) fn validate_preservation_writes(
             validate(unit)?;
         }
     }
-    Ok(())
+    Ok(touches_stack)
 }
 
 pub(super) fn validate_internal_call(
@@ -616,19 +693,24 @@ pub(super) fn validate_current_non_return(
                 .ok_or(InstructionRosterMismatch(instruction))?
         }
     };
-    if effects.stack != expected_effects.stack {
-        return Err(NonReturnStackEffect(instruction));
+    if !std::ptr::eq(effects, expected_effects) {
+        if effects.stack != expected_effects.stack {
+            return Err(NonReturnStackEffect(instruction));
+        }
+        if effects.memory != expected_effects.memory {
+            return Err(NonReturnMemoryEffect(instruction));
+        }
+        if effects.control != expected_control {
+            return Err(NonReturnControlEffect(instruction));
+        }
+        if effects != expected_effects {
+            return Err(InstructionRosterMismatch(instruction));
+        }
     }
-    if effects.memory != expected_effects.memory
-        || encoded.address(encoding.address) != encoded.address(expected.address)
+    if encoding.address != expected.address
+        && encoded.address(encoding.address) != encoded.address(expected.address)
     {
         return Err(NonReturnMemoryEffect(instruction));
-    }
-    if effects.control != expected_control {
-        return Err(NonReturnControlEffect(instruction));
-    }
-    if effects != expected_effects {
-        return Err(InstructionRosterMismatch(instruction));
     }
     Ok(())
 }
