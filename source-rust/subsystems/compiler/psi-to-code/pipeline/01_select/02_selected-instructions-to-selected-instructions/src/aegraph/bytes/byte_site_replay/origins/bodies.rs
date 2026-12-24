@@ -233,13 +233,13 @@ pub(super) fn inventory<'input>(
             if let Some(target) = direct(call)
                 && call.origin.site.starts_with("Operation(")
             {
-                original.push((caller, call.origin.site.clone(), target));
+                original.push((caller, call.origin.site.as_ref(), target));
             } else {
                 other_calls += 1;
             }
             if direct(call).is_none_or(|target| index(output, target).is_some()) {
                 add_occurrences(&mut remaining_calls, copies.max(1), 1);
-                unmatched.push((caller, call.origin.site.as_str(), copies.max(1)));
+                unmatched.push((caller, call.origin.site.as_ref(), copies.max(1)));
             }
         }
         if copies == 0 {
@@ -260,8 +260,13 @@ pub(super) fn inventory<'input>(
         selected += function.operations.len();
         add_occurrences(&mut expanded, copies, function.operations.len());
     }
-    assert_eq!(
-        original, expected,
+    assert!(
+        original
+            .iter()
+            .copied()
+            .eq(expected
+                .iter()
+                .map(|(caller, site, target)| (*caller, site.as_str(), *target))),
         "selected direct calls disagree with sealed Psi"
     );
     assert_eq!(
@@ -293,13 +298,14 @@ pub(super) fn inventory<'input>(
                 .all(|(machine, _)| index(output, *machine).is_none())
             {
                 let (caller, site) = match call.origin.path.last() {
-                    Some((machine, operation)) => {
-                        (*machine, format!("Operation(OperationId({operation}))"))
-                    }
-                    None => (body.machine, call.origin.site.clone()),
+                    Some((machine, operation)) => (
+                        *machine,
+                        std::borrow::Cow::Owned(format!("Operation(OperationId({operation}))")),
+                    ),
+                    None => (body.machine, std::borrow::Cow::Borrowed(&*call.origin.site)),
                 };
                 let position = unmatched
-                    .binary_search_by_key(&(caller, site.as_str()), |&(machine, site, _)| {
+                    .binary_search_by_key(&(caller, site.as_ref()), |&(machine, site, _)| {
                         (machine, site)
                     })
                     .expect("unaccounted published call");
@@ -319,7 +325,7 @@ pub(super) fn inventory<'input>(
         if count > 0 {
             let call = occurrences(before, serial, caller)
                 .iter()
-                .find(|call| call.origin.site == site)
+                .find(|call| call.origin.site.as_ref() == site)
                 .unwrap();
             if let Some(leaf) = direct(call) {
                 deficits.push((caller, site, leaf, count));
@@ -482,7 +488,7 @@ mod tests {
                 site: "Operation(OperationId(1))".into(),
                 path: Vec::new(),
             },
-            target: format!("Machine(MachineId({target}))"),
+            target: format!("Machine(MachineId({target}))").into(),
             payload: [0; 32],
             arguments: None,
         }

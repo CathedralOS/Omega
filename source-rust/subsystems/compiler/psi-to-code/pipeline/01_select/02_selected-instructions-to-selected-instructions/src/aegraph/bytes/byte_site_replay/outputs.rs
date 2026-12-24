@@ -6,10 +6,11 @@ use super::{
     bindings::{CallSource, Definition, Input},
     visits::{ScalarInput, ScalarOrigin, Visits},
 };
+use std::{path::Path, sync::Arc};
 
 #[derive(Default)]
 pub(super) struct Audit {
-    pub(super) image: Option<(std::path::PathBuf, Vec<super::bindings::image::Quote>)>, // Mach-O path + collected quotes
+    pub(super) image: Option<(Arc<Path>, Vec<super::bindings::image::Quote>)>, // Mach-O path + collected quotes
     pub(super) strict: bool,
     pub(super) expansions: super::bindings::expansions::Audit,
     pub(super) borrows: super::retained::Borrows,
@@ -22,8 +23,8 @@ pub(super) struct Audit {
 struct Frame {
     serial: usize,
     machine: u64,
-    sites: String,
-    operands: Option<String>, // Populated by `DAGFINAL1` before any `DAGCALL1`/`DAGCONTRACT1`
+    sites: Arc<str>,
+    operands: Option<Arc<str>>, // Populated by `DAGFINAL1` before any `DAGCALL1`/`DAGCONTRACT1`
     calls: Visits,
 }
 
@@ -101,7 +102,7 @@ impl Audit {
             self.pending.push(Frame {
                 serial,
                 machine,
-                sites: sites.to_owned(),
+                sites: Arc::from(sites),
                 operands: None,
                 calls,
             });
@@ -136,7 +137,7 @@ impl Audit {
                     !tail.contains(' ') && tail != "!!",
                     "invalid final operands"
                 );
-                frame.operands = Some(tail.to_owned());
+                frame.operands = Some(Arc::from(tail));
             }
             "DAGCALL1" | "DAGCONTRACT1" => {
                 assert!(frame.operands.is_some(), "missing final operands");

@@ -18,8 +18,10 @@ pub(super) struct Export {
 impl Foreign {
     pub(super) fn check_exports(&self, expected: &[Export], result: &(u64, String)) {
         assert_eq!(
-            self.result.as_ref(),
-            Some(result),
+            self.result
+                .as_ref()
+                .map(|(value, kind)| (*value, kind.as_ref())),
+            Some((result.0, result.1.as_str())),
             "foreign return disagrees with Psi"
         );
         assert_eq!(
@@ -92,8 +94,11 @@ impl Call {
             .zip(&self.arguments)
             .zip(&declaration.scalar_parameters)
         {
-            assert_eq!(argument.placement, slot.to_string());
-            assert_eq!(argument.kind, format!("{formal:?}").replace(' ', ""));
+            assert_eq!(argument.placement.as_ref(), slot.to_string());
+            assert_eq!(
+                argument.kind.as_ref(),
+                format!("{formal:?}").replace(' ', "")
+            );
         }
         assert_eq!(
             structural_arguments.len(),

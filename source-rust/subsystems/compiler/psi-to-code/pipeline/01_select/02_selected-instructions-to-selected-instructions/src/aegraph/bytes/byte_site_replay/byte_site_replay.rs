@@ -315,7 +315,7 @@ impl Coverage {
         if self.outputs.is_none() {
             self.require_final_operands();
         }
-        self.outputs.as_mut().unwrap().image = Some((path, Vec::new()));
+        self.outputs.as_mut().unwrap().image = Some((std::sync::Arc::from(path), Vec::new()));
     }
     pub(super) fn require_retained_calls(&mut self) {
         self.require_sealed_invocations();
@@ -925,7 +925,7 @@ impl Coverage {
                 .iter()
                 .map(|quote| quote.literal(module))
                 .collect::<Vec<_>>();
-            image::check(&std::fs::read(path).unwrap(), &literals);
+            image::check(&std::fs::read(&*path).unwrap(), &literals);
         }
         std::mem::take(&mut self.sealed).finish();
         let final_gaps = self

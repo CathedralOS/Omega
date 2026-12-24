@@ -4,6 +4,7 @@
 #[path = "origins/bodies.rs"]
 mod bodies;
 use super::{Function, Plan, Visit, visits};
+use std::sync::Arc;
 use wire::digest_encoder::DomainDigestEncoder;
 
 #[derive(Default)]
@@ -20,7 +21,7 @@ pub(super) struct Audit {
 // Retain only the unconsumed position for each active traversal.
 struct Snapshot {
     key: (usize, u64),
-    roster: String,
+    roster: Arc<str>,
     consumed: usize,
 }
 
@@ -46,34 +47,34 @@ impl Snapshot {
 
 #[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct Origin {
-    site: String,          // Root invocation site in the enclosing machine
+    site: Arc<str>,        // Root invocation site in the enclosing machine
     path: Vec<(u64, u64)>, // Ordered `(callee_machine, operation)` inline hops
 }
 
 struct Call {
     key: (usize, u64, u32), // `(serial, machine, instruction_id)`
     traversal: usize,       // Block-traversal ordinal within `(serial, machine)`
-    target: String,
+    target: Arc<str>,
     operations: Vec<u64>,
     edges: Vec<u64>,
-    location: String,
-    kind: String,
+    location: Arc<str>,
+    kind: Arc<str>,
 }
 
 impl Call {
     fn check(&self, contract: &mut Contract) {
         assert_eq!(self.key, contract.key(), "wrong call instruction");
         assert_eq!(
-            self.target,
+            self.target.as_ref(),
             visits::selected_target(&contract.target),
             "wrong call target"
         );
         contract.traversal = self.traversal;
-        let site = contract.origin.site.as_str();
+        let site = self.origin_site(contract);
         if let Some(operation) = site.strip_prefix("Operation(OperationId(") {
             let owner = positive(operation.strip_suffix("))").unwrap());
             assert!(self.operations.contains(&owner), "wrong operation owner");
-            assert!(self.location == "body" || self.location.starts_with("tail:"));
+            assert!(self.location.as_ref() == "body" || self.location.starts_with("tail:"));
             if !contract.origin.path.is_empty() {
                 assert!(self.target.starts_with("Machine("), "indirect copied call");
             }
@@ -85,30 +86,34 @@ impl Call {
             let owner = positive(operation);
             assert!(self.operations.contains(&owner), "wrong installation owner");
             match role {
-                "Validate }" => assert_eq!(self.kind, "CallScalar"),
-                "Work }" => assert_eq!(self.location, format!("operation:{owner}")),
+                "Validate }" => assert_eq!(self.kind.as_ref(), "CallScalar"),
+                "Work }" => assert_eq!(self.location.as_ref(), format!("operation:{owner}")),
                 _ => panic!("unknown installation role"),
             }
             return;
         }
         let edge = if let Some(invoke) = site.strip_prefix("InvokeNoNormal(EdgeId(") {
             let owner = positive(invoke.strip_suffix("))").unwrap());
-            assert_eq!(self.location, format!("invoke:{owner}"));
+            assert_eq!(self.location.as_ref(), format!("invoke:{owner}"));
             owner
         } else if let Some(cleanup) = site.strip_prefix("CleanupAction { edge: EdgeId(") {
             let (edge, ordinal) = cleanup.split_once("), action_ordinal: ").unwrap();
             let ordinal = ordinal.strip_suffix(" }").unwrap();
             assert_eq!(ordinal.parse::<u32>().unwrap().to_string(), ordinal);
-            assert_eq!(self.kind, "CallUnit");
+            assert_eq!(self.kind.as_ref(), "CallUnit");
             positive(edge)
         } else {
-            assert_eq!(self.kind, "CallUnit");
+            assert_eq!(self.kind.as_ref(), "CallUnit");
             let completion = site
                 .strip_prefix("ExternalCompletion(EdgeId(")
                 .expect("unsupported call owner");
             positive(completion.strip_suffix("))").unwrap())
         };
         assert_eq!(self.edges, [edge], "wrong edge owner");
+    }
+
+    fn origin_site<'a>(&self, contract: &'a Contract) -> &'a str {
+        &contract.origin.site
     }
 }
 
@@ -119,9 +124,9 @@ struct Contract {
     ordinal: usize,   // Index in the contract table (independent of `traversal`)
     traversal: usize, // Populated from the matching `Call` during `reconcile`
     origin: Origin,
-    target: String,
+    target: Arc<str>,
     payload: [u8; 32], // Domain digest of the 6 tab-separated contract fields
-    arguments: Option<String>, // Retained only for `DAGCONTRACT1` (not visit contracts)
+    arguments: Option<Arc<str>>, // Retained only for `DAGCONTRACT1` (not visit contracts)
 }
 
 fn positive(value: &str) -> u64 {
@@ -155,7 +160,7 @@ impl Contract {
         let find = |machine, site: &str| {
             let index = inputs
                 .binary_search_by(|row| {
-                    (row.serial, row.machine, row.origin.site.as_str()).cmp(&(stage, machine, site))
+                    (row.serial, row.machine, row.origin.site.as_ref()).cmp(&(stage, machine, site))
                 })
                 .expect("missing source call");
             &inputs[index]
@@ -163,7 +168,7 @@ impl Contract {
         let mut source = find(self.machine, &self.origin.site);
         for &(callee, operation) in &self.origin.path {
             assert_eq!(
-                source.target,
+                source.target.as_ref(),
                 format!("Machine(MachineId({callee}))"),
                 "wrong inline callee"
             );
@@ -181,7 +186,7 @@ impl Audit {
     pub(super) fn snapshot(&mut self, serial: usize, machine: u64, sites: &str) {
         self.snapshots.push(Snapshot {
             key: (serial, machine),
-            roster: sites.to_owned(),
+            roster: Arc::from(sites),
             consumed: 0,
         });
     }
@@ -212,13 +217,13 @@ impl Audit {
                     .bind(second, terminator, &operations);
             }
             self.calls.push(Call {
-                kind: opcode.split_once('{').unwrap().0.to_owned(),
+                kind: Arc::from(opcode.split_once('{').unwrap().0),
                 key: (serial, machine, second),
                 traversal: 0,
-                target: target.to_owned(),
+                target: Arc::from(target),
                 operations,
                 edges,
-                location: location.to_owned(),
+                location: Arc::from(location),
             });
             return;
         }
@@ -235,7 +240,7 @@ impl Audit {
             self.inventories.push((serial, machine, first));
             return;
         }
-        let site = fields.next().unwrap().to_owned();
+        let site = Arc::from(fields.next().unwrap());
         let path = path(fields.next().unwrap());
         // Keep the exact spelling, order and multiplicity of the six
         // tab-separated fields. The digest limits retained memory. It
@@ -243,7 +248,7 @@ impl Audit {
         let payload = line.splitn(4, '\t').nth(3).unwrap();
         let mut fields = payload.split('\t');
         let _origin = fields.next().unwrap();
-        let target = fields.next().unwrap().to_owned();
+        let target = Arc::from(fields.next().unwrap());
         let arguments = fields.next().expect("missing arguments");
         assert_eq!(fields.count(), 3, "malformed source contract");
         let mut digest = DomainDigestEncoder::new(b"omega.call.contract.v1\0");
@@ -257,7 +262,7 @@ impl Audit {
             origin: Origin { site, path },
             target,
             payload: digest.finish(),
-            arguments: (kind == "DAGCONTRACT1").then(|| arguments.to_owned()),
+            arguments: (kind == "DAGCONTRACT1").then(|| Arc::from(arguments)),
         };
         match kind {
             "DAGCONTRACT1" => self.stages.push(contract),
@@ -678,9 +683,9 @@ fn auxiliary_call_sites_keep_their_full_owner() {
             traversal: 0,
             operations,
             edges,
-            location: location.to_owned(),
-            kind: kind.to_owned(),
-            target: "Machine(MachineId(2))".to_owned(),
+            location: Arc::from(location),
+            kind: Arc::from(kind),
+            target: Arc::from("Machine(MachineId(2))"),
         };
         let mut contract = Contract {
             serial: 1,
@@ -689,7 +694,7 @@ fn auxiliary_call_sites_keep_their_full_owner() {
             ordinal: 0,
             traversal: 0,
             origin: Origin {
-                site: site.to_owned(),
+                site: Arc::from(site),
                 path: Vec::new(),
             },
             target: call.target.clone(),

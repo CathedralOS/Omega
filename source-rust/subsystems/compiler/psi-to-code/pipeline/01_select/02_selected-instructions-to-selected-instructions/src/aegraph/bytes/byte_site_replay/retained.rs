@@ -19,6 +19,7 @@ use super::{
 pub(super) use borrows::whole_place;
 pub(super) use entries::Entries;
 pub(super) use source::{Source, check_site, definition, equivalent};
+use std::sync::Arc;
 use terminal_psi::execution::callable_reach::{CallableInvocationTarget, ReachedCallableTarget};
 
 #[derive(Default)]
@@ -27,41 +28,41 @@ pub(super) struct Audit {
     providers: Vec<((usize, u64, u32), u64, u64)>, // `((serial, caller, insn), boundary, target)`
     formals: Vec<Abi>, // `DAGABI1` formal scalar/placement tables
     foreign: Vec<Foreign>, // Decoded `NormalizedForeignCall` operand streams
-    final_sites: Vec<((usize, u64), String)>, // Active `DAGFUNC1` site rosters awaiting `DAGABI1`
+    final_sites: Vec<((usize, u64), Arc<str>)>, // Active `DAGFUNC1` site rosters awaiting `DAGABI1`
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct Scalar {
     value: u64,
-    kind: String,
-    placement: String,
+    kind: Arc<str>,
+    placement: Arc<str>,
 }
 
 struct Abi {
     key: (usize, u64), // `(serial, machine)`
     parameters: Vec<Scalar>,
-    placements: String,
+    placements: Arc<str>,
 }
 struct Call {
     serial: usize,
     caller: u64,
     instruction: u32,
-    site: String,
-    origin: String, // `"authored"`, `"provider:<id>"`, or `NormalizedForeignCall{..}`
+    site: Arc<str>,
+    origin: Arc<str>, // `"authored"`, `"provider:<id>"`, or `NormalizedForeignCall{..}`
     target: Option<u64>, // `None` for opaque foreign calls
     arguments: Vec<Scalar>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct Foreign {
-    result: Option<(u64, String)>,
+    result: Option<(u64, Arc<str>)>,
     pointers: Vec<(usize, super::bindings::Pointer)>, // `(operand_index, exported_pointer)`
     serial: usize,
     caller: u64,
     instruction: u32,
     operation: u64,
-    opcode: String,
-    arguments: Vec<(usize, u64, String)>, // `(operand_index, value_id, scalar_type)`
+    opcode: Arc<str>,
+    arguments: Vec<(usize, u64, Arc<str>)>, // `(operand_index, value_id, scalar_type)`
 }
 
 fn scalar(source: &str, placement: &str) -> Scalar {
@@ -74,8 +75,8 @@ fn scalar(source: &str, placement: &str) -> Scalar {
         .unwrap();
     Scalar {
         value,
-        kind: field(source, "scalar_type: ").replace(' ', ""),
-        placement: placement.to_owned(),
+        kind: Arc::from(field(source, "scalar_type: ").replace(' ', "")),
+        placement: Arc::from(placement),
     }
 }
 
@@ -101,7 +102,7 @@ impl Audit {
             let serial = fields.next().unwrap().parse().unwrap();
             let machine = fields.next().unwrap().parse().unwrap();
             self.final_sites
-                .push(((serial, machine), fields.next().unwrap().to_owned()));
+                .push(((serial, machine), Arc::from(fields.next().unwrap())));
             return;
         }
         if line.starts_with("DAGPASS2 ") || line.starts_with("DAGFINAL1 ") {
@@ -133,7 +134,7 @@ impl Audit {
                 let instruction = header.next().unwrap().parse().unwrap();
                 let ordinal = header.next().unwrap().parse::<u32>().unwrap();
                 let boundary = header.next().unwrap().parse::<u64>().unwrap();
-                let site = header.next().unwrap().to_owned();
+                let site = Arc::from(header.next().unwrap());
                 assert_eq!(
                     header.next(),
                     Some("None"),
@@ -146,16 +147,16 @@ impl Audit {
                     let mut parts = slot.splitn(3, ':');
                     let index = parts.next().unwrap().parse::<usize>().unwrap();
                     let value = parts.next().unwrap().parse().unwrap();
-                    let kind = parts.next().unwrap().to_owned();
+                    let kind = Arc::from(parts.next().unwrap());
                     arguments.push(Scalar {
                         value,
                         kind,
-                        placement: index.to_string(),
+                        placement: Arc::from(index.to_string()),
                     });
                 }
-                let origin = format!(
+                let origin = Arc::from(format!(
                     "NormalizedForeignCall{{boundary:BoundaryMachineId({boundary}),ordinal:{ordinal}}}"
-                );
+                ));
                 self.calls.push(Call {
                     serial,
                     caller,
@@ -169,13 +170,13 @@ impl Audit {
             "DAGCONTRACT1" => {
                 header.next().unwrap();
                 let instruction = header.next().unwrap().parse().unwrap();
-                let site = columns.next().unwrap().to_owned();
+                let site = Arc::from(columns.next().unwrap());
                 assert_eq!(
                     columns.next(),
                     Some("[]"),
                     "inlined call needs separate coverage"
                 );
-                let origin = columns.next().unwrap().to_owned();
+                let origin = Arc::from(columns.next().unwrap());
                 let target = columns
                     .next()
                     .unwrap()
@@ -244,7 +245,7 @@ impl Audit {
                 .find(|(key, _)| *key == (serial, caller))
                 .unwrap()
                 .1
-                .as_str()
+                .as_ref()
         } else {
             parts.next().unwrap()
         };
@@ -304,16 +305,18 @@ impl Audit {
                     "unproved foreign literal"
                 );
                 assert_eq!(source.actual, value, "wrong foreign scalar source");
-                arguments.push((index, value, kind.to_owned()));
+                arguments.push((index, value, Arc::from(kind)));
             }
             self.foreign.push(Foreign {
-                result: input.foreign_result(&registers, position),
+                result: input
+                    .foreign_result(&registers, position)
+                    .map(|(value, kind)| (value, Arc::from(kind))),
                 pointers,
                 serial,
                 caller,
                 instruction,
                 operation,
-                opcode: opcode.to_owned(),
+                opcode: Arc::from(opcode),
                 arguments,
             });
         }
@@ -443,7 +446,7 @@ impl Audit {
                 }
                 if let Some(target) = call.target {
                     if let Some(boundary) = boundary {
-                        assert_eq!(call.origin, format!("\"provider:{boundary}\""));
+                        assert_eq!(call.origin.as_ref(), format!("\"provider:{boundary}\""));
                         let key = (plan.serial, caller, call.instruction);
                         assert!(
                             self.providers
@@ -453,7 +456,7 @@ impl Audit {
                         );
                         installed += 1;
                     } else {
-                        assert_eq!(call.origin, "\"authored\"");
+                        assert_eq!(call.origin.as_ref(), "\"authored\"");
                     }
                     let parameters = self.parameters(plan.serial, target);
                     assert_eq!(call.arguments.len(), parameters.len(), "wrong formal count");
@@ -577,13 +580,13 @@ impl Audit {
             (
                 item.placement.parse::<usize>().unwrap(),
                 item.value,
-                item.kind.as_str(),
+                item.kind.as_ref(),
             )
         });
         assert!(
             row.arguments
                 .iter()
-                .map(|(index, value, kind)| (*index, *value, kind.as_str()))
+                .map(|(index, value, kind)| (*index, *value, kind.as_ref()))
                 .eq(expected),
             "wrong foreign scalar inputs"
         );
