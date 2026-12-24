@@ -97,19 +97,45 @@ public data LateSelectionCollectResult [copy] {
 }
 
 // Mirrors lines 19-97 of `prepare_registrar`.
+machine validate_registrar_method_shape(
+    input: RegistrarShapeInput
+) -> u8 {
+    match input.method_has_member || input.method_lifetime_count > 0u32 {
+        true -> IRQ_ERR_INCOMPLETE_REQUIREMENT,
+        false ->
+            match !input.has_trait_signature {
+                true -> IRQ_ERR_NO_ORIGINAL_REQUIREMENT,
+                false ->
+                    match !input.method_owner_is_boundary {
+                        true -> IRQ_ERR_NOT_BOUNDARY_REQUIREMENT,
+                        false -> IRQ_STATUS_OK
+                    }
+            }
+    }
+}
+
 public machine validate_registrar_shape(
     input: RegistrarShapeInput
 ) -> u8 {
-    transition {
-        !input.has_request -> IRQ_STATUS_NO_REQUEST,
-        !input.has_boundary_decl -> IRQ_ERR_NO_BOUNDARY_DECL,
-        !input.is_sealed_install -> IRQ_ERR_NOT_SEALED_INSTALLER,
-        input.has_receiver && input.registrar_symbol != input.registrar_trait -> IRQ_ERR_OTHER_RECEIVING_TRAIT,
-        input.has_receiver && !input.has_static_member -> IRQ_ERR_LOST_MEMBER,
-        input.method_has_member || input.method_lifetime_count > 0u32 -> IRQ_ERR_INCOMPLETE_REQUIREMENT,
-        !input.has_trait_signature -> IRQ_ERR_NO_ORIGINAL_REQUIREMENT,
-        !input.method_owner_is_boundary -> IRQ_ERR_NOT_BOUNDARY_REQUIREMENT,
-        _ -> IRQ_STATUS_OK
+    match !input.has_request {
+        true -> IRQ_STATUS_NO_REQUEST,
+        false ->
+            match !input.has_boundary_decl {
+                true -> IRQ_ERR_NO_BOUNDARY_DECL,
+                false ->
+                    match !input.is_sealed_install {
+                        true -> IRQ_ERR_NOT_SEALED_INSTALLER,
+                        false ->
+                            match input.has_receiver && input.registrar_symbol != input.registrar_trait {
+                                true -> IRQ_ERR_OTHER_RECEIVING_TRAIT,
+                                false ->
+                                    match input.has_receiver && !input.has_static_member {
+                                        true -> IRQ_ERR_LOST_MEMBER,
+                                        false -> validate_registrar_method_shape(input)
+                                    }
+                            }
+                    }
+            }
     }
 }
 
@@ -157,12 +183,16 @@ public machine validate_existing_prepared(
         prev_method_args,
         cur_method_args
     );
-    transition {
-        scope_bad -> IRQ_ERR_LOST_SCOPE_OR_SLOT,
-        !input.prev_app_valid -> IRQ_ERR_LOST_APPLICATION,
-        app_mismatch -> IRQ_ERR_OTHER_SOURCE_APP,
-        _ -> IRQ_STATUS_OK
-    }
+    transition (scope_bad) {
+    true -> IRQ_ERR_LOST_SCOPE_OR_SLOT,
+    false -> { transition (!input.prev_app_valid) {
+    true -> IRQ_ERR_LOST_APPLICATION,
+    false -> { transition (app_mismatch) {
+    true -> IRQ_ERR_OTHER_SOURCE_APP,
+    false -> IRQ_STATUS_OK
+} }
+} }
+}
 }
 
 // Mirrors lines 144 and 196-224 of `prepare_registrar`.

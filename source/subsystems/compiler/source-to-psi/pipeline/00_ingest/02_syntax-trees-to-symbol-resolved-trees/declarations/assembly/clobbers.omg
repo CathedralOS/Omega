@@ -122,7 +122,7 @@ machine cs_shift_right_slice(
             regs[cur] = regs[cur - 1u64];
             cs_shift_right_slice(regs, pos, cur - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

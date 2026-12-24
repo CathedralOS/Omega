@@ -73,7 +73,7 @@ machine clear_buckets_loop(
             buckets[bucket_index] = EMPTY_BUCKET_SLOT;
             clear_buckets_loop(buckets, bucket_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

@@ -148,8 +148,9 @@ machine projections(
                     let read: |spans|::PageHandle = |values|::insert_member(@mutable table.expressions, subject.generation, span, member);
                     read.arena_index != 0 && local(@mutable table.statements, |flow|::TableLocalData { name: binding, initial_value: read,.. })
                 },
-                _ -> true
-            };
+    |values|::MatchFieldAction::Waive -> true,
+    |values|::MatchFieldAction::Equal -> true
+};
             transition ok {
                 true -> projections(table, subject, index + 1, end),
                 false -> false

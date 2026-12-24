@@ -141,15 +141,17 @@ machine after_clause(
                 },
                 false -> {}
             };
-            match {
-                axis == |syntax|::DELEGATED_AXIS_BLOCKS -> {
+            match (axis == |syntax|::DELEGATED_AXIS_BLOCKS) {
+    true -> {
                     following.saw_blocks = true;
                 },
-                axis == |syntax|::DELEGATED_AXIS_SUSPENDS -> {
+    false -> match (axis == |syntax|::DELEGATED_AXIS_SUSPENDS) {
+    true -> {
                     following.saw_suspends = true;
                 },
-                _ -> {}
-            };
+    false -> {}
+}
+};
             following
         },
         |syntax|::ClauseKind::TerminatesQuestion -> context,

@@ -234,7 +234,7 @@ public machine check_membership_holder_carriers(
             _ ->
                 match missing || !has_first {
                     true -> CARRIER_CHECK_MISSING,
-                    _ -> CARRIER_CHECK_OK
+                    false -> CARRIER_CHECK_OK
                 }
         }
     }

@@ -64,7 +64,9 @@ public machine pair(
                             let id: u32 = |types|::intern_u64_argument(@mutable typed.pool, width);
                             bind(resolved, typed, arguments, symbol, id)
                         },
-                        _ -> {}
+                        |types|::FixedArrayLength::Missing -> {},
+                        |types|::FixedArrayLength::ConstParameter { .. } -> {},
+                        |types|::FixedArrayLength::Expression { .. } -> {}
                     }
                 },
                 _ -> {

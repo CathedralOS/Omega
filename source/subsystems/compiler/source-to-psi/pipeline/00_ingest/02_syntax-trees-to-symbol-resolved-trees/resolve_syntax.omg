@@ -688,8 +688,13 @@ machine index_generic_parameters(
                         let binder: u32 = |rside|::formal_binder(resolved, owner, remaining - 1);
                         |implementations|::index(source, tables, binder, type_reference, resolved)
                     },
-                    _ -> {}
-                };
+    |decl|::TypeParameterKind::Type -> {},
+    |decl|::TypeParameterKind::SomeType -> {},
+    |decl|::TypeParameterKind::Value -> {},
+    |decl|::TypeParameterKind::Proposition -> {},
+    |decl|::TypeParameterKind::Machine -> {},
+    |decl|::TypeParameterKind::InferredMachine -> {}
+};
                 index_bounds(source, tables, owner, start, remaining - 1, resolved)
             }
         }
@@ -712,12 +717,13 @@ machine index_generic_parameters(
                 match owner_symbol > 0 && (owner_symbol as u64) <= MAX_SYMBOLS {
                     true -> {
                         let owner: u64 = (owner_symbol - 1) as u64;
-                        match {
-                            !(param.kind in |decl|::TypeParameterKind::Type) -> {
+                        match (!(param.kind in |decl|::TypeParameterKind::Type)) {
+    true -> {
                                 |rside|::mark_cold(resolved, |rside|::COLD_GENERIC_BINDERS, owner);
                                 resolved.generic_binders[owner].plain_types = false;
                             },
-                            param.bounds.multiplicity != |semantics|::MULTIPLICITY_AFFINE -> {
+    false -> match (param.bounds.multiplicity != |semantics|::MULTIPLICITY_AFFINE) {
+    true -> {
                                 |rside|::mark_cold(resolved, |rside|::COLD_GENERIC_BINDERS, owner);
                                 resolved.generic_binders[owner].bounded = true;
                                 match resolved.symbol_kind[owner] != |rside|::KIND_MACHINE {
@@ -727,8 +733,9 @@ machine index_generic_parameters(
                                     false -> {}
                                 };
                             },
-                            _ -> {}
-                        }
+    false -> {}
+}
+}
                     },
                     false -> {}
                 };
@@ -1301,11 +1308,13 @@ public machine index_domain_declaration(
                             resolved.domain_count = slot + 1;
                             let data_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, owner.file.scope, owner.name, |rside|::KIND_DATA);
                             let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, data_sym, leaf, KIND_VARIANT);
-                            match {
-                                leaf == 0 -> record_refusal(resolved, REFUSAL_CAPACITY, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE),
-                                prior != SYMBOL_NONE -> record_refusal(resolved, REFUSAL_DUPLICATE_MEMBER, span.start, span.end, prior, sym),
-                                _ -> {}
-                            };
+                            match (leaf == 0) {
+    true -> record_refusal(resolved, REFUSAL_CAPACITY, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE),
+    false -> match (prior != SYMBOL_NONE) {
+    true -> record_refusal(resolved, REFUSAL_DUPLICATE_MEMBER, span.start, span.end, prior, sym),
+    false -> {}
+}
+};
                         },
                         _ -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE)
                     };
@@ -2207,10 +2216,13 @@ machine resolve_static_argument(
                             resolved.static_syms[index - 1] = symbol;
                             match symbol != SYMBOL_NONE && (symbol as u64) <= MAX_SYMBOLS {
                                 true ->
-                                    match resolved.symbol_kind[(symbol - 1) as u64] {
-                                        |rside|::KIND_CONFORMANCE -> request_implementation(resolved, symbol),
-                                        |rside|::KIND_MACHINE -> request_body(resolved, symbol, false, BodyDemand::Reference),
-                                        _ -> {}
+                                    match resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_CONFORMANCE {
+                                        true -> request_implementation(resolved, symbol),
+                                        false ->
+                                            match resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_MACHINE {
+                                                true -> request_body(resolved, symbol, false, BodyDemand::Reference),
+                                                false -> {}
+                                            }
                                     },
                                 false -> {}
                             };
@@ -2223,8 +2235,8 @@ machine resolve_static_argument(
                         true -> push_work(stack, WORK_TYPE, type_reference, owner, resolved),
                         false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
                     },
-                _ -> {}
-            }
+    |exprs|::StaticMachineArgument::ConstLiteral -> {}
+}
     }
 }
 
@@ -2590,14 +2602,16 @@ machine request_implementation(
     owner: u32
 ) {
     let slot: u64 = (owner as u64) -| 1;
-    transition {
-        !|rside|::uses_body_demand(resolved) || !is_ok(resolved) || owner == 0 -> {},
-        slot >= MAX_SYMBOLS -> {},
-        // As for an overload group, select by the recorded parent
-        // across the occupied prefix, independent of declaration order.
-        resolved.symbol_kind[slot] == |rside|::KIND_CONFORMANCE -> children(resolved, owner, 0),
-        _ -> {}
-    }
+    transition (!|rside|::uses_body_demand(resolved) || !is_ok(resolved) || owner == 0) {
+    true -> {},
+    false -> { transition (slot >= MAX_SYMBOLS) {
+    true -> {},
+    false -> { transition (resolved.symbol_kind[slot] == |rside|::KIND_CONFORMANCE) {
+    true -> children(resolved, owner, 0),
+    false -> {}
+} }
+} }
+}
 
     machine children(
         resolved: @mutable ResolvedSyntaxSideTable,
@@ -2807,11 +2821,17 @@ machine resolve_description(
                 resolved.symbol_kind[(target -1) as u64] != |rside|::KIND_MACHINE || |rside|::overloaded(resolved, target) -> false,
                 _ -> {
                     let identity: |vocabulary|::CoreVocabularyResult = resolved.core_vocabulary[(target -1) as u64];
-                    let operation: u8 = match identity.vocab.sub {
-                        |vocabulary|::REFL_PARAMETER -> |build_ops|::BUILD_OP_PARAMETER_DESCRIPTION,
-                        |vocabulary|::REFL_FIELD -> |build_ops|::BUILD_OP_FIELD_DESCRIPTION,
-                        |vocabulary|::REFL_CASE_OF -> |build_ops|::BUILD_OP_CASE_DESCRIPTION,
-                        _ -> 0u8
+                    let operation: u8 = match identity.vocab.sub == |vocabulary|::REFL_PARAMETER {
+                        true -> |build_ops|::BUILD_OP_PARAMETER_DESCRIPTION,
+                        false ->
+                            match identity.vocab.sub == |vocabulary|::REFL_FIELD {
+                                true -> |build_ops|::BUILD_OP_FIELD_DESCRIPTION,
+                                false ->
+                                    match identity.vocab.sub == |vocabulary|::REFL_CASE_OF {
+                                        true -> |build_ops|::BUILD_OP_CASE_DESCRIPTION,
+                                        false -> 0u8
+                                    }
+                            }
                     };
                     transition {
                         !identity.found || identity.vocab.tag != |vocabulary|::CV_REFLECTION || operation == 0 -> false,
@@ -2936,8 +2956,27 @@ machine resolve_tests_facet(
                         }
                     };
                 },
-                _ -> {}
-            }
+    |exprs|::ExpressionNode::ZeroValue -> {},
+    |exprs|::ExpressionNode::TypeExpression -> {},
+    |exprs|::ExpressionNode::Match -> {},
+    |exprs|::ExpressionNode::SavedSubject -> {},
+    |exprs|::ExpressionNode::Block -> {},
+    |exprs|::ExpressionNode::Float -> {},
+    |exprs|::ExpressionNode::Integer -> {},
+    |exprs|::ExpressionNode::String -> {},
+    |exprs|::ExpressionNode::Name -> {},
+    |exprs|::ExpressionNode::Call -> {},
+    |exprs|::ExpressionNode::StructLiteral -> {},
+    |exprs|::ExpressionNode::Boolean -> {},
+    |exprs|::ExpressionNode::ArrayLiteral -> {},
+    |exprs|::ExpressionNode::Indexed -> {},
+    |exprs|::ExpressionNode::Range -> {},
+    |exprs|::ExpressionNode::Membership -> {},
+    |exprs|::ExpressionNode::Cast -> {},
+    |exprs|::ExpressionNode::Borrow -> {},
+    |exprs|::ExpressionNode::Unary -> {},
+    |exprs|::ExpressionNode::Binary -> {}
+}
     }
 }
 
@@ -4852,14 +4891,14 @@ machine drain_worklist(
                                 enqueue_expressions(@tables.expressions, item.handle.generation, item.next, item.remaining, item.scope_symbol, stack, resolved),
                             false -> {}
                         };
-                        match {
-                            item.kind == WORK_TYPE || item.kind == WORK_SHARED_REFEREE || item.kind == WORK_CONST_ARG || item.kind == WORK_WITNESS_SLOT || item.kind == WORK_PROVIDER_ARGUMENTS ->
+                        match decode_resolve_work_kind(item.kind) {
+                            ResolveWorkKind::TypeLike ->
                                 process_type_item(source, tables, signatures, parameters, item.handle, item.scope_symbol, item.kind, stack, resolved),
-                            item.kind == WORK_STATIC_ARGUMENT -> resolve_static_argument(source, tables, item.handle, item.scope_symbol, stack, resolved),
-                            item.kind == WORK_STATIC_TYPE -> {
+                            ResolveWorkKind::StaticArgument -> resolve_static_argument(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                            ResolveWorkKind::StaticType -> {
                                 _ = resolve_static_type(source, tables, item.handle, item.scope_symbol, false, stack, resolved);
                             },
-                            item.kind == WORK_EXPR || item.kind == WORK_PATTERN_HEAD || item.kind == WORK_VALUE_PATTERN || item.kind == WORK_CALLEE -> {
+                            ResolveWorkKind::ExprLike -> {
                                 // Scalar lowering eligibility is independent of name resolution.
                                 match stack.postcondition_owner != 0 && !stack.deferred_guarantee && !scalar_contract_node(
                                         source,
@@ -4875,12 +4914,12 @@ machine drain_worklist(
                                 };
                                 process_expr_item(source, tables, item.handle, item.scope_symbol, item.kind, stack, resolved);
                             },
-                            item.kind == WORK_STMT || item.kind == WORK_BLOCK_STMT ->
+                            ResolveWorkKind::StmtLike ->
                                 process_stmt_item(source, tables, item.handle, item.scope_symbol, item.kind == WORK_BLOCK_STMT, stack, resolved),
-                            item.kind == WORK_BIND_LOCAL -> process_bind_local_item(source, tables, item.handle, item.scope_symbol, resolved),
-                            item.kind == WORK_MATCH_ARM -> process_match_arm(source, tables, item.handle, item.scope_symbol, stack, resolved),
-                            item.kind == WORK_DISPATCH_ARM -> process_dispatch_arm(source, tables, item.handle, item.scope_symbol, stack, resolved),
-                            _ -> {}
+                            ResolveWorkKind::BindLocal -> process_bind_local_item(source, tables, item.handle, item.scope_symbol, resolved),
+                            ResolveWorkKind::MatchArm -> process_match_arm(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                            ResolveWorkKind::DispatchArm -> process_dispatch_arm(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                            ResolveWorkKind::Other -> {}
                         };
                         step(source, tables, signatures, parameters, stack, fuel - 1u64, resolved)
                     },
@@ -5642,7 +5681,7 @@ machine drain_worklist(
                     true -> {
                         let stmt: |flow|::StatementNode = tables.statements.statements[slot];
                         transition stmt {
-                            |flow|::StatementNode::LocalData { slot as local_slot } if (local_slot as u64) < tables.statements.local_data.length -> {
+    |flow|::StatementNode::LocalData { slot as local_slot } -> match ((local_slot as u64) < tables.statements.local_data.length) { true -> {
                                 let value: @|flow|::TableLocalData = @tables.statements.local_data[local_slot as u64];
                                 // A record-pattern marker precedes one runtime local per projection.
                                 match |semantics|::local_role_is_runtime_binding(value.role) {
@@ -5658,9 +5697,15 @@ machine drain_worklist(
                                         ),
                                     false -> {}
                                 };
-                            },
-                            _ -> {}
-                        }
+                            }, false -> {} },
+    |flow|::StatementNode::AuthoredAssembly -> {},
+    |flow|::StatementNode::ProofOutputBindingStatement -> {},
+    |flow|::StatementNode::Dispatch -> {},
+    |flow|::StatementNode::Transition -> {},
+    |flow|::StatementNode::Assignment -> {},
+    |flow|::StatementNode::Call -> {},
+    |flow|::StatementNode::Expression -> {}
+}
                     },
                     false -> {}
                 }
@@ -6568,8 +6613,12 @@ machine enqueue_const_annotations(
                                 true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
                                 false -> push_work(stack, WORK_TYPE, type_reference, scope, resolved)
                             },
-                        _ -> {}
-                    };
+    |decl|::TypeParameterKind::Type -> {},
+    |decl|::TypeParameterKind::SomeType -> {},
+    |decl|::TypeParameterKind::Proposition -> {},
+    |decl|::TypeParameterKind::Machine -> {},
+    |decl|::TypeParameterKind::InferredMachine -> {}
+};
                     enqueue_const_annotations(page, first, remaining - 1, scope, stack, resolved)
                 }
             }
@@ -6619,12 +6668,13 @@ machine resolve_predicate_facts(
                         }
                     };
                     // The parser shares one subject across the rows of 'x in A & B'.
-                    match {
-                        value.arena_index == 0 || value.generation != facts.start.generation ->
-                            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
-                        value.arena_index != previous -> push_work(stack, WORK_EXPR, value, sym, resolved),
-                        _ -> {}
-                    };
+                    match (value.arena_index == 0 || value.generation != facts.start.generation) {
+    true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
+    false -> match (value.arena_index != previous) {
+    true -> push_work(stack, WORK_EXPR, value, sym, resolved),
+    false -> {}
+}
+};
                     drain_worklist(source, tables, signatures, parameters, stack, resolved);
                     resolve_predicate_facts(source, tables, signatures, parameters, clauses, facts, sym, offset + 1, value.arena_index, stack, resolved)
                 }
@@ -7140,3 +7190,40 @@ public machine resolve_alias_package_opening_slots(
     };
     outcome
 }
+
+data ResolveWorkKind [copy] {
+    case TypeLike;
+    case StaticArgument;
+    case StaticType;
+    case ExprLike;
+    case StmtLike;
+    case BindLocal;
+    case MatchArm;
+    case DispatchArm;
+    case Other;
+}
+
+machine decode_resolve_work_kind(
+    kind: u8
+) -> ResolveWorkKind {
+    match kind {
+        WORK_TYPE -> ResolveWorkKind::TypeLike,
+        WORK_SHARED_REFEREE -> ResolveWorkKind::TypeLike,
+        WORK_CONST_ARG -> ResolveWorkKind::TypeLike,
+        WORK_WITNESS_SLOT -> ResolveWorkKind::TypeLike,
+        WORK_PROVIDER_ARGUMENTS -> ResolveWorkKind::TypeLike,
+        WORK_STATIC_ARGUMENT -> ResolveWorkKind::StaticArgument,
+        WORK_STATIC_TYPE -> ResolveWorkKind::StaticType,
+        WORK_EXPR -> ResolveWorkKind::ExprLike,
+        WORK_PATTERN_HEAD -> ResolveWorkKind::ExprLike,
+        WORK_VALUE_PATTERN -> ResolveWorkKind::ExprLike,
+        WORK_CALLEE -> ResolveWorkKind::ExprLike,
+        WORK_STMT -> ResolveWorkKind::StmtLike,
+        WORK_BLOCK_STMT -> ResolveWorkKind::StmtLike,
+        WORK_BIND_LOCAL -> ResolveWorkKind::BindLocal,
+        WORK_MATCH_ARM -> ResolveWorkKind::MatchArm,
+        WORK_DISPATCH_ARM -> ResolveWorkKind::DispatchArm,
+        _ -> ResolveWorkKind::Other
+    }
+}
+

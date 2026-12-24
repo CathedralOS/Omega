@@ -55,12 +55,16 @@ machine check_single_machine_narrowing(
         clause.clause_suspends,
         clause.clause_blocks
     );
-    transition {
-        axes == |semantics|::WidenedOperationalAxis::Suspends -> REFINE_ERR_ADDS_SUSPENDS,
-        axes == |semantics|::WidenedOperationalAxis::Blocks -> REFINE_ERR_ADDS_BLOCKS,
-        clause.service_reach_count > 0u32 && !base_m.reaches_open && !base_m.has_nonempty_reach_row -> REFINE_ERR_NARROWS_EMPTY_REACH,
-        _ -> REFINE_OK
-    }
+    transition (axes == |semantics|::WidenedOperationalAxis::Suspends) {
+    true -> REFINE_ERR_ADDS_SUSPENDS,
+    false -> { transition (axes == |semantics|::WidenedOperationalAxis::Blocks) {
+    true -> REFINE_ERR_ADDS_BLOCKS,
+    false -> { transition (clause.service_reach_count > 0u32 && !base_m.reaches_open && !base_m.has_nonempty_reach_row) {
+    true -> REFINE_ERR_NARROWS_EMPTY_REACH,
+    false -> REFINE_OK
+} }
+} }
+}
 }
 
 machine resolve_clause_reach_mode(
@@ -168,7 +172,7 @@ public machine validate_refinement_clause(
                                                     true -> {
                                                         seen_names[seen_len] = clause.requirement_name_id;
                                                     },
-                                                    _ -> {}
+                                                    false -> {}
                                                 };
                                                 RefinementCheckResult {
                                                     status: REFINE_OK,
@@ -544,7 +548,7 @@ public machine check_witness_escape_events(
                         }
                 }
             },
-            _ -> ESC_OK
+            false -> ESC_OK
         }
     }
 }

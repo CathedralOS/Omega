@@ -477,8 +477,8 @@ machine push_patterns(
                             push_condition(pattern.guard, stack, typed);
                             push_condition(pattern.condition, stack, typed);
                         },
-                        _ -> {}
-                    };
+    |exprs|::MatchPattern::Wildcard -> {}
+};
                     push_patterns(tables, terminal, subjects, patterns, remaining - 1, stack, typed)
                 }
             }
@@ -505,8 +505,18 @@ machine push_index_values(
                     let node: |types|::TypeReferenceNode = page.nodes[index - 1];
                     match node {
                         |types|::TypeReferenceNode::ConstExpression { expression } -> push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0, 0, typed),
-                        _ -> {}
-                    };
+    |types|::TypeReferenceNode::Unit -> {},
+    |types|::TypeReferenceNode::Callable -> {},
+    |types|::TypeReferenceNode::Constrained -> {},
+    |types|::TypeReferenceNode::Named -> {},
+    |types|::TypeReferenceNode::StaticSelection -> {},
+    |types|::TypeReferenceNode::ConstructorCarrier -> {},
+    |types|::TypeReferenceNode::SomeOpening -> {},
+    |types|::TypeReferenceNode::Generic -> {},
+    |types|::TypeReferenceNode::Reference -> {},
+    |types|::TypeReferenceNode::Slice -> {},
+    |types|::TypeReferenceNode::FixedArray -> {}
+};
                     push_index_values(page, arguments, remaining - 1, stack, typed)
                 }
             }

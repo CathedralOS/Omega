@@ -313,7 +313,7 @@ public machine check_callable_param_binding(
                     true -> all_kinds_in(kinds, i + 1u64, max_kind),
                     _ -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -360,7 +360,7 @@ public machine check_requirement_value_binding(
                     true -> all_const_or_value(kinds, i + 1u64),
                     _ -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }

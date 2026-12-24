@@ -495,12 +495,16 @@ machine read_row(
     let count: u64 = captures.count as u64;
     // A single subject owns the entire positional record. Only the
     // enclosing tuple consumes its parentheses as component delimiters.
-    let list: bool8 = match {
-        count == 0 -> |input|::leading_paren_group_has_top_level_comma(stream, head),
-        |input|::cursor_code(stream, head) != |input|::PUNCT_LEFT_PAREN -> false,
-        count == 1 -> !|expressions|::starts_positional_arm(stream, head),
-        _ -> true
-    };
+    let list: bool8 = match (count == 0) {
+    true -> |input|::leading_paren_group_has_top_level_comma(stream, head),
+    false -> match (|input|::cursor_code(stream, head) != |input|::PUNCT_LEFT_PAREN) {
+    true -> false,
+    false -> match (count == 1) {
+    true -> !|expressions|::starts_positional_arm(stream, head),
+    false -> true
+}
+}
+};
     let first: |input|::ParserCursor = match list {
         true -> |input|::cursor_advance(stream, head),
         false -> head

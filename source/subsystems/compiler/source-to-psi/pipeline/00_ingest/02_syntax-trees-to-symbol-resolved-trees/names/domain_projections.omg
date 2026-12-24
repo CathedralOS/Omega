@@ -240,7 +240,7 @@ public machine dp_finalize_slices(
                 }
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 

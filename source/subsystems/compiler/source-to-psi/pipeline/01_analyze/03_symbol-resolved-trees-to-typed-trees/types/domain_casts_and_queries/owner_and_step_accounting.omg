@@ -395,12 +395,16 @@ public machine validate_slice_element_domain_cast(
     element_geometry_unchanged: bool8
 ) -> u8
     reaches none {
-    match {
-        !is_slice_element_cast -> SLICE_CAST_NOT_SLICE_ELEMENT,
-        removes_cleanup_domain -> SLICE_CAST_REMOVES_CLEANUP_DOMAIN,
-        !element_geometry_unchanged -> SLICE_CAST_GEOMETRY_CHANGED,
-        _ -> SLICE_CAST_OK
-    }
+    match (!is_slice_element_cast) {
+    true -> SLICE_CAST_NOT_SLICE_ELEMENT,
+    false -> match (removes_cleanup_domain) {
+    true -> SLICE_CAST_REMOVES_CLEANUP_DOMAIN,
+    false -> match (!element_geometry_unchanged) {
+    true -> SLICE_CAST_GEOMETRY_CHANGED,
+    false -> SLICE_CAST_OK
+}
+}
+}
 }
 
 // Mirrors `#24345` `bodies/coercion.rs::coerce_literal_expression`:

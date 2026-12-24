@@ -642,8 +642,11 @@ machine resolve_root_operands(
                             false -> {}
                         };
                     },
-                    _ -> {}
-                };
+    |uses|::QualifierUse::Host -> {},
+    |uses|::QualifierUse::Product -> {},
+    |uses|::QualifierUse::Description -> {},
+    |uses|::QualifierUse::Service -> {}
+};
                 resolve(source, items, tables, named, rows, i + 1)
             }
         }

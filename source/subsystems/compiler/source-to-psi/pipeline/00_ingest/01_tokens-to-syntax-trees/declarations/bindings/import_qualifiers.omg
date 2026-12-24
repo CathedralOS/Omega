@@ -112,8 +112,16 @@ public machine close_declaration(
                             false -> false
                         }
                     },
-                    _ -> true
-                };
+    |types|::TypeReferenceNode::Unit -> true,
+    |types|::TypeReferenceNode::Callable -> true,
+    |types|::TypeReferenceNode::StaticSelection -> true,
+    |types|::TypeReferenceNode::ConstructorCarrier -> true,
+    |types|::TypeReferenceNode::SomeOpening -> true,
+    |types|::TypeReferenceNode::Reference -> true,
+    |types|::TypeReferenceNode::Slice -> true,
+    |types|::TypeReferenceNode::ConstExpression -> true,
+    |types|::TypeReferenceNode::FixedArray -> true
+};
                 transition accepted {
                     true -> collect(pending, nodes, domains, index + 1),
                     false -> false

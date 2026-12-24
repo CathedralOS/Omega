@@ -91,8 +91,10 @@ machine type_argument_fields(
                         false -> {}
                     };
                 },
-                _ -> {}
-            };
+    |exprs|::StaticMachineArgument::Name -> {},
+    |exprs|::StaticMachineArgument::TypeReference -> {},
+    |exprs|::StaticMachineArgument::ConstLiteral -> {}
+};
             type_argument_fields(source, tables, resolved, typed, arguments, remaining - 1)
         }
     }
@@ -209,11 +211,13 @@ machine needs_constructor_inference(
 ) -> bool8 {
     let owner: u32 = |tside|::type_data_a(@typed.pool, receiver);
     let index: u64 = owner as u64;
-    transition {
-        index == 0 || index > resolved.type_parameters.length || |tside|::type_kind(@typed.pool, receiver) != |tside|::TY_KIND_DATA -> false,
-        resolved.generic_binders[index - 1].plain_types -> false,
-        _ -> true
-    }
+    transition (index == 0 || index > resolved.type_parameters.length || |tside|::type_kind(@typed.pool, receiver) != |tside|::TY_KIND_DATA) {
+    true -> false,
+    false -> { transition (resolved.generic_binders[index - 1].plain_types) {
+    true -> false,
+    false -> true
+} }
+}
 }
 
 machine check_struct_literal_fields(
