@@ -41,15 +41,16 @@ public machine test_entry_wrapper_materialized_frame_and_indirect_table()
 
     // One Extent struct (16 bytes, addr + u64) + one trailing 24-byte sret slot => 40 bytes aligned up to 48 bytes
     let struct_params: [|emit_mod|::StructuralParamLayoutSpec; 1] = [|emit_mod|::StructuralParamLayoutSpec { size_bytes: 16u64, align_bytes: 8u64, field_count: 2u64, first_field_offset: 0u64, first_field_is_address: true, second_field_offset: 8u64, second_field_size: 8u64 }];
-    mutable frame: |emit_mod|::MaterializedEntryFrame;
-    |emit_mod|::plan_materialized_entry_slots(struct_params[0u64..1u64], 1u64, 24u64, @mutable frame);
+    mutable slots: [|emit_mod|::MaterializedSlotRow; 4];
+    mutable frame: |emit_mod|::MaterializedEntryFrameSummary;
+    |emit_mod|::plan_materialized_entry_slots_into(struct_params[0u64..1u64], 1u64, 24u64, @mutable slots[..], @mutable frame);
     require_true(frame.ok && frame.slot_count == 2u64 && frame.frame_bytes == 48u64);
-    require_true(frame.slots[0u64].offset_bytes == 0u64 && frame.slots[0u64].init_extent_base);
-    require_true(frame.slots[1u64].offset_bytes == 16u64 && !frame.slots[1u64].init_extent_base);
+    require_true(slots[0u64].offset_bytes == 0u64 && slots[0u64].init_extent_base);
+    require_true(slots[1u64].offset_bytes == 16u64 && !slots[1u64].init_extent_base);
 
     // Negative twin: oversized alignment fails closed instead of silently clamping to 4096.
     let bad_align_params: [|emit_mod|::StructuralParamLayoutSpec; 1] = [|emit_mod|::StructuralParamLayoutSpec { size_bytes: 16u64, align_bytes: 8192u64, field_count: 1u64, first_field_offset: 0u64, first_field_is_address: false, second_field_offset: 0u64, second_field_size: 0u64 }];
-    |emit_mod|::plan_materialized_entry_slots(bad_align_params[0u64..1u64], 0u64, 0u64, @mutable frame);
+    |emit_mod|::plan_materialized_entry_slots_into(bad_align_params[0u64..1u64], 0u64, 0u64, @mutable slots[..], @mutable frame);
     require_true(!frame.ok && frame.slot_count == 0u64 && frame.frame_bytes == 0u64);
 }
 
@@ -76,74 +77,46 @@ public machine test_component_shim_partition_and_wit_record_toposort()
     require_true(!bad_part.ok);
 
     // Record 1 depends on 2; Record 2 depends on 3; Record 3 has no deps
-    let acyclic: [|emit_mod|::WitRecordNode; 3] = [
-        |emit_mod|::WitRecordNode {
-            record_id: 1u64,
-            dependency_count: 1u64,
-            dependency_ids: [2u64, 0u64, 0u64, 0u64]
-        },
-        |emit_mod|::WitRecordNode {
-            record_id: 2u64,
-            dependency_count: 1u64,
-            dependency_ids: [3u64, 0u64, 0u64, 0u64]
-        },
-        |emit_mod|::WitRecordNode {
-            record_id: 3u64,
-            dependency_count: 0u64,
-            dependency_ids: [0u64, 0u64, 0u64, 0u64]
-        }
-    ];
-    mutable topo: |emit_mod|::WitRecordTopoResult;
-    |emit_mod|::toposort_wit_records(acyclic[0u64..3u64], @mutable topo);
+    let acyclic_ids: [u64; 3] = [1u64, 2u64, 3u64];
+    let acyclic_starts: [u64; 3] = [0u64, 1u64, 2u64];
+    let acyclic_counts: [u64; 3] = [1u64, 1u64, 0u64];
+    let acyclic_deps: [u64; 2] = [2u64, 3u64];
+    mutable emitted_order: [u64; 4];
+    mutable topo: |emit_mod|::WitRecordTopoSummary;
+    |emit_mod|::toposort_wit_records_csr(
+        @acyclic_ids[..],
+        @acyclic_starts[..],
+        @acyclic_counts[..],
+        @acyclic_deps[..],
+        @mutable emitted_order[..],
+        @mutable topo
+    );
     require_true(topo.status == |emit_mod|::TOPO_OK && topo.emitted_count == 3u64);
-    require_true(topo.emitted_order[0u64] == 3u64 && topo.emitted_order[1u64] == 2u64 && topo.emitted_order[2u64] == 1u64);
+    require_true(emitted_order[0u64] == 3u64 && emitted_order[1u64] == 2u64 && emitted_order[2u64] == 1u64);
 
     // Cyclic records 1 <-> 2 must fail with TOPO_ERR_CYCLE
-    let cyclic: [|emit_mod|::WitRecordNode; 2] = [
-        |emit_mod|::WitRecordNode {
-            record_id: 1u64,
-            dependency_count: 1u64,
-            dependency_ids: [2u64, 0u64, 0u64, 0u64]
-        },
-        |emit_mod|::WitRecordNode {
-            record_id: 2u64,
-            dependency_count: 1u64,
-            dependency_ids: [1u64, 0u64, 0u64, 0u64]
-        }
-    ];
-    |emit_mod|::toposort_wit_records(cyclic[0u64..2u64], @mutable topo);
+    let cyclic_ids: [u64; 2] = [1u64, 2u64];
+    let cyclic_starts: [u64; 2] = [0u64, 1u64];
+    let cyclic_counts: [u64; 2] = [1u64, 1u64];
+    let cyclic_deps: [u64; 2] = [2u64, 1u64];
+    |emit_mod|::toposort_wit_records_csr(@cyclic_ids[..], @cyclic_starts[..], @cyclic_counts[..], @cyclic_deps[..], @mutable emitted_order[..], @mutable topo);
     require_true(topo.status == |emit_mod|::TOPO_ERR_CYCLE);
 
-    // Negative twins: > 4 dependencies and > MAX_WIT_RECORDS fail closed instead of silently truncating.
-    let bad_deps: [|emit_mod|::WitRecordNode; 1] = [|emit_mod|::WitRecordNode { record_id: 1u64, dependency_count: 5u64, dependency_ids: [0u64, 0u64, 0u64, 0u64] }];
-    |emit_mod|::toposort_wit_records(bad_deps[0u64..1u64], @mutable topo);
+    // Negative twins: out-of-range dep span and undersized output slice fail closed.
+    let bad_ids: [u64; 1] = [1u64];
+    let bad_starts: [u64; 1] = [0u64];
+    let bad_counts: [u64; 1] = [5u64];
+    |emit_mod|::toposort_wit_records_csr(@bad_ids[..], @bad_starts[..], @bad_counts[..], @acyclic_deps[..], @mutable emitted_order[..], @mutable topo);
     require_true(topo.status == |emit_mod|::TOPO_ERR_INVALID_DEPS && topo.emitted_count == 0u64);
 
-    let empty_node: |emit_mod|::WitRecordNode = |emit_mod|::WitRecordNode {
-        record_id: 1u64,
-        dependency_count: 0u64,
-        dependency_ids: [0u64, 0u64, 0u64, 0u64]
-    };
-    let too_many: [|emit_mod|::WitRecordNode; 17] = [
-        empty_node,
-        empty_node,
-        empty_node,
-        empty_node,
-        empty_node,
-        empty_node,
-        empty_node,
-        empty_node,
-        empty_node,
-        empty_node,
-        empty_node,
-        empty_node,
-        empty_node,
-        empty_node,
-        empty_node,
-        empty_node,
-        empty_node
-    ];
-    |emit_mod|::toposort_wit_records(too_many[0u64..17u64], @mutable topo);
+    |emit_mod|::toposort_wit_records_csr(
+        @acyclic_ids[..],
+        @acyclic_starts[..],
+        @acyclic_counts[..],
+        @acyclic_deps[..],
+        @mutable emitted_order[0u64..2u64],
+        @mutable topo
+    );
     require_true(topo.status == |emit_mod|::TOPO_ERR_CAPACITY && topo.emitted_count == 0u64);
 }
 

@@ -80,21 +80,69 @@ public machine admit_wasm_closure(
 ) -> WasmEnvelopeResult
     reaches none {
     // 1. backend_wasm_id_table_and_imports_exports: deduplicated import planning + proc_exit + boundary signature.
-    mutable import_plan: |wasm_ids|::WasmImportPlanTable;
-    |wasm_ids|::import_plan_reset(@mutable import_plan);
-    |wasm_ids|::import_plan_push(@mutable import_plan, spec.boundary_id_a, 100u64, 200u64);
-    |wasm_ids|::import_plan_push(@mutable import_plan, spec.boundary_id_b, 100u64, 200u64);
+    mutable by_boundary: [|wasm_ids|::FlatIdEntry; 4];
+    mutable by_boundary_count: u64 = 0u64;
+    mutable by_module_name: [|wasm_ids|::WasmImportKeyEntry; 4];
+    mutable unique_import_count: u64 = 0u64;
+    mutable entry_func_indices: [u64; 4];
+    mutable entry_count: u64 = 0u64;
+    _ = |wasm_ids|::import_plan_push_slice(
+        @mutable by_boundary[..],
+        @mutable by_boundary_count,
+        @mutable by_module_name[..],
+        @mutable unique_import_count,
+        @mutable entry_func_indices[..],
+        @mutable entry_count,
+        spec.boundary_id_a,
+        100u64,
+        200u64
+    );
+    _ = |wasm_ids|::import_plan_push_slice(
+        @mutable by_boundary[..],
+        @mutable by_boundary_count,
+        @mutable by_module_name[..],
+        @mutable unique_import_count,
+        @mutable entry_func_indices[..],
+        @mutable entry_count,
+        spec.boundary_id_b,
+        100u64,
+        200u64
+    );
     match spec.include_proc_exit {
-        true -> |wasm_ids|::import_plan_push(@mutable import_plan, 999u64, |wasm_ids|::WASI_SNAPSHOT_PREVIEW1_MODULE_ID, |wasm_ids|::WASI_PROC_EXIT_NAME_ID),
+        true -> {
+            _ = |wasm_ids|::import_plan_push_slice(
+                @mutable by_boundary[..],
+                @mutable by_boundary_count,
+                @mutable by_module_name[..],
+                @mutable unique_import_count,
+                @mutable entry_func_indices[..],
+                @mutable entry_count,
+                999u64,
+                |wasm_ids|::WASI_SNAPSHOT_PREVIEW1_MODULE_ID,
+                |wasm_ids|::WASI_PROC_EXIT_NAME_ID
+            );
+        },
         false -> {}
     };
     mutable has_proc_exit: bool8 = false;
     mutable proc_exit_func: u64 = 0u64;
-    |wasm_ids|::import_plan_proc_exit_func(@import_plan, @mutable has_proc_exit, @mutable proc_exit_func);
+    match unique_import_count <= by_module_name.length {
+        true -> |wasm_ids|::import_plan_proc_exit_func_slice(@by_module_name[0u64..unique_import_count], @mutable has_proc_exit, @mutable proc_exit_func),
+        false -> {}
+    };
 
     let boundary_params: [|wasm_ids|::BoundaryParamSpec; 1] = [|wasm_ids|::BoundaryParamSpec { param_kind: |wasm_ids|::PARAM_KIND_SCALAR, scalar_val_type: |wasm_ids|::VAL_TYPE_I32 }];
-    mutable lowered_sig: |wasm_ids|::LoweredBoundarySignature;
-    |wasm_ids|::plan_boundary_func_signature(@boundary_params[..], |wasm_ids|::RESULT_KIND_UNIT, |wasm_ids|::VAL_TYPE_I32, false, false, @mutable lowered_sig);
+    mutable lowered_param_types: [u64; 4];
+    mutable lowered_sig: |wasm_ids|::LoweredBoundarySignatureHeader;
+    |wasm_ids|::plan_boundary_func_signature_slice(
+        @boundary_params[..],
+        |wasm_ids|::RESULT_KIND_UNIT,
+        |wasm_ids|::VAL_TYPE_I32,
+        false,
+        false,
+        @mutable lowered_param_types[..],
+        @mutable lowered_sig
+    );
 
     let expected_entries: u64 = match spec.include_proc_exit {
         true -> 3u64,
@@ -104,8 +152,8 @@ public machine admit_wasm_closure(
         true -> 2u64,
         false -> 1u64
     };
-    let imports_ok: bool8 = import_plan.entry_count == expected_entries && import_plan.unique_import_count == expected_unique && lowered_sig.ok
-        && lowered_sig.param_count == 1u64 && (!spec.require_proc_exit || (has_proc_exit && proc_exit_func == 1u64));
+    let imports_ok: bool8 = entry_count == expected_entries && unique_import_count == expected_unique && lowered_sig.ok && lowered_sig.param_count == 1u64
+        && (!spec.require_proc_exit || (has_proc_exit && proc_exit_func == 1u64));
 
     match imports_ok {
         false -> WasmEnvelopeResult {

@@ -10,8 +10,6 @@ Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
 public const MAX_FLAT_ENTRIES: u64 = 32u64;
-public const MAX_IMPORT_ENTRIES: u64 = 16u64;
-public const MAX_SIG_PARAMS: u64 = 16u64;
 
 public const VAL_TYPE_I32: u64 = 0u64;
 public const VAL_TYPE_I64: u64 = 1u64;
@@ -39,36 +37,15 @@ public data FlatIdMapTable [copy] {
     entry_count: u64;
 }
 
-public data FlatSetTable [copy] {
-    items: [u64; 32];
-    item_count: u64;
-}
-
 public data WasmImportKeyEntry [copy] {
     module_id: u64;
     name_id: u64;
     func_index: u64;
 }
 
-public data WasmImportPlanTable [copy] {
-    by_boundary: FlatIdMapTable;
-    by_module_name: [WasmImportKeyEntry; 16];
-    unique_import_count: u64;
-    entry_func_indices: [u64; 16];
-    entry_count: u64;
-}
-
 public data BoundaryParamSpec [copy] {
     param_kind: u64;
     scalar_val_type: u64;
-}
-
-public data LoweredBoundarySignature [copy] {
-    ok: bool8;
-    param_types: [u64; 16];
-    param_count: u64;
-    has_result: bool8;
-    result_val_type: u64;
 }
 
 public data LoweredBoundarySignatureHeader [copy] {
@@ -226,13 +203,6 @@ public machine flat_id_map_insert(
     }
 }
 
-public machine flat_set_reset(
-    set: @mutable FlatSetTable
-)
-    reaches none {
-    set.item_count = 0u64;
-}
-
 public machine flat_set_position(
     items: @[u64],
     value: u64
@@ -316,34 +286,6 @@ public machine flat_set_insert_slice(
     }
 }
 
-public machine flat_set_insert(
-    set: @mutable FlatSetTable,
-    value: u64
-) -> bool8
-    reaches none {
-    mutable count: u64 = match set.item_count <= set.items.length {
-        true -> set.item_count,
-        false -> set.items.length
-    };
-    let inserted: bool8 = flat_set_insert_slice(@mutable set.items[..], @mutable count, value);
-    match inserted {
-        true -> {
-            set.item_count = count;
-        },
-        false -> {}
-    };
-    inserted
-}
-
-public machine import_plan_reset(
-    plan: @mutable WasmImportPlanTable
-)
-    reaches none {
-    flat_id_map_reset(@mutable plan.by_boundary);
-    plan.unique_import_count = 0u64;
-    plan.entry_count = 0u64;
-}
-
 public machine import_plan_find_module_name_slice(
     by_module_name: @[WasmImportKeyEntry],
     module_id: u64,
@@ -407,21 +349,6 @@ public machine import_plan_find_module_name_slice(
             }
         }
     }
-}
-
-public machine import_plan_find_module_name(
-    plan: @WasmImportPlanTable,
-    module_id: u64,
-    name_id: u64,
-    found_ref: @mutable bool8,
-    position_ref: @mutable u64
-)
-    reaches none {
-    let bounded_count: u64 = match plan.unique_import_count <= plan.by_module_name.length {
-        true -> plan.unique_import_count,
-        false -> plan.by_module_name.length
-    };
-    import_plan_find_module_name_slice(@plan.by_module_name[..bounded_count], module_id, name_id, found_ref, position_ref);
 }
 
 public machine import_plan_push_slice(
@@ -508,46 +435,6 @@ public machine import_plan_push_slice(
     }
 }
 
-public machine import_plan_push(
-    plan: @mutable WasmImportPlanTable,
-    boundary_id: u64,
-    module_id: u64,
-    name_id: u64
-)
-    reaches none {
-    mutable boundary_cnt: u64 = match plan.by_boundary.entry_count <= plan.by_boundary.entries.length {
-        true -> plan.by_boundary.entry_count,
-        false -> plan.by_boundary.entries.length
-    };
-    mutable unique_cnt: u64 = match plan.unique_import_count <= plan.by_module_name.length {
-        true -> plan.unique_import_count,
-        false -> plan.by_module_name.length
-    };
-    mutable entry_cnt: u64 = match plan.entry_count <= plan.entry_func_indices.length {
-        true -> plan.entry_count,
-        false -> plan.entry_func_indices.length
-    };
-    let ok: bool8 = import_plan_push_slice(
-        @mutable plan.by_boundary.entries[..],
-        @mutable boundary_cnt,
-        @mutable plan.by_module_name[..],
-        @mutable unique_cnt,
-        @mutable plan.entry_func_indices[..],
-        @mutable entry_cnt,
-        boundary_id,
-        module_id,
-        name_id
-    );
-    match ok {
-        true -> {
-            plan.by_boundary.entry_count = boundary_cnt;
-            plan.unique_import_count = unique_cnt;
-            plan.entry_count = entry_cnt;
-        },
-        false -> {}
-    }
-}
-
 public machine import_plan_proc_exit_func_slice(
     by_module_name: @[WasmImportKeyEntry],
     found_ref: @mutable bool8,
@@ -573,19 +460,6 @@ public machine import_plan_proc_exit_func_slice(
             }
         }
     }
-}
-
-public machine import_plan_proc_exit_func(
-    plan: @WasmImportPlanTable,
-    found_ref: @mutable bool8,
-    func_index_ref: @mutable u64
-)
-    reaches none {
-    let bounded_count: u64 = match plan.unique_import_count <= plan.by_module_name.length {
-        true -> plan.unique_import_count,
-        false -> plan.by_module_name.length
-    };
-    import_plan_proc_exit_func_slice(@plan.by_module_name[..bounded_count], found_ref, func_index_ref);
 }
 
 public machine plan_boundary_func_signature_slice(
@@ -695,29 +569,4 @@ public machine plan_boundary_func_signature_slice(
             }
         }
     }
-}
-
-public machine plan_boundary_func_signature(
-    params: @[BoundaryParamSpec],
-    result_kind: u64,
-    result_scalar_val_type: u64,
-    structural_result_uninhabited: bool8,
-    is_memory64: bool8,
-    output: @mutable LoweredBoundarySignature
-)
-    reaches none {
-    mutable header: LoweredBoundarySignatureHeader;
-    plan_boundary_func_signature_slice(
-        params,
-        result_kind,
-        result_scalar_val_type,
-        structural_result_uninhabited,
-        is_memory64,
-        @mutable output.param_types[..],
-        @mutable header
-    );
-    output.ok = header.ok;
-    output.param_count = header.param_count;
-    output.has_result = header.has_result;
-    output.result_val_type = header.result_val_type;
 }

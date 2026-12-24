@@ -6,7 +6,9 @@ use binary/leb128.omg as leb;
 use components/component_model.omg as model;
 use components/wit_kebab_and_render.omg as wit;
 use lowering/memory_layout.omg as layout;
-use {backend_wasm_id_table_and_imports_exports}/id_table_and_imports_exports.omg as ids;
+
+// Canonical ABI flat signatures have at most sixteen parameters.
+const MAX_FLAT_PARAMS: u64 = 16;
 
 data Scalar [copy] {
     primitive: u8;
@@ -21,7 +23,7 @@ data Parameter [copy] {
 
 data Signature {
     command: bool8;
-    params: [Parameter; |ids|::MAX_SIG_PARAMS];
+    params: [Parameter; MAX_FLAT_PARAMS];
     count: u64;
     result: Scalar;
 }
