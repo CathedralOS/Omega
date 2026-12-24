@@ -7230,7 +7230,8 @@ public machine test_length_bound_tracks_both_fields()
         carrier: |lowered_types|::TYPE_U64,
         predicate: |lpir|::ScalarGuard::LengthBound {
             value: |lpir|::GuardSubject { local: parameter, field: 2, is_length: false },
-            collection: |lpir|::GuardSubject { local: parameter, field: 1, is_length: false }
+            collection: |lpir|::GuardSubject { local: parameter, field: 1, is_length: false },
+            strict: false
         }
     };
     program.guard_count = 1;

@@ -322,7 +322,7 @@ public data ScalarGuard [copy] {
     case Affine(factor: GuardSubject, scale: u64, addend: GuardSubject, policy: u64, comparison: u8, endpoint: u64);
     // Mathematical factor * scale + addend <= endpoint on unsigned parameters.
     case EmbeddedSum(factor: GuardSubject, scale: u64, addend: GuardSubject, endpoint: u64);
-    case LengthBound(value: GuardSubject, collection: GuardSubject);
+    case LengthBound(value: GuardSubject, collection: GuardSubject, strict: bool8);
     // Unsigned start + count <= buffer.length. Count is a positive constant.
     case Window(start: u32, buffer: u32, count: u64);
     case DifferenceBound(value: GuardSubject, lower: GuardSubject, upper: GuardSubject);

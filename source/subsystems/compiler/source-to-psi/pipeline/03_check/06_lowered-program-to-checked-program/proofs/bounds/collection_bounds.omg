@@ -1919,7 +1919,7 @@ machine guard_bounds_stop_length(
             false -> {
                 let guard: |ir|::EntryGuard = program.guards[slot - 1u64];
                 let held: bool8 = guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
-                    |ir|::ScalarGuard::LengthBound { value, collection } ->
+                    |ir|::ScalarGuard::LengthBound { value, collection,.. } ->
                         value.local == s_subj.local && value.field == s_subj.field && value.is_length == s_subj.is_length && collection.local == collection_local
                             && collection.field == 0u32 && !collection.is_length,
                     |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->

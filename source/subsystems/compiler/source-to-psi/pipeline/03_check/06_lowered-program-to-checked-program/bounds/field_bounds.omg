@@ -773,7 +773,7 @@ machine apply_param_field_bounds(
     carrier: |cverdict|::Interval,
     current: |cverdict|::Interval
 ) -> |cverdict|::Interval {
-    transition {
+    let from_param_fields: |cverdict|::Interval = match {
         !carrier.known || machine_idx == 0u32 || program.param_field_bound_count == 0u64 || program.param_field_bound_count > program.param_field_bounds.length ->
             current,
         |lpir|::param_field_bound_index_ready(program) -> {
@@ -809,6 +809,96 @@ machine apply_param_field_bounds(
                 current,
                 0u64
             )
+    };
+    transition !carrier.known || is_length || machine_idx == 0u32 || program.guard_count == 0u64 || program.guard_count > program.guards.length
+            || field_offset == 4294967295u32 {
+        true -> from_param_fields,
+        false -> {
+            let root_local: u32 = root_param_local_of_val_or_clean_ref(
+                program,
+                facts,
+                machine_idx,
+                block_idx,
+                read_inst,
+                receiver_val,
+                (field_offset as u64) + 1u64
+            );
+            transition root_local == 0u32 {
+                true -> from_param_fields,
+                false -> {
+                    let indexed: bool8 = |lpir|::guard_index_ready(program);
+                    let first: u64 = match indexed {
+                        true -> |lpir|::first_guard_for_machine(program, machine_idx),
+                        false -> program.guard_count
+                    };
+                    scan_length_bound_guards(
+                        program,
+                        machine_idx,
+                        root_local,
+                        field_offset + 1u32,
+                        carrier,
+                        from_param_fields,
+                        indexed,
+                        first,
+                        program.guard_count
+                    )
+                }
+            }
+        }
+    }
+
+    machine scan_length_bound_guards(
+        program: @|lpir|::LoweredProgram,
+        machine_idx: u32,
+        root_local: u32,
+        field_one_based: u32,
+        carrier: |cverdict|::Interval,
+        acc: |cverdict|::Interval,
+        indexed: bool8,
+        slot: u64,
+        remaining: u64
+    ) -> |cverdict|::Interval
+        terminates by remaining {
+        transition remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
+            true -> acc,
+            false -> {
+                let g: |lpir|::EntryGuard = program.guards[slot - 1u64];
+                let next_acc: |cverdict|::Interval = match g.machine_id == machine_idx && g.carrier == |lowered_types|::TYPE_U64 {
+                    false -> acc,
+                    true ->
+                        match g.predicate {
+                            |lpir|::ScalarGuard::LengthBound { value, collection, strict } if !value.is_length && value.local == root_local && value.field == field_one_based && !collection.is_length && collection.field == 0u32 && collection.local > 0u32 && (collection.local as u64) <= program.locals.length ->
+                                match |lpir|::local_entry_range_at(program, (collection.local as u64) -| 1u64) {
+                                    |lpir|::EntryRange::Bounded { minimum, maximum } if minimum >= 0i128 && minimum <= maximum -> {
+                                        let base: |cverdict|::Interval = match acc.known {
+                                            true -> acc,
+                                            false -> carrier
+                                        };
+                                        let upper_bound: i128 = match strict {
+                                            true -> maximum -% 1i128,
+                                            false -> maximum
+                                        };
+                                        let hi: i128 = match upper_bound < base.maximum {
+                                            true -> upper_bound,
+                                            false -> base.maximum
+                                        };
+                                        match base.minimum <= hi {
+                                            true -> |cverdict|::Interval { known: true, minimum: base.minimum, maximum: hi },
+                                            false -> acc
+                                        }
+                                    },
+                                    _ -> acc
+                                },
+                            _ -> acc
+                        }
+                };
+                let next_slot: u64 = match indexed {
+                    true -> |lpir|::next_guard_for_machine(program, slot),
+                    false -> slot - 1u64
+                };
+                scan_length_bound_guards(program, machine_idx, root_local, field_one_based, carrier, next_acc, indexed, next_slot, remaining - 1u64)
+            }
+        }
     }
 
     machine step_parent(
