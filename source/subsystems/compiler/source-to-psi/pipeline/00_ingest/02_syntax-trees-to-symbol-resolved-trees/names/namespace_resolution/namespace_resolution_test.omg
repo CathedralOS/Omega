@@ -1,7 +1,7 @@
 use declaration_and_trait_scopes.omg;
 use path_and_constructor_lookup.omg;
 use binder_roles_and_lexical_lookup.omg as brl;
-use namespace_resolution_entrypoints.omg as entry;
+use namespace_resolution.omg as entry;
 
 public trait Stage02NamespaceResolutionTests {
     machine run()

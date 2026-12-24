@@ -2,7 +2,7 @@ use cohort_dispatch_and_const_lookup.omg as cdcl;
 use progress_and_ranking.omg as pr;
 use traits_providers_and_escapes.omg as tpe;
 use seeded_continuation.omg as sc;
-use lowerer_entrypoints.omg as s03le;
+use lowerer.omg as s03le;
 
 public trait Stage03DeclarationsAndProgressTests {
     machine run()

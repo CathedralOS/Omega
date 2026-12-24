@@ -1,7 +1,7 @@
 use domain_projections.omg as dp;
 use template_subjects.omg as ts;
 use symbol_table_extension.omg as ste;
-use names_entrypoints.omg as ne;
+use names.omg as ne;
 
 public data Stage02NamesBufs [copy] {
     projections: [|dp|::DomainProjectionEdge; 128];

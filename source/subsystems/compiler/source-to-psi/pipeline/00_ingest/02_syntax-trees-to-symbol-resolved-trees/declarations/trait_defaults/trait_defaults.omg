@@ -1,7 +1,10 @@
 /*
-    Pre-resolution trait default synthesis, refinement telescope inheritance,
-    and sealed core Equatable / EqualityEvidence synthesis rules for stage 02
-    (`declarations/trait_defaults.rs`).
+    Package entry point for Stage 02 `declarations/trait_defaults` (`declarations/trait_defaults.rs`).
+
+    Directory map:
+    - `trait_defaults.omg`: pre-resolution trait default synthesis, refinement telescope inheritance, and Equatable synthesis.
+    - `closure_precheck_and_handles.omg`: refinement base application prechecks and closure handles.
+    - `trait_defaults_test.omg`: Psi + native verification suite.
 */
 
 public data RootItemSynthesisKind [copy] {

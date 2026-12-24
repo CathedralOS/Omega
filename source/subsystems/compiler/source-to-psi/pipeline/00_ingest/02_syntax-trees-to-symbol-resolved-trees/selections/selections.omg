@@ -1,12 +1,15 @@
-// Parent facade wiring all 5 Stage 02 `selections` child subpackages
-// (`authored_selection_ledger`, `call_selection_and_inference`,
-// `conformance_blocks`, `domain_and_token_selections`,
-// `service_reaches_and_requirements`) into `stage02_selections`.
+// Package entry point for Stage 02 `selections`.
+//
+// Directory map:
+// - `selections.omg`: package entry point wiring child subpackages and sibling selection tables.
+// - `conformance_retention.omg`, `member_index.omg`, `sorted_handles.omg`: selection retention and handle indexes.
+// - `authored_selection_ledger/`, `call_selection_and_inference/`, `conformance_blocks/`,
+//   `domain_and_token_selections/`, `service_reaches_and_requirements/`: child selection subpackages.
 
 use {stage02_authored_selection_ledger}/statement_selections.omg as sel_ledger;
 use {stage02_call_selection_and_inference}/static_arguments_and_inference.omg as sel_call;
 use {stage02_conformance_blocks}/flat_symbol_map.omg as sel_conf;
-use {stage02_domain_and_token_selections}/domain_and_token_selections_entrypoints.omg as sel_dom_ep;
+use {stage02_domain_and_token_selections}/domain_and_token_selections.omg as sel_dom_ep;
 use {stage02_service_reaches_and_requirements}/service_reaches.omg as sel_svc;
 use conformance_retention.omg as cr;
 use member_index.omg as mi;

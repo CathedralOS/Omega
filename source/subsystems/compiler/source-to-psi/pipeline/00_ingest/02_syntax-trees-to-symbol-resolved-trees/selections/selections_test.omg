@@ -1,7 +1,7 @@
 use sorted_handles.omg as seh;
 use member_index.omg as mi;
 use conformance_retention.omg as cr;
-use selections_entrypoints.omg as se;
+use selections.omg as se;
 
 public data Stage02SelectionsBufs [copy] {
     handles: |seh|::SortedExpressionHandles;

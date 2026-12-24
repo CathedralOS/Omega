@@ -1,9 +1,11 @@
 /*
-    Declaration-owned type normalization rules for stage 02:
-    alias application arity/cycle checks, package opening witness validation,
-    structural callable binder checks, header-reference transitive marking with
-    O(log N) visited tracking, alias instantiation binding classification, and
-    static operand / applied-case eligibility guards.
+    Package entry point for Stage 02 `declarations/declared_types`.
+
+    Directory map:
+    - `declared_types.omg`: alias application, header-reference marking, and type normalization rules.
+    - `bound_stack_and_trait_rewrite.omg`: bound-name stacks and trait const-parameter rewrites.
+    - `static_operands_fast_paths.omg`: static operand rewrite and applied-pattern eligibility guards.
+    - `declared_types_test.omg`: Psi + native verification suite.
 */
 
 use bound_stack_and_trait_rewrite.omg as bound_names;

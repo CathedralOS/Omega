@@ -1,3 +1,12 @@
+// Stage 02 (`02_syntax-trees-to-symbol-resolved-trees`) entry point.
+//
+// Directory map:
+// - `syntax_trees_to_symbol_resolved_trees.omg`: stage envelope admission across all 30 Stage 02 subpackages.
+// - `resolve_syntax.omg` (+ `build_prelude`, `declaration_lookup`, `implementation_arguments`,
+//   `installed_aliases`, `root_bindings`, `spelled_integers`, `stored_view`): side-table symbol resolution.
+// - `imported_interface_loader.omg`: imported interface registration into the resolved side table.
+// - `constants/`, `declarations/`, `deferred_bodies/`, `lowering/`, `names/`, `selections/`: Stage 02 subpackages.
+
 use {stage02_assembly}/control_flow_and_exits.omg as s2_00;
 use {stage02_authored_selection_ledger}/selection_reconciliation_and_groups.omg as s2_01;
 use {stage02_blocks_and_spelled_integers}/block_scope_routing.omg as s2_02;

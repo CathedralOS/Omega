@@ -1,7 +1,6 @@
 use bound_stack_and_trait_rewrite.omg as bound_names;
 use declared_types.omg;
 use static_operands_fast_paths.omg as static_operands;
-use declared_types_entrypoints.omg as entry;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
 use {syntax_trees_text}/storage/relocation.omg;
@@ -192,40 +191,10 @@ public machine test_header_reference_marking()
         }
     ];
     mutable pending: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable seen: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable marked: [bool8; 6] = [false, false, false, false, false, false];
 
@@ -470,12 +439,12 @@ public machine test_wired_all_declared_types_entrypoints()
     satisfies DeclaredTypesTests::run
     crashes? Trap {
     let stack: [u32; 2] = [10u32, 20u32];
-    assert_true(|entry|::declared_types_bound_stack_contains(@stack[..], 2u64, 20u32));
-    assert_true(!|entry|::declared_types_bound_stack_contains(@stack[..], 2u64, 30u32));
+    assert_true(|bound_names|::bound_stack_contains(@stack[..], 2u64, 20u32));
+    assert_true(!|bound_names|::bound_stack_contains(@stack[..], 2u64, 30u32));
 
     let vals: [u64; 2] = [5u64, 9u64];
-    assert_true(|entry|::declared_types_contains_u64(@vals[..], 9u64));
-    assert_true(|entry|::declared_types_predicate_alias_needs_expansion(true, 1u64, false, true));
+    assert_true(|declared_types|::contains_u64(@vals[..], 9u64));
+    assert_true(|static_operands|::predicate_alias_needs_expansion(true, 1u64, false, true));
 }
 
 machine build_dense_cyclic_typeref_dag_128(
@@ -592,7 +561,7 @@ public machine test_header_reference_marking_dense_dag_scaling_and_fail_closed()
     mutable marked: [bool8; 128] = zero_value::<[bool8; 128]>();
     dirty_bools_true_loop(@mutable marked[..], 0u64);
 
-    let full_res: |declared_types|::HeaderMarkResult = |entry|::declared_types_mark_header_references_checked(
+    let full_res: |declared_types|::HeaderMarkResult = |declared_types|::mark_header_references_checked(
         @nodes[..],
         63u64,
         @mutable pending[..],
@@ -605,7 +574,7 @@ public machine test_header_reference_marking_dense_dag_scaling_and_fail_closed()
     // 2. Disconnected 64-of-128 component clears unreachable dirty `marked[64..128]` to `false`.
     build_half_component_dag_128(@mutable nodes[..], 0u64);
     dirty_bools_true_loop(@mutable marked[..], 0u64);
-    let half_res: |declared_types|::HeaderMarkResult = |entry|::declared_types_mark_header_references_checked(
+    let half_res: |declared_types|::HeaderMarkResult = |declared_types|::mark_header_references_checked(
         @nodes[..],
         31u64,
         @mutable pending[..],
@@ -617,21 +586,21 @@ public machine test_header_reference_marking_dense_dag_scaling_and_fail_closed()
 
     // 3. Fail-closed negative twins: undersized `marked`, undersized `seen`, undersized `pending`.
     build_dense_cyclic_typeref_dag_128(@mutable nodes[..], 0u64);
-    let bad_marked: |declared_types|::HeaderMarkResult = |entry|::declared_types_mark_header_references_checked(
+    let bad_marked: |declared_types|::HeaderMarkResult = |declared_types|::mark_header_references_checked(
         @nodes[..],
         0u64,
         @mutable pending[..],
         @mutable seen[..],
         @mutable marked[0u64..127u64]
     );
-    let bad_seen: |declared_types|::HeaderMarkResult = |entry|::declared_types_mark_header_references_checked(
+    let bad_seen: |declared_types|::HeaderMarkResult = |declared_types|::mark_header_references_checked(
         @nodes[..],
         0u64,
         @mutable pending[..],
         @mutable seen[0u64..127u64],
         @mutable marked[..]
     );
-    let bad_pending: |declared_types|::HeaderMarkResult = |entry|::declared_types_mark_header_references_checked(
+    let bad_pending: |declared_types|::HeaderMarkResult = |declared_types|::mark_header_references_checked(
         @nodes[..],
         0u64,
         @mutable pending[0u64..1u64],
@@ -642,10 +611,10 @@ public machine test_header_reference_marking_dense_dag_scaling_and_fail_closed()
 
     // 4. Verify `insert_sorted_unique` ascending fast path via entrypoint.
     mutable ubuf: [u64; 4] = zero_value::<[u64; 4]>();
-    let n1: u64 = |entry|::declared_types_insert_sorted_unique(@mutable ubuf[..], 0u64, 10u64);
-    let n2: u64 = |entry|::declared_types_insert_sorted_unique(@mutable ubuf[..], n1, 20u64);
-    let n3: u64 = |entry|::declared_types_insert_sorted_unique(@mutable ubuf[..], n2, 20u64);
-    let n4: u64 = |entry|::declared_types_insert_sorted_unique(@mutable ubuf[..], n3, 15u64);
+    let n1: u64 = |declared_types|::insert_sorted_unique(@mutable ubuf[..], 0u64, 10u64);
+    let n2: u64 = |declared_types|::insert_sorted_unique(@mutable ubuf[..], n1, 20u64);
+    let n3: u64 = |declared_types|::insert_sorted_unique(@mutable ubuf[..], n2, 20u64);
+    let n4: u64 = |declared_types|::insert_sorted_unique(@mutable ubuf[..], n3, 15u64);
     assert_true(n1 == 1u64 && n2 == 2u64 && n3 == 2u64 && n4 == 3u64 && ubuf[0u64] == 10u64 && ubuf[1u64] == 15u64 && ubuf[2u64] == 20u64);
 }
 
@@ -746,9 +715,9 @@ public machine test_bound_stack_and_trait_rewrite_above_4096_and_sorted_fast_pat
     // 1. `constrained_has_domain_args` beyond old 4,096 cap (negative then positive twin).
     mutable constraints: [|bound_names|::ConstraintArgRow; 4200];
     init_constraints_4200(@mutable constraints[..], 0u64);
-    assert_true(!|entry|::declared_types_constrained_has_domain_args(@constraints[..]));
+    assert_true(!|bound_names|::constrained_has_domain_args(@constraints[..]));
     constraints[4199u64] = |bound_names|::ConstraintArgRow { is_domain: true, arg_count: 2u32 };
-    assert_true(|entry|::declared_types_constrained_has_domain_args(@constraints[..]));
+    assert_true(|bound_names|::constrained_has_domain_args(@constraints[..]));
 
     // 2. `plan_trait_const_param_rewrites` beyond old 4,096 cap with 4,200 sorted bounds (O(log B) fast path).
     mutable sorted_bounds: [u32; 4200];
@@ -756,7 +725,7 @@ public machine test_bound_stack_and_trait_rewrite_above_4096_and_sorted_fast_pat
     mutable actions: [u8; 4200];
     init_sorted_bounds_4200(@mutable sorted_bounds[..], 0u64);
     init_trait_params_4200(@mutable params[..], 0u64);
-    let summary: |bound_names|::TraitRewriteSummary = |entry|::declared_types_plan_trait_const_param_rewrites(
+    let summary: |bound_names|::TraitRewriteSummary = |bound_names|::plan_trait_const_param_rewrites(
         @params[..],
         @sorted_bounds[..],
         4200u64,
@@ -790,7 +759,7 @@ public machine test_bound_stack_and_trait_rewrite_above_4096_and_sorted_fast_pat
         }
     ];
     mutable small_actions: [u8; 2];
-    let unsorted_summary: |bound_names|::TraitRewriteSummary = |entry|::declared_types_plan_trait_const_param_rewrites(
+    let unsorted_summary: |bound_names|::TraitRewriteSummary = |bound_names|::plan_trait_const_param_rewrites(
         @small_params[..],
         @unsorted_bounds[..],
         24u64,
@@ -802,7 +771,7 @@ public machine test_bound_stack_and_trait_rewrite_above_4096_and_sorted_fast_pat
 
     // 4. Negative twin: no `Const` params short-circuits cleanly.
     let no_const: [|bound_names|::TraitParamRewriteRow; 1] = [|bound_names|::TraitParamRewriteRow { param_kind: |bound_names|::PARAM_KIND_OTHER, type_node_kind: |bound_names|::TY_NODE_NAMED, head_name_id: 200u32, target_is_trait: true }];
-    let no_const_summary: |bound_names|::TraitRewriteSummary = |entry|::declared_types_plan_trait_const_param_rewrites(
+    let no_const_summary: |bound_names|::TraitRewriteSummary = |bound_names|::plan_trait_const_param_rewrites(
         @no_const[..],
         @unsorted_bounds[..],
         24u64,
@@ -810,18 +779,18 @@ public machine test_bound_stack_and_trait_rewrite_above_4096_and_sorted_fast_pat
     );
     assert_true(!no_const_summary.had_const_param && no_const_summary.promoted_named_count == 0u64 && no_const_summary.promoted_generic_count == 0u64);
 
-    // 5. Verify newly wired facade entrypoints (`push_bound_scope`, static operand helpers).
+    // 5. Verify direct sibling entrypoints (`push_bound_scope`, static operand helpers).
     mutable scope_buf: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     let added: [u32; 2] = [11u32, 22u32];
-    let new_len: u64 = |entry|::declared_types_push_bound_scope(@mutable scope_buf[..], 0u64, @added[..]);
-    assert_true(new_len == 2u64 && |entry|::declared_types_bound_stack_contains(@scope_buf[..], new_len, 22u32));
+    let new_len: u64 = |bound_names|::push_bound_scope(@mutable scope_buf[..], 0u64, @added[..]);
+    assert_true(new_len == 2u64 && |bound_names|::bound_stack_contains(@scope_buf[..], new_len, 22u32));
 
     let empty_args: [|values|::StaticMachineArgument; 0] = [];
-    assert_true(!|entry|::declared_types_call_needs_static_rewrite(@empty_args[..]));
+    assert_true(!|static_operands|::call_needs_static_rewrite(@empty_args[..]));
     let empty_match: [|values|::MatchPattern; 0] = [];
-    assert_true(|entry|::declared_types_next_applied_match_pattern(@empty_match[..], 0u64).next == 0u64);
+    assert_true(|static_operands|::next_applied_match_pattern(@empty_match[..], 0u64).next == 0u64);
     let empty_trans: [|control_flow|::TransitionPattern; 0] = [];
-    assert_true(|entry|::declared_types_next_applied_transition_pattern(@empty_trans[..], 0u64).next == 0u64);
+    assert_true(|static_operands|::next_applied_transition_pattern(@empty_trans[..], 0u64).next == 0u64);
 }
 
 // #24198: Role-separated static owners, builtin-named `some` package openings,
