@@ -156,7 +156,7 @@ public machine lex_unit_reusing(
             || |arm|::cpu_supports(|arm|::Feature::Neon)
         terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
         transition {
-            source.length >= 128u64 && position <= source.length - 128u64 && index < |tokens_ir|::COMPACT_MAX_TOKENS && source[position] != 34u8 && source[position] != 39u8 -> {
+            source.length >= 128u64 && position <= source.length - 128u64 && index < |tokens_ir|::COMPACT_MAX_TOKENS && source[position] != 34u8 -> {
                 let packed: u64 = fill_tokens_fast(source, position, @mutable tokens.kinds, @mutable tokens.starts, index, ends, run_tables, pair_kind);
                 let stop_pos: u64 = packed & 4294967295u64;
                 let new_index: u64 = (packed >> 32u64) & 16777215u64;
@@ -312,7 +312,7 @@ public machine lex_unit_reusing(
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
         terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
         transition {
-            source.length >= 128u64 && position <= source.length - 128u64 && index < |tokens_ir|::COMPACT_MAX_TOKENS && source[position] != 34u8 && source[position] != 39u8 -> {
+            source.length >= 128u64 && position <= source.length - 128u64 && index < |tokens_ir|::COMPACT_MAX_TOKENS && source[position] != 34u8 -> {
                 let packed: u64 = fill_tokens_fast_avx2(source, position, @mutable tokens.kinds, @mutable tokens.starts, index, ends, pair_kind);
                 let stop_pos: u64 = packed & 4294967295u64;
                 let new_index: u64 = (packed >> 32u64) & 16777215u64;
@@ -668,6 +668,24 @@ machine fill_tokens_fast(
                             false -> fill_tokens_fast(source, next, kinds, starts, index + 1u64, 0u64, run_tables, pair_kind)
                         }
                     }
+                }
+            },
+            first_byte == 46u64 && second_byte != 46u64 && (second_byte < 48u64 || second_byte > 57u64) -> {
+                kinds[index] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_DOT;
+                starts[index] = position as u32;
+                let rest: u64 = ends & (ends -% 1u64);
+                transition rest != 0u64 {
+                    true -> window(source, origin, next, kinds, starts, index + 1u64, rest, run_tables, pair_kind),
+                    false -> fill_tokens_fast(source, next, kinds, starts, index + 1u64, 0u64, run_tables, pair_kind)
+                }
+            },
+            first_byte == 124u64 && second_byte != 124u64 -> {
+                kinds[index] = |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_PIPE;
+                starts[index] = position as u32;
+                let rest: u64 = ends & (ends -% 1u64);
+                transition rest != 0u64 {
+                    true -> window(source, origin, next, kinds, starts, index + 1u64, rest, run_tables, pair_kind),
+                    false -> fill_tokens_fast(source, next, kinds, starts, index + 1u64, 0u64, run_tables, pair_kind)
                 }
             },
             first_byte == 114u64 && second_byte != 34u64 && second_byte != 35u64 -> {
@@ -1480,20 +1498,33 @@ machine ordinary_token(
             transition base <= |tokens_ir|::COMPACT_MAX_LITERAL_BYTES {
                 false -> LexResult { status: STREAM_FULL, span_start: start, span_end: position },
                 true -> {
-                    let literal: |quoted|::ScannedQuotedLiteral = |quoted|::scan_quoted(source, start, @mutable tokens.decoded_bytes[base..]);
-                    transition {
-                        literal.status != OK -> LexResult {
-                                status: literal.status,
-                                span_start: literal.span_start,
-                                span_end: literal.span_end
+                    let fast_end: u64 = match |arm|::cpu_supports(|arm|::Feature::Neon) {
+                        true -> |scan_db|::copy_quoted_plain_neon(source, start, @mutable tokens.decoded_bytes[base..]),
+                        false -> 0u64
+                    };
+                    transition fast_end != 0u64 {
+                        true ->
+                            match |tokens_ir|::stream_finish_string_literal(tokens, start as u32, fast_end - start - 2u64) {
+                                true -> LexResult { status: OK, span_start: start, span_end: fast_end },
+                                false -> LexResult { status: STREAM_FULL, span_start: start, span_end: fast_end }
                             },
-                        |tokens_ir|::stream_finish_string_literal(tokens, start as u32, literal.decoded_len) ->
-                            LexResult { status: OK, span_start: start, span_end: literal.span_end },
-                        _ -> LexResult {
-                                status: STREAM_FULL,
-                                span_start: start,
-                                span_end: literal.span_end
+                        false -> {
+                            let literal: |quoted|::ScannedQuotedLiteral = |quoted|::scan_quoted(source, start, @mutable tokens.decoded_bytes[base..]);
+                            transition {
+                                literal.status != OK -> LexResult {
+                                        status: literal.status,
+                                        span_start: literal.span_start,
+                                        span_end: literal.span_end
+                                    },
+                                |tokens_ir|::stream_finish_string_literal(tokens, start as u32, literal.decoded_len) ->
+                                    LexResult { status: OK, span_start: start, span_end: literal.span_end },
+                                _ -> LexResult {
+                                        status: STREAM_FULL,
+                                        span_start: start,
+                                        span_end: literal.span_end
+                                    }
                             }
+                        }
                     }
                 }
             }
