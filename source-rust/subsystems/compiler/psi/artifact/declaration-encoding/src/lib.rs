@@ -23,21 +23,24 @@
 // Golden-byte regression tests for domain, quotient, and access-lifecycle
 // identities live in `tests/identity.rs` alongside fixture binaries.
 
+// Directory map (mirrors `source/subsystems/compiler/psi/artifact/declaration-encoding/`):
+// - `wire.rs`, `error.rs`: shared canonical wire reader/writer and `CodecError`.
+// - `access/`: access-view, input, mode, and lifecycle catalog encodings.
+// - `declarations/`: declaration-level codecs (`crash_routes`, `dispatch`,
+//   `domains`, `fields`, `invocations`, `places`, `results`, `structural_fields`).
+// - `terms/`: term, proposition, content-projection, integer-type, and quotient codecs.
+
 pub mod access;
-pub mod content_projections;
-pub mod crash_routes;
-pub mod dispatch;
-pub mod domains;
+pub mod declarations;
 pub mod error;
-pub mod fields;
-mod integer_types;
-pub mod invocations;
-pub mod places;
-pub mod quotients;
-pub mod results;
-pub mod structural_fields;
 pub mod terms;
 pub mod wire;
+
+pub use declarations::{
+    crash_routes, dispatch, domains, fields, invocations, places, results, structural_fields,
+};
+use terms::integer_types;
+pub use terms::{content_projections, quotients};
 
 pub use access::lifecycles::encode_access_lifecycle_catalog;
 pub use domains::encode_structural_domain_declaration;

@@ -17,10 +17,13 @@
 // checked elsewhere.
 
 pub mod content;
+pub mod content_projections;
 pub mod float_meaning;
 pub mod integer;
+pub(crate) mod integer_types;
 pub mod order;
 pub mod proposition;
+pub mod quotients;
 pub mod scalar;
 pub mod scalar_types;
 pub mod table;
