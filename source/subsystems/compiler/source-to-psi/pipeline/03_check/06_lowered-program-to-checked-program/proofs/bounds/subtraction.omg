@@ -57,7 +57,7 @@ machine order(
                         rhs,
                         lhs,
                         0
-                    ).ordered) || value_at_most_upper(
+                    ).ordered) || (!is_signed && |collection_bounds|::start_le_call_result_lower_bound(program, inst.arg_b, lhs)) || value_at_most_upper(
                         program,
                         facts,
                         workspace,
