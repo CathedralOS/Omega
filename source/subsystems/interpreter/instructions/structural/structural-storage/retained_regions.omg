@@ -18,24 +18,9 @@ public data PathSegment [copy] {
     value: u64;
 }
 
-public data RuntimePlace [copy] {
-    opaque_identity: u64;
-    len: u64;
-    segments: [PathSegment; 8];
-}
-
 public data OriginProjection [copy] {
     kind: u64;
     seg: PathSegment;
-}
-
-public data RetainedRegion [copy] {
-    kind: u64;
-    root: RuntimePlace;
-    window_start: u64;
-    window_end: u64;
-    proj_len: u64;
-    proj: [OriginProjection; 8];
 }
 
 public data SuffixMatch [copy] {
@@ -218,26 +203,6 @@ public machine region_selected_suffix_slice(
     }
 }
 
-// Mirrors `Region::selected_suffix`.
-public machine region_selected_suffix(
-    region: RetainedRegion,
-    place: RuntimePlace
-) -> SuffixMatch
-    requires region.root.len <= 8u64
-    requires region.proj_len <= 8u64
-    requires place.len <= 8u64 {
-    region_selected_suffix_slice(
-        region.kind,
-        region.root.opaque_identity,
-        @region.root.segments[0u64..region.root.len],
-        region.window_start,
-        region.window_end,
-        @region.proj[0u64..region.proj_len],
-        place.opaque_identity,
-        @place.segments[0u64..place.len]
-    )
-}
-
 // Unbounded slice version of `Region::may_retain_field_parent`.
 public machine region_may_retain_field_parent_slice(
     region_kind: u64,
@@ -269,26 +234,6 @@ public machine region_may_retain_field_parent_slice(
     }
 }
 
-// Mirrors `Region::may_retain_field_parent`.
-public machine region_may_retain_field_parent(
-    region: RetainedRegion,
-    parent: RuntimePlace
-) -> bool8
-    requires region.root.len <= 8u64
-    requires region.proj_len <= 8u64
-    requires parent.len <= 8u64 {
-    region_may_retain_field_parent_slice(
-        region.kind,
-        region.root.opaque_identity,
-        @region.root.segments[0u64..region.root.len],
-        region.window_start,
-        region.window_end,
-        @region.proj[0u64..region.proj_len],
-        parent.opaque_identity,
-        @parent.segments[0u64..parent.len]
-    )
-}
-
 // Unbounded slice version of `RetainedStorage::reference_is_retained` for one region.
 public machine region_retains_reference_slice(
     region_kind: u64,
@@ -302,26 +247,6 @@ public machine region_retains_reference_slice(
 ) -> bool8 {
     let m: SuffixMatch = region_selected_suffix_slice(region_kind, root_identity, root_segments, window_start, window_end, proj, place_identity, place_segments);
     m.matched && m.remaining_len == 0u64
-}
-
-// Mirrors `RetainedStorage::reference_is_retained` for one region.
-public machine region_retains_reference(
-    region: RetainedRegion,
-    place: RuntimePlace
-) -> bool8
-    requires region.root.len <= 8u64
-    requires region.proj_len <= 8u64
-    requires place.len <= 8u64 {
-    region_retains_reference_slice(
-        region.kind,
-        region.root.opaque_identity,
-        @region.root.segments[0u64..region.root.len],
-        region.window_start,
-        region.window_end,
-        @region.proj[0u64..region.proj_len],
-        place.opaque_identity,
-        @place.segments[0u64..place.len]
-    )
 }
 
 // Unbounded slice version of `RetainedStorage::view_is_retained` for one region.
@@ -347,26 +272,6 @@ public machine region_retains_view_slice(
     }
 }
 
-// Mirrors `RetainedStorage::view_is_retained` for one region.
-public machine region_retains_view(
-    region: RetainedRegion,
-    place: RuntimePlace
-) -> bool8
-    requires region.root.len <= 8u64
-    requires region.proj_len <= 8u64
-    requires place.len <= 8u64 {
-    region_retains_view_slice(
-        region.kind,
-        region.root.opaque_identity,
-        @region.root.segments[0u64..region.root.len],
-        region.window_start,
-        region.window_end,
-        @region.proj[0u64..region.proj_len],
-        place.opaque_identity,
-        @place.segments[0u64..place.len]
-    )
-}
-
 public const NO_REGION_LINK: u64 = 18446744073709551615u64;
 
 public const RETAINED_INSERTED: u8 = 0u8;
@@ -383,26 +288,9 @@ public data IdentityBucket [copy] {
     head_region: u64;
 }
 
-public data RetainedIndexState [copy] {
-    region_count: u64;
-    bucket_count: u64;
-}
-
 public data BucketLookup [copy] {
     found: bool8;
     index: u64;
-}
-
-public data RetainedInsertResult [copy] {
-    status: u8;
-    state: RetainedIndexState;
-}
-
-// Mirrors `Region::is_whole_identity`.
-public machine region_is_whole_identity(
-    region: RetainedRegion
-) -> bool8 {
-    region.kind == REGION_SUBTREE && region.root.len == 0u64
 }
 
 machine proj_eq(
@@ -469,35 +357,6 @@ public machine retained_region_eq_slice(
     }
 }
 
-public machine retained_region_eq(
-    a: RetainedRegion,
-    b: RetainedRegion
-) -> bool8
-    requires a.root.len <= 8u64
-    requires b.root.len <= 8u64
-    requires a.proj_len <= 8u64
-    requires b.proj_len <= 8u64 {
-    retained_region_eq_slice(
-        a.kind,
-        a.root.opaque_identity,
-        @a.root.segments[0u64..a.root.len],
-        a.window_start,
-        a.window_end,
-        @a.proj[0u64..a.proj_len],
-        b.kind,
-        b.root.opaque_identity,
-        @b.root.segments[0u64..b.root.len],
-        b.window_start,
-        b.window_end,
-        @b.proj[0u64..b.proj_len]
-    )
-}
-
-public machine retained_index_empty(
-) -> RetainedIndexState {
-    RetainedIndexState { region_count: 0u64, bucket_count: 0u64 }
-}
-
 machine bucket_lower_bound(
     buckets: @[IdentityBucket],
     count: u64,
@@ -546,79 +405,6 @@ public machine retained_index_find_bucket(
     }
 }
 
-// Mirrors `RetainedStorage::retains_identity` in O(log I).
-public machine retained_index_retains_identity(
-    buckets: @[IdentityBucket],
-    state: RetainedIndexState,
-    opaque_identity: u64
-) -> bool8 {
-    retained_index_find_bucket(buckets, state.bucket_count, opaque_identity).found
-}
-
-// Mirrors `RetainedStorage::is_whole_identity_retained` in O(log I).
-public machine retained_index_is_whole_identity(
-    buckets: @[IdentityBucket],
-    state: RetainedIndexState,
-    opaque_identity: u64
-) -> bool8 {
-    transition (state.bucket_count > buckets.length) {
-        true -> false,
-        false -> {
-            let hit: BucketLookup = retained_index_find_bucket(buckets, state.bucket_count, opaque_identity);
-            hit.found && hit.index < buckets.length && buckets[hit.index].whole_identity
-        }
-    }
-}
-
-// Mirrors the BFS queue skip guard in `collect_retired_storage` (#18875).
-public machine retained_index_should_skip_queued(
-    buckets: @[IdentityBucket],
-    state: RetainedIndexState,
-    region: RetainedRegion
-) -> bool8 {
-    !region_is_whole_identity(region) && retained_index_is_whole_identity(buckets, state, region.root.opaque_identity)
-}
-
-machine chain_contains_region(
-    regions: @[RetainedRegion],
-    next_in_bucket: @[u64],
-    region_count: u64,
-    cursor: u64,
-    remaining: u64,
-    target: @RetainedRegion
-) -> bool8
-    requires region_count <= regions.length
-    requires region_count <= next_in_bucket.length
-    requires target.root.len <= 8u64
-    requires target.proj_len <= 8u64
-    terminates by remaining {
-    transition (remaining == 0u64 || cursor >= region_count) {
-        true -> false,
-        false -> {
-            let kind_match: bool8 = regions[cursor].kind == target.kind && regions[cursor].root.opaque_identity == target.root.opaque_identity
-                && regions[cursor].root.len == target.root.len && regions[cursor].proj_len == target.proj_len;
-            let valid_existing: bool8 = regions[cursor].root.len <= 8u64 && regions[cursor].proj_len <= 8u64;
-            transition (kind_match && valid_existing && retained_region_eq_slice(
-                    regions[cursor].kind,
-                    regions[cursor].root.opaque_identity,
-                    @regions[cursor].root.segments[0u64..regions[cursor].root.len],
-                    regions[cursor].window_start,
-                    regions[cursor].window_end,
-                    @regions[cursor].proj[0u64..regions[cursor].proj_len],
-                    target.kind,
-                    target.root.opaque_identity,
-                    @target.root.segments[0u64..target.root.len],
-                    target.window_start,
-                    target.window_end,
-                    @target.proj[0u64..target.proj_len]
-                )) {
-                true -> true,
-                false -> chain_contains_region(regions, next_in_bucket, region_count, next_in_bucket[cursor], remaining - 1u64, target)
-            }
-        }
-    }
-}
-
 machine shift_buckets_right(
     buckets: @mutable [IdentityBucket],
     pos: u64,
@@ -632,232 +418,6 @@ machine shift_buckets_right(
         false -> {
             buckets[pos] = buckets[pos - 1u64];
             shift_buckets_right(buckets, pos - 1u64, insert_at)
-        }
-    }
-}
-
-// Mirrors `RetainedStorage::insert` with identity-bucketed deduplication and
-// O(1) whole-identity subsumption (#18875).
-public machine retained_index_insert(
-    regions: @mutable [RetainedRegion],
-    next_in_bucket: @mutable [u64],
-    buckets: @mutable [IdentityBucket],
-    state: RetainedIndexState,
-    region: RetainedRegion
-) -> RetainedInsertResult {
-    let invalid_bounds: bool8 = region.root.len > 8u64 || region.proj_len > 8u64 || state.region_count > regions.length || state.region_count > next_in_bucket.length
-        || state.bucket_count > buckets.length || !region_header_valid(region.kind, region.window_start, region.window_end);
-    transition (invalid_bounds) {
-        true -> RetainedInsertResult { status: RETAINED_MALFORMED, state: state },
-        false -> {
-            let proj_valid: bool8 = region.kind == REGION_SUBTREE || all_proj_kinds_valid_loop(@region.proj[0u64..region.proj_len], 0u64);
-            transition (!proj_valid) {
-                true -> RetainedInsertResult { status: RETAINED_MALFORMED, state: state },
-                false -> {
-                    let id: u64 = region.root.opaque_identity;
-                    let whole: bool8 = region_is_whole_identity(region);
-                    let hit: BucketLookup = retained_index_find_bucket(@buckets[..], state.bucket_count, id);
-                    transition (hit.found && hit.index < buckets.length) {
-                        true -> {
-                            let b: IdentityBucket = buckets[hit.index];
-                            transition (b.whole_identity) {
-                                true -> RetainedInsertResult { status: RETAINED_SUBSUMED, state: state },
-                                false -> {
-                                    transition (whole) {
-                                        true -> {
-                                            transition (state.region_count >= regions.length || state.region_count >= next_in_bucket.length) {
-                                                true -> RetainedInsertResult { status: RETAINED_CAPACITY_EXCEEDED, state: state },
-                                                false -> {
-                                                    let ridx: u64 = state.region_count;
-                                                    regions[ridx] = region;
-                                                    next_in_bucket[ridx] = NO_REGION_LINK;
-                                                    buckets[hit.index] = IdentityBucket {
-                                                        opaque_identity: id,
-                                                        whole_identity: true,
-                                                        head_region: NO_REGION_LINK
-                                                    };
-                                                    RetainedInsertResult {
-                                                        status: RETAINED_INSERTED,
-                                                        state: RetainedIndexState { region_count: ridx + 1u64, bucket_count: state.bucket_count }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            transition (chain_contains_region(
-                                                    @regions[..],
-                                                    @next_in_bucket[..],
-                                                    state.region_count,
-                                                    b.head_region,
-                                                    state.region_count,
-                                                    @region
-                                                )) {
-                                                true -> RetainedInsertResult { status: RETAINED_DUPLICATE, state: state },
-                                                false -> {
-                                                    transition (state.region_count >= regions.length || state.region_count >= next_in_bucket.length) {
-                                                        true -> RetainedInsertResult { status: RETAINED_CAPACITY_EXCEEDED, state: state },
-                                                        false -> {
-                                                            let ridx: u64 = state.region_count;
-                                                            regions[ridx] = region;
-                                                            next_in_bucket[ridx] = b.head_region;
-                                                            buckets[hit.index] = IdentityBucket {
-                                                                opaque_identity: id,
-                                                                whole_identity: false,
-                                                                head_region: ridx
-                                                            };
-                                                            RetainedInsertResult {
-                                                                status: RETAINED_INSERTED,
-                                                                state: RetainedIndexState { region_count: ridx + 1u64, bucket_count: state.bucket_count }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            transition (state.region_count >= regions.length || state.region_count >= next_in_bucket.length || state.bucket_count >= buckets.length
-                                    || hit.index > state.bucket_count) {
-                                true -> RetainedInsertResult { status: RETAINED_CAPACITY_EXCEEDED, state: state },
-                                false -> {
-                                    let ridx: u64 = state.region_count;
-                                    regions[ridx] = region;
-                                    next_in_bucket[ridx] = NO_REGION_LINK;
-                                    shift_buckets_right(buckets, state.bucket_count, hit.index);
-                                    let head: u64 = match whole {
-                                        true -> NO_REGION_LINK,
-                                        false -> ridx
-                                    };
-                                    buckets[hit.index] = IdentityBucket {
-                                        opaque_identity: id,
-                                        whole_identity: whole,
-                                        head_region: head
-                                    };
-                                    RetainedInsertResult {
-                                        status: RETAINED_INSERTED,
-                                        state: RetainedIndexState {
-                                            region_count: ridx + 1u64,
-                                            bucket_count: state.bucket_count + 1u64
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine chain_retains_place(
-    regions: @[RetainedRegion],
-    next_in_bucket: @[u64],
-    region_count: u64,
-    cursor: u64,
-    remaining: u64,
-    place: @RuntimePlace,
-    as_view: bool8
-) -> bool8
-    requires region_count <= regions.length
-    requires region_count <= next_in_bucket.length
-    requires place.len <= 8u64
-    terminates by remaining {
-    transition (remaining == 0u64 || cursor >= region_count) {
-        true -> false,
-        false -> {
-            let r_root_len: u64 = regions[cursor].root.len;
-            let r_proj_len: u64 = regions[cursor].proj_len;
-            let valid_r: bool8 = r_root_len <= 8u64 && r_proj_len <= 8u64;
-            let hit: bool8 = match valid_r {
-                false -> false,
-                true ->
-                    match as_view {
-                        true ->
-                            region_retains_view_slice(
-                                regions[cursor].kind,
-                                regions[cursor].root.opaque_identity,
-                                @regions[cursor].root.segments[0u64..r_root_len],
-                                regions[cursor].window_start,
-                                regions[cursor].window_end,
-                                @regions[cursor].proj[0u64..r_proj_len],
-                                place.opaque_identity,
-                                @place.segments[0u64..place.len]
-                            ),
-                        false ->
-                            region_retains_reference_slice(
-                                regions[cursor].kind,
-                                regions[cursor].root.opaque_identity,
-                                @regions[cursor].root.segments[0u64..r_root_len],
-                                regions[cursor].window_start,
-                                regions[cursor].window_end,
-                                @regions[cursor].proj[0u64..r_proj_len],
-                                place.opaque_identity,
-                                @place.segments[0u64..place.len]
-                            )
-                    }
-            };
-            transition (hit) {
-                true -> true,
-                false -> chain_retains_place(regions, next_in_bucket, region_count, next_in_bucket[cursor], remaining - 1u64, place, as_view)
-            }
-        }
-    }
-}
-
-// Mirrors `RetainedStorage::reference_is_retained` with O(log I) bucket lookup
-// and O(1) whole-identity short-circuit (#18875).
-public machine retained_index_reference_is_retained(
-    regions: @[RetainedRegion],
-    next_in_bucket: @[u64],
-    buckets: @[IdentityBucket],
-    state: RetainedIndexState,
-    place: RuntimePlace
-) -> bool8 {
-    transition (place.len > 8u64 || state.region_count > regions.length || state.region_count > next_in_bucket.length || state.bucket_count > buckets.length) {
-        true -> false,
-        false -> {
-            let hit: BucketLookup = retained_index_find_bucket(buckets, state.bucket_count, place.opaque_identity);
-            transition (!hit.found || hit.index >= buckets.length) {
-                true -> false,
-                false -> {
-                    let b: IdentityBucket = buckets[hit.index];
-                    transition (b.whole_identity) {
-                        true -> true,
-                        false -> chain_retains_place(regions, next_in_bucket, state.region_count, b.head_region, state.region_count, @place, false)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `RetainedStorage::view_is_retained` with O(log I) bucket lookup
-// and O(1) whole-identity short-circuit (#18875).
-public machine retained_index_view_is_retained(
-    regions: @[RetainedRegion],
-    next_in_bucket: @[u64],
-    buckets: @[IdentityBucket],
-    state: RetainedIndexState,
-    place: RuntimePlace
-) -> bool8 {
-    transition (place.len > 8u64 || state.region_count > regions.length || state.region_count > next_in_bucket.length || state.bucket_count > buckets.length) {
-        true -> false,
-        false -> {
-            let hit: BucketLookup = retained_index_find_bucket(buckets, state.bucket_count, place.opaque_identity);
-            transition (!hit.found || hit.index >= buckets.length) {
-                true -> false,
-                false -> {
-                    let b: IdentityBucket = buckets[hit.index];
-                    transition (b.whole_identity) {
-                        true -> true,
-                        false -> chain_retains_place(regions, next_in_bucket, state.region_count, b.head_region, state.region_count, @place, true)
-                    }
-                }
-            }
         }
     }
 }
@@ -897,6 +457,42 @@ public machine retained_index_csr_empty(
         root_segment_count: 0u64,
         proj_count: 0u64
     }
+}
+
+// Mirrors `RetainedStorage::retains_identity` in O(log I).
+public machine retained_index_csr_retains_identity(
+    buckets: @[IdentityBucket],
+    state: RetainedIndexCsrState,
+    opaque_identity: u64
+) -> bool8 {
+    retained_index_find_bucket(buckets, state.bucket_count, opaque_identity).found
+}
+
+// Mirrors `RetainedStorage::is_whole_identity_retained` in O(log I).
+public machine retained_index_csr_is_whole_identity(
+    buckets: @[IdentityBucket],
+    state: RetainedIndexCsrState,
+    opaque_identity: u64
+) -> bool8 {
+    transition (state.bucket_count > buckets.length) {
+        true -> false,
+        false -> {
+            let hit: BucketLookup = retained_index_find_bucket(buckets, state.bucket_count, opaque_identity);
+            hit.found && hit.index < buckets.length && buckets[hit.index].whole_identity
+        }
+    }
+}
+
+// Mirrors the BFS queue skip guard in `collect_retired_storage` (#18875).
+public machine retained_index_csr_should_skip_queued(
+    buckets: @[IdentityBucket],
+    state: RetainedIndexCsrState,
+    region_kind: u64,
+    root_len: u64,
+    opaque_identity: u64
+) -> bool8 {
+    let whole: bool8 = region_kind == REGION_SUBTREE && root_len == 0u64;
+    !whole && retained_index_csr_is_whole_identity(buckets, state, opaque_identity)
 }
 
 machine copy_path_segments_loop(

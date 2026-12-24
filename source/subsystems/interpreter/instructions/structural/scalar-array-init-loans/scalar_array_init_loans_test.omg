@@ -21,81 +21,67 @@ machine assert_true(
     }
 }
 
-machine mk_row(
-    id: u64,
-    len: u64,
-    s0: u64,
-    s1: u64,
-    ty: u64,
-    init: bool8,
-    kind: u64
-) -> |ai|::InitRow {
-    |ai|::InitRow {
-        home: |ai|::InitPlace {
-            opaque_identity: id,
-            len: len,
-            segments: [s0, s1, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-        },
-        structural_type: ty,
-        initialized: init,
-        value_kind: kind
-    }
-}
-
 public machine test_containing_longest_prefix_and_zeroed_elements()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap {
     // Root [1] is zeroed; child [1, 2] has an uninitialized vacancy.
-    let r0: |ai|::InitRow = mk_row(10u64, 1u64, 1u64, 0u64, 100u64, true, |ai|::VALUE_ZEROED_ELEMENTS);
-    let r1: |ai|::InitRow = mk_row(10u64, 2u64, 1u64, 2u64, 101u64, false, |ai|::VALUE_ZEROED_ELEMENTS);
-    let pad: |ai|::InitRow = mk_row(0u64, 0u64, 0u64, 0u64, 0u64, false, 0u64);
-    let table: |ai|::InitTable = |ai|::InitTable { len: 2u64, rows: [r0, r1, pad, pad, pad, pad, pad, pad] };
+    let rows: [|ai|::InitRowHeader; 2] = [
+        |ai|::InitRowHeader {
+            opaque_identity: 10u64,
+            path_offset: 0u64,
+            path_len: 1u64,
+            structural_type: 100u64,
+            initialized: true,
+            value_kind: |ai|::VALUE_ZEROED_ELEMENTS
+        },
+        |ai|::InitRowHeader {
+            opaque_identity: 10u64,
+            path_offset: 1u64,
+            path_len: 2u64,
+            structural_type: 101u64,
+            initialized: false,
+            value_kind: |ai|::VALUE_ZEROED_ELEMENTS
+        }
+    ];
+    let row_segs: [u64; 3] = [1u64, 1u64, 2u64];
+    let p_live: [u64; 2] = [1u64, 3u64];
+    let p_vacant: [u64; 3] = [1u64, 2u64, 5u64];
 
-    let p_live: |ai|::InitPlace = |ai|::InitPlace {
-        opaque_identity: 10u64,
-        len: 2u64,
-        segments: [1u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let p_vacant: |ai|::InitPlace = |ai|::InitPlace {
-        opaque_identity: 10u64,
-        len: 3u64,
-        segments: [1u64, 2u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
+    let m_live: |ai|::ContainingMatch = |ai|::find_containing_row_csr(@rows[..], 2u64, @row_segs[..], 10u64, @p_live[..], false);
+    let m_vacant: |ai|::ContainingMatch = |ai|::find_containing_row_csr(@rows[..], 2u64, @row_segs[..], 10u64, @p_vacant[..], false);
 
-    let m_live: |ai|::ContainingMatch = |ai|::find_containing_row(table, p_live, false);
-    let m_vacant: |ai|::ContainingMatch = |ai|::find_containing_row(table, p_vacant, false);
-
-    assert_true(m_live.found && m_live.prefix_len == 1u64 && |ai|::is_zeroed_element(table, p_live) && m_vacant.found && m_vacant.prefix_len == 2u64
-        && !|ai|::is_zeroed_element(table, p_vacant));
+    assert_true(m_live.found && m_live.prefix_len == 1u64 && |ai|::is_zeroed_element_csr(@rows[..], 2u64, @row_segs[..], 10u64, @p_live[..]) && m_vacant.found
+        && m_vacant.prefix_len == 2u64 && !|ai|::is_zeroed_element_csr(@rows[..], 2u64, @row_segs[..], 10u64, @p_vacant[..]));
 }
 
 public machine test_prepare_retirement_vacancy_preserves_kind()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap {
-    let r0: |ai|::InitRow = mk_row(20u64, 1u64, 4u64, 0u64, 200u64, true, |ai|::VALUE_ZEROED_ELEMENTS);
-    let r1: |ai|::InitRow = mk_row(30u64, 1u64, 4u64, 0u64, 300u64, false, |ai|::VALUE_EMPTY_ARRAY);
-    let pad: |ai|::InitRow = mk_row(0u64, 0u64, 0u64, 0u64, 0u64, false, 0u64);
-    let table: |ai|::InitTable = |ai|::InitTable { len: 2u64, rows: [r0, r1, pad, pad, pad, pad, pad, pad] };
+    let rows: [|ai|::InitRowHeader; 2] = [
+        |ai|::InitRowHeader {
+            opaque_identity: 20u64,
+            path_offset: 0u64,
+            path_len: 1u64,
+            structural_type: 200u64,
+            initialized: true,
+            value_kind: |ai|::VALUE_ZEROED_ELEMENTS
+        },
+        |ai|::InitRowHeader {
+            opaque_identity: 30u64,
+            path_offset: 1u64,
+            path_len: 1u64,
+            structural_type: 300u64,
+            initialized: false,
+            value_kind: |ai|::VALUE_EMPTY_ARRAY
+        }
+    ];
+    let row_segs: [u64; 2] = [4u64, 4u64];
+    let child_segs: [u64; 2] = [4u64, 9u64];
+    let root_segs: [u64; 1] = [4u64];
 
-    let child_of_init: |ai|::InitPlace = |ai|::InitPlace {
-        opaque_identity: 20u64,
-        len: 2u64,
-        segments: [4u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let self_root: |ai|::InitPlace = |ai|::InitPlace {
-        opaque_identity: 20u64,
-        len: 1u64,
-        segments: [4u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let child_of_uninit: |ai|::InitPlace = |ai|::InitPlace {
-        opaque_identity: 30u64,
-        len: 2u64,
-        segments: [4u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-
-    let v1: |ai|::VacancyResult = |ai|::prepare_retirement_vacancy(table, child_of_init);
-    let v2: |ai|::VacancyResult = |ai|::prepare_retirement_vacancy(table, self_root);
-    let v3: |ai|::VacancyResult = |ai|::prepare_retirement_vacancy(table, child_of_uninit);
+    let v1: |ai|::VacancyResult = |ai|::prepare_retirement_vacancy_csr(@rows[..], 2u64, @row_segs[..], 20u64, @child_segs[..]);
+    let v2: |ai|::VacancyResult = |ai|::prepare_retirement_vacancy_csr(@rows[..], 2u64, @row_segs[..], 20u64, @root_segs[..]);
+    let v3: |ai|::VacancyResult = |ai|::prepare_retirement_vacancy_csr(@rows[..], 2u64, @row_segs[..], 30u64, @child_segs[..]);
 
     assert_true(v1.has_vacancy && v1.value_kind == |ai|::VALUE_ZEROED_ELEMENTS && v1.structural_type == 200u64 && !v2.has_vacancy && !v3.has_vacancy);
 }
@@ -428,47 +414,43 @@ public machine test_unified_scalar_array_init_loans_entrypoints()
 public machine test_zero_byte_array_and_primitive_cell_guard()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap {
-    let root_row: |ai|::InitRow = mk_row(10u64, 0u64, 0u64, 0u64, 4u64, true, |ai|::VALUE_ZEROED_ELEMENTS);
-    let vacant_row: |ai|::InitRow = mk_row(10u64, 1u64, 6u64, 0u64, 3u64, false, |ai|::VALUE_ZEROED_ELEMENTS);
-    let pad: |ai|::InitRow = mk_row(0u64, 0u64, 0u64, 0u64, 0u64, false, 0u64);
-    let table: |ai|::InitTable = |ai|::InitTable {
-        len: 2u64,
-        rows: [root_row, vacant_row, pad, pad, pad, pad, pad, pad]
-    };
+    let rows: [|ai|::InitRowHeader; 2] = [
+        |ai|::InitRowHeader {
+            opaque_identity: 10u64,
+            path_offset: 0u64,
+            path_len: 0u64,
+            structural_type: 4u64,
+            initialized: true,
+            value_kind: |ai|::VALUE_ZEROED_ELEMENTS
+        },
+        |ai|::InitRowHeader {
+            opaque_identity: 10u64,
+            path_offset: 0u64,
+            path_len: 1u64,
+            structural_type: 3u64,
+            initialized: false,
+            value_kind: |ai|::VALUE_ZEROED_ELEMENTS
+        }
+    ];
+    let row_segs: [u64; 1] = [6u64];
 
     // Element 5's [u8; 64] field resolves as a zeroed byte array; empty or non-byte or vacant fail closed.
-    let fifth_bytes: |ai|::InitPlace = |ai|::InitPlace {
-        opaque_identity: 10u64,
-        len: 2u64,
-        segments: [5u64, 11u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    let ok_bytes: |ai|::ZeroByteArrayResult = |ai|::resolve_zero_byte_array(table, fifth_bytes, 2u64, true, 64u64);
+    let fifth_bytes: [u64; 2] = [5u64, 11u64];
+    let ok_bytes: |ai|::ZeroByteArrayResult = |ai|::resolve_zero_byte_array_csr(@rows[..], 2u64, @row_segs[..], 10u64, @fifth_bytes[..], 2u64, true, 64u64);
     assert_true(ok_bytes.found && ok_bytes.structural_type == 2u64 && ok_bytes.byte_length == 64u64);
-    assert_true(!|ai|::resolve_zero_byte_array(table, fifth_bytes, 2u64, true, 0u64).found);
-    assert_true(!|ai|::resolve_zero_byte_array(table, fifth_bytes, 2u64, false, 64u64).found);
+    assert_true(!|ai|::resolve_zero_byte_array_csr(@rows[..], 2u64, @row_segs[..], 10u64, @fifth_bytes[..], 2u64, true, 0u64).found);
+    assert_true(!|ai|::resolve_zero_byte_array_csr(@rows[..], 2u64, @row_segs[..], 10u64, @fifth_bytes[..], 2u64, false, 64u64).found);
 
-    let vacant_bytes: |ai|::InitPlace = |ai|::InitPlace {
-        opaque_identity: 10u64,
-        len: 2u64,
-        segments: [6u64, 11u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    assert_true(!|ai|::resolve_zero_byte_array(table, vacant_bytes, 2u64, true, 64u64).found);
+    let vacant_bytes: [u64; 2] = [6u64, 11u64];
+    assert_true(!|ai|::resolve_zero_byte_array_csr(@rows[..], 2u64, @row_segs[..], 10u64, @vacant_bytes[..], 2u64, true, 64u64).found);
 
     // A byte cell inside [u8; 64] must never materialize as a standalone primitive cell;
     // a scalar field sibling outside the byte array remains allowed.
-    let byte_cell: |ai|::InitPlace = |ai|::InitPlace {
-        opaque_identity: 10u64,
-        len: 3u64,
-        segments: [5u64, 11u64, 7u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    assert_true(!|ai|::zero_primitive_allowed(table, byte_cell, true, true, 64u64));
-    assert_true(|ai|::zero_primitive_allowed(table, byte_cell, true, false, 0u64));
-    let scalar_field: |ai|::InitPlace = |ai|::InitPlace {
-        opaque_identity: 10u64,
-        len: 2u64,
-        segments: [5u64, 10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    assert_true(|ai|::zero_primitive_allowed(table, scalar_field, false, false, 0u64));
+    let byte_cell: [u64; 3] = [5u64, 11u64, 7u64];
+    assert_true(!|ai|::zero_primitive_allowed_csr(@rows[..], 2u64, @row_segs[..], 10u64, @byte_cell[..], true, true, 64u64));
+    assert_true(|ai|::zero_primitive_allowed_csr(@rows[..], 2u64, @row_segs[..], 10u64, @byte_cell[..], true, false, 0u64));
+    let scalar_field: [u64; 2] = [5u64, 10u64];
+    assert_true(|ai|::zero_primitive_allowed_csr(@rows[..], 2u64, @row_segs[..], 10u64, @scalar_field[..], false, false, 0u64));
 }
 
 machine fill_init_csr_24_loop(
@@ -538,18 +520,7 @@ public machine test_array_initialization_csr_24_and_coverage_96()
 
     // 12-segment target under row 22 (9-segment initialized prefix, not under row 23's 99)
     let deep_live: [u64; 12] = [
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        42u64,
-        11u64,
-        7u64
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 42u64, 11u64, 7u64
     ];
     let vac: |ai|::VacancyResult = |entry|::prepare_retirement_vacancy_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_live[..]);
     assert_true(vac.has_vacancy && vac.structural_type == 522u64 && vac.value_kind == |ai|::VALUE_ZEROED_ELEMENTS);
@@ -561,37 +532,17 @@ public machine test_array_initialization_csr_24_and_coverage_96()
 
     // Negative twin: 12-segment target under vacant row 23 (longest prefix len 10) fails closed
     let deep_vacant: [u64; 12] = [
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        99u64,
-        11u64,
-        7u64
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 99u64, 11u64, 7u64
     ];
     assert_true(!|entry|::prepare_retirement_vacancy_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_vacant[..]).has_vacancy);
     assert_true(!|entry|::resolve_zero_byte_array_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_vacant[..], 88u64, true, 128u64).found);
 
-    // Direct CSR & slice containing-row + zeroed-element facade checks (positive and fail-closed).
+    // Direct CSR containing-row + zeroed-element facade checks (positive and fail-closed).
     let csr_hit: |ai|::ContainingMatch = |entry|::find_containing_row_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_live[..], true);
     let csr_miss: |ai|::ContainingMatch = |entry|::find_containing_row_csr(@rows[..], 24u64, @segs[..], 9999u64, @deep_live[..], true);
     assert_true(csr_hit.found && csr_hit.initialized && csr_hit.structural_type == 522u64 && !csr_miss.found);
     assert_true(|entry|::is_zeroed_element_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_live[..]));
     assert_true(!|entry|::is_zeroed_element_csr(@rows[..], 24u64, @segs[..], 777u64, @deep_vacant[..]));
-
-    let slice_rows: [|ai|::InitRow; 2] = [
-        mk_row(10u64, 1u64, 5u64, 0u64, 41u64, true, |ai|::VALUE_ZEROED_ELEMENTS),
-        mk_row(10u64, 2u64, 5u64, 6u64, 42u64, false, |ai|::VALUE_ZEROED_ELEMENTS)
-    ];
-    let target_seg: [u64; 2] = [5u64, 7u64];
-    let slice_hit: |ai|::ContainingMatch = |entry|::find_containing_row_slice(@slice_rows[..], 2u64, 10u64, @target_seg[..], true);
-    let slice_miss: |ai|::ContainingMatch = |entry|::find_containing_row_slice(@slice_rows[..], 2u64, 99u64, @target_seg[..], true);
-    assert_true(slice_hit.found && slice_hit.initialized && slice_hit.structural_type == 41u64 && !slice_miss.found);
 
     // 2. 96-element (> legacy 64-bit mask cap) extent coverage with scratch
     mutable observed96: [u64; 96];

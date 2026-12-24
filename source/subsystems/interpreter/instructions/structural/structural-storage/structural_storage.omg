@@ -33,16 +33,6 @@ public machine ss_owned_allocation_at(
     |ss_oa|::owned_allocation_at(rows, row_len, target_id, target_len, target_seg0, target_seg1)
 }
 
-public machine ss_region_may_retain_field_parent(
-    region: |ss_rr|::RetainedRegion,
-    parent: |ss_rr|::RuntimePlace
-) -> bool8
-    requires region.root.len <= 8u64
-    requires region.proj_len <= 8u64
-    requires parent.len <= 8u64 {
-    |ss_rr|::region_may_retain_field_parent(region, parent)
-}
-
 public machine ss_paths_equal(
     a_len: u64,
     a_seg0: u64,

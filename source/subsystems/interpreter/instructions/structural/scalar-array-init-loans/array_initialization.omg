@@ -5,24 +5,6 @@
 public const VALUE_EMPTY_ARRAY: u64 = 0u64;
 public const VALUE_ZEROED_ELEMENTS: u64 = 1u64;
 
-public data InitPlace [copy] {
-    opaque_identity: u64;
-    len: u64;
-    segments: [u64; 8];
-}
-
-public data InitRow [copy] {
-    home: InitPlace;
-    structural_type: u64;
-    initialized: bool8;
-    value_kind: u64;
-}
-
-public data InitTable [copy] {
-    len: u64;
-    rows: [InitRow; 8];
-}
-
 public data ContainingMatch [copy] {
     found: bool8;
     prefix_len: u64;
@@ -97,69 +79,6 @@ machine is_prefix_of_slice(
     }
 }
 
-machine find_containing_slice_loop(
-    rows: @[InitRow],
-    row_count: u64,
-    home_identity: u64,
-    home_segments: @[u64],
-    strict: bool8,
-    idx: u64,
-    best: ContainingMatch
-) -> ContainingMatch
-    requires row_count <= rows.length
-    requires idx <= row_count
-    terminates by row_count - idx {
-    transition (idx >= row_count) {
-        true -> best,
-        false -> {
-            let row: InitRow = rows[idx];
-            let rlen: u64 = row.home.len;
-            transition (rlen > 8u64) {
-                true -> find_containing_slice_loop(rows, row_count, home_identity, home_segments, strict, idx + 1u64, best),
-                false -> {
-                    let matches: bool8 = is_prefix_of_slice(row.home.opaque_identity, @row.home.segments[0u64..rlen], home_identity, home_segments, strict);
-                    let better: bool8 = matches && (!best.found || rlen > best.prefix_len);
-                    transition (better) {
-                        true -> {
-                            let next_best: ContainingMatch = ContainingMatch {
-                                found: true,
-                                prefix_len: rlen,
-                                structural_type: row.structural_type,
-                                initialized: row.initialized,
-                                value_kind: row.value_kind
-                            };
-                            find_containing_slice_loop(rows, row_count, home_identity, home_segments, strict, idx + 1u64, next_best)
-                        },
-                        false -> find_containing_slice_loop(rows, row_count, home_identity, home_segments, strict, idx + 1u64, best)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Slice version of `ArrayInitialization::containing` over arbitrary `InitRow` counts.
-public machine find_containing_row_slice(
-    rows: @[InitRow],
-    row_count: u64,
-    home_identity: u64,
-    home_segments: @[u64],
-    strict: bool8
-) -> ContainingMatch
-    requires row_count <= rows.length {
-    let none_match: ContainingMatch = ContainingMatch {
-        found: false,
-        prefix_len: 0u64,
-        structural_type: 0u64,
-        initialized: false,
-        value_kind: 0u64
-    };
-    transition (row_count == 0u64 || (strict && home_segments.length == 0u64)) {
-        true -> none_match,
-        false -> find_containing_slice_loop(rows, row_count, home_identity, home_segments, strict, 0u64, none_match)
-    }
-}
-
 machine find_containing_csr_loop(
     rows: @[InitRowHeader],
     row_count: u64,
@@ -230,18 +149,6 @@ public machine find_containing_row_csr(
     }
 }
 
-// Mirrors `ArrayInitialization::containing`: longest matching prefix row
-// (optionally strict, excluding `home` itself).
-public machine find_containing_row(
-    table: InitTable,
-    home: InitPlace,
-    strict: bool8
-) -> ContainingMatch
-    requires table.len <= 8u64
-    requires home.len <= 8u64 {
-    find_containing_row_slice(@table.rows[..], table.len, home.opaque_identity, @home.segments[0u64..home.len], strict)
-}
-
 public machine is_zeroed_element_csr(
     rows: @[InitRowHeader],
     row_count: u64,
@@ -251,17 +158,6 @@ public machine is_zeroed_element_csr(
 ) -> bool8
     requires row_count <= rows.length {
     let m: ContainingMatch = find_containing_row_csr(rows, row_count, row_segments, home_identity, home_segments, false);
-    m.found && m.initialized && m.value_kind == VALUE_ZEROED_ELEMENTS
-}
-
-// Mirrors `ArrayInitialization::zero_element_type` initialized zeroed check.
-public machine is_zeroed_element(
-    table: InitTable,
-    home: InitPlace
-) -> bool8
-    requires table.len <= 8u64
-    requires home.len <= 8u64 {
-    let m: ContainingMatch = find_containing_row(table, home, false);
     m.found && m.initialized && m.value_kind == VALUE_ZEROED_ELEMENTS
 }
 
@@ -283,28 +179,6 @@ public machine resolve_zero_byte_array_csr(
 ) -> ZeroByteArrayResult
     requires row_count <= rows.length {
     let zeroed: bool8 = is_zeroed_element_csr(rows, row_count, row_segments, home_identity, home_segments);
-    transition (zeroed && is_byte_array && declared_byte_length > 0u64) {
-        true -> ZeroByteArrayResult {
-                found: true,
-                structural_type: element_structural_type,
-                byte_length: declared_byte_length
-            },
-        false -> ZeroByteArrayResult { found: false, structural_type: 0u64, byte_length: 0u64 }
-    }
-}
-
-// Mirrors `ArrayInitialization::zero_byte_array`: resolves an unmaterialized
-// non-empty `[u8; N]` member inside a `RepeatedZeroedElement` array.
-public machine resolve_zero_byte_array(
-    table: InitTable,
-    home: InitPlace,
-    element_structural_type: u64,
-    is_byte_array: bool8,
-    declared_byte_length: u64
-) -> ZeroByteArrayResult
-    requires table.len <= 8u64
-    requires home.len <= 8u64 {
-    let zeroed: bool8 = is_zeroed_element(table, home);
     transition (zeroed && is_byte_array && declared_byte_length > 0u64) {
         true -> ZeroByteArrayResult {
                 found: true,
@@ -348,34 +222,6 @@ public machine zero_primitive_allowed_csr(
     }
 }
 
-// Mirrors `ArrayInitialization::zero_primitive` guard: bytes inside a zeroed
-// `[u8; N]` array must never materialize as standalone primitive cells.
-public machine zero_primitive_allowed(
-    table: InitTable,
-    home: InitPlace,
-    last_segment_is_fixed_index: bool8,
-    parent_is_byte_array: bool8,
-    parent_byte_length: u64
-) -> bool8
-    requires table.len <= 8u64
-    requires home.len <= 8u64 {
-    transition (last_segment_is_fixed_index && home.len > 0u64) {
-        true -> {
-            let parent_place: InitPlace = InitPlace {
-                opaque_identity: home.opaque_identity,
-                len: home.len - 1u64,
-                segments: home.segments
-            };
-            let parent_bytes: ZeroByteArrayResult = resolve_zero_byte_array(table, parent_place, 0u64, parent_is_byte_array, parent_byte_length);
-            transition (parent_bytes.found) {
-                true -> false,
-                false -> is_zeroed_element(table, home)
-            }
-        },
-        false -> is_zeroed_element(table, home)
-    }
-}
-
 public machine prepare_retirement_vacancy_csr(
     rows: @[InitRowHeader],
     row_count: u64,
@@ -385,25 +231,6 @@ public machine prepare_retirement_vacancy_csr(
 ) -> VacancyResult
     requires row_count <= rows.length {
     let anc: ContainingMatch = find_containing_row_csr(rows, row_count, row_segments, root_identity, root_segments, true);
-    transition (anc.found && anc.initialized) {
-        true -> VacancyResult {
-                has_vacancy: true,
-                value_kind: anc.value_kind,
-                structural_type: anc.structural_type
-            },
-        false -> VacancyResult { has_vacancy: false, value_kind: 0u64, structural_type: 0u64 }
-    }
-}
-
-// Mirrors `ArrayInitialization::prepare_retirement` vacancy staging when a strict
-// initialized ancestor covers the retired root.
-public machine prepare_retirement_vacancy(
-    table: InitTable,
-    root: InitPlace
-) -> VacancyResult
-    requires table.len <= 8u64
-    requires root.len <= 8u64 {
-    let anc: ContainingMatch = find_containing_row(table, root, true);
     transition (anc.found && anc.initialized) {
         true -> VacancyResult {
                 has_vacancy: true,
