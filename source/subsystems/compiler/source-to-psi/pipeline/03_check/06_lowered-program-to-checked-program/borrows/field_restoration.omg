@@ -826,7 +826,10 @@ machine ordered_relation_holds(
                 false -> {
                     match child_raw == 0u64 {
                         true ->
-                            ordered_values(program, pool, value as u64, mid_val as u64, verdict) || ordered_branch_proves(
+                            (value != 0u32 && (value == mid_val || (|branches|::stable_local(program, value) != 0u32 && |branches|::stable_local(program, value) == |branches|::stable_local(
+                                program,
+                                mid_val
+                            )))) || ordered_values(program, pool, value as u64, mid_val as u64, verdict) || ordered_branch_proves(
                                 program,
                                 workspace,
                                 block_local_slot,
