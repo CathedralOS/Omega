@@ -109,9 +109,9 @@ machine validate_ops_loop(
         true ->
             match operations[operation_index].kind > OP_BOUNDARY_CALL {
                 true -> false,
-                _ -> validate_ops_loop(operations, operation_count, operation_index + 1)
+                false -> validate_ops_loop(operations, operation_count, operation_index + 1)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -126,9 +126,9 @@ machine validate_callbacks_loop(
         true ->
             match callbacks[callback_index].entry_admitted > 1 {
                 true -> false,
-                _ -> validate_callbacks_loop(callbacks, callback_count, callback_index + 1)
+                false -> validate_callbacks_loop(callbacks, callback_count, callback_index + 1)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -143,9 +143,9 @@ machine validate_helpers_loop(
         true ->
             match helpers[helper_index].has_thunk_placement > 1 {
                 true -> false,
-                _ -> validate_helpers_loop(helpers, helper_count, helper_index + 1)
+                false -> validate_helpers_loop(helpers, helper_count, helper_index + 1)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -161,13 +161,13 @@ public machine require_program_provider_context(
 ) -> u64 {
     match context.psi != psi {
         true -> ERR_CTX_PSI_MISMATCH,
-        _ ->
+        false ->
             match context.profile != profile {
                 true -> ERR_CTX_PROFILE_MISMATCH,
-                _ ->
+                false ->
                     match context.selected_plans_digest != selected_plans_digest {
                         true -> ERR_CTX_PLANS_MISMATCH,
-                        _ -> IIH_OK
+                        false -> IIH_OK
                     }
             }
     }

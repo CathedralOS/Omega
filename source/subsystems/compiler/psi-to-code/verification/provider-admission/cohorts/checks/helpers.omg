@@ -86,7 +86,7 @@ public machine sort_helpers_by_site(
 ) {
     match helpers_sorted_by_site(@helpers[..]) {
         true -> {},
-        _ -> {
+        false -> {
             let n: u64 = helpers.length;
             build_heap(helpers, n, n / 2u64);
             extract_heap(helpers, n);
@@ -110,10 +110,10 @@ public machine sort_helpers_by_site(
                         let right_child: u64 = heap_size - (tail_count - 1u64);
                         match |co|::site_lt(helper_site(xs[left_child]), helper_site(xs[right_child])) {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 transition heap_size - largest_child < heap_size - root_index && |co|::site_lt(helper_site(xs[root_index]), helper_site(xs[largest_child])) {
                     true -> {
@@ -122,10 +122,10 @@ public machine sort_helpers_by_site(
                         xs[largest_child] = saved_root;
                         sift_down(xs, largest_child, heap_size)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -142,7 +142,7 @@ public machine sort_helpers_by_site(
                 sift_down(xs, root_index, heap_size);
                 build_heap(xs, heap_size, root_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -161,7 +161,7 @@ public machine sort_helpers_by_site(
                 sift_down(xs, 0u64, last_index);
                 extract_heap(xs, last_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -173,7 +173,7 @@ public machine sort_scopes_by_site(
 ) {
     match scopes_sorted_by_site(@scopes[..]) {
         true -> {},
-        _ -> {
+        false -> {
             let n: u64 = scopes.length;
             build_heap(scopes, n, n / 2u64);
             extract_heap(scopes, n);
@@ -197,10 +197,10 @@ public machine sort_scopes_by_site(
                         let right_child: u64 = heap_size - (tail_count - 1u64);
                         match |co|::site_lt(scope_site(xs[left_child]), scope_site(xs[right_child])) {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 transition heap_size - largest_child < heap_size - root_index && |co|::site_lt(scope_site(xs[root_index]), scope_site(xs[largest_child])) {
                     true -> {
@@ -209,10 +209,10 @@ public machine sort_scopes_by_site(
                         xs[largest_child] = saved_root;
                         sift_down(xs, largest_child, heap_size)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -229,7 +229,7 @@ public machine sort_scopes_by_site(
                 sift_down(xs, root_index, heap_size);
                 build_heap(xs, heap_size, root_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -248,7 +248,7 @@ public machine sort_scopes_by_site(
                 sift_down(xs, 0u64, last_index);
                 extract_heap(xs, last_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -260,7 +260,7 @@ public machine sort_entries_by_key(
 ) {
     match entries_sorted_by_key(@entries[..]) {
         true -> {},
-        _ -> {
+        false -> {
             let n: u64 = entries.length;
             build_heap(entries, n, n / 2u64);
             extract_heap(entries, n);
@@ -284,10 +284,10 @@ public machine sort_entries_by_key(
                         let right_child: u64 = heap_size - (tail_count - 1u64);
                         match entry_key_lt(entry_view_key(xs[left_child]), entry_view_key(xs[right_child])) {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 transition heap_size - largest_child < heap_size - root_index && entry_key_lt(entry_view_key(xs[root_index]), entry_view_key(xs[largest_child])) {
                     true -> {
@@ -296,10 +296,10 @@ public machine sort_entries_by_key(
                         xs[largest_child] = saved_root;
                         sift_down(xs, largest_child, heap_size)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -316,7 +316,7 @@ public machine sort_entries_by_key(
                 sift_down(xs, root_index, heap_size);
                 build_heap(xs, heap_size, root_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -335,7 +335,7 @@ public machine sort_entries_by_key(
                 sift_down(xs, 0u64, last_index);
                 extract_heap(xs, last_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -347,7 +347,7 @@ machine sort_entry_keys_heapsort(
     requires n <= keys.length {
     match n <= 1u64 {
         true -> {},
-        _ -> {
+        false -> {
             build_heap(keys, n, n / 2u64);
             extract_heap(keys, n);
         }
@@ -370,10 +370,10 @@ machine sort_entry_keys_heapsort(
                         let right_child: u64 = heap_size - (tail_count - 1u64);
                         match entry_key_lt(xs[left_child], xs[right_child]) {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 transition heap_size - largest_child < heap_size - root_index && entry_key_lt(xs[root_index], xs[largest_child]) {
                     true -> {
@@ -382,10 +382,10 @@ machine sort_entry_keys_heapsort(
                         xs[largest_child] = saved_root;
                         sift_down(xs, largest_child, heap_size)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -402,7 +402,7 @@ machine sort_entry_keys_heapsort(
                 sift_down(xs, root_index, heap_size);
                 build_heap(xs, heap_size, root_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -421,7 +421,7 @@ machine sort_entry_keys_heapsort(
                 sift_down(xs, 0u64, last_index);
                 extract_heap(xs, last_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -439,7 +439,7 @@ machine copy_helper_roots_loop(
             dst[i] = helper_root_key(group[i]);
             copy_helper_roots_loop(group, dst, i + 1u64, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -454,9 +454,9 @@ machine entry_keys_has_dup_sorted(
         true ->
             match entry_key_eq(keys[i - 1u64], keys[i]) {
                 true -> true,
-                _ -> entry_keys_has_dup_sorted(keys, i + 1u64, n)
+                false -> entry_keys_has_dup_sorted(keys, i + 1u64, n)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -465,7 +465,7 @@ machine scopes_sorted_by_site(
 ) -> bool8 {
     match scopes.length <= 1u64 {
         true -> true,
-        _ -> scan(scopes, 1u64)
+        false -> scan(scopes, 1u64)
     }
 
     machine scan(
@@ -479,7 +479,7 @@ machine scopes_sorted_by_site(
             true ->
                 match !|co|::site_lt(scope_site(xs[idx]), scope_site(xs[idx - 1u64])) {
                     true -> scan(xs, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
         }
     }
@@ -490,7 +490,7 @@ machine entries_sorted_by_key(
 ) -> bool8 {
     match entries.length <= 1u64 {
         true -> true,
-        _ -> scan(entries, 1u64)
+        false -> scan(entries, 1u64)
     }
 
     machine scan(
@@ -504,7 +504,7 @@ machine entries_sorted_by_key(
             true ->
                 match !entry_key_lt(entry_view_key(xs[idx]), entry_view_key(xs[idx - 1u64])) {
                     true -> scan(xs, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
         }
     }
@@ -515,7 +515,7 @@ machine answers_strictly_sorted_by_site(
 ) -> bool8 {
     match answers.length <= 1u64 {
         true -> true,
-        _ -> scan(answers, 1u64)
+        false -> scan(answers, 1u64)
     }
 
     machine scan(
@@ -529,7 +529,7 @@ machine answers_strictly_sorted_by_site(
             true ->
                 match |co|::site_lt(xs[idx - 1u64].site, xs[idx].site) {
                     true -> scan(xs, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
         }
     }
@@ -540,7 +540,7 @@ machine helpers_sorted_by_site(
 ) -> bool8 {
     match helpers.length <= 1u64 {
         true -> true,
-        _ -> scan(helpers, 1u64)
+        false -> scan(helpers, 1u64)
     }
 
     machine scan(
@@ -554,7 +554,7 @@ machine helpers_sorted_by_site(
             true ->
                 match !|co|::site_lt(helper_site(xs[idx]), helper_site(xs[idx - 1u64])) {
                     true -> scan(xs, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
         }
     }
@@ -575,10 +575,10 @@ machine check_helper_scope_verified(
             let has_dup: bool8 = idx + 1u64 < sorted_scopes.length && |co|::site_eq(scope_site(sorted_scopes[idx + 1u64]), target);
             match has_dup {
                 true -> HELPER_ERR_BAD_SCOPE_COUNT,
-                _ ->
+                false ->
                     match |co|::scope_is_ack_application(sorted_scopes[idx], helper.callback_application) {
                         true -> HELPER_OK,
-                        _ -> HELPER_ERR_WRONG_ACK_APP
+                        false -> HELPER_ERR_WRONG_ACK_APP
                     }
             }
         }
@@ -603,12 +603,12 @@ machine check_helper_scope_verified(
                         let mid: u64 = lo + half;
                         match |co|::site_lt(scope_site(xs[mid]), target) {
                             true -> lower_bound(xs, target, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound(xs, target, lo, half)
+                            false -> lower_bound(xs, target, lo, half)
                         }
                     }
                 }
             },
-            _ -> lo
+            false -> lo
         }
     }
 }
@@ -625,7 +625,7 @@ machine check_helper_entry_verified(
             let has_dup: bool8 = idx + 1u64 < sorted_entries.length && entry_key_eq(entry_view_key(sorted_entries[idx + 1u64]), key);
             match has_dup {
                 true -> HELPER_ERR_BAD_ENTRY_COUNT,
-                _ -> HELPER_OK
+                false -> HELPER_OK
             }
         }
     }
@@ -649,12 +649,12 @@ machine check_helper_entry_verified(
                         let mid: u64 = lo + half;
                         match entry_key_lt(entry_view_key(xs[mid]), key) {
                             true -> lower_bound(xs, key, mid + 1u64, span_m1 - half),
-                            _ -> lower_bound(xs, key, lo, half)
+                            false -> lower_bound(xs, key, lo, half)
                         }
                     }
                 }
             },
-            _ -> lo
+            false -> lo
         }
     }
 }
@@ -676,15 +676,15 @@ machine scan_group_kind_and_order(
         true ->
             match g[helper_index].kind != expected_kind || !|co|::site_eq(helper_site(g[helper_index]), expected_site) {
                 true -> ROOT_SCAN_INVALID,
-                _ ->
+                false ->
                     match helper_index == 0u64 {
                         true -> scan_group_kind_and_order(g, expected_kind, expected_site, 1u64, saw_unsorted),
-                        _ -> {
+                        false -> {
                             let previous_key: EntryKey = helper_root_key(g[helper_index - 1u64]);
                             let current_key: EntryKey = helper_root_key(g[helper_index]);
                             match entry_key_eq(previous_key, current_key) {
                                 true -> ROOT_SCAN_INVALID,
-                                _ -> {
+                                false -> {
                                     let next_unsorted: bool8 = saw_unsorted || !entry_key_lt(previous_key, current_key);
                                     scan_group_kind_and_order(g, expected_kind, expected_site, helper_index + 1u64, next_unsorted)
                                 }
@@ -692,10 +692,10 @@ machine scan_group_kind_and_order(
                         }
                     }
             },
-        _ ->
+        false ->
             match saw_unsorted {
                 true -> ROOT_SCAN_UNSORTED,
-                _ -> ROOT_SCAN_STRICTLY_ASCENDING
+                false -> ROOT_SCAN_STRICTLY_ASCENDING
             }
     }
 }
@@ -710,9 +710,9 @@ machine group_has_dup_root_linear(
         true ->
             match has_dup_after(g, helper_root_key(g[helper_index]), helper_index + 1u64) {
                 true -> true,
-                _ -> group_has_dup_root_linear(g, helper_index + 1u64)
+                false -> group_has_dup_root_linear(g, helper_index + 1u64)
             },
-        _ -> false
+        false -> false
     }
 
     machine has_dup_after(
@@ -726,9 +726,9 @@ machine group_has_dup_root_linear(
             true ->
                 match entry_key_eq(helper_root_key(xs[j]), key) {
                     true -> true,
-                    _ -> has_dup_after(xs, key, j + 1u64)
+                    false -> has_dup_after(xs, key, j + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -751,21 +751,21 @@ machine check_group_scopes_and_entries(
                     let s_res: u8 = check_helper_scope_verified(g[i], scopes);
                     match s_res != HELPER_OK {
                         true -> s_res,
-                        _ ->
+                        false ->
                             match entries_sorted {
                                 false -> HELPER_ERR_BAD_ENTRY_COUNT,
                                 true -> {
                                     let e_res: u8 = check_helper_entry_verified(g[i], entries);
                                     match e_res != HELPER_OK {
                                         true -> e_res,
-                                        _ -> check_group_scopes_and_entries(g, scopes, scopes_sorted, entries, entries_sorted, i + 1u64)
+                                        false -> check_group_scopes_and_entries(g, scopes, scopes_sorted, entries, entries_sorted, i + 1u64)
                                     }
                                 }
                             }
                     }
                 }
             },
-        _ -> HELPER_OK
+        false -> HELPER_OK
     }
 }
 
@@ -818,7 +818,7 @@ public machine require_answer(
 ) -> u8 {
     match kind == |arch|::STATIC_INT_INSTALL || kind > |arch|::STATIC_INT_ARRIVAL_FRAME {
         true -> HELPER_ERR_INSTALL_NOT_HELPER,
-        _ ->
+        false ->
             match answers_strictly_sorted_by_site(answers) {
                 false -> HELPER_ERR_NO_ASSOCIATION,
                 true -> search(answers, operation, kind, 0u64, answers.length)
@@ -847,18 +847,18 @@ public machine require_answer(
                             true ->
                                 match xs[mid].kind == k {
                                     true -> xs[mid].status,
-                                    _ -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT
+                                    false -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT
                                 },
-                            _ ->
+                            false ->
                                 match |co|::site_lt(xs[mid].site, op) {
                                     true -> search(xs, op, k, mid + 1u64, span_m1 - half),
-                                    _ -> search(xs, op, k, lo, half)
+                                    false -> search(xs, op, k, lo, half)
                                 }
                         }
                     }
                 }
             },
-            _ -> HELPER_ERR_NO_ASSOCIATION
+            false -> HELPER_ERR_NO_ASSOCIATION
         }
     }
 }
@@ -874,9 +874,9 @@ machine find_helper_group_end(
         true ->
             match |co|::site_eq(helper_site(hs[j]), site) {
                 true -> find_helper_group_end(hs, site, j + 1u64),
-                _ -> j
+                false -> j
             },
-        _ -> j
+        false -> j
     }
 }
 

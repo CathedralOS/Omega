@@ -90,9 +90,9 @@ public machine digest32_eq(
             true ->
                 match a[i] == b[i] {
                     true -> eq_loop(a, b, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -141,7 +141,7 @@ public machine check_entry_execution_current(
         || entry.target_arch != ARCH_X86_64 || fatal_bad || bootstrap_bad;
     match header_bad {
         true -> ENTRY_CHECK_ERR_PROGRAM_TARGET_INTERVAL,
-        _ -> check_entries(scope, entry, current_entries, current_scopes, 0u64, 0u64, false)
+        false -> check_entries(scope, entry, current_entries, current_scopes, 0u64, 0u64, false)
     }
 
     machine check_entries(
@@ -161,14 +161,14 @@ public machine check_entry_execution_current(
                     true ->
                         match matches > 0u64 {
                             true -> ENTRY_CHECK_ERR_NO_UNIQUE_ENTRY,
-                            _ -> check_entries(scope, entry, entries, scopes, i + 1u64, 1u64, entry_view_eq(entries[i], entry))
+                            false -> check_entries(scope, entry, entries, scopes, i + 1u64, 1u64, entry_view_eq(entries[i], entry))
                         },
-                    _ -> check_entries(scope, entry, entries, scopes, i + 1u64, matches, exact_match)
+                    false -> check_entries(scope, entry, entries, scopes, i + 1u64, matches, exact_match)
                 },
-            _ ->
+            false ->
                 match matches == 1u64 && exact_match {
                     true -> check_scopes(scope, scopes, 0u64, 0u64, false),
-                    _ -> ENTRY_CHECK_ERR_NO_UNIQUE_ENTRY
+                    false -> ENTRY_CHECK_ERR_NO_UNIQUE_ENTRY
                 }
         }
     }
@@ -188,17 +188,17 @@ public machine check_entry_execution_current(
                     true ->
                         match matches > 0u64 {
                             true -> ENTRY_CHECK_ERR_SUBSTITUTED_INSTALLATION,
-                            _ -> check_scopes(scope, scopes, i + 1u64, 1u64, scope_matches_retained(scopes[i], scope))
+                            false -> check_scopes(scope, scopes, i + 1u64, 1u64, scope_matches_retained(scopes[i], scope))
                         },
-                    _ -> check_scopes(scope, scopes, i + 1u64, matches, matched_valid)
+                    false -> check_scopes(scope, scopes, i + 1u64, matches, matched_valid)
                 },
-            _ ->
+            false ->
                 match matches == 0u64 {
                     true -> ENTRY_CHECK_ERR_LOST_INSTALLATION,
-                    _ ->
+                    false ->
                         match matched_valid {
                             true -> ENTRY_CHECK_OK,
-                            _ -> ENTRY_CHECK_ERR_SUBSTITUTED_INSTALLATION
+                            false -> ENTRY_CHECK_ERR_SUBSTITUTED_INSTALLATION
                         }
                 }
         }

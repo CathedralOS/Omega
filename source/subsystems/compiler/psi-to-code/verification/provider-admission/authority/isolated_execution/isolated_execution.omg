@@ -175,13 +175,13 @@ public machine captured_process_grant(
                 target: target,
                 private_filesystem: 2
             },
-        _ -> {
+        false -> {
             let mask: u64 = match private_filesystem == 1 {
                 true -> CLASS_CAPTURED_PRIVATE_FS,
-                _ ->
+                false ->
                     match finite_input == 1 {
                         true -> CLASS_CAPTURED_INPUT,
-                        _ -> CLASS_CAPTURED_BASE
+                        false -> CLASS_CAPTURED_BASE
                     }
             };
             IsolatedExecutionGrant {
@@ -201,7 +201,7 @@ machine scoped_linux_virtual_memory_syscall(
         && (number == SYS_ARM64_MMAP || number == SYS_ARM64_MUNMAP));
     match is_vm_syscall {
         true -> ScopedAuthority { found: 1, classes_mask: CLASS_NONE },
-        _ -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
+        false -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
     }
 }
 
@@ -219,20 +219,20 @@ machine descriptor_syscall_authority(
                 found: 1,
                 classes_mask: match private_fs == 1 {
                     true -> CLASS_FS_CONTENT_READ | CLASS_PROCESS_INPUT,
-                    _ -> CLASS_PROCESS_INPUT
+                    false -> CLASS_PROCESS_INPUT
                 }
             },
-        _ ->
+        false ->
             match is_write {
                 true ->
                     ScopedAuthority {
                         found: 1,
                         classes_mask: match private_fs == 1 {
                             true -> CLASS_FS_CONTENT_WRITE | CLASS_PROCESS_OUTPUT,
-                            _ -> CLASS_PROCESS_OUTPUT
+                            false -> CLASS_PROCESS_OUTPUT
                         }
                     },
-                _ -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
+                false -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
             }
     }
 }
@@ -291,20 +291,20 @@ machine private_linux_syscall_authority(
     let desc: ScopedAuthority = descriptor_syscall_authority(target, number, 1);
     match desc.found == 1 {
         true -> desc,
-        _ ->
+        false ->
             match is_linux_syscall(target, number, SYS_X64_OPENAT, SYS_ARM64_OPENAT) {
                 true ->
                     ScopedAuthority {
                         found: 1,
                         classes_mask: CLASS_FS_CONTENT_READ | CLASS_FS_CONTENT_WRITE | CLASS_FS_NAMESPACE_MUT | CLASS_FS_METADATA_MUT
                     },
-                _ ->
+                false ->
                     match is_linux_none_fs_syscall(target, number) {
                         true -> ScopedAuthority { found: 1, classes_mask: CLASS_NONE },
-                        _ ->
+                        false ->
                             match is_linux_syscall(target, number, SYS_X64_PREAD64, SYS_ARM64_PREAD64) {
                                 true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_CONTENT_READ },
-                                _ ->
+                                false ->
                                     match is_linux_syscall(target, number, SYS_X64_PWRITE64, SYS_ARM64_PWRITE64) || is_linux_syscall(
                                             target,
                                             number,
@@ -312,25 +312,25 @@ machine private_linux_syscall_authority(
                                             SYS_ARM64_FTRUNCATE
                                         ) {
                                         true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_CONTENT_WRITE },
-                                        _ ->
+                                        false ->
                                             match is_linux_metadata_query_syscall(target, number) {
                                                 true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_METADATA_QUERY },
-                                                _ ->
+                                                false ->
                                                     match is_linux_syscall(target, number, SYS_X64_MKDIRAT, SYS_ARM64_MKDIRAT) {
                                                         true -> ScopedAuthority {
                                                                 found: 1,
                                                                 classes_mask: CLASS_FS_NAMESPACE_MUT | CLASS_FS_METADATA_MUT
                                                             },
-                                                        _ ->
+                                                        false ->
                                                             match is_linux_namespace_mut_syscall(target, number) {
                                                                 true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_NAMESPACE_MUT },
-                                                                _ ->
+                                                                false ->
                                                                     match is_linux_metadata_mut_syscall(target, number) {
                                                                         true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_METADATA_MUT },
-                                                                        _ ->
+                                                                        false ->
                                                                             match is_linux_syscall(target, number, SYS_X64_GETDENTS64, SYS_ARM64_GETDENTS64) {
                                                                                 true -> ScopedAuthority { found: 1, classes_mask: CLASS_FS_DIRECTORY_ENUM },
-                                                                                _ -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
+                                                                                false -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
                                                                             }
                                                                     }
                                                             }
@@ -358,10 +358,10 @@ machine tuple2_lt(
 ) -> bool8 {
     match a0 < b0 {
         true -> true,
-        _ ->
+        false ->
             match a0 > b0 {
                 true -> false,
-                _ -> a1 < b1
+                false -> a1 < b1
             }
     }
 }
@@ -385,17 +385,17 @@ machine binary_search_import(
                     let cur: ScopedImportEntry = table[mid];
                     match cur.locator_digest == locator_digest && cur.target == target {
                         true -> mid,
-                        _ ->
+                        false ->
                             match tuple2_lt(cur.locator_digest, cur.target, locator_digest, target) {
                                 true -> binary_search_import(table, mid + 1, hi, locator_digest, target),
-                                _ -> binary_search_import(table, lo, mid, locator_digest, target)
+                                false -> binary_search_import(table, lo, mid, locator_digest, target)
                             }
                     }
                 },
-                _ -> hi
+                false -> hi
             }
         },
-        _ -> hi
+        false -> hi
     }
 }
 
@@ -411,14 +411,14 @@ machine import_table_valid_and_sorted(
             let e: ScopedImportEntry = table[i];
             match !is_valid_target(e.target) || e.requires_private_fs > 1 || !is_valid_class_mask(e.disposition_mask) {
                 true -> false,
-                _ ->
+                false ->
                     match i > 0 && !tuple2_lt(table[i - 1].locator_digest, table[i - 1].target, e.locator_digest, e.target) {
                         true -> false,
-                        _ -> import_table_valid_and_sorted(table, i + 1, n)
+                        false -> import_table_valid_and_sorted(table, i + 1, n)
                     }
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -436,10 +436,10 @@ machine lookup_scoped_foreign_verified(
             let e: ScopedImportEntry = table[idx];
             match e.requires_private_fs == 1 && private_filesystem == 0 {
                 true -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE },
-                _ -> ScopedAuthority { found: 1, classes_mask: e.disposition_mask }
+                false -> ScopedAuthority { found: 1, classes_mask: e.disposition_mask }
             }
         },
-        _ -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
+        false -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
     }
 }
 
@@ -452,10 +452,10 @@ public machine lookup_scoped_foreign(
 ) -> ScopedAuthority {
     match table_count > table.length || !is_valid_target(target) || private_filesystem > 1 {
         true -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE },
-        _ ->
+        false ->
             match !import_table_valid_and_sorted(table, 0, table_count) {
                 true -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE },
-                _ -> lookup_scoped_foreign_verified(table, table_count, target, locator_digest, private_filesystem)
+                false -> lookup_scoped_foreign_verified(table, table_count, target, locator_digest, private_filesystem)
             }
     }
 }
@@ -470,36 +470,36 @@ machine check_closure_leaf_verified(
     match !is_valid_target(leaf.target) || leaf.contract_nonzero > 1 || leaf.has_exercised > 1 || (leaf.has_exercised == 1 && !is_valid_class_mask(leaf.exercised_mask))
             || !is_valid_mech_kind(leaf.mech_kind) {
         true -> ERR_INVALID_INPUT,
-        _ -> {
+        false -> {
             let scoped: ScopedAuthority = match leaf.mech_kind == MECH_SYSCALL && leaf.target == grant.target && leaf.contract_nonzero == 1 {
                 true -> {
                     let vm: ScopedAuthority = scoped_linux_virtual_memory_syscall(leaf.target, leaf.syscall_number);
                     match vm.found == 1 {
                         true -> vm,
-                        _ ->
+                        false ->
                             match grant.private_filesystem == 1 {
                                 true -> private_linux_syscall_authority(leaf.target, leaf.syscall_number),
-                                _ -> descriptor_syscall_authority(leaf.target, leaf.syscall_number, 0)
+                                false -> descriptor_syscall_authority(leaf.target, leaf.syscall_number, 0)
                             }
                     }
                 },
-                _ ->
+                false ->
                     match leaf.mech_kind == MECH_NORMALIZED_FOREIGN && leaf.target == grant.target && leaf.contract_nonzero == 1 {
                         true -> lookup_scoped_foreign_verified(import_table, import_count, leaf.target, leaf.locator_digest, grant.private_filesystem),
-                        _ -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
+                        false -> ScopedAuthority { found: 0, classes_mask: CLASS_NONE }
                     }
             };
             match leaf.has_exercised == 0 && scoped.found == 0 {
                 true -> ERR_UNCLASSIFIED_PHYSICAL,
-                _ -> {
+                false -> {
                     let missing_exercised: bool8 = leaf.has_exercised == 1 && (leaf.exercised_mask & ~grant.classes_mask) != 0;
                     let missing_scoped: bool8 = scoped.found == 1 && (scoped.classes_mask & ~grant.classes_mask) != 0;
                     match missing_exercised || missing_scoped {
                         true -> ERR_MISSING_GRANT,
-                        _ ->
+                        false ->
                             match scoped.found == 0 && leaf.mech_kind != MECH_COMPILER_INTRINSIC && leaf.mech_kind != MECH_CHECKED_PHYSICAL {
                                 true -> ERR_NO_SCOPED_ADAPTER,
-                                _ -> IE_OK
+                                false -> IE_OK
                             }
                     }
                 }
@@ -516,14 +516,14 @@ public machine check_closure_leaf(
 ) -> u64 {
     match import_count > import_table.length {
         true -> ERR_CAPACITY,
-        _ ->
+        false ->
             match !is_valid_target(grant.target) || grant.private_filesystem > 1 || !is_valid_class_mask(grant.classes_mask) || !import_table_valid_and_sorted(
                     import_table,
                     0,
                     import_count
                 ) {
                 true -> ERR_INVALID_INPUT,
-                _ -> check_closure_leaf_verified(grant, leaf, import_table, import_count)
+                false -> check_closure_leaf_verified(grant, leaf, import_table, import_count)
             }
     }
 }
@@ -543,10 +543,10 @@ machine check_leaves_loop(
             let rc: u64 = check_closure_leaf_verified(grant, leaves[idx], import_table, import_count);
             match rc != IE_OK {
                 true -> rc,
-                _ -> check_leaves_loop(grant, leaves, leaf_count, import_table, import_count, idx + 1)
+                false -> check_leaves_loop(grant, leaves, leaf_count, import_table, import_count, idx + 1)
             }
         },
-        _ -> IE_OK
+        false -> IE_OK
     }
 }
 
@@ -560,17 +560,17 @@ public machine check_isolated_execution_grant(
 ) -> u64 {
     match leaf_count > leaves.length || import_count > import_table.length {
         true -> ERR_CAPACITY,
-        _ ->
+        false ->
             match !is_valid_target(grant.target) || grant.private_filesystem > 1 || !is_valid_class_mask(grant.classes_mask) || !import_table_valid_and_sorted(
                     import_table,
                     0,
                     import_count
                 ) {
                 true -> ERR_INVALID_INPUT,
-                _ ->
+                false ->
                     match installed_interrupt_scope_count > 0 {
                         true -> ERR_INTERRUPT_INSTALLATION_UNGRANTED,
-                        _ -> check_leaves_loop(grant, leaves, leaf_count, import_table, import_count, 0)
+                        false -> check_leaves_loop(grant, leaves, leaf_count, import_table, import_count, 0)
                     }
             }
     }
@@ -589,13 +589,13 @@ machine copy_scoped_imports(
             let entry: ScopedImportEntry = src[i];
             match !is_valid_target(entry.target) || entry.requires_private_fs > 1 || !is_valid_class_mask(entry.disposition_mask) {
                 true -> false,
-                _ -> {
+                false -> {
                     dst[i] = entry;
                     copy_scoped_imports(src, dst, i + 1, n)
                 }
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -699,17 +699,17 @@ public machine prepare_scoped_import_table_into(
 ) -> u64 {
     match count > src.length || count > dst.length {
         true -> ERR_CAPACITY,
-        _ ->
+        false ->
             match !copy_scoped_imports(src, dst, 0, count) {
                 true -> ERR_INVALID_INPUT,
-                _ ->
+                false ->
                     match import_table_valid_and_sorted(@dst[..], 0, count) {
                         true -> IE_OK,
-                        _ -> {
+                        false -> {
                             sort_imports_heapsort(dst, count);
                             match import_table_valid_and_sorted(@dst[..], 0, count) {
                                 true -> IE_OK,
-                                _ -> ERR_INVALID_INPUT
+                                false -> ERR_INVALID_INPUT
                             }
                         }
                     }

@@ -89,7 +89,7 @@ machine projection_less_than(
 ) -> bool8 {
     transition left_projection.projection_id < right_projection.projection_id {
         true -> true,
-        _ -> (left_projection.projection_id == right_projection.projection_id && left_projection.algebra_id < right_projection.algebra_id)
+        false -> (left_projection.projection_id == right_projection.projection_id && left_projection.algebra_id < right_projection.algebra_id)
     }
 }
 
@@ -116,16 +116,16 @@ machine binary_search_installation(
                 true ->
                     match items[mid_index].boundary_id == boundary_id {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match items[mid_index].boundary_id < boundary_id {
                                 true -> binary_search_installation(items, mid_index + 1, high_index, boundary_id),
-                                _ -> binary_search_installation(items, low_index, mid_index, boundary_id)
+                                false -> binary_search_installation(items, low_index, mid_index, boundary_id)
                             }
                     },
-                _ -> items.length
+                false -> items.length
             }
         },
-        _ -> items.length
+        false -> items.length
     }
 }
 
@@ -140,9 +140,9 @@ machine projections_are_sorted(
         true ->
             match item_index > 0 && projection_less_than(items[item_index], items[item_index - 1]) {
                 true -> false,
-                _ -> projections_are_sorted(items, item_index + 1, item_count)
+                false -> projections_are_sorted(items, item_index + 1, item_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -159,12 +159,12 @@ machine deduplicate_projections_loop(
         true ->
             match write_index > 0 && projection_equals(items[read_index], items[write_index - 1]) {
                 true -> deduplicate_projections_loop(items, read_index + 1, write_index, item_count),
-                _ -> {
+                false -> {
                     items[write_index] = items[read_index];
                     deduplicate_projections_loop(items, read_index + 1, write_index + 1, item_count)
                 }
             },
-        _ -> write_index
+        false -> write_index
     }
 }
 
@@ -267,7 +267,7 @@ machine key_index_greater_than(
 ) -> bool8 {
     transition left_entry.key > right_entry.key {
         true -> true,
-        _ -> (left_entry.key == right_entry.key && left_entry.row_idx > right_entry.row_idx)
+        false -> (left_entry.key == right_entry.key && left_entry.row_idx > right_entry.row_idx)
     }
 }
 
@@ -290,10 +290,10 @@ machine sift_down_key_index(
                             let right_child_index: u64 = heap_size - (tail_count - 1u64);
                             match key_index_greater_than(items[right_child_index], items[left_child_index]) {
                                 true -> right_child_index,
-                                _ -> left_child_index
+                                false -> left_child_index
                             }
                         },
-                        _ -> left_child_index
+                        false -> left_child_index
                     };
                     transition heap_size - largest_child_index < heap_size - root_index && key_index_greater_than(items[largest_child_index], items[root_index]) {
                         true -> {
@@ -302,13 +302,13 @@ machine sift_down_key_index(
                             items[largest_child_index] = saved_item;
                             sift_down_key_index(items, largest_child_index, heap_size)
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -325,7 +325,7 @@ machine heapify_key_index_loop(
             sift_down_key_index(items, root_index, item_count);
             heapify_key_index_loop(items, root_index, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -344,7 +344,7 @@ machine drain_key_index_loop(
             sift_down_key_index(items, 0, last_index);
             drain_key_index_loop(items, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -358,7 +358,7 @@ machine heapsort_key_index(
             heapify_key_index_loop(items, item_count / 2, item_count);
             drain_key_index_loop(items, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -375,12 +375,12 @@ machine deduplicate_key_index_loop(
         true ->
             match write_index > 0 && items[read_index].key == items[write_index - 1].key {
                 true -> deduplicate_key_index_loop(items, read_index + 1, write_index, item_count),
-                _ -> {
+                false -> {
                     items[write_index] = items[read_index];
                     deduplicate_key_index_loop(items, read_index + 1, write_index + 1, item_count)
                 }
             },
-        _ -> write_index
+        false -> write_index
     }
 }
 
@@ -400,16 +400,16 @@ machine binary_search_key_index(
                 true ->
                     match items[mid_index].key == target {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match items[mid_index].key < target {
                                 true -> binary_search_key_index(items, mid_index + 1, high_index, target),
-                                _ -> binary_search_key_index(items, low_index, mid_index, target)
+                                false -> binary_search_key_index(items, low_index, mid_index, target)
                             }
                     },
-                _ -> items.length
+                false -> items.length
             }
         },
-        _ -> items.length
+        false -> items.length
     }
 }
 
@@ -426,9 +426,9 @@ machine installations_strictly_sorted(
         true ->
             match item_index > 0 && items[item_index].boundary_id <= items[item_index - 1].boundary_id {
                 true -> false,
-                _ -> installations_strictly_sorted(items, item_index + 1, item_count)
+                false -> installations_strictly_sorted(items, item_index + 1, item_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -443,9 +443,9 @@ machine csr_boundary_decls_strictly_sorted(
         true ->
             match item_index > 0 && items[item_index].boundary_id <= items[item_index - 1].boundary_id {
                 true -> false,
-                _ -> csr_boundary_decls_strictly_sorted(items, item_index + 1, item_count)
+                false -> csr_boundary_decls_strictly_sorted(items, item_index + 1, item_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -460,9 +460,9 @@ machine csr_machines_strictly_sorted(
         true ->
             match item_index > 0 && items[item_index].machine_id <= items[item_index - 1].machine_id {
                 true -> false,
-                _ -> csr_machines_strictly_sorted(items, item_index + 1, item_count)
+                false -> csr_machines_strictly_sorted(items, item_index + 1, item_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -477,9 +477,9 @@ machine domains_strictly_sorted(
         true ->
             match item_index > 0 && items[item_index].domain_id <= items[item_index - 1].domain_id {
                 true -> false,
-                _ -> domains_strictly_sorted(items, item_index + 1, item_count)
+                false -> domains_strictly_sorted(items, item_index + 1, item_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -499,7 +499,7 @@ machine fill_installation_index_loop(
             };
             fill_installation_index_loop(source_items, destination, item_index + 1, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -519,7 +519,7 @@ machine fill_csr_boundary_decl_index_loop(
             };
             fill_csr_boundary_decl_index_loop(source_items, destination, item_index + 1, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -539,7 +539,7 @@ machine fill_csr_machine_index_loop(
             };
             fill_csr_machine_index_loop(source_items, destination, item_index + 1, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -556,7 +556,7 @@ machine fill_domains_index_loop(
             destination[item_index] = KeyIndexEntry { key: source_items[item_index].domain_id, row_idx: item_index };
             fill_domains_index_loop(source_items, destination, item_index + 1, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -576,16 +576,16 @@ machine binary_search_csr_boundary_decl(
                 true ->
                     match items[mid_index].boundary_id == boundary_id {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match items[mid_index].boundary_id < boundary_id {
                                 true -> binary_search_csr_boundary_decl(items, mid_index + 1, high_index, boundary_id),
-                                _ -> binary_search_csr_boundary_decl(items, low_index, mid_index, boundary_id)
+                                false -> binary_search_csr_boundary_decl(items, low_index, mid_index, boundary_id)
                             }
                     },
-                _ -> items.length
+                false -> items.length
             }
         },
-        _ -> items.length
+        false -> items.length
     }
 }
 
@@ -605,16 +605,16 @@ machine binary_search_csr_machine(
                 true ->
                     match items[mid_index].machine_id == mid_key {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match items[mid_index].machine_id < mid_key {
                                 true -> binary_search_csr_machine(items, mid_index + 1, high_index, mid_key),
-                                _ -> binary_search_csr_machine(items, low_index, mid_index, mid_key)
+                                false -> binary_search_csr_machine(items, low_index, mid_index, mid_key)
                             }
                     },
-                _ -> items.length
+                false -> items.length
             }
         },
-        _ -> items.length
+        false -> items.length
     }
 }
 
@@ -634,16 +634,16 @@ machine binary_search_domains(
                 true ->
                     match items[mid_index].domain_id == domain_id {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match items[mid_index].domain_id < domain_id {
                                 true -> binary_search_domains(items, mid_index + 1, high_index, domain_id),
-                                _ -> binary_search_domains(items, low_index, mid_index, domain_id)
+                                false -> binary_search_domains(items, low_index, mid_index, domain_id)
                             }
                     },
-                _ -> items.length
+                false -> items.length
             }
         },
-        _ -> items.length
+        false -> items.length
     }
 }
 
@@ -658,11 +658,11 @@ machine lookup_installation_row(
     ensures result <= installations.length {
     transition installations_direct {
         true -> binary_search_installation(installations, 0, installations.length, boundary_id),
-        _ -> {
+        false -> {
             let position_index: u64 = binary_search_key_index(installation_indices, 0, installation_index_count, boundary_id);
             match position_index < installation_index_count && installation_indices[position_index].row_idx < installations.length {
                 true -> installation_indices[position_index].row_idx,
-                _ -> installations.length
+                false -> installations.length
             }
         }
     }
@@ -679,11 +679,11 @@ machine lookup_csr_boundary_decl_row(
     ensures result <= boundary_decls.length {
     transition boundary_decls_direct {
         true -> binary_search_csr_boundary_decl(boundary_decls, 0, boundary_decls.length, boundary_id),
-        _ -> {
+        false -> {
             let position_index: u64 = binary_search_key_index(boundary_decl_indices, 0, boundary_decl_index_count, boundary_id);
             match position_index < boundary_decl_index_count && boundary_decl_indices[position_index].row_idx < boundary_decls.length {
                 true -> boundary_decl_indices[position_index].row_idx,
-                _ -> boundary_decls.length
+                false -> boundary_decls.length
             }
         }
     }
@@ -700,11 +700,11 @@ machine lookup_csr_machine_row(
     ensures result <= machines.length {
     transition machines_direct {
         true -> binary_search_csr_machine(machines, 0, machines.length, mid_key),
-        _ -> {
+        false -> {
             let position_index: u64 = binary_search_key_index(machine_indices, 0, machine_index_count, mid_key);
             match position_index < machine_index_count && machine_indices[position_index].row_idx < machines.length {
                 true -> machine_indices[position_index].row_idx,
-                _ -> machines.length
+                false -> machines.length
             }
         }
     }
@@ -721,11 +721,11 @@ machine lookup_domain_row(
     ensures result <= domains.length {
     transition domains_direct {
         true -> binary_search_domains(domains, 0, domains.length, domain_id),
-        _ -> {
+        false -> {
             let position_index: u64 = binary_search_key_index(domain_indices, 0, domain_index_count, domain_id);
             match position_index < domain_index_count && domain_indices[position_index].row_idx < domains.length {
                 true -> domain_indices[position_index].row_idx,
-                _ -> domains.length
+                false -> domains.length
             }
         }
     }
@@ -752,10 +752,10 @@ machine sift_down_projections(
                             let right_child_index: u64 = heap_size - (tail_count - 1u64);
                             match projection_less_than(items[left_child_index], items[right_child_index]) {
                                 true -> right_child_index,
-                                _ -> left_child_index
+                                false -> left_child_index
                             }
                         },
-                        _ -> left_child_index
+                        false -> left_child_index
                     };
                     transition heap_size - largest_child_index < heap_size - root_index && projection_less_than(items[root_index], items[largest_child_index]) {
                         true -> {
@@ -764,13 +764,13 @@ machine sift_down_projections(
                             items[largest_child_index] = saved_item;
                             sift_down_projections(items, largest_child_index, heap_size)
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -787,7 +787,7 @@ machine heapify_projections_loop(
             sift_down_projections(items, root_index, item_count);
             heapify_projections_loop(items, root_index, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -806,7 +806,7 @@ machine drain_projections_loop(
             sift_down_projections(items, 0, last_index);
             drain_projections_loop(items, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -820,7 +820,7 @@ machine heapsort_projections(
             heapify_projections_loop(items, item_count / 2, item_count);
             drain_projections_loop(items, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -843,9 +843,9 @@ machine u64_range_equals(
         true ->
             match pool[left_start + element_index] != pool[right_start + element_index] {
                 true -> false,
-                _ -> u64_range_equals(pool, left_start, right_start, element_index + 1, element_count)
+                false -> u64_range_equals(pool, left_start, right_start, element_index + 1, element_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -862,9 +862,9 @@ machine u64_range_contains(
         true ->
             match pool[start + element_index] == target_value {
                 true -> true,
-                _ -> u64_range_contains(pool, start, element_index + 1, element_count, target_value)
+                false -> u64_range_contains(pool, start, element_index + 1, element_count, target_value)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -886,9 +886,9 @@ machine u64_range_subset(
         true ->
             match !u64_range_contains(pool, sup_start, 0, superset_count, pool[sub_start + subset_index]) {
                 true -> false,
-                _ -> u64_range_subset(pool, sub_start, subset_index + 1, subset_count, sup_start, superset_count)
+                false -> u64_range_subset(pool, sub_start, subset_index + 1, subset_count, sup_start, superset_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -899,10 +899,10 @@ machine csr_result_description_equals(
 ) -> bool8 {
     transition left_result.proj_qual_start > projection_qualifier_pool.length || right_result.proj_qual_start > projection_qualifier_pool.length {
         true -> false,
-        _ ->
+        false ->
             match left_result.proj_qual_len > projection_qualifier_pool.length - left_result.proj_qual_start || right_result.proj_qual_len > projection_qualifier_pool.length - right_result.proj_qual_start {
                 true -> false,
-                _ ->
+                false ->
                     left_result.kind == right_result.kind && left_result.value_id == right_result.value_id && left_result.type_id == right_result.type_id
                         && left_result.multiplicity == right_result.multiplicity && left_result.qual_hash == right_result.qual_hash && left_result.proj_qual_len == right_result.proj_qual_len
                         && u64_range_equals(projection_qualifier_pool, left_result.proj_qual_start, right_result.proj_qual_start, 0, left_result.proj_qual_len)
@@ -917,13 +917,13 @@ machine csr_exact_boundary_result(
 ) -> bool8 {
     transition abstract_result.kind == RES_UNIT && terminal_result.kind == RES_UNIT {
         true -> true,
-        _ ->
+        false ->
             match abstract_result.kind == RES_SCALAR && terminal_result.kind == RES_SCALAR {
                 true -> (abstract_result.value_id == terminal_result.value_id && abstract_result.type_id == terminal_result.type_id),
-                _ ->
+                false ->
                     match abstract_result.kind == RES_STRUCTURAL && terminal_result.kind == RES_STRUCTURAL {
                         true -> csr_result_description_equals(abstract_result, terminal_result, projection_qualifier_pool),
-                        _ -> false
+                        false -> false
                     }
             }
     }
@@ -936,10 +936,10 @@ public machine external_completion_provider_result(
     let accepts: bool8 = (boundary_decl.flags / BDECL_FLAG_ACCEPTS_RESULT) % 2 == 1;
     transition !ext_erased {
         true -> VALIDATION_ERR_EXT_RESULT_NOT_ERASED,
-        _ ->
+        false ->
             match !accepts {
                 true -> VALIDATION_ERR_EXT_LOGICAL_MISMATCH,
-                _ -> VALIDATION_OK
+                false -> VALIDATION_OK
             }
     }
 }
@@ -954,26 +954,26 @@ machine csr_matches_provider_result(
     let accepts: bool8 = (boundary_decl.flags / BDECL_FLAG_ACCEPTS_RESULT) % 2 == 1;
     transition !accepts {
         true -> false,
-        _ ->
+        false ->
             match occurrence.kind == RES_UNIT && boundary_decl.result.kind == RES_UNIT && cand_abs.kind == RES_UNIT && cand_term.kind == RES_UNIT {
                 true -> true,
-                _ ->
+                false ->
                     match occurrence.kind == RES_SCALAR && boundary_decl.result.kind == RES_SCALAR && cand_abs.kind == RES_SCALAR && cand_term.kind == RES_SCALAR {
                         true ->
                             (occurrence.type_id == boundary_decl.result.type_id && cand_abs.type_id == boundary_decl.result.type_id && cand_term.type_id == boundary_decl.result.type_id
                                 && cand_abs.value_id == cand_term.value_id),
-                        _ ->
+                        false ->
                             match occurrence.kind == RES_STRUCTURAL && boundary_decl.result.kind == RES_STRUCTURAL && cand_abs.kind == RES_STRUCTURAL
                                     && cand_term.kind == RES_STRUCTURAL {
                                 true ->
                                     match occurrence.proj_qual_start > projection_qualifier_pool.length || boundary_decl.result.proj_qual_start > projection_qualifier_pool.length
                                             || cand_abs.proj_qual_start > projection_qualifier_pool.length {
                                         true -> false,
-                                        _ ->
+                                        false ->
                                             match occurrence.proj_qual_len > projection_qualifier_pool.length - occurrence.proj_qual_start || boundary_decl.result.proj_qual_len > projection_qualifier_pool.length - boundary_decl.result.proj_qual_start
                                                     || cand_abs.proj_qual_len > projection_qualifier_pool.length - cand_abs.proj_qual_start {
                                                 true -> false,
-                                                _ ->
+                                                false ->
                                                     csr_result_description_equals(cand_abs, cand_term, projection_qualifier_pool) && occurrence.type_id == boundary_decl.result.type_id
                                                         && cand_abs.type_id == boundary_decl.result.type_id && occurrence.multiplicity == boundary_decl.result.multiplicity
                                                         && cand_abs.multiplicity == boundary_decl.result.multiplicity && occurrence.qual_hash == boundary_decl.result.qual_hash
@@ -993,7 +993,7 @@ machine csr_matches_provider_result(
                                                     )
                                             }
                                     },
-                                _ -> false
+                                false -> false
                             }
                     }
             }
@@ -1029,12 +1029,12 @@ machine collect_csr_param_projections_loop(
                     let domain_slot_index: u64 = lookup_domain_row(domains, domains_direct, domain_indices, domain_index_count, qualifier_value.domain_id);
                     match domain_slot_index >= domains.length {
                         true -> VALIDATION_ERR_CONTENT_DOMAIN_ABSENT,
-                        _ ->
+                        false ->
                             match domains[domain_slot_index].has_projection {
                                 true ->
                                     match $output_length >= output_result.length {
                                         true -> VALIDATION_ERR_CALL_MISMATCH,
-                                        _ -> {
+                                        false -> {
                                             let current_item: u64 = $output_length;
                                             output_result[current_item] = domains[domain_slot_index].projection;
                                             $output_length = current_item + 1;
@@ -1054,7 +1054,7 @@ machine collect_csr_param_projections_loop(
                                             )
                                         }
                                     },
-                                _ ->
+                                false ->
                                     collect_csr_param_projections_loop(
                                         param_quals,
                                         start,
@@ -1072,7 +1072,7 @@ machine collect_csr_param_projections_loop(
                             }
                     }
                 },
-                _ ->
+                false ->
                     collect_csr_param_projections_loop(
                         param_quals,
                         start,
@@ -1089,7 +1089,7 @@ machine collect_csr_param_projections_loop(
                     )
             }
         },
-        _ -> VALIDATION_OK
+        false -> VALIDATION_OK
     }
 }
 
@@ -1107,13 +1107,13 @@ machine csr_claim_content_projections(
     requires domain_index_count <= domain_indices.length {
     transition boundary_decl.param_qual_start > param_quals.length {
         true -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
-        _ ->
+        false ->
             match boundary_decl.param_qual_len > param_quals.length - boundary_decl.param_qual_start {
                 true -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
-                _ ->
+                false ->
                     match boundary_decl.param_qual_len == 0 {
                         true -> ProjectionsHeader { status: VALIDATION_OK, count: 0 },
-                        _ -> {
+                        false -> {
                             mutable collected: u64 = 0;
                             let status_code: u64 = collect_csr_param_projections_loop(
                                 param_quals,
@@ -1131,20 +1131,20 @@ machine csr_claim_content_projections(
                             );
                             match status_code != VALIDATION_OK {
                                 true -> ProjectionsHeader { status: status_code, count: 0 },
-                                _ ->
+                                false ->
                                     match collected > projection_scratch.length {
                                         true -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
-                                        _ -> {
+                                        false -> {
                                             mutable final_n: u64 = collected;
                                             match collected > 1 {
                                                 true -> {
                                                     match !projections_are_sorted(@projection_scratch[..], 1, collected) {
                                                         true -> heapsort_projections(projection_scratch, collected),
-                                                        _ -> {}
+                                                        false -> {}
                                                     };
                                                     final_n = deduplicate_projections_loop(projection_scratch, 0, 0, collected);
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             ProjectionsHeader { status: VALIDATION_OK, count: final_n }
                                         }
@@ -1180,11 +1180,11 @@ machine csr_find_matching_entry_claims(
                 true -> {
                     let next_local: u64 = match accumulated_match.count == 0 {
                         true -> item_index,
-                        _ -> accumulated_match.local_idx
+                        false -> accumulated_match.local_idx
                     };
                     let next_id: u64 = match accumulated_match.count == 0 {
                         true -> row.claim_id,
-                        _ -> accumulated_match.claim_id
+                        false -> accumulated_match.claim_id
                     };
                     csr_find_matching_entry_claims(
                         claims,
@@ -1200,10 +1200,10 @@ machine csr_find_matching_entry_claims(
                         }
                     )
                 },
-                _ -> csr_find_matching_entry_claims(claims, start, item_index + 1, item_length, argument_index, path_hash, accumulated_match)
+                false -> csr_find_matching_entry_claims(claims, start, item_index + 1, item_length, argument_index, path_hash, accumulated_match)
             }
         },
-        _ -> accumulated_match
+        false -> accumulated_match
     }
 }
 
@@ -1219,9 +1219,9 @@ machine csr_all_entry_claims_valid(
         true ->
             match !claims[start + item_index].valid_param {
                 true -> false,
-                _ -> csr_all_entry_claims_valid(claims, start, item_index + 1, item_length)
+                false -> csr_all_entry_claims_valid(claims, start, item_index + 1, item_length)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1239,9 +1239,9 @@ machine csr_find_content_claim_by_id(
         true ->
             match cclaims[start + item_index].claim_id == claim_id {
                 true -> item_index,
-                _ -> csr_find_content_claim_by_id(cclaims, start, item_index + 1, item_length, claim_id)
+                false -> csr_find_content_claim_by_id(cclaims, start, item_index + 1, item_length, claim_id)
             },
-        _ -> item_length
+        false -> item_length
     }
 }
 
@@ -1261,9 +1261,9 @@ machine csr_projections_range_equals(
         true ->
             match !projection_equals(left_projections[projection_index], right_projections[right_start + projection_index]) {
                 true -> false,
-                _ -> csr_projections_range_equals(left_projections, right_projections, right_start, projection_index + 1, projection_count)
+                false -> csr_projections_range_equals(left_projections, right_projections, right_start, projection_index + 1, projection_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1280,9 +1280,9 @@ machine csr_has_entry_claim_id(
         true ->
             match claims[start + item_index].claim_id == claim_id {
                 true -> true,
-                _ -> csr_has_entry_claim_id(claims, start, item_index + 1, item_length, claim_id)
+                false -> csr_has_entry_claim_id(claims, start, item_index + 1, item_length, claim_id)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1305,9 +1305,9 @@ machine csr_all_content_claims_linked(
         true ->
             match !csr_has_entry_claim_id(claims, content_start, 0, content_length, cclaims[cc_start + item_index].claim_id) {
                 true -> false,
-                _ -> csr_all_content_claims_linked(cclaims, cc_start, item_index + 1, content_claim_count, claims, content_start, content_length)
+                false -> csr_all_content_claims_linked(cclaims, cc_start, item_index + 1, content_claim_count, claims, content_start, content_length)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1357,12 +1357,12 @@ machine csr_check_receipts_loop(
             );
             match found.count != 1 || found.local_idx >= content_length || receipt_record.argument_index >= boundary_decl.structural_param_count {
                 true -> VALIDATION_ERR_CALL_MISMATCH,
-                _ ->
+                false ->
                     // Pigeonhole bijection check: since r_len == c_len and every receipt maps uniquely
                     // to one entry claim, rejecting any duplicate hit proves exact 1-to-1 coverage.
                     match claim_stamps[found.local_idx] == stamp {
                         true -> VALIDATION_ERR_CALL_MISMATCH,
-                        _ -> {
+                        false -> {
                             claim_stamps[found.local_idx] = stamp;
                             let required_projection: ProjectionsHeader = csr_claim_content_projections(
                                 boundary_decl,
@@ -1377,7 +1377,7 @@ machine csr_check_receipts_loop(
                             );
                             match required_projection.status != VALIDATION_OK {
                                 true -> required_projection.status,
-                                _ -> {
+                                false -> {
                                     let cc_local: u64 = csr_find_content_claim_by_id(cclaims, cc_start, 0, content_claim_count, found.claim_id);
                                     match cc_local < content_claim_count {
                                         true -> {
@@ -1394,7 +1394,7 @@ machine csr_check_receipts_loop(
                                                             required_projection.count
                                                         ) {
                                                         true -> VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
-                                                        _ ->
+                                                        false ->
                                                             csr_check_receipts_loop(
                                                                 receipts,
                                                                 receipt_start,
@@ -1420,10 +1420,10 @@ machine csr_check_receipts_loop(
                                                     }
                                             }
                                         },
-                                        _ ->
+                                        false ->
                                             match required_projection.count > 0 || receipt_record.source_has_content {
                                                 true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                _ ->
+                                                false ->
                                                     csr_check_receipts_loop(
                                                         receipts,
                                                         receipt_start,
@@ -1454,7 +1454,7 @@ machine csr_check_receipts_loop(
                     }
             }
         },
-        _ -> VALIDATION_OK
+        false -> VALIDATION_OK
     }
 }
 
@@ -1470,7 +1470,7 @@ machine csr_zero_stamps_loop(
             stamps[item_index] = 0;
             csr_zero_stamps_loop(stamps, item_index + 1, item_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1560,7 +1560,7 @@ machine csr_validate_operations_loop(
                                 out_calls,
                                 emitted_calls
                             ),
-                        _ -> {
+                        false -> {
                             let provider_binding: InstalledConformance = installations[installation_row_index];
                             let boundary_row_index: u64 = lookup_csr_boundary_decl_row(
                                 boundary_decls,
@@ -1585,12 +1585,12 @@ machine csr_validate_operations_loop(
                             );
                             match boundary_row_index >= boundary_decls.length || content_claim_index >= machines.length || machine_row_index >= machines.length {
                                 true -> VALIDATION_ERR_CALL_MISMATCH,
-                                _ -> {
+                                false -> {
                                     let boundary_decl: CsrBoundaryDecl = boundary_decls[boundary_row_index];
                                     let ext_status: u64 = external_completion_provider_result(@boundary_decl);
                                     match ext_status != VALIDATION_OK {
                                         true -> ext_status,
-                                        _ -> {
+                                        false -> {
                                             let candidate: CsrTerminalMachine = machines[content_claim_index];
                                             match operation_record.terminal_matches_count != 1 || !fields_equal || boundary_decl.identity != provider_binding.requirement_identity
                                                     || boundary_decl.completion_kind != operation_record.ext_kind || boundary_decl.scalar_param_count != operation_record.scalar_arg_count
@@ -1598,10 +1598,10 @@ machine csr_validate_operations_loop(
                                                     || candidate.structural_param_count != operation_record.structural_arg_count || candidate.entry_claim_len != 0
                                                     || candidate.content_claim_len != 0 {
                                                 true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                _ ->
+                                                false ->
                                                     match $emitted_calls >= out_calls.length {
                                                         true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                        _ -> {
+                                                        false -> {
                                                             let match_count: u64 = $emitted_calls;
                                                             out_calls[match_count] = ValidatedCall {
                                                                 caller_machine: operation_record.caller_machine,
@@ -1652,7 +1652,7 @@ machine csr_validate_operations_loop(
                         }
                     }
                 },
-                _ ->
+                false ->
                     match operation_record.op_kind == OP_BOUNDARY_CALL {
                         true -> {
                             let installation_row_index: u64 = lookup_installation_row(
@@ -1695,7 +1695,7 @@ machine csr_validate_operations_loop(
                                         out_calls,
                                         emitted_calls
                                     ),
-                                _ -> {
+                                false -> {
                                     let provider_binding: InstalledConformance = installations[installation_row_index];
                                     let boundary_row_index: u64 = lookup_csr_boundary_decl_row(
                                         boundary_decls,
@@ -1721,7 +1721,7 @@ machine csr_validate_operations_loop(
                                     match boundary_row_index >= boundary_decls.length || content_claim_index >= machines.length || machine_row_index >= machines.length
                                             || operation_record.terminal_matches_count != 1 {
                                         true -> VALIDATION_ERR_CALL_MISMATCH,
-                                        _ -> {
+                                        false -> {
                                             let boundary_decl: CsrBoundaryDecl = boundary_decls[boundary_row_index];
                                             let candidate: CsrTerminalMachine = machines[content_claim_index];
                                             let result_matches: bool8 = csr_exact_boundary_result(
@@ -1740,17 +1740,17 @@ machine csr_validate_operations_loop(
                                                 || candidate.return_claim_paths_ok != 0) && fields_equal;
                                             match !result_matches {
                                                 true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                _ ->
+                                                false ->
                                                     match operation_record.receipt_len != candidate.entry_claim_len {
                                                         true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                        _ -> {
+                                                        false -> {
                                                             let claims_st: u64 = match operation_record.receipt_len == 0 {
                                                                 true ->
                                                                     match candidate.content_claim_len != 0 {
                                                                         true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                                        _ -> VALIDATION_OK
+                                                                        false -> VALIDATION_OK
                                                                     },
-                                                                _ ->
+                                                                false ->
                                                                     match operation_record.receipt_start <= receipts.length && candidate.entry_claim_start <= entry_claims.length
                                                                             && candidate.content_claim_start <= content_claims.length && candidate.entry_claim_len <= claim_stamps.length {
                                                                         false -> VALIDATION_ERR_CALL_MISMATCH,
@@ -1767,7 +1767,7 @@ machine csr_validate_operations_loop(
                                                                                             candidate.entry_claim_len
                                                                                         ) {
                                                                                         true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                                                        _ -> {
+                                                                                        false -> {
                                                                                             let rec_st: u64 = csr_check_receipts_loop(
                                                                                                 receipts,
                                                                                                 operation_record.receipt_start,
@@ -1792,7 +1792,7 @@ machine csr_validate_operations_loop(
                                                                                             );
                                                                                             match rec_st != VALIDATION_OK {
                                                                                                 true -> rec_st,
-                                                                                                _ ->
+                                                                                                false ->
                                                                                                     match !csr_all_content_claims_linked(
                                                                                                             content_claims,
                                                                                                             candidate.content_claim_start,
@@ -1803,7 +1803,7 @@ machine csr_validate_operations_loop(
                                                                                                             candidate.entry_claim_len
                                                                                                         ) {
                                                                                                         true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                                                                        _ -> VALIDATION_OK
+                                                                                                        false -> VALIDATION_OK
                                                                                                     }
                                                                                             }
                                                                                         }
@@ -1813,10 +1813,10 @@ machine csr_validate_operations_loop(
                                                             };
                                                             match claims_st != VALIDATION_OK {
                                                                 true -> claims_st,
-                                                                _ ->
+                                                                false ->
                                                                     match $emitted_calls >= out_calls.length {
                                                                         true -> VALIDATION_ERR_CALL_MISMATCH,
-                                                                        _ -> {
+                                                                        false -> {
                                                                             let match_count: u64 = $emitted_calls;
                                                                             out_calls[match_count] = ValidatedCall {
                                                                                 caller_machine: operation_record.caller_machine,
@@ -1868,7 +1868,7 @@ machine csr_validate_operations_loop(
                                 }
                             }
                         },
-                        _ ->
+                        false ->
                             match operation_record.op_kind == OP_OTHER {
                                 true ->
                                     csr_validate_operations_loop(
@@ -1902,12 +1902,12 @@ machine csr_validate_operations_loop(
                                         out_calls,
                                         emitted_calls
                                     ),
-                                _ -> VALIDATION_ERR_CALL_MISMATCH
+                                false -> VALIDATION_ERR_CALL_MISMATCH
                             }
                     }
             }
         },
-        _ -> VALIDATION_OK
+        false -> VALIDATION_OK
     }
 }
 
@@ -1938,7 +1938,7 @@ public machine validate_installed_provider_calls_csr(
                 call_count: 0,
                 flags: CSR_FLAG_EMPTY_FAST_PATH
             },
-        _ -> {
+        false -> {
             let raw_boundary_decl_count: u64 = boundary_decls.length;
             let raw_machine_count: u64 = machines.length;
             let domains_raw: u64 = domains.length;
@@ -1953,7 +1953,7 @@ public machine validate_installed_provider_calls_csr(
                         call_count: 0,
                         flags: 0
                     },
-                _ -> {
+                false -> {
                     mutable inst_idx_n: u64 = 0;
                     match !installations_direct && raw_installation_count <= installation_index_scratch.length {
                         true -> {
@@ -1961,7 +1961,7 @@ public machine validate_installed_provider_calls_csr(
                             heapsort_key_index(installation_index_scratch, raw_installation_count);
                             inst_idx_n = deduplicate_key_index_loop(installation_index_scratch, 0, 0, raw_installation_count);
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     mutable bdecl_idx_n: u64 = 0;
                     match !boundary_decls_direct && raw_boundary_decl_count <= boundary_decl_index_scratch.length {
@@ -1970,7 +1970,7 @@ public machine validate_installed_provider_calls_csr(
                             heapsort_key_index(boundary_decl_index_scratch, raw_boundary_decl_count);
                             bdecl_idx_n = deduplicate_key_index_loop(boundary_decl_index_scratch, 0, 0, raw_boundary_decl_count);
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     mutable mach_idx_n: u64 = 0;
                     match !machines_direct && raw_machine_count <= machine_index_scratch.length {
@@ -1979,7 +1979,7 @@ public machine validate_installed_provider_calls_csr(
                             heapsort_key_index(machine_index_scratch, raw_machine_count);
                             mach_idx_n = deduplicate_key_index_loop(machine_index_scratch, 0, 0, raw_machine_count);
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     mutable domains_idx_n: u64 = 0;
                     match !domains_direct && domains_raw <= domain_index_scratch.length {
@@ -1988,7 +1988,7 @@ public machine validate_installed_provider_calls_csr(
                             heapsort_key_index(domain_index_scratch, domains_raw);
                             domains_idx_n = deduplicate_key_index_loop(domain_index_scratch, 0, 0, domains_raw);
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     let stamps_len: u64 = claim_stamps.length;
                     csr_zero_stamps_loop(claim_stamps, 0, stamps_len);
@@ -2027,27 +2027,27 @@ public machine validate_installed_provider_calls_csr(
                                 out_calls,
                                 @mutable emitted_calls
                             ),
-                        _ -> VALIDATION_ERR_CALL_MISMATCH
+                        false -> VALIDATION_ERR_CALL_MISMATCH
                     };
                     let installation_status: u64 = match installations_direct {
                         true -> CSR_FLAG_INST_DIRECT,
-                        _ -> 0
+                        false -> 0
                     };
                     let boundary_status: u64 = match boundary_decls_direct {
                         true -> CSR_FLAG_BDECL_DIRECT,
-                        _ -> 0
+                        false -> 0
                     };
                     let machine_status: u64 = match machines_direct {
                         true -> CSR_FLAG_MACH_DIRECT,
-                        _ -> 0
+                        false -> 0
                     };
                     let domain_status: u64 = match domains_direct {
                         true -> CSR_FLAG_DOMAINS_DIRECT,
-                        _ -> 0
+                        false -> 0
                     };
                     let final_count: u64 = match status_code != VALIDATION_OK {
                         true -> 0,
-                        _ -> emitted_calls
+                        false -> emitted_calls
                     };
                     CsrCallValidationSummary {
                         status: status_code,

@@ -255,9 +255,9 @@ machine paths_equal_loop(
         true ->
             match left_path[segment_index] == right_path[segment_index] {
                 true -> paths_equal_loop(left_path, right_path, path_len, segment_index + 1),
-                _ -> false
+                false -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -633,9 +633,9 @@ machine find_invalid_plan_execution_loop(
         true ->
             match raw_plans[plan_index].execution_kind > LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE {
                 true -> plan_index,
-                _ -> find_invalid_plan_execution_loop(raw_plans, raw_plan_count, plan_index + 1)
+                false -> find_invalid_plan_execution_loop(raw_plans, raw_plan_count, plan_index + 1)
             },
-        _ -> raw_plan_count
+        false -> raw_plan_count
     }
 }
 
@@ -653,9 +653,9 @@ machine u64_list_is_sorted(
         true ->
             match check_index > 0 && values[check_index] < values[check_index - 1] {
                 true -> false,
-                _ -> u64_list_is_sorted(values, check_index + 1, value_count)
+                false -> u64_list_is_sorted(values, check_index + 1, value_count)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -674,13 +674,13 @@ machine dedup_u64_loop(
             let current: u64 = values[read_index];
             match write_index > 0 && values[write_index - 1] == current {
                 true -> dedup_u64_loop(values, value_count, read_index + 1, write_index),
-                _ -> {
+                false -> {
                     values[write_index] = current;
                     dedup_u64_loop(values, value_count, read_index + 1, write_index + 1)
                 }
             }
         },
-        _ -> write_index
+        false -> write_index
     }
 }
 
@@ -697,7 +697,7 @@ machine copy_ids(
             dest_values[copy_index] = source_values[copy_index];
             copy_ids(source_values, value_count, dest_values, copy_index + 1)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -763,9 +763,9 @@ machine find_accessor_row_loop(
         true ->
             match accessor_rows[accessor_index].boundary_id == boundary_id {
                 true -> accessor_index,
-                _ -> find_accessor_row_loop(accessor_rows, accessor_count, boundary_id, accessor_index + 1)
+                false -> find_accessor_row_loop(accessor_rows, accessor_count, boundary_id, accessor_index + 1)
             },
-        _ -> accessor_count
+        false -> accessor_count
     }
 }
 
@@ -818,7 +818,7 @@ machine al_key_gt(
 ) -> bool8 {
     transition a.key > b.key {
         true -> true,
-        _ -> (a.key == b.key && a.row_idx > b.row_idx)
+        false -> (a.key == b.key && a.row_idx > b.row_idx)
     }
 }
 
@@ -841,10 +841,10 @@ machine al_sift_down_key(
                             let right_child: u64 = heap_size - (tail_count - 1u64);
                             match al_key_gt(arr[right_child], arr[left_child]) {
                                 true -> right_child,
-                                _ -> left_child
+                                false -> left_child
                             }
                         },
-                        _ -> left_child
+                        false -> left_child
                     };
                     transition heap_size - largest_child < heap_size - root_index && al_key_gt(arr[largest_child], arr[root_index]) {
                         true -> {
@@ -853,13 +853,13 @@ machine al_sift_down_key(
                             arr[largest_child] = saved_root;
                             al_sift_down_key(arr, largest_child, heap_size)
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -876,7 +876,7 @@ machine al_heapify_key_loop(
             al_sift_down_key(arr, idx, n);
             al_heapify_key_loop(arr, idx, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -895,7 +895,7 @@ machine al_drain_key_loop(
             al_sift_down_key(arr, 0, last);
             al_drain_key_loop(arr, last)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -909,7 +909,7 @@ machine al_heapsort_key(
             al_heapify_key_loop(arr, n / 2, n);
             al_drain_key_loop(arr, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -929,12 +929,12 @@ machine al_dedup_key_last_wins(
                     arr[write - 1] = arr[read];
                     al_dedup_key_last_wins(arr, read + 1, write, n)
                 },
-                _ -> {
+                false -> {
                     arr[write] = arr[read];
                     al_dedup_key_last_wins(arr, read + 1, write + 1, n)
                 }
             },
-        _ -> write
+        false -> write
     }
 }
 
@@ -950,9 +950,9 @@ machine al_key_find_dup_adj(
         true ->
             match i > 0 && arr[i].key == arr[i - 1].key {
                 true -> i,
-                _ -> al_key_find_dup_adj(arr, i + 1, n)
+                false -> al_key_find_dup_adj(arr, i + 1, n)
             },
-        _ -> n
+        false -> n
     }
 }
 
@@ -972,16 +972,16 @@ machine al_bsearch_key(
                 true ->
                     match arr[mid].key == target {
                         true -> mid,
-                        _ ->
+                        false ->
                             match arr[mid].key < target {
                                 true -> al_bsearch_key(arr, mid + 1, hi, target),
-                                _ -> al_bsearch_key(arr, lo, mid, target)
+                                false -> al_bsearch_key(arr, lo, mid, target)
                             }
                     },
-                _ -> arr.length
+                false -> arr.length
             }
         },
-        _ -> arr.length
+        false -> arr.length
     }
 }
 
@@ -1006,10 +1006,10 @@ machine al_sift_down_u64(
                             let right_child: u64 = heap_size - (tail_count - 1u64);
                             match arr[right_child] > arr[left_child] {
                                 true -> right_child,
-                                _ -> left_child
+                                false -> left_child
                             }
                         },
-                        _ -> left_child
+                        false -> left_child
                     };
                     transition heap_size - largest_child < heap_size - root_index && arr[largest_child] > arr[root_index] {
                         true -> {
@@ -1018,13 +1018,13 @@ machine al_sift_down_u64(
                             arr[largest_child] = saved_root;
                             al_sift_down_u64(arr, largest_child, heap_size)
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1041,7 +1041,7 @@ machine al_heapify_u64_loop(
             al_sift_down_u64(arr, idx, n);
             al_heapify_u64_loop(arr, idx, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1060,7 +1060,7 @@ machine al_drain_u64_loop(
             al_sift_down_u64(arr, 0, last);
             al_drain_u64_loop(arr, last)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1074,7 +1074,7 @@ machine al_heapsort_u64(
             al_heapify_u64_loop(arr, n / 2, n);
             al_drain_u64_loop(arr, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1089,9 +1089,9 @@ machine al_u64_strictly_increasing(
         true ->
             match i > 0 && arr[i] <= arr[i - 1] {
                 true -> false,
-                _ -> al_u64_strictly_increasing(arr, i + 1, n)
+                false -> al_u64_strictly_increasing(arr, i + 1, n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1111,16 +1111,16 @@ machine al_bsearch_u64(
                 true ->
                     match arr[mid] == target {
                         true -> mid,
-                        _ ->
+                        false ->
                             match arr[mid] < target {
                                 true -> al_bsearch_u64(arr, mid + 1, hi, target),
-                                _ -> al_bsearch_u64(arr, lo, mid, target)
+                                false -> al_bsearch_u64(arr, lo, mid, target)
                             }
                     },
-                _ -> arr.length
+                false -> arr.length
             }
         },
-        _ -> arr.length
+        false -> arr.length
     }
 }
 
@@ -1136,7 +1136,7 @@ machine al_zero_u8_loop(
             arr[i] = 0u8;
             al_zero_u8_loop(arr, i + 1, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1157,9 +1157,9 @@ machine al_collect_primitive_plan_indices(
                     out_idx[out_n] = AlKeyIndex { key: raw_plans[i].boundary_id, row_idx: i };
                     al_collect_primitive_plan_indices(raw_plans, i + 1, n, out_idx, out_n + 1)
                 },
-                _ -> al_collect_primitive_plan_indices(raw_plans, i + 1, n, out_idx, out_n)
+                false -> al_collect_primitive_plan_indices(raw_plans, i + 1, n, out_idx, out_n)
             },
-        _ -> out_n
+        false -> out_n
     }
 }
 
@@ -1246,7 +1246,7 @@ machine settle_lifecycle_sites(
                         true -> {
                             summary.status = STATUS_ERR_CONTRACT_REFUSED;
                         },
-                        _ -> {
+                        false -> {
                             let plan: AccessLifecyclePlanRow = raw_plans[index[slot].row_idx];
                             let status: u64 = settle_site(
                                 @site,
@@ -1406,9 +1406,9 @@ machine al_er_boundaries_strictly_sorted(
         true ->
             match i > 0 && arr[i].boundary_id <= arr[i - 1].boundary_id {
                 true -> false,
-                _ -> al_er_boundaries_strictly_sorted(arr, i + 1, n)
+                false -> al_er_boundaries_strictly_sorted(arr, i + 1, n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1425,7 +1425,7 @@ machine al_fill_er_boundary_index(
             dst[i] = AlKeyIndex { key: src[i].boundary_id, row_idx: i };
             al_fill_er_boundary_index(src, dst, i + 1, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1445,16 +1445,16 @@ machine al_bsearch_er_boundaries(
                 true ->
                     match arr[mid].boundary_id == bid {
                         true -> mid,
-                        _ ->
+                        false ->
                             match arr[mid].boundary_id < bid {
                                 true -> al_bsearch_er_boundaries(arr, mid + 1, hi, bid),
-                                _ -> al_bsearch_er_boundaries(arr, lo, mid, bid)
+                                false -> al_bsearch_er_boundaries(arr, lo, mid, bid)
                             }
                     },
-                _ -> arr.length
+                false -> arr.length
             }
         },
-        _ -> arr.length
+        false -> arr.length
     }
 }
 
@@ -1469,11 +1469,11 @@ machine al_lookup_er_boundary(
     ensures result <= boundaries.length {
     transition direct {
         true -> al_bsearch_er_boundaries(boundaries, 0, boundaries.length, bid),
-        _ -> {
+        false -> {
             let pos: u64 = al_bsearch_key(idx, 0, idx_n, bid);
             match pos < idx_n && idx[pos].row_idx < boundaries.length {
                 true -> idx[pos].row_idx,
-                _ -> boundaries.length
+                false -> boundaries.length
             }
         }
     }
@@ -1534,7 +1534,7 @@ public machine settle_empty_releases(
         true -> {
             summary
         },
-        _ -> {
+        false -> {
             let b_n: u64 = boundaries.length;
             let reached_direct: bool8 = reached_n <= 1 || al_u64_strictly_increasing(reached_boundary_ids, 1, reached_n);
             let b_direct: bool8 = b_n <= 1 || al_er_boundaries_strictly_sorted(boundaries, 1, b_n);
@@ -1543,7 +1543,7 @@ public machine settle_empty_releases(
                     summary.status = STATUS_ERR_CAPACITY;
                     summary
                 },
-                _ -> {
+                false -> {
                     mutable unique_n: u64 = reached_n;
                     match !reached_direct {
                         true -> {
@@ -1551,7 +1551,7 @@ public machine settle_empty_releases(
                             al_heapsort_u64(reached_scratch, reached_n);
                             unique_n = dedup_u64_loop(reached_scratch, reached_n, 0, 0);
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     mutable b_idx_n: u64 = 0;
                     match !b_direct {
@@ -1568,7 +1568,7 @@ public machine settle_empty_releases(
                             };
                             b_idx_n = b_n;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     let final_unique_n: u64 = unique_n;
                     let final_b_idx_n: u64 = b_idx_n;
@@ -1589,7 +1589,7 @@ public machine settle_empty_releases(
                                         @mutable summary
                                     );
                                 },
-                                _ ->
+                                false ->
                                     match final_unique_n <= reached_scratch.length {
                                         true -> {
                                             al_settle_empty_releases_loop(
@@ -1604,7 +1604,7 @@ public machine settle_empty_releases(
                                                 @mutable summary
                                             );
                                         },
-                                        _ -> {
+                                        false -> {
                                             summary.status = STATUS_ERR_CAPACITY;
                                         }
                                     }
@@ -1637,7 +1637,7 @@ machine al_fill_accessor_index(
             dst[i] = AlKeyIndex { key: rows[i].boundary_id, row_idx: i };
             al_fill_accessor_index(rows, dst, i + 1, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1660,13 +1660,13 @@ machine al_filter_unsettled_accessor_indices(
             let found: u64 = al_bsearch_u64(sorted_settled, 0, settled_n, entry.key);
             match found < settled_n {
                 true -> al_filter_unsettled_accessor_indices(sorted_acc, i + 1, acc_n, sorted_settled, settled_n, out_unsettled, out_n),
-                _ -> {
+                false -> {
                     out_unsettled[out_n] = entry;
                     al_filter_unsettled_accessor_indices(sorted_acc, i + 1, acc_n, sorted_settled, settled_n, out_unsettled, out_n + 1)
                 }
             }
         },
-        _ -> out_n
+        false -> out_n
     }
 }
 
@@ -1693,10 +1693,10 @@ machine al_scan_reached_accessors_early_exit(
                     seen_flags[slot] = 1u8;
                     al_scan_reached_accessors_early_exit(reached, i + 1, reached_n, unsettled, unsettled_n, seen_flags, seen_count + 1)
                 },
-                _ -> al_scan_reached_accessors_early_exit(reached, i + 1, reached_n, unsettled, unsettled_n, seen_flags, seen_count)
+                false -> al_scan_reached_accessors_early_exit(reached, i + 1, reached_n, unsettled, unsettled_n, seen_flags, seen_count)
             }
         },
-        _ -> seen_count
+        false -> seen_count
     }
 }
 
