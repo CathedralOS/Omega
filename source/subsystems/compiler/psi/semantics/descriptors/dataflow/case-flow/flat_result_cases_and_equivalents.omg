@@ -11,18 +11,9 @@ Semantics/descriptor-dataflow-case-flow/flat_result_cases_and_equivalents.omg:
 
 use copies_and_result.omg as cr;
 
-public const RC_MAX_FACTS: u64 = 16u64;
-
 public data ResultFactEntry [copy] {
     path: |cr|::CompactPath;
     case_mask: u64;
-}
-
-// A zero root type invalidates the entire table, including any retained rows.
-public data FlatResultCases [copy] {
-    root_type: u64;
-    facts: [ResultFactEntry; 16];
-    len: u64;
 }
 
 public data FactLookup [copy] {
@@ -198,15 +189,6 @@ machine fact_shift_right_slice(
     }
 }
 
-public machine flat_result_cases_init(
-    cases: @mutable FlatResultCases,
-    root_type: u64
-)
-    reaches none {
-    cases.root_type = root_type;
-    cases.len = 0u64;
-}
-
 public machine flat_result_cases_get_fact_slices(
     root_type: u64,
     facts: @[ResultFactEntry],
@@ -231,14 +213,6 @@ public machine flat_result_cases_get_fact_slices(
         },
         _ -> missing
     }
-}
-
-public machine flat_result_cases_get_fact(
-    cases: @FlatResultCases,
-    path: |cr|::CompactPath
-) -> FactLookup
-    reaches none {
-    flat_result_cases_get_fact_slices(cases.root_type, @cases.facts[..], cases.len, path)
 }
 
 public machine flat_result_cases_insert_fact_slices(
@@ -274,22 +248,6 @@ public machine flat_result_cases_insert_fact_slices(
             }
         },
         _ -> FactInsertSliceResult { ok: false, next_len: len }
-    }
-}
-
-public machine flat_result_cases_insert_fact(
-    cases: @mutable FlatResultCases,
-    path: |cr|::CompactPath,
-    case_mask: u64
-) -> bool8
-    reaches none {
-    let res: FactInsertSliceResult = flat_result_cases_insert_fact_slices(cases.root_type, @mutable cases.facts[..], cases.len, path, case_mask);
-    match res.ok {
-        true -> {
-            cases.len = res.next_len;
-            true
-        },
-        false -> false
     }
 }
 
@@ -337,15 +295,6 @@ public machine flat_result_cases_excludes_payload_slices(
         true -> false,
         false -> excludes_payload_slice_loop(cases_root_type, facts, len, path, 0u64, path.len)
     }
-}
-
-public machine flat_result_cases_excludes_payload(
-    cases: @FlatResultCases,
-    root_type: u64,
-    path: |cr|::CompactPath
-) -> bool8
-    reaches none {
-    flat_result_cases_excludes_payload_slices(cases.root_type, @cases.facts[..], cases.len, root_type, path)
 }
 
 // Both inputs are sorted by path. Preserve a fact present on only one exit when
@@ -606,25 +555,6 @@ public machine flat_result_cases_join_slices(
             }
         }
     }
-}
-
-public machine flat_result_cases_join(
-    left: @FlatResultCases,
-    right: @FlatResultCases,
-    joined: @mutable FlatResultCases
-)
-    reaches none {
-    let res: FactJoinSliceResult = flat_result_cases_join_slices(
-        left.root_type,
-        @left.facts[..],
-        left.len,
-        right.root_type,
-        @right.facts[..],
-        right.len,
-        @mutable joined.facts[..]
-    );
-    joined.root_type = res.root_type;
-    joined.len = res.len;
 }
 
 public const GRAPH_INVALID: u8 = 0u8;

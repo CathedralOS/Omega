@@ -24,70 +24,162 @@ public machine test_copies_partition_and_meet()
     satisfies DescriptorDataflowCaseFlowTests::run
     crashes? Trap {
     // Left groups: {1, 2, 3, 4}, {5, 6}
-    let left: |cr|::Copies = |cr|::Copies {
-        len: 6u64,
-        groups: 2u64,
-        locs: [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 0u64, 0u64],
-        labels: [0u64, 0u64, 0u64, 0u64, 1u64, 1u64, 0u64, 0u64]
-    };
+    let left_locs: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64];
+    let left_labels: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 1u64, 1u64];
     // Right groups: {1, 2, 5}, {3, 4, 6}
-    let right: |cr|::Copies = |cr|::Copies {
-        len: 6u64,
-        groups: 2u64,
-        locs: [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 0u64, 0u64],
-        labels: [0u64, 0u64, 1u64, 1u64, 0u64, 1u64, 0u64, 0u64]
-    };
+    let right_locs: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64];
+    let right_labels: [u64; 6] = [0u64, 0u64, 1u64, 1u64, 0u64, 1u64];
+
+    mutable key_l: [u64; 8];
+    mutable key_r: [u64; 8];
+    mutable present: [bool8; 8];
+    mutable out_lbl_scratch: [u64; 8];
+    mutable joined_locs: [u64; 8];
+    mutable joined_labels: [u64; 8];
+    mutable rev_locs: [u64; 8];
+    mutable rev_labels: [u64; 8];
+    mutable paired: [u64; 4];
 
     // Meet keeps only {1, 2} and {3, 4} (5 and 6 become singletons and drop)
-    let joined: |cr|::Copies = |cr|::copies_meet(left, right);
-    let expected: |cr|::Copies = |cr|::Copies {
-        len: 4u64,
-        groups: 2u64,
-        locs: [1u64, 2u64, 3u64, 4u64, 0u64, 0u64, 0u64, 0u64],
-        labels: [1u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    assert_true(joined.len == 4u64);
-    assert_true(joined.groups == 2u64);
+    let joined: |cr|::CopyPartitionSummary = |cr|::copies_meet_into(
+        @left_locs[..],
+        @left_labels[..],
+        2u64,
+        @right_locs[..],
+        @right_labels[..],
+        2u64,
+        @mutable key_l[..],
+        @mutable key_r[..],
+        @mutable present[..],
+        @mutable out_lbl_scratch[..],
+        @mutable joined_locs[..],
+        @mutable joined_labels[..]
+    );
+    let expected_locs: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let expected_labels: [u64; 4] = [1u64, 1u64, 0u64, 0u64];
+    assert_true(joined.valid && joined.len == 4u64 && joined.groups == 2u64);
     // Partition isomorphism ignores label numbering (0/1 vs 1/0)
-    assert_true(|cr|::copies_equal(joined, expected));
-    assert_true(|cr|::copies_equal(joined, |cr|::copies_meet(right, left)));
+    assert_true(|cr|::copies_equal_into(
+        @joined_locs[..4u64],
+        @joined_labels[..4u64],
+        joined.groups,
+        @expected_locs[..],
+        @expected_labels[..],
+        2u64,
+        @mutable paired[..]
+    ));
+    let rev: |cr|::CopyPartitionSummary = |cr|::copies_meet_into(
+        @right_locs[..],
+        @right_labels[..],
+        2u64,
+        @left_locs[..],
+        @left_labels[..],
+        2u64,
+        @mutable key_l[..],
+        @mutable key_r[..],
+        @mutable present[..],
+        @mutable out_lbl_scratch[..],
+        @mutable rev_locs[..],
+        @mutable rev_labels[..]
+    );
+    assert_true(rev.valid && rev.len == 4u64 && rev.groups == 2u64);
+    assert_true(|cr|::copies_equal_into(
+        @joined_locs[..4u64],
+        @joined_labels[..4u64],
+        joined.groups,
+        @rev_locs[..4u64],
+        @rev_labels[..4u64],
+        rev.groups,
+        @mutable paired[..]
+    ));
 
     // Empty meet short-circuit
-    let empty: |cr|::Copies = |cr|::copies_empty();
-    let m_empty: |cr|::Copies = |cr|::copies_meet(left, empty);
-    assert_true(m_empty.len == 0u64);
+    let empty_u64: [u64; 0] = [];
+    let m_empty: |cr|::CopyPartitionSummary = |cr|::copies_meet_into(
+        @left_locs[..],
+        @left_labels[..],
+        2u64,
+        @empty_u64[..],
+        @empty_u64[..],
+        0u64,
+        @mutable key_l[..],
+        @mutable key_r[..],
+        @mutable present[..],
+        @mutable out_lbl_scratch[..],
+        @mutable rev_locs[..],
+        @mutable rev_labels[..]
+    );
+    assert_true(m_empty.valid && m_empty.len == 0u64);
 }
 
 public machine test_copy_meet_interleaved_classes()
     satisfies DescriptorDataflowCaseFlowTests::run
     crashes? Trap {
-    let left: |cr|::Copies = |cr|::Copies {
-        len: 8u64,
-        groups: 2u64,
-        locs: [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64],
-        labels: [1u64, 0u64, 1u64, 0u64, 1u64, 0u64, 1u64, 0u64]
-    };
-    let right: |cr|::Copies = |cr|::Copies {
-        len: 7u64,
-        groups: 2u64,
-        locs: [2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 9u64, 0u64],
-        labels: [0u64, 0u64, 0u64, 0u64, 0u64, 1u64, 1u64, 0u64]
-    };
-    let expected: |cr|::Copies = |cr|::Copies {
-        len: 5u64,
-        groups: 2u64,
-        locs: [2u64, 3u64, 4u64, 5u64, 6u64, 0u64, 0u64, 0u64],
-        labels: [0u64, 1u64, 0u64, 1u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    assert_true(|cr|::copies_equal(|cr|::copies_meet(left, right), expected));
-    assert_true(|cr|::copies_equal(|cr|::copies_meet(right, left), expected));
-    let split: |cr|::Copies = |cr|::Copies {
-        len: 4u64,
-        groups: 2u64,
-        locs: [2u64, 3u64, 4u64, 5u64, 0u64, 0u64, 0u64, 0u64],
-        labels: [0u64, 0u64, 1u64, 1u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    assert_true(|cr|::copies_equal(|cr|::copies_meet(left, split), |cr|::copies_empty()));
+    let left_locs: [u64; 8] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64];
+    let left_labels: [u64; 8] = [1u64, 0u64, 1u64, 0u64, 1u64, 0u64, 1u64, 0u64];
+    let right_locs: [u64; 7] = [2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 9u64];
+    let right_labels: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 1u64, 1u64];
+    let expected_locs: [u64; 5] = [2u64, 3u64, 4u64, 5u64, 6u64];
+    let expected_labels: [u64; 5] = [0u64, 1u64, 0u64, 1u64, 0u64];
+
+    mutable key_l: [u64; 8];
+    mutable key_r: [u64; 8];
+    mutable present: [bool8; 8];
+    mutable out_lbl_scratch: [u64; 8];
+    mutable out_locs: [u64; 8];
+    mutable out_labels: [u64; 8];
+    mutable paired: [u64; 4];
+
+    let lr: |cr|::CopyPartitionSummary = |cr|::copies_meet_into(
+        @left_locs[..],
+        @left_labels[..],
+        2u64,
+        @right_locs[..],
+        @right_labels[..],
+        2u64,
+        @mutable key_l[..],
+        @mutable key_r[..],
+        @mutable present[..],
+        @mutable out_lbl_scratch[..],
+        @mutable out_locs[..],
+        @mutable out_labels[..]
+    );
+    assert_true(lr.valid && lr.len == 5u64 && lr.groups == 2u64);
+    assert_true(|cr|::copies_equal_into(@out_locs[..5u64], @out_labels[..5u64], lr.groups, @expected_locs[..], @expected_labels[..], 2u64, @mutable paired[..]));
+    let rl: |cr|::CopyPartitionSummary = |cr|::copies_meet_into(
+        @right_locs[..],
+        @right_labels[..],
+        2u64,
+        @left_locs[..],
+        @left_labels[..],
+        2u64,
+        @mutable key_l[..],
+        @mutable key_r[..],
+        @mutable present[..],
+        @mutable out_lbl_scratch[..],
+        @mutable out_locs[..],
+        @mutable out_labels[..]
+    );
+    assert_true(rl.valid && rl.len == 5u64 && rl.groups == 2u64);
+    assert_true(|cr|::copies_equal_into(@out_locs[..5u64], @out_labels[..5u64], rl.groups, @expected_locs[..], @expected_labels[..], 2u64, @mutable paired[..]));
+
+    let split_locs: [u64; 4] = [2u64, 3u64, 4u64, 5u64];
+    let split_labels: [u64; 4] = [0u64, 0u64, 1u64, 1u64];
+    let empty_meet: |cr|::CopyPartitionSummary = |cr|::copies_meet_into(
+        @left_locs[..],
+        @left_labels[..],
+        2u64,
+        @split_locs[..],
+        @split_labels[..],
+        2u64,
+        @mutable key_l[..],
+        @mutable key_r[..],
+        @mutable present[..],
+        @mutable out_lbl_scratch[..],
+        @mutable out_locs[..],
+        @mutable out_labels[..]
+    );
+    assert_true(empty_meet.valid && empty_meet.len == 0u64 && empty_meet.groups == 0u64);
 }
 
 public machine test_path_overwrites_tag_and_result_cases()
@@ -143,54 +235,111 @@ public machine test_path_overwrites_tag_and_result_cases()
 public machine test_zeroed_subtree_exclusions_and_intersect()
     satisfies DescriptorDataflowCaseFlowTests::run
     crashes? Trap {
-    let z: |cr|::PathSeg = |cr|::seg_field(0u64);
-    let elem3_f1: |cr|::CompactPath = |cr|::CompactPath {
-        len: 2u64,
-        segs: [|cr|::seg_fixed_index(3u64), |cr|::seg_field(1u64), z, z]
-    };
-    let elem3_f2: |cr|::CompactPath = |cr|::CompactPath {
-        len: 2u64,
-        segs: [|cr|::seg_fixed_index(3u64), |cr|::seg_field(2u64), z, z]
-    };
-    let elem4_f1: |cr|::CompactPath = |cr|::CompactPath {
-        len: 2u64,
-        segs: [|cr|::seg_fixed_index(4u64), |cr|::seg_field(1u64), z, z]
-    };
-    let dyn_f1: |cr|::CompactPath = |cr|::CompactPath {
-        len: 2u64,
-        segs: [|cr|::seg_any_element(), |cr|::seg_field(1u64), z, z]
-    };
-    let whole_dyn: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_any_element(), z, z, z] };
+    let elem3_f1: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(3u64), |cr|::seg_field(1u64)];
+    let elem3_f2: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(3u64), |cr|::seg_field(2u64)];
+    let elem4_f1: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(4u64), |cr|::seg_field(1u64)];
+    let dyn_f1: [|cr|::PathSeg; 2] = [|cr|::seg_any_element(), |cr|::seg_field(1u64)];
+    let whole_dyn: [|cr|::PathSeg; 1] = [|cr|::seg_any_element()];
 
-    let root: |zs|::ZeroedSubtree = |zs|::zeroed_fresh(4u64);
-    assert_true(!|zs|::zeroed_excludes_tag(root, elem3_f1));
-    assert_true(!|zs|::zeroed_write_is_noop(root, elem3_f1));
+    let empty_off: [u64; 1] = [0u64];
+    let empty_seg: [|cr|::PathSeg; 0] = [];
+    assert_true(!|zs|::csr_excludes_tag(@empty_off[..], @empty_seg[..], 0u64, @elem3_f1[..]));
+    assert_true(!|zs|::csr_write_is_noop(@empty_off[..], @empty_seg[..], 0u64, @elem3_f1[..]));
+
+    mutable stage_off: [u64; 8];
+    mutable stage_seg: [|cr|::PathSeg; 16];
+    mutable order: [u64; 8];
+    mutable f1_off: [u64; 8];
+    mutable f1_seg: [|cr|::PathSeg; 16];
+    mutable dyn_off: [u64; 8];
+    mutable dyn_seg: [|cr|::PathSeg; 16];
+    mutable r_off: [u64; 8];
+    mutable r_seg: [|cr|::PathSeg; 16];
+    mutable j_off: [u64; 8];
+    mutable j_seg: [|cr|::PathSeg; 16];
 
     // Exclude elem[3].f1: excludes elem[3].f1, keeps elem[3].f2 and elem[4].f1
-    let after_f1: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(root, elem3_f1);
-    assert_true(after_f1.valid && after_f1.len == 1u64);
-    assert_true(|zs|::zeroed_excludes_tag(after_f1, elem3_f1));
-    assert_true(!|zs|::zeroed_excludes_tag(after_f1, elem3_f2));
-    assert_true(!|zs|::zeroed_excludes_tag(after_f1, elem4_f1));
-    assert_true(|zs|::zeroed_write_is_noop(after_f1, elem3_f1));
+    let after_f1: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @empty_off[..],
+        @empty_seg[..],
+        0u64,
+        @elem3_f1[..],
+        |zs|::CSR_MAX_EXCLUDED_PATHS,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable f1_off[..],
+        @mutable f1_seg[..]
+    );
+    assert_true(after_f1.valid && after_f1.path_count == 1u64);
+    assert_true(|zs|::csr_excludes_tag(@f1_off[..], @f1_seg[..], after_f1.path_count, @elem3_f1[..]));
+    assert_true(!|zs|::csr_excludes_tag(@f1_off[..], @f1_seg[..], after_f1.path_count, @elem3_f2[..]));
+    assert_true(!|zs|::csr_excludes_tag(@f1_off[..], @f1_seg[..], after_f1.path_count, @elem4_f1[..]));
+    assert_true(|zs|::csr_write_is_noop(@f1_off[..], @f1_seg[..], after_f1.path_count, @elem3_f1[..]));
 
-    // Dynamic [AnyElement].f1 subsumes elem[3].f1 so len stays 1, retires elem[4].f1, keeps f2
-    let after_dyn: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(after_f1, dyn_f1);
-    assert_true(after_dyn.valid && after_dyn.len == 1u64);
-    assert_true(|zs|::zeroed_excludes_tag(after_dyn, elem4_f1));
-    assert_true(!|zs|::zeroed_excludes_tag(after_dyn, elem3_f2));
+    // Dynamic [AnyElement].f1 subsumes elem[3].f1 so count stays 1, retires elem[4].f1, keeps f2
+    let after_dyn: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @f1_off[..],
+        @f1_seg[..],
+        after_f1.path_count,
+        @dyn_f1[..],
+        |zs|::CSR_MAX_EXCLUDED_PATHS,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable dyn_off[..],
+        @mutable dyn_seg[..]
+    );
+    assert_true(after_dyn.valid && after_dyn.path_count == 1u64);
+    assert_true(|zs|::csr_excludes_tag(@dyn_off[..], @dyn_seg[..], after_dyn.path_count, @elem4_f1[..]));
+    assert_true(!|zs|::csr_excludes_tag(@dyn_off[..], @dyn_seg[..], after_dyn.path_count, @elem3_f2[..]));
 
     // Whole-array [AnyElement] write invalidates the entire zeroed root
-    let retired: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(after_dyn, whole_dyn);
+    let retired: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @dyn_off[..],
+        @dyn_seg[..],
+        after_dyn.path_count,
+        @whole_dyn[..],
+        |zs|::CSR_MAX_EXCLUDED_PATHS,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable r_off[..],
+        @mutable r_seg[..]
+    );
     assert_true(!retired.valid);
 
     // Branch intersect combines disjoint exclusions cleanly
-    let right_branch: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(root, elem3_f2);
-    let joined: |zs|::ZeroedSubtree = |zs|::zeroed_intersect(after_f1, right_branch);
-    assert_true(joined.valid && joined.len == 2u64);
-    assert_true(|zs|::zeroed_excludes_tag(joined, elem3_f1));
-    assert_true(|zs|::zeroed_excludes_tag(joined, elem3_f2));
-    assert_true(!|zs|::zeroed_excludes_tag(joined, elem4_f1));
+    let right_branch: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @empty_off[..],
+        @empty_seg[..],
+        0u64,
+        @elem3_f2[..],
+        |zs|::CSR_MAX_EXCLUDED_PATHS,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable r_off[..],
+        @mutable r_seg[..]
+    );
+    let joined: |zs|::ZeroedCsrResult = |zs|::csr_intersect(
+        @f1_off[..],
+        @f1_seg[..],
+        after_f1.path_count,
+        @r_off[..],
+        @r_seg[..],
+        right_branch.path_count,
+        |zs|::CSR_MAX_EXCLUDED_PATHS,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable j_off[..],
+        @mutable j_seg[..]
+    );
+    assert_true(joined.valid && joined.path_count == 2u64);
+    assert_true(|zs|::csr_excludes_tag(@j_off[..], @j_seg[..], joined.path_count, @elem3_f1[..]));
+    assert_true(|zs|::csr_excludes_tag(@j_off[..], @j_seg[..], joined.path_count, @elem3_f2[..]));
+    assert_true(!|zs|::csr_excludes_tag(@j_off[..], @j_seg[..], joined.path_count, @elem4_f1[..]));
 }
 
 public machine test_flat_result_cases_and_graph_keys()
@@ -218,29 +367,28 @@ public machine test_flat_result_cases_and_graph_keys()
         ]
     };
 
-    mutable left: |frc|::FlatResultCases;
-    mutable right: |frc|::FlatResultCases;
-    mutable joined: |frc|::FlatResultCases;
-    |frc|::flat_result_cases_init(@mutable left, 12u64);
-    |frc|::flat_result_cases_init(@mutable right, 12u64);
+    mutable left: [|frc|::ResultFactEntry; 4];
+    mutable right: [|frc|::ResultFactEntry; 4];
+    mutable joined: [|frc|::ResultFactEntry; 4];
     // Insert out of sorted order to exercise binary search + shift
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable left, p_f2, 2u64));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable left, p_f1, 1u64));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable right, p_f1, 8u64));
+    let l1: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable left[..], 0u64, p_f2, 2u64);
+    let l2: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable left[..], l1.next_len, p_f1, 1u64);
+    let r1: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable right[..], 0u64, p_f1, 8u64);
+    assert_true(l1.ok && l2.ok && r1.ok);
 
     // Join keeps only common paths (p_f1) with unioned masks (1 | 8 = 9); p_f2 drops
-    |frc|::flat_result_cases_join(@left, @right, @mutable joined);
-    assert_true(joined.root_type == 12u64 && joined.len == 1u64);
-    let f1_res: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(@joined, p_f1);
-    let f2_res: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(@joined, p_f2);
+    let j: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(12u64, @left[..], l2.next_len, 12u64, @right[..], r1.next_len, @mutable joined[..]);
+    assert_true(j.ok && j.root_type == 12u64 && j.len == 1u64);
+    let f1_res: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(j.root_type, @joined[..], j.len, p_f1);
+    let f2_res: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(j.root_type, @joined[..], j.len, p_f2);
     assert_true(f1_res.found && f1_res.case_mask == 9u64);
     assert_true(!f2_res.found);
 
     // Payload exclusion: case 0 (bit 0) is active -> not excluded; case 2 (bit 2) absent -> excluded
-    assert_true(!|frc|::flat_result_cases_excludes_payload(@joined, 12u64, p_f1_case0_x));
-    assert_true(|frc|::flat_result_cases_excludes_payload(@joined, 12u64, p_f1_case2_x));
+    assert_true(!|frc|::flat_result_cases_excludes_payload_slices(j.root_type, @joined[..], j.len, 12u64, p_f1_case0_x));
+    assert_true(|frc|::flat_result_cases_excludes_payload_slices(j.root_type, @joined[..], j.len, 12u64, p_f1_case2_x));
     // Wrong root_type never excludes
-    assert_true(!|frc|::flat_result_cases_excludes_payload(@joined, 99u64, p_f1_case2_x));
+    assert_true(!|frc|::flat_result_cases_excludes_payload_slices(j.root_type, @joined[..], j.len, 99u64, p_f1_case2_x));
 
     // Negative twins: CompactPath with len > 4 fails closed instead of clamping to 4 and aliasing paths.
     let p_over: |cr|::CompactPath = |cr|::CompactPath { len: 5u64, segs: p_f1_case2_x.segs };
@@ -248,9 +396,9 @@ public machine test_flat_result_cases_and_graph_keys()
     assert_true(|frc|::compact_path_cmp(p_over, p_len4) == |frc|::PATH_CMP_INVALID);
     assert_true(|frc|::compact_path_cmp(p_over, p_over) == |frc|::PATH_CMP_INVALID);
     assert_true(|frc|::compact_path_prefix(p_over, 2u64).len == 5u64);
-    assert_true(!|frc|::flat_result_cases_insert_fact(@mutable joined, p_over, 1u64));
-    assert_true(!|frc|::flat_result_cases_get_fact(@joined, p_over).found);
-    assert_true(!|frc|::flat_result_cases_excludes_payload(@joined, 12u64, p_over));
+    assert_true(!|frc|::flat_result_cases_insert_fact_slices(j.root_type, @mutable joined[..], j.len, p_over, 1u64).ok);
+    assert_true(!|frc|::flat_result_cases_get_fact_slices(j.root_type, @joined[..], j.len, p_over).found);
+    assert_true(!|frc|::flat_result_cases_excludes_payload_slices(j.root_type, @joined[..], j.len, 12u64, p_over));
 
     let keys: [u64; 4] = [10u64, 20u64, 35u64, 50u64];
     mutable visited: [u64; 1] = [0u64];
@@ -272,12 +420,14 @@ machine element_path(
 }
 
 machine check_shared_paths(
-    joined: @|frc|::FlatResultCases
+    root_type: u64,
+    joined: @[|frc|::ResultFactEntry],
+    len: u64
 )
     crashes? Trap {
-    assert_true(joined.root_type == 12u64 && joined.len == 2u64);
-    let third: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(joined, element_path(3u64));
-    let seventh: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(joined, element_path(7u64));
+    assert_true(root_type == 12u64 && len == 2u64);
+    let third: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(root_type, joined, len, element_path(3u64));
+    let seventh: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(root_type, joined, len, element_path(7u64));
     assert_true(third.found && third.case_mask == 12u64);
     assert_true(seventh.found && seventh.case_mask == 12u64);
 }
@@ -285,59 +435,86 @@ machine check_shared_paths(
 public machine test_result_case_join_interleaved_paths()
     satisfies DescriptorDataflowCaseFlowTests::run
     crashes? Trap {
-    mutable left: |frc|::FlatResultCases;
-    mutable right: |frc|::FlatResultCases;
-    mutable joined: |frc|::FlatResultCases;
-    |frc|::flat_result_cases_init(@mutable left, 12u64);
-    |frc|::flat_result_cases_init(@mutable right, 12u64);
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable left, element_path(1u64), 4u64));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable left, element_path(3u64), 4u64));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable left, element_path(5u64), 4u64));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable left, element_path(7u64), 4u64));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable right, element_path(2u64), 8u64));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable right, element_path(3u64), 8u64));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable right, element_path(6u64), 8u64));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable right, element_path(7u64), 8u64));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable right, element_path(9u64), 8u64));
+    mutable left: [|frc|::ResultFactEntry; 8];
+    mutable right: [|frc|::ResultFactEntry; 8];
+    mutable joined: [|frc|::ResultFactEntry; 8];
+    let l1: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable left[..], 0u64, element_path(1u64), 4u64);
+    let l2: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable left[..], l1.next_len, element_path(3u64), 4u64);
+    let l3: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable left[..], l2.next_len, element_path(5u64), 4u64);
+    let l4: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable left[..], l3.next_len, element_path(7u64), 4u64);
+    let r1: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable right[..], 0u64, element_path(2u64), 8u64);
+    let r2: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable right[..], r1.next_len, element_path(3u64), 8u64);
+    let r3: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable right[..], r2.next_len, element_path(6u64), 8u64);
+    let r4: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable right[..], r3.next_len, element_path(7u64), 8u64);
+    let r5: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable right[..], r4.next_len, element_path(9u64), 8u64);
+    assert_true(l1.ok && l2.ok && l3.ok && l4.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok);
 
-    |frc|::flat_result_cases_join(@left, @right, @mutable joined);
-    check_shared_paths(@joined);
-    |frc|::flat_result_cases_join(@right, @left, @mutable joined);
-    check_shared_paths(@joined);
-    right.root_type = 13u64;
-    |frc|::flat_result_cases_join(@left, @right, @mutable joined);
-    assert_true(joined.root_type == 0u64 && joined.len == 0u64);
-    |frc|::flat_result_cases_init(@mutable right, 12u64);
-    |frc|::flat_result_cases_join(@left, @right, @mutable joined);
-    assert_true(joined.root_type == 12u64 && joined.len == 0u64);
+    let j_lr: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
+        12u64,
+        @left[..],
+        l4.next_len,
+        12u64,
+        @right[..],
+        r5.next_len,
+        @mutable joined[..]
+    );
+    assert_true(j_lr.ok);
+    check_shared_paths(j_lr.root_type, @joined[..], j_lr.len);
+    let j_rl: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
+        12u64,
+        @right[..],
+        r5.next_len,
+        12u64,
+        @left[..],
+        l4.next_len,
+        @mutable joined[..]
+    );
+    assert_true(j_rl.ok);
+    check_shared_paths(j_rl.root_type, @joined[..], j_rl.len);
+    let j_mis: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
+        12u64,
+        @left[..],
+        l4.next_len,
+        13u64,
+        @right[..],
+        r5.next_len,
+        @mutable joined[..]
+    );
+    assert_true(!j_mis.ok && j_mis.root_type == 0u64 && j_mis.len == 0u64);
+    let j_empty: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(12u64, @left[..], l4.next_len, 12u64, @right[..], 0u64, @mutable joined[..]);
+    assert_true(j_empty.ok && j_empty.root_type == 12u64 && j_empty.len == 0u64);
 }
 
 public machine test_invalid_root_does_not_exclude_payload()
     satisfies DescriptorDataflowCaseFlowTests::run
     crashes? Trap {
-    mutable cases: |frc|::FlatResultCases;
-    |frc|::flat_result_cases_init(@mutable cases, 12u64);
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable cases, |cr|::path_empty(), 1u64));
-    cases.root_type = 0u64;
+    mutable cases: [|frc|::ResultFactEntry; 4];
+    let ins0: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable cases[..], 0u64, |cr|::path_empty(), 1u64);
+    assert_true(ins0.ok && ins0.next_len == 1u64);
     let unused: |cr|::PathSeg = |cr|::seg_field(0u64);
     let payload: |cr|::CompactPath = |cr|::CompactPath {
         len: 1u64,
         segs: [|cr|::seg_case(2u64), unused, unused, unused]
     };
-    assert_true(!|frc|::flat_result_cases_excludes_payload(@cases, 0u64, payload));
-    let lookup: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(@cases, |cr|::path_empty());
+    assert_true(!|frc|::flat_result_cases_excludes_payload_slices(0u64, @cases[..], ins0.next_len, 0u64, payload));
+    let lookup: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(0u64, @cases[..], ins0.next_len, |cr|::path_empty());
     assert_true(!lookup.found);
-    assert_true(!|frc|::flat_result_cases_insert_fact(@mutable cases, |cr|::path_empty(), 2u64));
+    assert_true(!|frc|::flat_result_cases_insert_fact_slices(0u64, @mutable cases[..], ins0.next_len, |cr|::path_empty(), 2u64).ok);
 
-    mutable joined: |frc|::FlatResultCases;
-    |frc|::flat_result_cases_init(@mutable joined, 12u64);
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable joined, |cr|::path_empty(), 1u64));
-    |frc|::flat_result_cases_join(@cases, @cases, @mutable joined);
-    assert_true(joined.root_type == 0u64 && joined.len == 0u64);
-    |frc|::flat_result_cases_init(@mutable cases, 12u64);
-    assert_true(!|frc|::flat_result_cases_excludes_payload(@cases, 12u64, payload));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable cases, |cr|::path_empty(), 1u64));
-    assert_true(|frc|::flat_result_cases_excludes_payload(@cases, 12u64, payload));
+    mutable joined: [|frc|::ResultFactEntry; 4];
+    let j_bad: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
+        0u64,
+        @cases[..],
+        ins0.next_len,
+        0u64,
+        @cases[..],
+        ins0.next_len,
+        @mutable joined[..]
+    );
+    assert_true(!j_bad.ok && j_bad.root_type == 0u64 && j_bad.len == 0u64);
+    assert_true(!|frc|::flat_result_cases_excludes_payload_slices(12u64, @cases[..], 0u64, 12u64, payload));
+    let ins1: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(12u64, @mutable cases[..], 0u64, |cr|::path_empty(), 1u64);
+    assert_true(ins1.ok && |frc|::flat_result_cases_excludes_payload_slices(12u64, @cases[..], ins1.next_len, 12u64, payload));
 }
 
 public machine test_invalid_root_does_not_exclude_case()
@@ -380,75 +557,222 @@ public machine test_graph_visits_cross_word_boundary()
 public machine test_zeroed_canonical_intersect_and_widening_compaction()
     satisfies DescriptorDataflowCaseFlowTests::run
     crashes? Trap {
-    let z: |cr|::PathSeg = |cr|::seg_field(0u64);
-    let idx1_f1: |cr|::CompactPath = |cr|::CompactPath {
-        len: 2u64,
-        segs: [|cr|::seg_fixed_index(1u64), |cr|::seg_field(1u64), z, z]
-    };
-    let idx4_deep: |cr|::CompactPath = |cr|::CompactPath {
-        len: 4u64,
-        segs: [
-            |cr|::seg_fixed_index(4u64),
-            |cr|::seg_field(2u64),
-            |cr|::seg_case(1u64),
-            |cr|::seg_field(10u64)
-        ]
-    };
-    let any_f1: |cr|::CompactPath = |cr|::CompactPath {
-        len: 2u64,
-        segs: [|cr|::seg_any_element(), |cr|::seg_field(1u64), z, z]
-    };
-    let idx4_only: |cr|::CompactPath = |cr|::CompactPath { len: 1u64, segs: [|cr|::seg_fixed_index(4u64), z, z, z] };
+    let idx1_f1: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(1u64), |cr|::seg_field(1u64)];
+    let idx4_deep: [|cr|::PathSeg; 4] = [
+        |cr|::seg_fixed_index(4u64),
+        |cr|::seg_field(2u64),
+        |cr|::seg_case(1u64),
+        |cr|::seg_field(10u64)
+    ];
+    let any_f1: [|cr|::PathSeg; 2] = [|cr|::seg_any_element(), |cr|::seg_field(1u64)];
+    let idx4_only: [|cr|::PathSeg; 1] = [|cr|::seg_fixed_index(4u64)];
+
+    mutable stage_off: [u64; 16];
+    mutable stage_seg: [|cr|::PathSeg; 64];
+    mutable order: [u64; 16];
+    mutable tmp_off: [u64; 16];
+    mutable tmp_seg: [|cr|::PathSeg; 64];
+    mutable left_off: [u64; 16];
+    mutable left_seg: [|cr|::PathSeg; 64];
+    mutable right_off: [u64; 16];
+    mutable right_seg: [|cr|::PathSeg; 64];
+    mutable lr_off: [u64; 16];
+    mutable lr_seg: [|cr|::PathSeg; 64];
+    mutable rl_off: [u64; 16];
+    mutable rl_seg: [|cr|::PathSeg; 64];
+    let empty_off: [u64; 1] = [0u64];
+    let empty_seg: [|cr|::PathSeg; 0] = [];
 
     // Mirror Rust `intersect_and_compact_preserve_canonical_subsumption_for_mixed_wildcards`.
-    let base: |zs|::ZeroedSubtree = |zs|::zeroed_fresh(9u64);
-    let left: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(|zs|::zeroed_exclude_write(base, idx1_f1), idx4_deep);
-    let right: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(|zs|::zeroed_exclude_write(base, any_f1), idx4_only);
+    let l1: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @empty_off[..],
+        @empty_seg[..],
+        0u64,
+        @idx1_f1[..],
+        4u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable tmp_off[..],
+        @mutable tmp_seg[..]
+    );
+    let l2: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @tmp_off[..],
+        @tmp_seg[..],
+        l1.path_count,
+        @idx4_deep[..],
+        4u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable left_off[..],
+        @mutable left_seg[..]
+    );
+    let r1: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @empty_off[..],
+        @empty_seg[..],
+        0u64,
+        @any_f1[..],
+        4u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable tmp_off[..],
+        @mutable tmp_seg[..]
+    );
+    let r2: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @tmp_off[..],
+        @tmp_seg[..],
+        r1.path_count,
+        @idx4_only[..],
+        4u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable right_off[..],
+        @mutable right_seg[..]
+    );
 
-    let joined_lr: |zs|::ZeroedSubtree = |zs|::zeroed_intersect(left, right);
-    let joined_rl: |zs|::ZeroedSubtree = |zs|::zeroed_intersect(right, left);
+    let joined_lr: |zs|::ZeroedCsrResult = |zs|::csr_intersect(
+        @left_off[..],
+        @left_seg[..],
+        l2.path_count,
+        @right_off[..],
+        @right_seg[..],
+        r2.path_count,
+        4u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable lr_off[..],
+        @mutable lr_seg[..]
+    );
+    let joined_rl: |zs|::ZeroedCsrResult = |zs|::csr_intersect(
+        @right_off[..],
+        @right_seg[..],
+        r2.path_count,
+        @left_off[..],
+        @left_seg[..],
+        l2.path_count,
+        4u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable rl_off[..],
+        @mutable rl_seg[..]
+    );
     assert_true(joined_lr.valid && joined_rl.valid);
-    assert_true(|zs|::zeroed_equal(joined_lr, joined_rl));
-    assert_true(joined_lr.len == 2u64);
-    assert_true(|zs|::path_eq(joined_lr.excluded[0u64], idx4_only));
-    assert_true(|zs|::path_eq(joined_lr.excluded[1u64], any_f1));
+    assert_true(joined_lr.path_count == 2u64 && joined_rl.path_count == 2u64);
+    assert_true(|zs|::csr_slice_cmp_lex(@lr_seg[..], lr_off[0u64], lr_off[1u64], @rl_seg[..], rl_off[0u64], rl_off[1u64]) == 0i64);
+    assert_true(|zs|::csr_slice_cmp_lex(@lr_seg[..], lr_off[1u64], lr_off[2u64], @rl_seg[..], rl_off[1u64], rl_off[2u64]) == 0i64);
+    assert_true(|zs|::csr_slice_cmp_lex(@lr_seg[..], lr_off[0u64], lr_off[1u64], @idx4_only[..], 0u64, 1u64) == 0i64);
+    assert_true(|zs|::csr_slice_cmp_lex(@lr_seg[..], lr_off[1u64], lr_off[2u64], @any_f1[..], 0u64, 2u64) == 0i64);
 
     // Widening compaction (> 4 concrete fixed indices) collapses to [AnyElement].f1
     // and subsumes deeper widened paths in a single O(N) prefix pass while keeping f2 zeroed.
-    let idx0_f1: |cr|::CompactPath = |cr|::CompactPath {
-        len: 2u64,
-        segs: [|cr|::seg_fixed_index(0u64), |cr|::seg_field(1u64), z, z]
-    };
-    let idx2_f1: |cr|::CompactPath = |cr|::CompactPath {
-        len: 2u64,
-        segs: [|cr|::seg_fixed_index(2u64), |cr|::seg_field(1u64), z, z]
-    };
-    let idx3_f1_deep: |cr|::CompactPath = |cr|::CompactPath {
-        len: 3u64,
-        segs: [
-            |cr|::seg_fixed_index(3u64),
-            |cr|::seg_field(1u64),
-            |cr|::seg_field(9u64),
-            z
-        ]
-    };
-    let idx4_f1: |cr|::CompactPath = |cr|::CompactPath {
-        len: 2u64,
-        segs: [|cr|::seg_fixed_index(4u64), |cr|::seg_field(1u64), z, z]
-    };
-    let idx2_f2: |cr|::CompactPath = |cr|::CompactPath {
-        len: 2u64,
-        segs: [|cr|::seg_fixed_index(2u64), |cr|::seg_field(2u64), z, z]
-    };
+    let idx0_f1: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(0u64), |cr|::seg_field(1u64)];
+    let idx2_f1: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(2u64), |cr|::seg_field(1u64)];
+    let idx3_f1_deep: [|cr|::PathSeg; 3] = [
+        |cr|::seg_fixed_index(3u64),
+        |cr|::seg_field(1u64),
+        |cr|::seg_field(9u64)
+    ];
+    let idx4_f1: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(4u64), |cr|::seg_field(1u64)];
+    let idx2_f2: [|cr|::PathSeg; 2] = [|cr|::seg_fixed_index(2u64), |cr|::seg_field(2u64)];
 
-    let b_left: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(|zs|::zeroed_exclude_write(|zs|::zeroed_exclude_write(base, idx0_f1), idx1_f1), idx2_f1);
-    let b_right: |zs|::ZeroedSubtree = |zs|::zeroed_exclude_write(|zs|::zeroed_exclude_write(base, idx3_f1_deep), idx4_f1);
-    let widened_lr: |zs|::ZeroedSubtree = |zs|::zeroed_intersect(b_left, b_right);
-    let widened_rl: |zs|::ZeroedSubtree = |zs|::zeroed_intersect(b_right, b_left);
-    assert_true(widened_lr.valid && |zs|::zeroed_equal(widened_lr, widened_rl));
-    assert_true(widened_lr.len == 1u64 && |zs|::path_eq(widened_lr.excluded[0u64], any_f1));
-    assert_true(|zs|::zeroed_excludes_tag(widened_lr, idx4_f1));
-    assert_true(!|zs|::zeroed_excludes_tag(widened_lr, idx2_f2));
+    let bl1: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @empty_off[..],
+        @empty_seg[..],
+        0u64,
+        @idx0_f1[..],
+        4u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable left_off[..],
+        @mutable left_seg[..]
+    );
+    let bl2: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @left_off[..],
+        @left_seg[..],
+        bl1.path_count,
+        @idx1_f1[..],
+        4u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable tmp_off[..],
+        @mutable tmp_seg[..]
+    );
+    let bl3: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @tmp_off[..],
+        @tmp_seg[..],
+        bl2.path_count,
+        @idx2_f1[..],
+        4u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable left_off[..],
+        @mutable left_seg[..]
+    );
+    let br1: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @empty_off[..],
+        @empty_seg[..],
+        0u64,
+        @idx3_f1_deep[..],
+        4u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable tmp_off[..],
+        @mutable tmp_seg[..]
+    );
+    let br2: |zs|::ZeroedCsrResult = |zs|::csr_exclude_write(
+        @tmp_off[..],
+        @tmp_seg[..],
+        br1.path_count,
+        @idx4_f1[..],
+        4u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable right_off[..],
+        @mutable right_seg[..]
+    );
+    let widened_lr: |zs|::ZeroedCsrResult = |zs|::csr_intersect(
+        @left_off[..],
+        @left_seg[..],
+        bl3.path_count,
+        @right_off[..],
+        @right_seg[..],
+        br2.path_count,
+        4u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable lr_off[..],
+        @mutable lr_seg[..]
+    );
+    let widened_rl: |zs|::ZeroedCsrResult = |zs|::csr_intersect(
+        @right_off[..],
+        @right_seg[..],
+        br2.path_count,
+        @left_off[..],
+        @left_seg[..],
+        bl3.path_count,
+        4u64,
+        @mutable stage_off[..],
+        @mutable stage_seg[..],
+        @mutable order[..],
+        @mutable rl_off[..],
+        @mutable rl_seg[..]
+    );
+    assert_true(widened_lr.valid && widened_rl.valid && widened_lr.path_count == 1u64 && widened_rl.path_count == 1u64);
+    assert_true(|zs|::csr_slice_cmp_lex(@lr_seg[..], lr_off[0u64], lr_off[1u64], @rl_seg[..], rl_off[0u64], rl_off[1u64]) == 0i64);
+    assert_true(|zs|::csr_slice_cmp_lex(@lr_seg[..], lr_off[0u64], lr_off[1u64], @any_f1[..], 0u64, 2u64) == 0i64);
+    assert_true(|zs|::csr_excludes_tag(@lr_off[..], @lr_seg[..], widened_lr.path_count, @idx4_f1[..]));
+    assert_true(!|zs|::csr_excludes_tag(@lr_off[..], @lr_seg[..], widened_lr.path_count, @idx2_f2[..]));
 }
 
 // Mirrors `result/tests.rs::nested_return_cases_require_evidence_on_every_active_path` (#16930).
@@ -479,48 +803,93 @@ public machine test_nested_return_cases_require_evidence_on_every_active_path()
     // refused: [] -> {absent}
     // unknown: [] -> {selected}
     // live:    [] -> {selected}, [Case(selected), Field(8)] -> {selected}
-    mutable idle: |frc|::FlatResultCases;
-    mutable refused: |frc|::FlatResultCases;
-    mutable unknown: |frc|::FlatResultCases;
-    mutable live: |frc|::FlatResultCases;
-    |frc|::flat_result_cases_init(@mutable idle, root);
-    |frc|::flat_result_cases_init(@mutable refused, root);
-    |frc|::flat_result_cases_init(@mutable unknown, root);
-    |frc|::flat_result_cases_init(@mutable live, root);
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable idle, |cr|::path_empty(), selected_mask));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable idle, payload, absent_mask));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable refused, |cr|::path_empty(), absent_mask));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable unknown, |cr|::path_empty(), selected_mask));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable live, |cr|::path_empty(), selected_mask));
-    assert_true(|frc|::flat_result_cases_insert_fact(@mutable live, payload, selected_mask));
+    mutable idle: [|frc|::ResultFactEntry; 4];
+    mutable refused: [|frc|::ResultFactEntry; 4];
+    mutable unknown: [|frc|::ResultFactEntry; 4];
+    mutable live: [|frc|::ResultFactEntry; 4];
+    let i1: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(root, @mutable idle[..], 0u64, |cr|::path_empty(), selected_mask);
+    let i2: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(root, @mutable idle[..], i1.next_len, payload, absent_mask);
+    let r1: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(root, @mutable refused[..], 0u64, |cr|::path_empty(), absent_mask);
+    let u1_ins: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(root, @mutable unknown[..], 0u64, |cr|::path_empty(), selected_mask);
+    let l1: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(root, @mutable live[..], 0u64, |cr|::path_empty(), selected_mask);
+    let l2: |frc|::FactInsertSliceResult = |frc|::flat_result_cases_insert_fact_slices(root, @mutable live[..], l1.next_len, payload, selected_mask);
+    assert_true(i1.ok && i2.ok && r1.ok && u1_ins.ok && l1.ok && l2.ok);
 
     // Order 1: join(idle, refused) preserves nested payload exclusion.
-    mutable j1: |frc|::FlatResultCases;
-    mutable p1: |frc|::FlatResultCases;
-    mutable u1: |frc|::FlatResultCases;
-    |frc|::flat_result_cases_join(@idle, @refused, @mutable j1);
-    assert_true(|frc|::flat_result_cases_excludes_payload(@j1, root, borrowed));
-    let j1_payload: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(@j1, payload);
+    mutable j1_facts: [|frc|::ResultFactEntry; 4];
+    mutable p1_facts: [|frc|::ResultFactEntry; 4];
+    mutable u1_facts: [|frc|::ResultFactEntry; 4];
+    let j1: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
+        root,
+        @idle[..],
+        i2.next_len,
+        root,
+        @refused[..],
+        r1.next_len,
+        @mutable j1_facts[..]
+    );
+    assert_true(j1.ok && |frc|::flat_result_cases_excludes_payload_slices(j1.root_type, @j1_facts[..], j1.len, root, borrowed));
+    let j1_payload: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(j1.root_type, @j1_facts[..], j1.len, payload);
     assert_true(j1_payload.found && j1_payload.case_mask == absent_mask);
-    |frc|::flat_result_cases_join(@j1, @live, @mutable p1);
-    assert_true(!|frc|::flat_result_cases_excludes_payload(@p1, root, borrowed));
-    |frc|::flat_result_cases_join(@j1, @unknown, @mutable u1);
-    assert_true(!|frc|::flat_result_cases_get_fact(@u1, payload).found);
-    assert_true(!|frc|::flat_result_cases_excludes_payload(@u1, root, borrowed));
+    let p1: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
+        j1.root_type,
+        @j1_facts[..],
+        j1.len,
+        root,
+        @live[..],
+        l2.next_len,
+        @mutable p1_facts[..]
+    );
+    assert_true(p1.ok && !|frc|::flat_result_cases_excludes_payload_slices(p1.root_type, @p1_facts[..], p1.len, root, borrowed));
+    let u1: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
+        j1.root_type,
+        @j1_facts[..],
+        j1.len,
+        root,
+        @unknown[..],
+        u1_ins.next_len,
+        @mutable u1_facts[..]
+    );
+    assert_true(u1.ok && !|frc|::flat_result_cases_get_fact_slices(u1.root_type, @u1_facts[..], u1.len, payload).found);
+    assert_true(!|frc|::flat_result_cases_excludes_payload_slices(u1.root_type, @u1_facts[..], u1.len, root, borrowed));
 
     // Order 2: join(refused, idle) is symmetric.
-    mutable j2: |frc|::FlatResultCases;
-    mutable p2: |frc|::FlatResultCases;
-    mutable u2: |frc|::FlatResultCases;
-    |frc|::flat_result_cases_join(@refused, @idle, @mutable j2);
-    assert_true(|frc|::flat_result_cases_excludes_payload(@j2, root, borrowed));
-    let j2_payload: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(@j2, payload);
+    mutable j2_facts: [|frc|::ResultFactEntry; 4];
+    mutable p2_facts: [|frc|::ResultFactEntry; 4];
+    mutable u2_facts: [|frc|::ResultFactEntry; 4];
+    let j2: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
+        root,
+        @refused[..],
+        r1.next_len,
+        root,
+        @idle[..],
+        i2.next_len,
+        @mutable j2_facts[..]
+    );
+    assert_true(j2.ok && |frc|::flat_result_cases_excludes_payload_slices(j2.root_type, @j2_facts[..], j2.len, root, borrowed));
+    let j2_payload: |frc|::FactLookup = |frc|::flat_result_cases_get_fact_slices(j2.root_type, @j2_facts[..], j2.len, payload);
     assert_true(j2_payload.found && j2_payload.case_mask == absent_mask);
-    |frc|::flat_result_cases_join(@j2, @live, @mutable p2);
-    assert_true(!|frc|::flat_result_cases_excludes_payload(@p2, root, borrowed));
-    |frc|::flat_result_cases_join(@j2, @unknown, @mutable u2);
-    assert_true(!|frc|::flat_result_cases_get_fact(@u2, payload).found);
-    assert_true(!|frc|::flat_result_cases_excludes_payload(@u2, root, borrowed));
+    let p2: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
+        j2.root_type,
+        @j2_facts[..],
+        j2.len,
+        root,
+        @live[..],
+        l2.next_len,
+        @mutable p2_facts[..]
+    );
+    assert_true(p2.ok && !|frc|::flat_result_cases_excludes_payload_slices(p2.root_type, @p2_facts[..], p2.len, root, borrowed));
+    let u2: |frc|::FactJoinSliceResult = |frc|::flat_result_cases_join_slices(
+        j2.root_type,
+        @j2_facts[..],
+        j2.len,
+        root,
+        @unknown[..],
+        u1_ins.next_len,
+        @mutable u2_facts[..]
+    );
+    assert_true(u2.ok && !|frc|::flat_result_cases_get_fact_slices(u2.root_type, @u2_facts[..], u2.len, payload).found);
+    assert_true(!|frc|::flat_result_cases_excludes_payload_slices(u2.root_type, @u2_facts[..], u2.len, root, borrowed));
 }
 
 public machine test_zeroed_csr_exceeds_compact_cap_widens_and_isolates_siblings()
@@ -789,12 +1158,14 @@ public machine test_wired_all_case_flow_entrypoints()
     let empty_p: |cr|::CompactPath = |entry|::case_flow_path_empty();
     assert_true(empty_p.len == 0u64);
 
-    mutable frc_cases: |frc|::FlatResultCases;
-    |entry|::case_flow_flat_result_cases_init(@mutable frc_cases, 7u64);
-    assert_true(frc_cases.root_type == 7u64 && frc_cases.len == 0u64);
+    mutable facts: [|frc|::ResultFactEntry; 4];
+    let ins: |frc|::FactInsertSliceResult = |entry|::case_flow_flat_result_cases_insert_fact_slices(7u64, @mutable facts[..], 0u64, empty_p, 1u64);
+    assert_true(ins.ok && ins.next_len == 1u64);
 
-    let z: |zs|::ZeroedSubtree = |entry|::case_flow_zeroed_fresh(9u64);
-    assert_true(z.valid && z.structural_type == 9u64 && z.len == 0u64);
+    let off: [u64; 1] = [0u64];
+    let segs: [|cr|::PathSeg; 0] = [];
+    let probe: [|cr|::PathSeg; 1] = [|cr|::seg_field(1u64)];
+    assert_true(!|entry|::case_flow_csr_excludes_tag(@off[..], @segs[..], 0u64, @probe[..]));
 }
 
 public machine test_unbounded_copies_normalize_equal_and_meet_beyond_64_members()
