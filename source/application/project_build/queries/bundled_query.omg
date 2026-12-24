@@ -80,7 +80,7 @@ machine answer_with_product(
     crashes? Abort
     crashes? Trap {
     transition {
-        !(paused in |receiver|::Invocation::Query) -> |core|::stop(execution, |receiver|::Invocation::InvalidPublication),
+        !(paused in |receiver|::Invocation::Query) -> |core|::stop(execution, |receiver|::Invocation::InvalidPublication { reason: 41u8 }),
         slots.length == 0 -> |core|::stop(execution, |receiver|::Invocation::Capacity),
         _ ->
             match |hosted_pages|::installed(library, index, slot) {

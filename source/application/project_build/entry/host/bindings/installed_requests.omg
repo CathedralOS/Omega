@@ -120,6 +120,15 @@ public machine install(
     fingerprint: @[u8; 32],
     session: @mutable Session
 ) -> bool8 {
+    install_reason(companion, entry, fingerprint, session) == 0u8
+}
+
+public machine install_reason(
+    companion: @|source|::Companions,
+    entry: u64,
+    fingerprint: @[u8; 32],
+    session: @mutable Session
+) -> u8 {
     clear(session);
     let count: u64 = companion.count;
     let roots: u64 = companion.roots.count;
@@ -128,30 +137,30 @@ public machine install(
     let last: u64 = session.last_activation;
     mutable rows: RowCounts;
     transition {
-        companion.refused -> false,
-        entry == 0 || companion.entry_id != entry -> false,
-        !same_fingerprint(@companion.fingerprint, fingerprint, 0) -> false,
-        count > companion.calls.length || count > session.calls.length -> false,
-        roots > session.host.roots.pairs.length || roots > session.host.roots.roots.length -> false,
-        providers > session.host.roots.pairs.length - roots || providers > companion.providers.rows.length -> false,
+        companion.refused -> 1u8,
+        entry == 0 || companion.entry_id != entry -> 2u8,
+        !same_fingerprint(@companion.fingerprint, fingerprint, 0) -> 3u8,
+        count > companion.calls.length || count > session.calls.length -> 4u8,
+        roots > session.host.roots.pairs.length || roots > session.host.roots.roots.length -> 5u8,
+        providers > session.host.roots.pairs.length - roots || providers > companion.providers.rows.length -> 6u8,
         group_count > session.host.roots.pairs.length - roots - providers || group_count > session.host.roots.groups.length || group_count > companion.groups.rows.length ->
-            false,
-        roots + providers + group_count >(session.calls.length - count) / 2 -> false,
-        without_sites(companion) -> true,
-        last >= |handles|::ACTIVATION_ID_LIMIT - 1 -> false,
-        !collect(@companion.calls[..count], @mutable session.calls[..count], @mutable session.host.sites[..], @mutable rows, 0) -> false,
-        rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> false,
-        rows.native_preparations != rows.native_commits || rows.native_commits > session.host.native_bindings.selections.length -> false,
-        rows.unsafe_preparations != rows.unsafe_selections || (rows.extends && rows.services == 0 && rows.product_services == 0) -> false,
-        !|bindings|::collect(@companion.roots, @mutable session.calls[..], count, 0) -> false,
-        !|selected|::collect_providers(@companion.providers, @mutable session.calls[..], count + roots * 2, 0) -> false,
-        !|groups|::collect(@companion.groups, @mutable session.calls[..], count + (roots + providers) * 2, 0) -> false,
+            7u8,
+        roots + providers + group_count >(session.calls.length - count) / 2 -> 8u8,
+        without_sites(companion) -> 0u8,
+        last >= |handles|::ACTIVATION_ID_LIMIT - 1 -> 9u8,
+        !collect(@companion.calls[..count], @mutable session.calls[..count], @mutable session.host.sites[..], @mutable rows, 0) -> 10u8,
+        rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> 11u8,
+        rows.native_preparations != rows.native_commits || rows.native_commits > session.host.native_bindings.selections.length -> 12u8,
+        rows.unsafe_preparations != rows.unsafe_selections || (rows.extends && rows.services == 0 && rows.product_services == 0) -> 13u8,
+        !|bindings|::collect(@companion.roots, @mutable session.calls[..], count, 0) -> 14u8,
+        !|selected|::collect_providers(@companion.providers, @mutable session.calls[..], count + roots * 2, 0) -> 15u8,
+        !|groups|::collect(@companion.groups, @mutable session.calls[..], count + (roots + providers) * 2, 0) -> 16u8,
         _ -> {
             session.last_activation = last + 1;
             session.host.registrations.owner.activation_id = last + 1;
             session.host.site_count = rows.registrations;
             session.call_count = count + (roots + providers + group_count) * 2;
-            true
+            0u8
         }
     }
 }

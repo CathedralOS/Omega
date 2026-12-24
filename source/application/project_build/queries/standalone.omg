@@ -475,7 +475,7 @@ machine resume_supplier(
     crashes? Trap {
     transition {
         entry == 0 || entry != execution.published_entry || written == 0 || written > artifact.length || written != execution.published_length ->
-            |receiver|::Invocation::InvalidPublication,
+            |receiver|::Invocation::InvalidPublication { reason: 43u8 },
         _ ->
             match |query_pages|::captured(bytes, inventory, range) {
                 |query_pages|::Pinned::Unavailable -> |receiver|::Invocation::MissingQueryProduct,

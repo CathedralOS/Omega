@@ -61,6 +61,7 @@ public data Queue {
     checked: u64;
     contracts: |contracts|::Storage;
     committed: u64;
+    failure_reason: u8;
 }
 
 public machine clear(
@@ -72,6 +73,7 @@ public machine clear(
     queue.checked = 0;
     queue.contracts.used = 0;
     queue.committed = 0;
+    queue.failure_reason = 0u8;
     queue.unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
 }
 
@@ -96,11 +98,22 @@ public machine capture(
     let count: u64 = execution.dependencies.native.formation_count;
     let first: |bundle|::Source = library.batch.sources[0];
     transition {
-        !library.opened || library.batch.count != 1 || first.slot != slot || first.first != 0 || first.count == 0 -> false,
-        first.count != library.batch.used || first.count > library.batch.members.length -> false,
-        count == 0 || count > queue.by_formation.length || execution.vm.waiting.call.available -> false,
-        !|frontier|::validate(|build_publication|::sites(publication), entry, @execution.dependencies, result, @build.lowered.types.publication, @build.lowered.types) ->
-            false,
+        !library.opened || library.batch.count != 1 || first.slot != slot || first.first != 0 || first.count == 0 -> {
+            queue.failure_reason = 1u8;
+            false
+        },
+        first.count != library.batch.used || first.count > library.batch.members.length -> {
+            queue.failure_reason = 2u8;
+            false
+        },
+        count == 0 || count > queue.by_formation.length || execution.vm.waiting.call.available -> {
+            queue.failure_reason = 3u8;
+            false
+        },
+        !|frontier|::validate(|build_publication|::sites(publication), entry, @execution.dependencies, result, @build.lowered.types.publication, @build.lowered.types) -> {
+            queue.failure_reason = 4u8;
+            false
+        },
         _ -> {
             let owner: |tickets|::Owner = execution.dependencies.native.owner;
             let atoms: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@execution.dependencies.host.roots, owner);
@@ -109,12 +122,21 @@ public machine capture(
                     match destination {
                         |returned|::Destination::Named { variant, length } ->
                             match {
-                                length == 0 || length > execution.product_text.length -> false,
-                                !visit(execution, build, inputs, input_slabs, scratch, queue, 0, count) -> false,
+                                length == 0 || length > execution.product_text.length -> {
+                                    queue.failure_reason = 5u8;
+                                    false
+                                },
+                                !visit(execution, build, inputs, input_slabs, scratch, queue, 0, count) -> {
+                                    queue.failure_reason = 6u8;
+                                    false
+                                },
                                 _ -> {
                                     let limit: u64 = queue.count;
                                     match |page_slabs|::allocate_stage03() {
-                                        |page_slabs|::Stage03Allocation::Failed -> false,
+                                        |page_slabs|::Stage03Allocation::Failed -> {
+                                            queue.failure_reason = 7u8;
+                                            false
+                                        },
                                         |page_slabs|::Stage03Allocation::Ready { storage as owned } -> {
                                             mutable storage: |vm_pages|::PageBuffer<|frontend|::Stage03Workspace> = move owned;
                                             let checked_all: bool8 = check_pages_with_product(
@@ -133,18 +155,35 @@ public machine capture(
                                                 limit
                                             );
                                             |page_slabs|::release_stage03(move storage);
-                                            checked_all
+                                            match checked_all {
+                                                true -> true,
+                                                false -> {
+                                                    queue.failure_reason = 8u8;
+                                                    false
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             },
-                        _ -> false
+                        _ -> {
+                            queue.failure_reason = 9u8;
+                            false
+                        }
                     },
-                _ -> false
+                _ -> {
+                    queue.failure_reason = 10u8;
+                    false
+                }
             };
             transition {
                 !ready || queue.count == 0 || atoms.bits != |vocabulary|::unsafe_atom_set_from_bits(atoms.bits).bits -> {
+                    let saved_reason: u8 = match queue.failure_reason != 0u8 {
+                        true -> queue.failure_reason,
+                        false -> 11u8
+                    };
                     clear(queue);
+                    queue.failure_reason = saved_reason;
                     false
                 },
                 _ -> {

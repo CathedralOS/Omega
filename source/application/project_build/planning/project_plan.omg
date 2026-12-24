@@ -281,6 +281,7 @@ public machine stage06_verdict(
 
 public data BuildInputResult [copy] {
     case InvalidSelection;
+    case InvalidLeaf(reason: u8);
     case Capacity;
     case PageAllocationFailed;
     case ParseFailed(source_id: u64, error: |syntax|::ParseResult);
@@ -866,7 +867,7 @@ public machine plan_children<'stage>(
     let used: u64 = inputs.prepared.byte_count;
     let result: |initial|::Invocation = match outcome {
         BuildInputResult::Activation { result as invocation,.. } -> invocation,
-        _ -> |initial|::Invocation::InvalidPublication
+        _ -> |initial|::Invocation::InvalidPublication { reason: 40u8 }
     };
     let next: u64 = match result {
         |initial|::Invocation::Completed { destination,.. } ->

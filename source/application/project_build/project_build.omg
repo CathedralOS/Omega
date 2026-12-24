@@ -2624,6 +2624,22 @@ machine build_input_error(
         |plan_core|::BuildInputResult::ChildFailure -> "dependency Build failed",
         |plan_core|::BuildInputResult::UnsupportedSuccessor -> "this interpreted successor has an unsupported executable selection or setting",
         |plan_core|::BuildInputResult::InvalidSelection -> "invalid Build source selection",
+        |plan_core|::BuildInputResult::InvalidLeaf { reason } ->
+            match reason {
+                1u8 -> "invalid Build source selection (native queue: library unopened)",
+                2u8 -> "invalid Build source selection (native queue: member count mismatch)",
+                3u8 -> "invalid Build source selection (native queue: formation count or waiting call)",
+                4u8 -> "invalid Build source selection (native queue: frontier validate failed)",
+                5u8 -> "invalid Build source selection (native queue: product text length)",
+                6u8 -> "invalid Build source selection (native queue: visit failed)",
+                7u8 -> "invalid Build source selection (native queue: stage03 allocation failed)",
+                8u8 -> "invalid Build source selection (native queue: check_pages failed)",
+                9u8 -> "invalid Build source selection (native queue: unnamed destination)",
+                10u8 -> "invalid Build source selection (native queue: non-completed invocation)",
+                11u8 -> "invalid Build source selection (native queue: empty count or unsafe atoms)",
+                20u8 -> "invalid Build source selection (leaf measurement invalid)",
+                _ -> "invalid Build source selection (leaf invalid)"
+            },
         |plan_core|::BuildInputResult::Capacity -> "Build sources exceed hosted storage",
         |plan_core|::BuildInputResult::PageAllocationFailed -> "cannot allocate storage for bundled Build source pages",
         |plan_core|::BuildInputResult::ParseFailed { error,.. } ->
@@ -3032,7 +3048,13 @@ machine evaluate_selected(
                                         false -> {}
                                     };
                                     transition saved in |leaf|::Result::Invalid {
-                                        true -> |plan_core|::BuildInputResult::InvalidSelection,
+                                        true ->
+                                            |plan_core|::BuildInputResult::InvalidLeaf {
+                                                reason: match child.native_queue.failure_reason != 0u8 {
+                                                    true -> child.native_queue.failure_reason,
+                                                    false -> 20u8
+                                                }
+                                            },
                                         false -> outcome
                                     }
                                 },
@@ -3085,7 +3107,13 @@ machine evaluate_selected(
                                                 false -> {}
                                             };
                                             transition saved in |leaf|::Result::Invalid {
-                                                true -> |plan_core|::BuildInputResult::InvalidSelection,
+                                                true ->
+                                                    |plan_core|::BuildInputResult::InvalidLeaf {
+                                                        reason: match child.native_queue.failure_reason != 0u8 {
+                                                            true -> child.native_queue.failure_reason,
+                                                            false -> 20u8
+                                                        }
+                                                    },
                                                 false -> completed
                                             }
                                         }
