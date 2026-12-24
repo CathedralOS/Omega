@@ -9,7 +9,9 @@ use publication_facts.omg as pub_facts;
 public data TablesTestBufs {
     kn_body: [|kn|::KnowledgeRow; 4];
     kn_phase: [|kn|::KnowledgeRow; 4];
-    places: |bnd|::PlaceTable;
+    place_nodes: [|bnd|::PlaceNode; 16];
+    place_slots: [u64; 17];
+    place_sorted: [u64; 8];
     program: |lpir|::LoweredProgram;
 }
 
@@ -89,8 +91,9 @@ public machine test_place_projection_interning_order_and_snapshot_rules(
 )
     satisfies TablesTests::run
     crashes? Trap {
-    |bnd|::place_table_init(@mutable bufs.places);
-    let root: u64 = |bnd|::place_push_root(@mutable bufs.places, 1u64);
+    mutable meta: |bnd|::PlaceSliceMeta = |bnd|::place_slice_meta_init();
+    |bnd|::place_slice_clear_slots(@mutable bufs.place_slots[..]);
+    let root: u64 = |bnd|::place_push_root_slices(@mutable meta, @mutable bufs.place_nodes[..], 1u64);
     require_true(root == 1u64);
 
     // Out-of-order field interning [3, 1, 2] sorts children as [1, 2, 3]
@@ -99,24 +102,27 @@ public machine test_place_projection_interning_order_and_snapshot_rules(
     let f2: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 2u64 };
     let f4: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 4u64 };
 
-    let c3: u64 = |bnd|::intern_projection(@mutable bufs.places, root, f3);
-    let c1: u64 = |bnd|::intern_projection(@mutable bufs.places, root, f1);
-    let c2: u64 = |bnd|::intern_projection(@mutable bufs.places, root, f2);
+    let c3: u64 = |bnd|::intern_projection_slices(@mutable meta, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, f3);
+    let c1: u64 = |bnd|::intern_projection_slices(@mutable meta, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, f1);
+    let c2: u64 = |bnd|::intern_projection_slices(@mutable meta, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, f2);
     require_true(c3 == 2u64 && c1 == 3u64 && c2 == 4u64);
-    require_true(bufs.places.rows[0u64].children[0u64] == c1);
-    require_true(bufs.places.rows[0u64].children[1u64] == c2);
-    require_true(bufs.places.rows[0u64].children[2u64] == c3);
+    require_true(|bnd|::place_collect_sorted_children_slices(@meta, @bufs.place_nodes[..], root, @mutable bufs.place_sorted[..]) == 3u64);
+    require_true(bufs.place_sorted[0u64] == c1);
+    require_true(bufs.place_sorted[1u64] == c2);
+    require_true(bufs.place_sorted[2u64] == c3);
 
     // Duplicate interning returns existing id without growing table
-    require_true(|bnd|::intern_projection(@mutable bufs.places, root, f2) == c2);
-    require_true(|bnd|::intern_projection(@mutable bufs.places, root, f3) == c3);
-    require_true(bufs.places.len == 4u64);
-    require_true(|bnd|::place_child(@bufs.places, root, f2) == c2);
-    require_true(|bnd|::place_child(@bufs.places, root, f4) == 0u64);
+    require_true(|bnd|::intern_projection_slices(@mutable meta, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, f2) == c2);
+    require_true(|bnd|::intern_projection_slices(@mutable meta, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, f3) == c3);
+    require_true(meta.len == 4u64);
+    require_true(|bnd|::place_child_slices(@meta, @bufs.place_nodes[..], @bufs.place_slots[..], root, f2) == c2);
+    require_true(|bnd|::place_child_slices(@meta, @bufs.place_nodes[..], @bufs.place_slots[..], root, f4) == 0u64);
 
     // Tail fast path appends monotonic f4 at index 3
-    let c4: u64 = |bnd|::intern_projection(@mutable bufs.places, root, f4);
-    require_true(c4 == 5u64 && bufs.places.rows[0u64].children[3u64] == c4);
+    let c4: u64 = |bnd|::intern_projection_slices(@mutable meta, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, f4);
+    require_true(c4 == 5u64);
+    require_true(|bnd|::place_collect_sorted_children_slices(@meta, @bufs.place_nodes[..], root, @mutable bufs.place_sorted[..]) == 4u64);
+    require_true(bufs.place_sorted[3u64] == c4);
 
     // Entry snapshot segment rules
     require_true(|bnd|::entry_snapshot_segment(|bnd|::SEG_RUNTIME_INDEX, |bnd|::OWNER_LOCAL, 0u64, true, true, false, 0u64));
@@ -532,8 +538,6 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
 )
     satisfies TablesTests::run
     crashes? Trap {
-    |bnd|::place_table_init(@mutable bufs.places);
-
     // 98 places (> legacy 64 cap) with 50 children on root (> legacy 16 cap) and 97 prime slots at 100% load.
     mutable meta: |bnd|::PlaceSliceMeta = |lpe|::lp_place_slice_meta_init();
     mutable nodes: [|bnd|::PlaceNode; 98];

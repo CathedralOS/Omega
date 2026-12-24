@@ -4,7 +4,10 @@ use values/machine_values.omg as mv;
 use lowered_program.omg as lpe;
 
 public data MachineValuesTestBufs {
-    pool: |mv|::ValueSectionPool;
+    meta: |mv|::ValuePoolSliceMeta;
+    sections: [|mv|::ValueSectionHeader; 16];
+    rows: [|mv|::ValueRow; 64];
+    intern_slots: [u64; 17];
 }
 
 public trait MachineValuesTests {
@@ -45,15 +48,15 @@ public machine test_equal_observations_share_tail_and_isolate_writes(
 )
     satisfies MachineValuesTests::run
     crashes? Trap {
-    |mv|::mv_pool_init(@mutable bufs.pool);
+    require_true(|mv|::mv_pool_slices_init(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.intern_slots[..]));
 
     // Default MachineValues share the empty singleton without interning
     mutable empty_mv: |mv|::MachineValues = |mv|::mv_default();
-    require_true(|mv|::mv_is_empty(@bufs.pool, empty_mv));
-    |mv|::mv_share(@mutable bufs.pool, @mutable empty_mv);
+    require_true(|mv|::mv_is_empty_slices(@bufs.meta, @bufs.sections[..], empty_mv));
+    |mv|::mv_share_slices(@mutable bufs.meta, @mutable bufs.sections[..], @bufs.rows[..], @mutable bufs.intern_slots[..], @mutable empty_mv);
     require_true(empty_mv.produced_section == |mv|::MV_EMPTY_SECTION_ID);
     require_true(empty_mv.observation_tail_section == |mv|::MV_EMPTY_SECTION_ID);
-    require_true(bufs.pool.interned_count == 0u64);
+    require_true(bufs.meta.interned_count == 0u64);
 
     let first: |mv|::ValueRow = |mv|::ValueRow {
         scalar_type_tag: 1u16,
@@ -78,36 +81,36 @@ public machine test_equal_observations_share_tail_and_isolate_writes(
 
     mutable short: |mv|::MachineValues = |mv|::mv_default();
     mutable long: |mv|::MachineValues = |mv|::mv_default();
-    require_true(|mv|::mv_push(@mutable bufs.pool, @mutable short, first) == 1u64);
-    require_true(|mv|::mv_push(@mutable bufs.pool, @mutable long, first) == 1u64);
-    require_true(|mv|::mv_push(@mutable bufs.pool, @mutable long, second) == 2u64);
-    let short_obs: u64 = |mv|::mv_push(@mutable bufs.pool, @mutable short, observed);
-    let long_obs: u64 = |mv|::mv_push(@mutable bufs.pool, @mutable long, observed);
+    require_true(|mv|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable short, first) == 1u64);
+    require_true(|mv|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable long, first) == 1u64);
+    require_true(|mv|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable long, second) == 2u64);
+    let short_obs: u64 = |mv|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable short, observed);
+    let long_obs: u64 = |mv|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable long, observed);
     require_true(short_obs == 2u64 && long_obs == 3u64);
 
     // Sharing deduplicates observation_tail independently of produced
-    |mv|::mv_share(@mutable bufs.pool, @mutable short);
-    |mv|::mv_share(@mutable bufs.pool, @mutable long);
+    |mv|::mv_share_slices(@mutable bufs.meta, @mutable bufs.sections[..], @bufs.rows[..], @mutable bufs.intern_slots[..], @mutable short);
+    |mv|::mv_share_slices(@mutable bufs.meta, @mutable bufs.sections[..], @bufs.rows[..], @mutable bufs.intern_slots[..], @mutable long);
     require_true(short.produced_section != long.produced_section);
     require_true(short.observation_tail_section == long.observation_tail_section);
 
     // Dense 1-based lookup preserves each machine's own ValueIds
-    let r_short: |mv|::ValueLookupResult = |mv|::mv_get(@bufs.pool, short, short_obs);
-    let r_long: |mv|::ValueLookupResult = |mv|::mv_get(@bufs.pool, long, long_obs);
-    let r_long_at_2: |mv|::ValueLookupResult = |mv|::mv_get(@bufs.pool, long, short_obs);
+    let r_short: |mv|::ValueLookupResult = |mv|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], short, short_obs);
+    let r_long: |mv|::ValueLookupResult = |mv|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], long, long_obs);
+    let r_long_at_2: |mv|::ValueLookupResult = |mv|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], long, short_obs);
     require_true(r_short.found && r_short.row.origin_kind == |mv|::VALUE_ORIGIN_STORAGE_CONTENT);
     require_true(r_long.found && r_long.row.origin_kind == |mv|::VALUE_ORIGIN_STORAGE_CONTENT);
     require_true(r_long_at_2.found && r_long_at_2.row.origin_payload == 1u32 && r_long_at_2.row.origin_kind == |mv|::VALUE_ORIGIN_PARAM);
 
     // Post-observation derived value appends to tail and detaches CoW
-    let appended: u64 = |mv|::mv_push(@mutable bufs.pool, @mutable long, derived);
-    require_true(appended == 4u64 && |mv|::mv_identity_at(@bufs.pool, long, 3u64) == 4u64);
-    require_true(!|mv|::mv_get(@bufs.pool, short, appended).found);
+    let appended: u64 = |mv|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable long, derived);
+    require_true(appended == 4u64 && |mv|::mv_identity_at_slices(@bufs.meta, @bufs.sections[..], long, 3u64) == 4u64);
+    require_true(!|mv|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], short, appended).found);
 
     // CoW write on `short` leaves `long`'s observation untouched
-    require_true(|mv|::mv_set(@mutable bufs.pool, @mutable short, short_obs, second));
-    require_true(|mv|::mv_get(@bufs.pool, long, long_obs).row.origin_kind == |mv|::VALUE_ORIGIN_STORAGE_CONTENT);
-    require_true(|mv|::mv_get(@bufs.pool, short, short_obs).row.origin_kind == |mv|::VALUE_ORIGIN_PARAM);
+    require_true(|mv|::mv_set_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable short, short_obs, second));
+    require_true(|mv|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], long, long_obs).row.origin_kind == |mv|::VALUE_ORIGIN_STORAGE_CONTENT);
+    require_true(|mv|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], short, short_obs).row.origin_kind == |mv|::VALUE_ORIGIN_PARAM);
 }
 
 public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
@@ -115,8 +118,6 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
 )
     satisfies MachineValuesTests::run
     crashes? Trap {
-    |mv|::mv_pool_init(@mutable bufs.pool);
-
     // Exceed both legacy 16-row section cap (40 produced + 24 observation_tail = 64 rows in one machine)
     // and legacy 16-section pool cap (23 distinct interned sections filling a 23-slot prime table to 100% load).
     mutable meta: |mv|::ValuePoolSliceMeta;
