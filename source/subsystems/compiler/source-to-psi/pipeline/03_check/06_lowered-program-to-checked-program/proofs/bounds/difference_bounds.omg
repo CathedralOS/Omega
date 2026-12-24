@@ -14,6 +14,7 @@ public data DifferenceBound [copy] {
     upper_local: u32;
     upper_is_length: bool8;
     upper_range: |checks|::Interval;
+    upper_val: u32;
 }
 
 // Difference bounds need the identity of both addends. A field
@@ -21,6 +22,7 @@ public data DifferenceBound [copy] {
 data Addend [copy] {
     value: |bounds|::Operand;
     field: u32;
+    collection_local: u32;
 }
 
 data AddendMatch [copy] {
@@ -419,7 +421,8 @@ machine call_bool_guard_difference_bound(
                     strict: false,
                     upper_local: u_op.local,
                     upper_is_length: u_is_len,
-                    upper_range: u_range
+                    upper_range: u_range,
+                    upper_val: arg_u
                 },
             false -> DifferenceBound { .. }
         }
@@ -633,7 +636,8 @@ machine match_sub_edge(
                                             positive,
                                             negative,
                                             u_op.range
-                                        )
+                                        ),
+                                        upper_val: sub.arg_a
                                     },
                                 false -> DifferenceBound { .. }
                             }
@@ -718,7 +722,8 @@ machine match_sum_edge(
                                             positive,
                                             negative,
                                             u_op.range
-                                        )
+                                        ),
+                                        upper_val: upper_id
                                     },
                                 false -> DifferenceBound { .. }
                             }
@@ -1289,11 +1294,21 @@ machine addend(
     id: u32
 ) -> Addend {
     let value: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, id);
+    let peeled: u32 = |bounds|::unique_immutable_init(program, id);
+    let pid: u64 = peeled as u64;
     let field: u32 = match id > 0 && id <= program.insts.length && id <= program.inst_count && program.insts[id - 1].op == |ir|::OP_FIELD_READ {
         true -> id,
-        false -> 0
+        false ->
+            match pid > 0u64 && pid <= program.insts.length && pid <= (program.inst_count as u64) && program.insts[pid - 1u64].op == |ir|::OP_FIELD_READ {
+                true -> peeled,
+                false -> 0u32
+            }
     };
-    Addend { value: value, field: field }
+    let col_local: u32 = match pid > 0u64 && pid <= program.insts.length && pid <= (program.inst_count as u64) && program.insts[pid - 1u64].op == |ir|::OP_COLLECTION_LENGTH {
+        true -> |bounds|::stable_collection_local(program, facts, program.insts[pid - 1u64].arg_a),
+        false -> 0u32
+    };
+    Addend { value: value, field: field, collection_local: col_local }
 }
 
 machine same_addend(
@@ -1302,15 +1317,12 @@ machine same_addend(
     left: Addend,
     right: Addend
 ) -> bool8 {
-    |bounds|::same(left.value, right.value) || (left.field > 0 && left.field <= program.insts.length && right.field > 0 && right.field <= program.insts.length
-        && (|bounds|::fixed_field(program, program.insts[left.field - 1], program.insts[right.field - 1]) || |projection|::same_path(
+    |bounds|::same(left.value, right.value) || (left.collection_local != 0u32 && left.collection_local == right.collection_local) || (left.field > 0
+        && left.field <= program.insts.length && right.field > 0 && right.field <= program.insts.length && (|bounds|::fixed_field(
         program,
-        history,
-        left.field,
-        right.field,
-        0,
-        program.insts.length
-    )))
+        program.insts[left.field - 1],
+        program.insts[right.field - 1]
+    ) || |projection|::same_path(program, history, left.field, right.field, 0, program.insts.length)))
 }
 
 machine is_length_expr(
@@ -1560,12 +1572,14 @@ machine match_call_sub_arg(
                 u_op.delta != 0i128 -> DifferenceBound { .. },
                 want_upper_local != 0u32 && (u_op.local != want_upper_local || (want_upper_length && !u_is_len)) -> DifferenceBound { .. },
                 !same_addend(program, history, x_op, other_op) -> DifferenceBound { .. },
-                _ -> DifferenceBound {
+                _ ->
+                    DifferenceBound {
                         proved: true,
                         strict: false,
                         upper_local: u_op.local,
                         upper_is_length: u_is_len,
-                        upper_range: u_op.range
+                        upper_range: u_op.range,
+                        upper_val: sub.arg_a
                     }
             }
         }
@@ -1638,6 +1652,8 @@ machine find_unique_branch_pred(
 }
 
 machine merge_join_bounds(
+    program: @|ir|::LoweredProgram,
+    history: @|projection|::History,
     acc: DifferenceBound,
     seen: u64,
     arm: DifferenceBound
@@ -1648,6 +1664,15 @@ machine merge_join_bounds(
         !acc.proved -> DifferenceBound { .. },
         _ -> {
             let same_upper: bool8 = acc.upper_local != 0u32 && acc.upper_local == arm.upper_local && acc.upper_is_length == arm.upper_is_length;
+            let same_val: bool8 = acc.upper_val != 0u32 && arm.upper_val != 0u32 && (acc.upper_val == arm.upper_val || ((acc.upper_val as u64) <= program.insts.length
+                && (arm.upper_val as u64) <= program.insts.length && |projection|::same_path(
+                program,
+                history,
+                acc.upper_val,
+                arm.upper_val,
+                0u64,
+                program.insts.length
+            )));
             let hull: |checks|::Interval = match acc.upper_range.known && arm.upper_range.known {
                 true ->
                     |checks|::Interval {
@@ -1671,7 +1696,11 @@ machine merge_join_bounds(
                     false -> 0u32
                 },
                 upper_is_length: same_upper && acc.upper_is_length,
-                upper_range: hull
+                upper_range: hull,
+                upper_val: match same_val {
+                    true -> acc.upper_val,
+                    false -> 0u32
+                }
             }
         }
     }
@@ -1806,7 +1835,7 @@ machine scan_join_preds(
                                 want_upper_local,
                                 want_upper_length
                             );
-                            let merged: DifferenceBound = merge_join_bounds(acc, seen, arm);
+                            let merged: DifferenceBound = merge_join_bounds(program, history, acc, seen, arm);
                             transition merged.proved {
                                 false -> DifferenceBound { .. },
                                 true ->

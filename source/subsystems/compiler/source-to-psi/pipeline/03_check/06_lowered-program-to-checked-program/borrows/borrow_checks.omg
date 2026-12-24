@@ -726,11 +726,19 @@ machine active_match(
             let previous: u64 = loan.previous as u64;
             let writing_through_self: bool8 = through_inst != 0u32 && |instruction_shapes|::reference_access(loan.access) == |s6_loans|::REF_MUTABLE
                 && derived_from_loan(program, through_inst, loan.instruction, 8u64);
+            let disjoint_windows: bool8 = (query in LoanQuery::Borrow) && windows_provably_disjoint(
+                program,
+                workspace,
+                machine_idx,
+                block_idx,
+                loan.instruction,
+                inst_id
+            );
             transition {
                 target == 0 || target > |lpir|::MAX_LOWERED_INSTS || !|check_workspace|::inst_slot_in_window(workspace, target -1) || previous >= handle ->
                     invalid,
                 |check_workspace|::val_origin_local_at(workspace, target -1) != requested.root -> invalid,
-                !writing_through_self && matches_loan(program, origin(workspace, target -1), |instruction_shapes|::reference_access(loan.access), requested, query) && !loan_dead_before(program, machine_idx, block_idx, inst_id, loan) ->
+                !writing_through_self && !disjoint_windows && matches_loan(program, origin(workspace, target -1), |instruction_shapes|::reference_access(loan.access), requested, query) && !loan_dead_before(program, machine_idx, block_idx, inst_id, loan) ->
                     true,
                 _ -> active_match(program, workspace, requested, query, machine_idx, block_idx, inst_id, previous)
             }
@@ -2357,5 +2365,228 @@ machine callee_preserves_stored_references(
             queue[0] = cid;
             walk_stored_ref_queue(program, facts, @mutable queue, 0u64, 1u64, MAX_STORED_REF_WORKLIST)
         }
+    }
+}
+
+machine windows_provably_disjoint(
+    program: @|lpir|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_idx: u32,
+    inst_a: u32,
+    inst_b: u32
+) -> bool8 {
+    let ia: u64 = inst_a as u64;
+    let ib: u64 = inst_b as u64;
+    transition ia == 0u64 || ib == 0u64 || ia > program.insts.length || ib > program.insts.length || program.insts[ia - 1u64].op != |lpir|::OP_COLLECTION_WINDOW
+            || program.insts[ib - 1u64].op != |lpir|::OP_COLLECTION_WINDOW {
+        true -> false,
+        false -> {
+            let wa: |lpir|::LoweredInst = program.insts[ia - 1u64];
+            let wb: |lpir|::LoweredInst = program.insts[ib - 1u64];
+            let stop_a: u32 = match wa.imm_u64 > 0u64 && wa.imm_u64 <= 4294967295u64 {
+                true -> wa.imm_u64 as u32,
+                false -> 0u32
+            };
+            let stop_b: u32 = match wb.imm_u64 > 0u64 && wb.imm_u64 <= 4294967295u64 {
+                true -> wb.imm_u64 as u32,
+                false -> 0u32
+            };
+            let mid: u64 = machine_idx as u64;
+            let block_local: u64 = match mid > 0u64 && mid <= program.machines.length && block_idx > 0u32 {
+                true -> {
+                    let bstart: u64 = program.machines[mid - 1u64].block_start as u64;
+                    let bglobal: u64 = (block_idx - 1u32) as u64;
+                    match bglobal >= bstart && bglobal - bstart < workspace.dominators.length {
+                        true -> bglobal - bstart,
+                        false -> workspace.dominators.length
+                    }
+                },
+                false -> workspace.dominators.length
+            };
+            let a_before_b: bool8 = stop_a != 0u32 && wb.arg_b != 0u32 && u64_endpoint_le(program, workspace, machine_idx, block_local, stop_a, wb.arg_b);
+            let b_before_a: bool8 = !a_before_b && stop_b != 0u32 && wa.arg_b != 0u32 && u64_endpoint_le(
+                program,
+                workspace,
+                machine_idx,
+                block_local,
+                stop_b,
+                wa.arg_b
+            );
+            a_before_b || b_before_a
+        }
+    }
+
+    machine u64_endpoint_le(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_idx: u32,
+        block_local: u64,
+        lo_val: u32,
+        hi_val: u32
+    ) -> bool8 {
+        let lo_p: u32 = |bounds|::unique_immutable_init(program, lo_val);
+        let hi_p: u32 = |bounds|::unique_immutable_init(program, hi_val);
+        let lo_loc: u32 = |bounds|::stable_local(program, lo_p);
+        let hi_loc: u32 = |bounds|::stable_local(program, hi_p);
+        let same: bool8 = lo_p != 0u32 && (lo_p == hi_p || (lo_loc != 0u32 && lo_loc == hi_loc));
+        let lo_id: u64 = lo_p as u64;
+        let hi_id: u64 = hi_p as u64;
+        let const_le: bool8 = lo_id > 0u64 && hi_id > 0u64 && lo_id <= program.insts.length && hi_id <= program.insts.length && program.insts[lo_id - 1u64].op == |lpir|::OP_CONST_UINT
+            && program.insts[hi_id - 1u64].op == |lpir|::OP_CONST_UINT && program.insts[lo_id - 1u64].imm_u64 <= program.insts[hi_id - 1u64].imm_u64;
+        let via_guard_ord: bool8 = lo_loc != 0u32 && hi_loc != 0u32 && guard_orders_locals(program, machine_idx, lo_loc, hi_loc);
+        let via_guard_diff: bool8 = lo_id > 0u64 && lo_id <= program.insts.length && hi_loc != 0u32 && program.insts[lo_id - 1u64].op == |lpir|::OP_ADD
+            && program.insts[lo_id - 1u64].imm_u64 == 0u64 && guard_diff_sum_le(
+            program,
+            machine_idx,
+            program.insts[lo_id - 1u64].arg_a,
+            program.insts[lo_id - 1u64].arg_b,
+            hi_loc
+        );
+        let via_branch: bool8 = block_local < workspace.dominators.length && lo_loc != 0u32 && hi_loc != 0u32 && branch_orders_locals(
+            workspace,
+            block_local,
+            lo_loc,
+            hi_loc
+        );
+        same || const_le || via_guard_ord || via_guard_diff || via_branch
+    }
+
+    machine guard_orders_locals(
+        program: @|lpir|::LoweredProgram,
+        machine_idx: u32,
+        lo_loc: u32,
+        hi_loc: u32
+    ) -> bool8 {
+        let glim: u64 = match program.guard_count <= program.guards.length {
+            true -> program.guard_count,
+            false -> program.guards.length
+        };
+        let clim: u64 = match program.comparison_count <= program.comparisons.length {
+            true -> program.comparison_count,
+            false -> program.comparisons.length
+        };
+        scan_g(program, machine_idx, lo_loc, hi_loc, 0u64, glim) || (machine_idx != 0u32 && scan_c(
+            program,
+            (machine_idx - 1u32) as u64,
+            lo_loc,
+            hi_loc,
+            0u64,
+            clim
+        ))
+
+        machine scan_g(
+            program: @|lpir|::LoweredProgram,
+            machine_idx: u32,
+            lo_loc: u32,
+            hi_loc: u32,
+            slot: u64,
+            limit: u64
+        ) -> bool8
+            requires slot <= limit && limit <= program.guards.length
+            terminates by limit - slot {
+            transition slot == limit {
+                true -> false,
+                false -> {
+                    let g: |lpir|::EntryGuard = program.guards[slot];
+                    let ok: bool8 = g.machine_id == machine_idx && g.carrier == |lowered_types|::TYPE_U64 && match g.predicate {
+                        |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                            upper_prefix == 0u32 && !lower.is_length && !upper.is_length && lower.field == 0u32 && upper.field == 0u32 && lower.local == lo_loc
+                                && upper.local == hi_loc,
+                        _ -> false
+                    };
+                    transition ok {
+                        true -> true,
+                        false -> scan_g(program, machine_idx, lo_loc, hi_loc, slot + 1u64, limit)
+                    }
+                }
+            }
+        }
+
+        machine scan_c(
+            program: @|lpir|::LoweredProgram,
+            owner: u64,
+            lo_loc: u32,
+            hi_loc: u32,
+            slot: u64,
+            limit: u64
+        ) -> bool8
+            requires slot <= limit && limit <= program.comparisons.length
+            terminates by limit - slot {
+            transition slot == limit {
+                true -> false,
+                false -> {
+                    let c: |lpir|::ParameterComparison = program.comparisons[slot];
+                    let ok: bool8 = c.owner == owner && c.carrier == |lowered_types|::TYPE_U64 && !c.left_length && !c.right_length && c.left == lo_loc
+                        && c.right == hi_loc;
+                    transition ok {
+                        true -> true,
+                        false -> scan_c(program, owner, lo_loc, hi_loc, slot + 1u64, limit)
+                    }
+                }
+            }
+        }
+    }
+
+    machine guard_diff_sum_le(
+        program: @|lpir|::LoweredProgram,
+        machine_idx: u32,
+        a_val: u32,
+        b_val: u32,
+        hi_loc: u32
+    ) -> bool8 {
+        let la: u32 = |bounds|::stable_local(program, a_val);
+        let lb: u32 = |bounds|::stable_local(program, b_val);
+        let glim: u64 = match program.guard_count <= program.guards.length {
+            true -> program.guard_count,
+            false -> program.guards.length
+        };
+        la != 0u32 && lb != 0u32 && scan_d(program, machine_idx, la, lb, hi_loc, 0u64, glim)
+
+        machine scan_d(
+            program: @|lpir|::LoweredProgram,
+            machine_idx: u32,
+            la: u32,
+            lb: u32,
+            hi_loc: u32,
+            slot: u64,
+            limit: u64
+        ) -> bool8
+            requires slot <= limit && limit <= program.guards.length
+            terminates by limit - slot {
+            transition slot == limit {
+                true -> false,
+                false -> {
+                    let g: |lpir|::EntryGuard = program.guards[slot];
+                    let ok: bool8 = g.machine_id == machine_idx && g.carrier == |lowered_types|::TYPE_U64 && match g.predicate {
+                        |lpir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
+                            !value.is_length && !lower.is_length && !upper.is_length && value.field == 0u32 && lower.field == 0u32 && upper.field == 0u32
+                                && upper.local == hi_loc && ((value.local == la && lower.local == lb) || (value.local == lb && lower.local == la)),
+                        _ -> false
+                    };
+                    transition ok {
+                        true -> true,
+                        false -> scan_d(program, machine_idx, la, lb, hi_loc, slot + 1u64, limit)
+                    }
+                }
+            }
+        }
+    }
+
+    machine branch_orders_locals(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block_local: u64,
+        lo_loc: u32,
+        hi_loc: u32
+    ) -> bool8
+        requires block_local < workspace.dominators.length {
+        let ord: |bounds|::Order = |bounds|::relative(
+            @workspace.branches[..],
+            @workspace.dominators[block_local].positive,
+            @workspace.dominators[block_local].negative,
+            |bounds|::Operand { local: lo_loc, .. },
+            |bounds|::Operand { local: hi_loc, .. }
+        );
+        !ord.greater && (ord.less || ord.equal)
     }
 }

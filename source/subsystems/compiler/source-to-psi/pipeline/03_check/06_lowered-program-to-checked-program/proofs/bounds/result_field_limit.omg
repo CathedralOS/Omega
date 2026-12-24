@@ -440,7 +440,7 @@ machine ordered_fields(
     inst: |ir|::LoweredInst
 ) -> bool8 {
     let right: u32 = constructor_field(program, inst, goal.result_peer -| 1);
-    goal.owner < 4294967295u64 && constructor_bound(
+    let via_ctor: bool8 = goal.owner < 4294967295u64 && (constructor_bound(
         program,
         facts,
         workspace,
@@ -452,7 +452,234 @@ machine ordered_fields(
         goal.prefix_offsets[0],
         right,
         false
+    ) || ctor_add_peer_le(program, facts, workspace, verdict, goal, item, inst, right));
+    let via_call: bool8 = !via_ctor && inst.op == |ir|::OP_CALL && call_proves_result_peer(program, inst, goal);
+    let via_param: bool8 = !via_ctor && !via_call && (inst.op == |ir|::OP_PARAM || inst.op == |ir|::OP_LOAD_LOCAL) && param_proves_result_peer(
+        program,
+        goal,
+        item.id
+    );
+    via_ctor || via_call || via_param
+}
+
+machine call_proves_result_peer(
+    program: @|ir|::LoweredProgram,
+    call_inst: |ir|::LoweredInst,
+    goal: |ir|::EnsuresFieldBound
+) -> bool8 {
+    let cid: u64 = |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+    let lim: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+        true -> program.ensures_field_bound_count,
+        false -> program.ensures_field_bounds.length
+    };
+    cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length && cid <= program.residual_ensures.length && !program.residual_ensures[cid - 1u64]
+        && scan_callee_peer(program, cid - 1u64, goal, 0u64, lim)
+
+    machine scan_callee_peer(
+        program: @|ir|::LoweredProgram,
+        callee_slot: u64,
+        goal: |ir|::EnsuresFieldBound,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> false,
+            false -> {
+                let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[slot];
+                let hit: bool8 = row.guard_field == 0u32 && row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == goal.prefix_offsets[0]
+                    && row.result_peer == goal.result_peer && !row.has_index && row.suffix_depth == 0u64 && row.upper && !row.lower && (!goal.strict
+                    || row.strict) && row.value_param == 0u32 && !row.value_param_is_length;
+                transition hit {
+                    true -> true,
+                    false -> scan_callee_peer(program, callee_slot, goal, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine param_proves_result_peer(
+    program: @|ir|::LoweredProgram,
+    goal: |ir|::EnsuresFieldBound,
+    val_id: u32
+) -> bool8 {
+    let rec_local: u32 = |bounds|::stable_local(program, val_id);
+    let lo_field: u32 = goal.prefix_offsets[0] +| 1u32;
+    let hi_field: u32 = goal.result_peer;
+    let lim: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    !goal.strict && rec_local != 0u32 && goal.owner < 4294967295u64 && scan_guard_peer(
+        program,
+        (goal.owner + 1u64) as u32,
+        rec_local,
+        lo_field,
+        hi_field,
+        0u64,
+        lim
     )
+
+    machine scan_guard_peer(
+        program: @|ir|::LoweredProgram,
+        caller: u32,
+        rec_local: u32,
+        lo_field: u32,
+        hi_field: u32,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= program.guards.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> false,
+            false -> {
+                let g: |ir|::EntryGuard = program.guards[slot];
+                let hit: bool8 = g.machine_id == caller && g.carrier == |types|::TYPE_U64 && match g.predicate {
+                    |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                        upper_prefix == 0u32 && !lower.is_length && !upper.is_length && lower.local == rec_local && upper.local == rec_local && lower.field == lo_field
+                            && upper.field == hi_field,
+                    _ -> false
+                };
+                transition hit {
+                    true -> true,
+                    false -> scan_guard_peer(program, caller, rec_local, lo_field, hi_field, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine ctor_add_peer_le(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    goal: |ir|::EnsuresFieldBound,
+    item: Value,
+    inst: |ir|::LoweredInst,
+    right: u32
+) -> bool8 {
+    let left: u32 = constructor_field(program, inst, goal.prefix_offsets[0]);
+    let lid: u64 = |bounds|::unique_immutable_init(program, left) as u64;
+    let rid: u64 = |bounds|::unique_immutable_init(program, right) as u64;
+    transition left == 0u32 || right == 0u32 || lid == 0u64 || lid > program.insts.length || rid == 0u64 || rid > program.insts.length || item.block_local >= workspace.dominators.length
+            || goal.strict {
+        true -> false,
+        false -> {
+            let add_inst: |ir|::LoweredInst = program.insts[lid - 1u64];
+            let exact_add: bool8 = add_inst.op == |ir|::OP_ADD && add_inst.type_id == |types|::TYPE_U64 && add_inst.imm_u64 == 0u64 && (lid - 1u64) < verdict.exact_arithmetic_proved.length
+                && verdict.exact_arithmetic_proved[lid - 1u64];
+            match exact_add {
+                false -> false,
+                true -> scan_add_le_branch(program, facts, workspace, verdict, item.block_local, add_inst.arg_a, add_inst.arg_b, rid as u32, 0u64)
+            }
+        }
+    }
+
+    machine same_u64_term(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        a: u32,
+        b: u32
+    ) -> bool8 {
+        let pa: u32 = |bounds|::unique_immutable_init(program, a);
+        let pb: u32 = |bounds|::unique_immutable_init(program, b);
+        let la: u32 = |bounds|::stable_local(program, pa);
+        let lb: u32 = |bounds|::stable_local(program, pb);
+        let ia: u64 = pa as u64;
+        let ib: u64 = pb as u64;
+        let const_eq: bool8 = ia > 0u64 && ib > 0u64 && ia <= program.insts.length && ib <= program.insts.length && program.insts[ia - 1u64].op == |ir|::OP_CONST_UINT
+            && program.insts[ib - 1u64].op == |ir|::OP_CONST_UINT && program.insts[ia - 1u64].imm_u64 == program.insts[ib - 1u64].imm_u64;
+        let field_eq: bool8 = ia > 0u64 && ib > 0u64 && ia <= program.insts.length && ib <= program.insts.length && program.insts[ia - 1u64].op == |ir|::OP_FIELD_READ
+            && program.insts[ib - 1u64].op == |ir|::OP_FIELD_READ && |projection|::same_path(program, history, pa, pb, 0u64, program.insts.length);
+        pa != 0u32 && (pa == pb || (la != 0u32 && la == lb) || const_eq || field_eq)
+    }
+
+    machine branch_side_proves(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        add_a: u32,
+        add_b: u32,
+        upper: u32,
+        lo_val: u32,
+        hi_val: u32,
+        ord: |bounds|::Order
+    ) -> bool8 {
+        let hi_init: u32 = |bounds|::unique_immutable_init(program, hi_val);
+        let hid: u64 = hi_init as u64;
+        transition ord.greater || (!ord.less && !ord.equal) || hid == 0u64 || hid > program.insts.length {
+            true -> false,
+            false -> {
+                let srow: |ir|::LoweredInst = program.insts[hid - 1u64];
+                let is_sub: bool8 = srow.op == |ir|::OP_SUB && srow.type_id == |types|::TYPE_U64 && srow.imm_u64 == 0u64 && (hid - 1u64) < verdict.exact_arithmetic_proved.length
+                    && verdict.exact_arithmetic_proved[hid - 1u64];
+                is_sub && same_u64_term(program, facts, history, srow.arg_a, upper) && ((same_u64_term(program, facts, history, lo_val, add_a)
+                    && same_u64_term(program, facts, history, srow.arg_b, add_b)) || (same_u64_term(program, facts, history, lo_val, add_b) && same_u64_term(
+                    program,
+                    facts,
+                    history,
+                    srow.arg_b,
+                    add_a
+                )))
+            }
+        }
+    }
+
+    machine scan_add_le_branch(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        block: u64,
+        add_a: u32,
+        add_b: u32,
+        upper: u32,
+        slot: u64
+    ) -> bool8
+        requires block < workspace.dominators.length && slot <= workspace.branches.length
+        terminates by workspace.branches.length - slot {
+        transition slot >= workspace.branches.length || (slot >= workspace.dominators[block].positive.limit && slot >= workspace.dominators[block].negative.limit) {
+            true -> false,
+            false -> {
+                let yes: bool8 = |bounds|::has_block(@workspace.dominators[block].positive, slot);
+                let no: bool8 = |bounds|::has_block(@workspace.dominators[block].negative, slot);
+                let b: |bounds|::Branch = workspace.branches[slot];
+                let hit: bool8 = yes != no && (branch_side_proves(
+                    program,
+                    facts,
+                    @workspace.history,
+                    verdict,
+                    add_a,
+                    add_b,
+                    upper,
+                    b.left_value,
+                    b.right_value,
+                    |bounds|::order(b.op, yes, true)
+                ) || branch_side_proves(
+                    program,
+                    facts,
+                    @workspace.history,
+                    verdict,
+                    add_a,
+                    add_b,
+                    upper,
+                    b.right_value,
+                    b.left_value,
+                    |bounds|::order(b.op, yes, false)
+                ));
+                transition hit {
+                    true -> true,
+                    false -> scan_add_le_branch(program, facts, workspace, verdict, block, add_a, add_b, upper, slot + 1u64)
+                }
+            }
+        }
+    }
 }
 
 // The caller can bind the other side to any expression, including a

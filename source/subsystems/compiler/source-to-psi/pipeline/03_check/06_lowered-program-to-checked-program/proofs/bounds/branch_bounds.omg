@@ -311,7 +311,7 @@ machine operand_with_mode(
                     match width == 128u32 {
                         false -> Operand { .. },
                         true -> {
-                            let affine: AffineTerm = affine_term(program, facts, verdict, id, follow_local_init, 0i128, 0u32, 0i128, 4u64);
+                            let affine: AffineTerm = affine_term(program, facts, verdict, id, follow_local_init, 0i128, 0u32, 0i128, 8u64);
                             let valid_wide: bool8 = known.known && known.minimum <= known.maximum && (kind == 1 || known.minimum >= 0i128);
                             Operand {
                                 local: affine.local,
@@ -329,7 +329,7 @@ machine operand_with_mode(
                     // whose binding and length are immutable) has one numeric observation:
                     // its length. Exact-proved `OP_ADD`/`OP_SUB` with a constant preserves
                     // that identity plus an affine offset.
-                    let affine: AffineTerm = affine_term(program, facts, verdict, id, follow_local_init, 0i128, 0u32, 0i128, 4u64);
+                    let affine: AffineTerm = affine_term(program, facts, verdict, id, follow_local_init, 0i128, 0u32, 0i128, 8u64);
                     transition {
                         known.known && known.minimum >= full.minimum && known.minimum <= known.maximum && known.maximum <= full.maximum ->
                             Operand { local: affine.local, delta: affine.delta, range: known, .. },
