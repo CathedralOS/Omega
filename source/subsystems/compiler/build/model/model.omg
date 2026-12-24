@@ -69,13 +69,6 @@ public machine bm_measurement_current(
     |c|::measurement_current()
 }
 
-public machine bm_preparations_add(
-    preps: @mutable |rec|::DependencyPreparations,
-    item: |rec|::DependencyPreparation
-) -> bool8 {
-    |rec|::preparations_add(preps, item)
-}
-
 public machine bm_preparations_write_identity_slice(
     items: @[|rec|::DependencyPreparation],
     enc: @mutable |dde|::DomainDigestEncoder
