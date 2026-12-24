@@ -36,31 +36,21 @@ public machine test_restricted_build_request_and_terminal_authority()
     assert_true(ip.bytes[10u64] == 53u8);
     assert_true(ip.bytes[11u64] == 52u8);
 
-    mutable read_grants: [|enc|::RestrictedBuildGrant; 4];
-    read_grants[0u64] = |enc|::RestrictedBuildGrant {
-        root_kind: |enc|::GRANT_ROOT_OTHER,
-        other_identity: 77u32,
-        narrowed: true,
-        captured: false
-    };
-    let write_grants: [|enc|::RestrictedBuildGrant; 4];
+    let read_grants: [|enc|::RestrictedBuildGrant; 1] = [|enc|::RestrictedBuildGrant { root_kind: |enc|::GRANT_ROOT_OTHER, other_identity: 77u32, narrowed: true, captured: false }];
+    let write_grants: [|enc|::RestrictedBuildGrant; 0] = [];
     let zero_sha: [u8; 32];
-    mutable peer_auth: [u8; 16];
-    peer_auth[0u64] = |enc|::AUTH_HOST_NETWORK_STACK;
-    peer_auth[1u64] = |enc|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT;
+    let peer_auth: [u8; 2] = [
+        |enc|::AUTH_HOST_NETWORK_STACK,
+        |enc|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT
+    ];
+    let empty_auth: [u8; 0] = [];
 
-    let req: |enc|::RestrictedBuildRequest = |enc|::RestrictedBuildRequest {
+    let header: |enc|::RestrictedBuildRequestHeader = |enc|::RestrictedBuildRequestHeader {
         operation_tag: |enc|::OP_SEND_DATAGRAM,
         program_timeout_ms: 0u64,
         program_image_sha256: zero_sha,
         peer_ipv4: [127u8, 0u8, 10u8, 254u8],
         max_datagram_bytes: 1200u32,
-        peer_authority: peer_auth,
-        peer_authority_count: 2u64,
-        read_grants: read_grants,
-        read_grant_count: 1u64,
-        write_grants: write_grants,
-        write_grant_count: 0u64,
         bounds: |enc|::RestrictedBuildBounds {
             has_fs_limits: true,
             fs_limits: |enc|::FilesystemSponsorLimits {
@@ -89,41 +79,48 @@ public machine test_restricted_build_request_and_terminal_authority()
     };
 
     // Peer authority classes are always encoded unconditionally (2 extra class bytes vs empty authority).
-    mutable buf_with_auth: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
-    |enc|::encode_restricted_build_request(@mutable buf_with_auth, req);
-    assert_true(buf_with_auth.status == |enc|::ENC_OK);
+    mutable out_with_auth: [u8; 256];
+    mutable st_with_auth: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
+    |enc|::encode_restricted_build_request_slice(@mutable st_with_auth, @mutable out_with_auth[..], header, @peer_auth[..], @read_grants[..], @write_grants[..]);
+    assert_true(st_with_auth.status == |enc|::ENC_OK);
 
-    mutable req_empty_auth: |enc|::RestrictedBuildRequest = req;
-    req_empty_auth.peer_authority_count = 0u64;
-    mutable buf_empty_auth: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
-    |enc|::encode_restricted_build_request(@mutable buf_empty_auth, req_empty_auth);
-    assert_true(buf_empty_auth.status == |enc|::ENC_OK);
-    assert_true(buf_empty_auth.len <= |enc|::MAX_WIRE_BYTES);
-    match buf_empty_auth.len <= |enc|::MAX_WIRE_BYTES {
-        true -> assert_true(buf_with_auth.len == buf_empty_auth.len + 2u64),
+    mutable out_empty_auth: [u8; 256];
+    mutable st_empty_auth: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
+    |enc|::encode_restricted_build_request_slice(
+        @mutable st_empty_auth,
+        @mutable out_empty_auth[..],
+        header,
+        @empty_auth[..],
+        @read_grants[..],
+        @write_grants[..]
+    );
+    assert_true(st_empty_auth.status == |enc|::ENC_OK);
+    assert_true(st_empty_auth.len <= 256u64);
+    match st_empty_auth.len <= 256u64 {
+        true -> assert_true(st_with_auth.len == st_empty_auth.len + 2u64),
         false -> assert_true(false)
     };
-    assert_true(buf_with_auth.bytes[0u64] == |enc|::OP_SEND_DATAGRAM);
+    assert_true(out_with_auth[0u64] == |enc|::OP_SEND_DATAGRAM);
     // Length prefix of "127.0.10.254" is 12 at offset 1.
-    assert_true(buf_with_auth.bytes[1u64] == 12u8);
-    assert_true(buf_with_auth.bytes[25u64] == 2u8);
-    assert_true(buf_with_auth.bytes[33u64] == |enc|::AUTH_HOST_NETWORK_STACK);
-    assert_true(buf_with_auth.bytes[34u64] == |enc|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT);
-    assert_true(buf_empty_auth.bytes[25u64] == 0u8);
+    assert_true(out_with_auth[1u64] == 12u8);
+    assert_true(out_with_auth[25u64] == 2u8);
+    assert_true(out_with_auth[33u64] == |enc|::AUTH_HOST_NETWORK_STACK);
+    assert_true(out_with_auth[34u64] == |enc|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT);
+    assert_true(out_empty_auth[25u64] == 0u8);
 
     // Reject non-canonical (unsorted/duplicate) physical authority classes both directly and inside a request.
-    mutable bad_auth: [u8; 16];
-    bad_auth[0u64] = |enc|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT;
-    bad_auth[1u64] = |enc|::AUTH_HOST_NETWORK_STACK;
-    mutable bad_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
-    |enc|::encode_physical_classes(@mutable bad_buf, bad_auth, 2u64);
-    assert_true(bad_buf.status == |enc|::ENC_INVALID);
+    let bad_auth: [u8; 2] = [
+        |enc|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT,
+        |enc|::AUTH_HOST_NETWORK_STACK
+    ];
+    mutable bad_out: [u8; 256];
+    mutable bad_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
+    |enc|::encode_physical_classes_slice(@mutable bad_st, @mutable bad_out[..], @bad_auth[..]);
+    assert_true(bad_st.status == |enc|::ENC_INVALID);
 
-    mutable req_unsorted_auth: |enc|::RestrictedBuildRequest = req;
-    req_unsorted_auth.peer_authority = bad_auth;
-    mutable unsorted_req_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
-    |enc|::encode_restricted_build_request(@mutable unsorted_req_buf, req_unsorted_auth);
-    assert_true(unsorted_req_buf.status == |enc|::ENC_INVALID);
+    mutable unsorted_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
+    |enc|::encode_restricted_build_request_slice(@mutable unsorted_st, @mutable bad_out[..], header, @bad_auth[..], @read_grants[..], @write_grants[..]);
+    assert_true(unsorted_st.status == |enc|::ENC_INVALID);
 }
 
 public machine test_semantic_dependency_and_domain_issuance_streaming()
@@ -142,143 +139,127 @@ public machine test_semantic_dependency_and_domain_issuance_streaming()
         kind_tag: 0u8,
         exposure_tag: |enc|::EXPOSURE_PUBLIC_INTERFACE
     };
-    mutable dep_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
-    |enc|::encode_semantic_dependency(@mutable dep_buf, carried);
-    assert_true(dep_buf.status == |enc|::ENC_OK);
-    assert_true(dep_buf.len == 42u64);
-    assert_true(dep_buf.bytes[0u64] == |enc|::SEMDEP_CARRIED_TYPE);
-    assert_true(dep_buf.bytes[9u64] == 0xabu8);
-    assert_true(dep_buf.bytes[40u64] == 0xcdu8);
-    assert_true(dep_buf.bytes[41u64] == |enc|::EXPOSURE_PUBLIC_INTERFACE);
+    mutable out: [u8; 256];
+    mutable dep_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
+    |enc|::encode_semantic_dependency_slice(@mutable dep_st, @mutable out[..], carried);
+    assert_true(dep_st.status == |enc|::ENC_OK);
+    assert_true(dep_st.len == 42u64);
+    assert_true(out[0u64] == |enc|::SEMDEP_CARRIED_TYPE);
+    assert_true(out[9u64] == 0xabu8);
+    assert_true(out[40u64] == 0xcdu8);
+    assert_true(out[41u64] == |enc|::EXPOSURE_PUBLIC_INTERFACE);
 
     // Zero-allocation domain_issuance_row: 3 atoms, 2 restricted (indices 0 and 2), 1 unrestricted (index 1).
-    let zero_routes: [u64; 4];
-    mutable atoms: [|enc|::DomainRequirementAtom; 8];
-    atoms[0u64] = |enc|::DomainRequirementAtom {
-        declaration_nominal_id: 10u64,
-        has_issuance: true,
-        route_ids: [101u64, 0u64, 0u64, 0u64],
-        route_count: 1u64
-    };
-    atoms[1u64] = |enc|::DomainRequirementAtom {
-        declaration_nominal_id: 20u64,
-        has_issuance: false,
-        route_ids: zero_routes,
-        route_count: 0u64
-    };
-    atoms[2u64] = |enc|::DomainRequirementAtom {
-        declaration_nominal_id: 30u64,
-        has_issuance: true,
-        route_ids: [201u64, 202u64, 0u64, 0u64],
-        route_count: 2u64
-    };
-    let shape: |enc|::DomainShape = |enc|::DomainShape {
-        domain_nominal_id: 7u64,
-        has_issuance: false,
-        route_ids: zero_routes,
-        route_count: 0u64,
-        requirements_kind: |enc|::DOMAIN_REQ_INHERITED,
-        atoms: atoms,
-        atom_count: 3u64
-    };
-    mutable dom_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
-    |enc|::encode_domain_issuance_row(@mutable dom_buf, shape);
-    assert_true(dom_buf.status == |enc|::ENC_OK);
+    let empty_routes: [u64; 0] = [];
+    let atom_routes: [u64; 3] = [101u64, 201u64, 202u64];
+    let atoms: [|enc|::DomainRequirementAtomSlice; 3] = [
+        |enc|::DomainRequirementAtomSlice {
+            declaration_nominal_id: 10u64,
+            has_issuance: true,
+            route_start: 0u64,
+            route_count: 1u64
+        },
+        |enc|::DomainRequirementAtomSlice {
+            declaration_nominal_id: 20u64,
+            has_issuance: false,
+            route_start: 1u64,
+            route_count: 0u64
+        },
+        |enc|::DomainRequirementAtomSlice {
+            declaration_nominal_id: 30u64,
+            has_issuance: true,
+            route_start: 1u64,
+            route_count: 2u64
+        }
+    ];
+    mutable dom_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
+    |enc|::encode_domain_issuance_row_slice(
+        @mutable dom_st,
+        @mutable out[..],
+        7u64,
+        false,
+        @empty_routes[..],
+        |enc|::DOMAIN_REQ_INHERITED,
+        @atoms[..],
+        @atom_routes[..]
+    );
+    assert_true(dom_st.status == |enc|::ENC_OK);
     // 8 (domain) + 1 (no issuance) + 8 (restricted_count=2)
     // + atom0: 8 (decl=10) + 1 (some) + 8 (count=1) + 8 (route=101) = 25
     // + atom2: 8 (decl=30) + 1 (some) + 8 (count=2) + 16 (routes) = 33
     // Total = 17 + 25 + 33 = 75 bytes.
-    assert_true(dom_buf.len == 75u64);
-    assert_true(dom_buf.bytes[9u64] == 2u8);
-    assert_true(dom_buf.bytes[17u64] == 10u8);
-    assert_true(dom_buf.bytes[42u64] == 30u8);
+    assert_true(dom_st.len == 75u64);
+    assert_true(out[9u64] == 2u8);
+    assert_true(out[17u64] == 10u8);
+    assert_true(out[42u64] == 30u8);
 
     // Alias requirements with zero restricted atoms emit 0 restricted requirements.
-    let alias_unrestricted_shape: |enc|::DomainShape = |enc|::DomainShape {
-        domain_nominal_id: 7u64,
-        has_issuance: false,
-        route_ids: zero_routes,
-        route_count: 0u64,
-        requirements_kind: |enc|::DOMAIN_REQ_ALIAS,
-        atoms: atoms,
-        atom_count: 0u64
-    };
-    mutable alias_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
-    |enc|::encode_domain_issuance_row(@mutable alias_buf, alias_unrestricted_shape);
-    assert_true(alias_buf.status == |enc|::ENC_OK);
-    assert_true(alias_buf.len == 17u64);
-    assert_true(alias_buf.bytes[9u64] == 0u8);
+    mutable alias_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
+    |enc|::encode_domain_issuance_row_slice(
+        @mutable alias_st,
+        @mutable out[..],
+        7u64,
+        false,
+        @empty_routes[..],
+        |enc|::DOMAIN_REQ_ALIAS,
+        @atoms[0u64..0u64],
+        @atom_routes[..]
+    );
+    assert_true(alias_st.status == |enc|::ENC_OK);
+    assert_true(alias_st.len == 17u64);
+    assert_true(out[9u64] == 0u8);
 
     // Retired/unknown domain requirement tag (0u8) fails closed.
-    let invalid_req_shape: |enc|::DomainShape = |enc|::DomainShape {
-        domain_nominal_id: 7u64,
-        has_issuance: false,
-        route_ids: zero_routes,
-        route_count: 0u64,
-        requirements_kind: 0u8,
-        atoms: atoms,
-        atom_count: 3u64
-    };
-    mutable invalid_req_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
-    |enc|::encode_domain_issuance_row(@mutable invalid_req_buf, invalid_req_shape);
-    assert_true(invalid_req_buf.status == |enc|::ENC_INVALID);
+    mutable invalid_req_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
+    |enc|::encode_domain_issuance_row_slice(@mutable invalid_req_st, @mutable out[..], 7u64, false, @empty_routes[..], 0u8, @atoms[..], @atom_routes[..]);
+    assert_true(invalid_req_st.status == |enc|::ENC_INVALID);
 
     // Domain uses sequence encoding.
-    mutable uses: [|enc|::DomainUse; 8];
-    uses[0u64] = |enc|::DomainUse {
-        owner_nominal_id: 55u64,
-        position_tag: |enc|::DOMAIN_USE_PREDICATE,
-        at_boundary_or_service: true
-    };
-    mutable uses_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
-    |enc|::encode_domain_uses(@mutable uses_buf, uses, 1u64);
-    assert_true(uses_buf.status == |enc|::ENC_OK);
-    assert_true(uses_buf.len == 18u64);
-    assert_true(uses_buf.bytes[16u64] == |enc|::DOMAIN_USE_PREDICATE);
-    assert_true(uses_buf.bytes[17u64] == 1u8);
+    let uses: [|enc|::DomainUse; 1] = [|enc|::DomainUse { owner_nominal_id: 55u64, position_tag: |enc|::DOMAIN_USE_PREDICATE, at_boundary_or_service: true }];
+    mutable uses_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
+    |enc|::encode_domain_uses_slice(@mutable uses_st, @mutable out[..], @uses[..]);
+    assert_true(uses_st.status == |enc|::ENC_OK);
+    assert_true(uses_st.len == 18u64);
+    assert_true(out[16u64] == |enc|::DOMAIN_USE_PREDICATE);
+    assert_true(out[17u64] == 1u8);
 }
 
 public machine test_rollback_and_sticky_overflow_status()
     satisfies BaselineAndDomainEncodingTests::run
     crashes? Trap {
-    // Overflow during wire_push_u64_le restores buf.len instead of leaving partial bytes.
-    mutable small_buf: |enc|::WireBuf = |enc|::wire_buf_new(5u64);
-    |enc|::wire_push_u8(@mutable small_buf, 0x11u8);
-    assert_true(small_buf.len == 1u64 && small_buf.status == |enc|::ENC_OK);
-    |enc|::wire_push_u64_le(@mutable small_buf, 0x0102030405060708u64);
-    assert_true(small_buf.status == |enc|::ENC_OVERFLOW);
-    assert_true(small_buf.len == 1u64);
+    mutable scratch: [u8; 256];
+    // Overflow during wire_slice_push_u64_le restores st.len instead of leaving partial bytes.
+    mutable small_st: |enc|::WireSliceState = |enc|::wire_slice_new(5u64);
+    |enc|::wire_slice_push_u8(@mutable small_st, @mutable scratch[..], 0x11u8);
+    assert_true(small_st.len == 1u64 && small_st.status == |enc|::ENC_OK);
+    |enc|::wire_slice_push_u64_le(@mutable small_st, @mutable scratch[..], 0x0102030405060708u64);
+    assert_true(small_st.status == |enc|::ENC_OVERFLOW);
+    assert_true(small_st.len == 1u64);
 
-    // Subsequent invalid call on an already-overflowed buffer must not overwrite ENC_OVERFLOW.
-    mutable bad_classes: [u8; 16];
-    bad_classes[0u64] = 99u8;
-    |enc|::encode_physical_classes(@mutable small_buf, bad_classes, 1u64);
-    assert_true(small_buf.status == |enc|::ENC_OVERFLOW);
-    assert_true(small_buf.len == 1u64);
+    // Subsequent invalid call on an already-overflowed state must not overwrite ENC_OVERFLOW.
+    let bad_classes: [u8; 1] = [99u8];
+    |enc|::encode_physical_classes_slice(@mutable small_st, @mutable scratch[..], @bad_classes[..]);
+    assert_true(small_st.status == |enc|::ENC_OVERFLOW);
+    assert_true(small_st.len == 1u64);
 
-    // Overflow before reaching an invalid tag in encode_domain_uses preserves ENC_OVERFLOW and rolls back buf.len.
-    mutable tiny_uses_buf: |enc|::WireBuf = |enc|::wire_buf_new(10u64);
-    |enc|::wire_push_u8(@mutable tiny_uses_buf, 0x22u8);
-    mutable bad_uses: [|enc|::DomainUse; 8];
-    bad_uses[0u64] = |enc|::DomainUse {
-        owner_nominal_id: 55u64,
-        position_tag: 99u8,
-        at_boundary_or_service: false
-    };
-    |enc|::encode_domain_uses(@mutable tiny_uses_buf, bad_uses, 1u64);
-    assert_true(tiny_uses_buf.status == |enc|::ENC_OVERFLOW);
-    assert_true(tiny_uses_buf.len == 1u64);
+    // Overflow before reaching an invalid tag in encode_domain_uses_slice preserves ENC_OVERFLOW and rolls back st.len.
+    mutable tiny_uses_st: |enc|::WireSliceState = |enc|::wire_slice_new(10u64);
+    |enc|::wire_slice_push_u8(@mutable tiny_uses_st, @mutable scratch[..], 0x22u8);
+    let bad_uses: [|enc|::DomainUse; 1] = [|enc|::DomainUse { owner_nominal_id: 55u64, position_tag: 99u8, at_boundary_or_service: false }];
+    |enc|::encode_domain_uses_slice(@mutable tiny_uses_st, @mutable scratch[..], @bad_uses[..]);
+    assert_true(tiny_uses_st.status == |enc|::ENC_OVERFLOW);
+    assert_true(tiny_uses_st.len == 1u64);
 
-    // Invalid tag with ample capacity sets ENC_INVALID and rolls back buf.len.
-    mutable roomy_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
-    |enc|::wire_push_u8(@mutable roomy_buf, 0x33u8);
-    |enc|::encode_domain_uses(@mutable roomy_buf, bad_uses, 1u64);
-    assert_true(roomy_buf.status == |enc|::ENC_INVALID);
-    assert_true(roomy_buf.len == 1u64);
+    // Invalid tag with ample capacity sets ENC_INVALID and rolls back st.len.
+    mutable roomy_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
+    |enc|::wire_slice_push_u8(@mutable roomy_st, @mutable scratch[..], 0x33u8);
+    |enc|::encode_domain_uses_slice(@mutable roomy_st, @mutable scratch[..], @bad_uses[..]);
+    assert_true(roomy_st.status == |enc|::ENC_INVALID);
+    assert_true(roomy_st.len == 1u64);
 
-    // Invalid exposure tag in encode_semantic_dependency rolls back all bytes written for that dependency.
-    mutable dep_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
-    |enc|::wire_push_u8(@mutable dep_buf, 0x44u8);
+    // Invalid exposure tag in encode_semantic_dependency_slice rolls back all bytes written for that dependency.
+    mutable dep_st: |enc|::WireSliceState = |enc|::wire_slice_new(256u64);
+    |enc|::wire_slice_push_u8(@mutable dep_st, @mutable scratch[..], 0x44u8);
     let zero_sha: [u8; 32];
     let bad_dep: |enc|::SemanticDependency = |enc|::SemanticDependency {
         is_carried_type: true,
@@ -289,9 +270,9 @@ public machine test_rollback_and_sticky_overflow_status()
         kind_tag: 0u8,
         exposure_tag: 99u8
     };
-    |enc|::encode_semantic_dependency(@mutable dep_buf, bad_dep);
-    assert_true(dep_buf.status == |enc|::ENC_INVALID);
-    assert_true(dep_buf.len == 1u64);
+    |enc|::encode_semantic_dependency_slice(@mutable dep_st, @mutable scratch[..], bad_dep);
+    assert_true(dep_st.status == |enc|::ENC_INVALID);
+    assert_true(dep_st.len == 1u64);
 }
 
 machine fill_grants_12(

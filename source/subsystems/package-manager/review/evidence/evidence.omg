@@ -75,16 +75,6 @@ public machine ev_is_valid_row_kind_tag(
     |ev_rows|::is_valid_row_kind_tag(tag)
 }
 
-public machine ev_enc_baseline_push_u8_ok(
-    max_bytes: u64,
-    value: u8
-) -> bool8
-    requires max_bytes <= 16u64 {
-    mutable buf: |enc_base|::WireBuf = |enc_base|::wire_buf_new(max_bytes);
-    |enc_base|::wire_push_u8(@mutable buf, value);
-    buf.status == |enc_base|::ENC_OK && buf.len == 1u64
-}
-
 public machine ev_enc_baseline_slice_push_u8_ok(
     max_bytes: u64,
     out: @mutable [u8],
