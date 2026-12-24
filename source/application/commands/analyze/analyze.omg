@@ -72,6 +72,7 @@ use {source_analysis}/wire/wire.omg as sa_wire;
 use {system}/arguments/arguments.omg as argv;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use commands/inspect/inspection_error.omg;
@@ -91,9 +92,27 @@ const MAX_FIELDS: u64 = 4096;
 const MAX_BLOCKS: u64 = |control_cycles|::MAX_BLOCKS;
 const MAX_EDGES: u64 = |control_cycles|::MAX_EDGES;
 
+const ANALYZE_ARTIFACT_INITIAL_BYTES: u64 = 8388608u64;
+
 public data AnalyzeWorkspace {
-    artifact_bytes: [u8; 8388608];
     scratch: AnalyzeScratch;
+}
+
+machine allocate_bytes_buffer(
+    initial_length: u64
+) -> |db|::CreateOutcome<u8>
+    reaches |vmem|::OsPageMemory {
+    transition |db|::allocate::<u8>(initial_length) {
+        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<u8>::Failed,
+        |db|::CreateOutcome::Ok { buffer } ->
+            match |db|::resize_zeroed::<u8>(move buffer, initial_length) {
+                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<u8>::Ok { buffer: move sized },
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<u8>(move unchanged);
+                    |db|::CreateOutcome::<u8>::Failed
+                }
+            }
+    }
 }
 
 public data AnalyzeScratch {
@@ -3429,7 +3448,8 @@ machine read_arg_into(
 machine execute_artifact(
     trace: @mutable |timings|::Trace,
     req: |args|::AnalyzeRequest,
-    ws: @mutable AnalyzeWorkspace
+    ws: @mutable AnalyzeWorkspace,
+    artifact_bytes: @mutable [u8]
 ) -> i32
     reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
@@ -3448,7 +3468,7 @@ machine execute_artifact(
                 },
                 false -> {
                     let path: @[u8] = @ws.scratch.path_buf[..path_length];
-                    match blocks? |saved|::read_artifact(path, @mutable ws.artifact_bytes[..], req.has_max_bytes, req.max_bytes) {
+                    match blocks? |saved|::read_artifact(path, artifact_bytes, req.has_max_bytes, req.max_bytes) {
                         |saved|::Result::Failed { reason } -> {
                             |err|::ErrorConsole::write("cannot analyze program: cannot read ");
                             |err|::ErrorConsole::write(path);
@@ -3457,13 +3477,13 @@ machine execute_artifact(
                             1i32
                         },
                         |saved|::Result::Ok { length } -> {
-                            transition length <= ws.artifact_bytes.length && |report_metrics|::artifact_bytes_within_limit(
+                            transition length <= artifact_bytes.length && |report_metrics|::artifact_bytes_within_limit(
                                     length,
                                     length,
                                     req.has_max_bytes,
                                     req.max_bytes
                                 ) {
-                                true -> blocks? inspect_and_analyze(trace, req, target_profile, false, 0u64, @ws.artifact_bytes[..length], @mutable ws.scratch),
+                                true -> blocks? inspect_and_analyze(trace, req, target_profile, false, 0u64, @artifact_bytes[..length], @mutable ws.scratch),
                                 false ->
                                     |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Diagnostics))
                             }
@@ -3981,11 +4001,24 @@ machine run_artifact_in_slots(
     req: |args|::AnalyzeRequest,
     slots: @mutable [AnalyzeWorkspace]
 ) -> i32
-    reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
     match slots.length >= 1u64 {
-        true -> blocks? execute_artifact(trace, req, @mutable slots[0u64]),
+        true -> {
+            transition allocate_bytes_buffer(ANALYZE_ARTIFACT_INITIAL_BYTES) {
+                |db|::CreateOutcome::Failed -> {
+                    |err|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
+                    1i32
+                },
+                |db|::CreateOutcome::Ok { buffer } -> {
+                    mutable active: |db|::DynamicBuffer<u8> = move buffer;
+                    let code: i32 = blocks? execute_artifact(trace, req, @mutable slots[0u64], |db|::as_mut_slice::<u8>(@mutable active));
+                    |db|::release::<u8>(move active);
+                    code
+                }
+            }
+        },
         false -> 1i32
     }
 }
@@ -4055,7 +4088,8 @@ machine publish_and_analyze_checked(
     pages: @|build_sources|::Workspace,
     req: |args|::AnalyzeRequest,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    analysis: @mutable AnalyzeWorkspace
+    analysis: @mutable AnalyzeWorkspace,
+    artifact_bytes: @mutable [u8]
 ) -> i32
     reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
@@ -4067,9 +4101,9 @@ machine publish_and_analyze_checked(
         publication_request,
         |publication_api|::InspectionSubject::Program,
         publication,
-        @mutable analysis.artifact_bytes[..]
+        artifact_bytes
     );
-    let artifact_length: u64 = |inspection|::published_length(published.ok, published.written, analysis.artifact_bytes.length);
+    let artifact_length: u64 = |inspection|::published_length(published.ok, published.written, artifact_bytes.length);
     transition artifact_length > 0u64 {
         false -> {
             |diagnostics|::report_error("could not publish source program to checked Psi", req.verbose);
@@ -4099,7 +4133,7 @@ machine publish_and_analyze_checked(
                 publication_request.target,
                 count.available,
                 count.lines,
-                @analysis.artifact_bytes[..artifact_length],
+                @artifact_bytes[..artifact_length],
                 @mutable analysis.scratch
             )
         }
@@ -4118,6 +4152,7 @@ machine compile_and_analyze_source(
     target_profile: u8,
     req: |args|::AnalyzeRequest,
     ws: @mutable SourceAnalyzeWorkspace,
+    artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
     reaches |time_host|::TimeHost + |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
@@ -4165,6 +4200,7 @@ machine compile_and_analyze_source(
                                 target_profile,
                                 req,
                                 ws,
+                                artifact_bytes,
                                 frontend_workspace,
                                 @mutable slabs
                             );
@@ -4219,7 +4255,8 @@ machine compile_and_analyze_source(
                                                 @ws.build_inputs,
                                                 req,
                                                 @mutable ws.publication_workspace,
-                                                @mutable ws.analysis
+                                                @mutable ws.analysis,
+                                                artifact_bytes
                                             )
                                     }
                                 }
@@ -4246,6 +4283,7 @@ machine analyze_build_with_slabs(
     target_profile: u8,
     req: |args|::AnalyzeRequest,
     ws: @mutable SourceAnalyzeWorkspace,
+    artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |slab_views|::ProjectSlabs
 ) -> i32
@@ -4276,7 +4314,7 @@ machine analyze_build_with_slabs(
                 @mutable slabs.root,
                 frontend_workspace,
                 @mutable ws.publication_workspace,
-                @mutable ws.analysis.artifact_bytes[..],
+                artifact_bytes,
                 @mutable ws.runtime,
                 command,
                 display_path,
@@ -4317,7 +4355,8 @@ machine analyze_build_with_slabs(
                         @ws.child.query.inputs,
                         req,
                         @mutable ws.publication_workspace,
-                        @mutable ws.analysis
+                        @mutable ws.analysis,
+                        artifact_bytes
                     )
             }
         }
@@ -4329,6 +4368,7 @@ machine execute_analyze_source(
     inventory: @|capture|::Inventory,
     req: |args|::AnalyzeRequest,
     ws: @mutable SourceAnalyzeWorkspace,
+    artifact_bytes: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
     reaches |time_host|::TimeHost + |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
@@ -4380,6 +4420,7 @@ machine execute_analyze_source(
                                                         target_profile,
                                                         req,
                                                         ws,
+                                                        artifact_bytes,
                                                         frontend_workspace
                                                     ),
                                                 false -> {
@@ -4430,6 +4471,7 @@ machine run_source_with_workspaces(
     inventory: @|capture|::Inventory,
     req: |args|::AnalyzeRequest,
     ws: @mutable SourceAnalyzeWorkspace,
+    artifact_bytes: @mutable [u8],
     workspaces: @mutable [|frontend|::Stage06Workspace]
 ) -> i32
     reaches |time_host|::TimeHost + |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
@@ -4438,8 +4480,34 @@ machine run_source_with_workspaces(
     crashes? Trap
     crashes? Abort {
     match workspaces.length >= 1u64 {
-        true -> blocks? execute_analyze_source(trace, inventory, req, ws, @mutable workspaces[0u64]),
+        true -> blocks? execute_analyze_source(trace, inventory, req, ws, artifact_bytes, @mutable workspaces[0u64]),
         false -> 1i32
+    }
+}
+
+machine run_source_with_artifact_buf(
+    trace: @mutable |timings|::Trace,
+    inventory: @|capture|::Inventory,
+    req: |args|::AnalyzeRequest,
+    ws: @mutable SourceAnalyzeWorkspace,
+    workspaces: @mutable [|frontend|::Stage06Workspace]
+) -> i32
+    reaches |time_host|::TimeHost + |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_bytes_buffer(ANALYZE_ARTIFACT_INITIAL_BYTES) {
+        |db|::CreateOutcome::Failed -> {
+            |err|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
+            1i32
+        },
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |db|::DynamicBuffer<u8> = move buffer;
+            let ran: i32 = blocks? run_source_with_workspaces(trace, inventory, req, ws, |db|::as_mut_slice::<u8>(@mutable active), workspaces);
+            |db|::release::<u8>(move active);
+            ran
+        }
     }
 }
 
@@ -4464,7 +4532,7 @@ machine run_source_in_slots(
                 },
                 |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
                     mutable stage06: |vm_pages|::PageBuffer<|frontend|::Stage06Workspace> = move owned_stage06;
-                    let code: i32 = blocks? run_source_with_workspaces(
+                    let code: i32 = blocks? run_source_with_artifact_buf(
                         trace,
                         inventory,
                         req,
