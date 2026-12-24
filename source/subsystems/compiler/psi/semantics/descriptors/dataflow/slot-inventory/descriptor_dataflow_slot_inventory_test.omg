@@ -1,6 +1,6 @@
 use slot_kind_and_keys.omg as sk;
 use write_targets_and_overwrites.omg as wto;
-use slot_inventory_entrypoints.omg as ep;
+use slot_inventory.omg as ep;
 
 public trait DescriptorDataflowSlotInventoryTests {
     machine run()

@@ -1,6 +1,6 @@
 use origin_set.omg as oset;
 use engine_dispatch.omg as edisp;
-use engine_entrypoints.omg as entry;
+use engine.omg as entry;
 
 public trait DescriptorDataflowEngineTests {
     machine run()

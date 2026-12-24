@@ -2,7 +2,7 @@ use {psi_machine_calls}/call_contexts.omg as calls;
 use access_ram_correspondence.omg as arc;
 use access_ram_origins.omg as aro;
 use flat_origin_index.omg as foi;
-use access_ram_entrypoints.omg as entry;
+use ram.omg as entry;
 
 public trait PsiSemanticsAccessRamTests {
     machine run()

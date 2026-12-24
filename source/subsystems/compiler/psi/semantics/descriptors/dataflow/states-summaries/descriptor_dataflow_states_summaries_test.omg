@@ -1,6 +1,6 @@
 use pending_ranks_and_edges.omg as pre;
 use substitution_and_summaries.omg as ss;
-use states_summaries_entrypoints.omg as ep;
+use states_summaries.omg as ep;
 
 public trait DescriptorDataflowStatesSummariesTests {
     machine run()

@@ -1,7 +1,7 @@
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use operations.omg as ops;
 use byte_sequence_predicates.omg as bsp;
-use operation_rows_entrypoints.omg as entrypoints;
+use operation_rows.omg as entrypoints;
 
 public trait PsiSemanticsOperationRowsTests {
     machine run()

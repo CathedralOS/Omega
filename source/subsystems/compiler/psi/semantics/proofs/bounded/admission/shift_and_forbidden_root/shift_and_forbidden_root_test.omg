@@ -1,6 +1,6 @@
 use shift_chain.omg as sc;
 use forbidden_root.omg as fr;
-use shift_and_forbidden_root_entrypoints.omg as entrypoints;
+use shift_and_forbidden_root.omg as entrypoints;
 
 public trait ShiftAndForbiddenRootTests {
     machine run()

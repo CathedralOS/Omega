@@ -1,6 +1,6 @@
 use overlap_tracker.omg as ot;
 use transfer_policy.omg as tp;
-use descriptor_dataflow_transfer_entrypoints.omg as ep;
+use transfer.omg as ep;
 
 public trait DescriptorDataflowTransferTests {
     machine run()

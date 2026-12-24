@@ -1,6 +1,6 @@
 use paging_and_chunks.omg as pc;
 use sorted_merge_and_retain.omg as smr;
-use location_map_entrypoints.omg as ep;
+use location_map.omg as ep;
 
 public trait DescriptorDataflowLocationMapTests {
     machine run()

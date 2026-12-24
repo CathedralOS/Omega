@@ -1,6 +1,6 @@
 use dag_scope_traversal.omg as dst;
 use denotation_canonical.omg as dc;
-use traversal_and_denotation_entrypoints.omg as entrypoints;
+use traversal_and_denotation.omg as entrypoints;
 
 public trait TraversalAndDenotationTests {
     machine run()

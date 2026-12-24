@@ -1,7 +1,7 @@
 use discreteness_and_power_of_two.omg as dp;
 use transitivity_and_substitution.omg as ts;
 use math_remainder_zero.omg as mrz;
-use integer_order_rules_entrypoints.omg as entry;
+use integer_order_rules.omg as entry;
 
 public trait IntegerOrderRulesTests {
     machine run()

@@ -1,6 +1,6 @@
 use module_summaries.omg as ms;
 use input_debts_and_provider.omg as idp;
-use descriptor_dataflow_summaries_entrypoints.omg as ep;
+use summaries.omg as ep;
 
 public trait DescriptorDataflowSummariesTests {
     machine run()

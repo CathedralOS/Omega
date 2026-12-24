@@ -1,6 +1,5 @@
 use contents.omg as ct;
 use incoming_memberships.omg as im;
-use descriptor_contents_entrypoints.omg as ep;
 
 public trait PsiSemanticsDescriptorContentsTests {
     machine run()
@@ -302,27 +301,27 @@ public machine test_wired_all_descriptor_contents_entrypoints()
     };
     let seg_match: |ct|::PathSegment = |ct|::PathSegment { seg_kind: |ct|::SEG_FIELD, id: 7u64 };
     let seg_miss: |ct|::PathSegment = |ct|::PathSegment { seg_kind: |ct|::SEG_FIELD, id: 8u64 };
-    assert_true(|ep|::step_may_match_segment(step_exact, seg_match));
-    assert_true(!|ep|::step_may_match_segment(step_exact, seg_miss));
+    assert_true(|ct|::step_may_match_segment(step_exact, seg_match));
+    assert_true(!|ct|::step_may_match_segment(step_exact, seg_miss));
 
     let exact_steps: [|ct|::ContentsStep; 1] = [step_exact];
     let sym_steps: [|ct|::ContentsStep; 1] = [step_sym];
-    assert_true(|ep|::is_exact_location(@exact_steps[..]));
-    assert_true(!|ep|::is_symbolic_location(@exact_steps[..]));
-    assert_true(!|ep|::is_exact_location(@sym_steps[..]));
-    assert_true(|ep|::is_symbolic_location(@sym_steps[..]));
-    assert_true(|ep|::can_identify_packet_storage(@exact_steps[..]));
+    assert_true(|ct|::is_exact_location(@exact_steps[..]));
+    assert_true(!|ct|::is_symbolic_location(@exact_steps[..]));
+    assert_true(!|ct|::is_exact_location(@sym_steps[..]));
+    assert_true(|ct|::is_symbolic_location(@sym_steps[..]));
+    assert_true(|ct|::can_identify_packet_storage(@exact_steps[..]));
 
     // incoming_memberships: intersect_sorted_u64 and select_element_memberships
     mutable left: [u64; 3] = [2u64, 5u64, 9u64];
     let right: [u64; 2] = [5u64, 11u64];
-    let n: u64 = |ep|::intersect_sorted_u64(@mutable left[..], 3u64, @right[..], 2u64);
+    let n: u64 = |im|::intersect_sorted_u64(@mutable left[..], 3u64, @right[..], 2u64);
     assert_true(n == 1u64 && left[0u64] == 5u64);
 
     let proj: [|im|::ProjectedQualRow; 1] = [|im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 42u64 }];
     mutable out: [u64; 4];
     mutable seen_words: [u64; 1];
-    let sel_ok: |im|::IncomingSelectResult = |ep|::select_element_memberships_with_scratch(
+    let sel_ok: |im|::IncomingSelectResult = |im|::select_element_memberships_with_scratch(
         |im|::INC_SHAPE_FIXED_ARRAY,
         3u64,
         3u64,
@@ -332,7 +331,7 @@ public machine test_wired_all_descriptor_contents_entrypoints()
         @mutable seen_words[..]
     );
     assert_true(sel_ok.valid && sel_ok.qual_count == 1u64 && out[0u64] == 42u64);
-    let sel_bad: |im|::IncomingSelectResult = |ep|::select_element_memberships_with_scratch(
+    let sel_bad: |im|::IncomingSelectResult = |im|::select_element_memberships_with_scratch(
         |im|::INC_SHAPE_OTHER,
         3u64,
         3u64,
@@ -400,7 +399,7 @@ public machine incoming_memberships_unbounded_scratch_past_4096_test()
             domain_id: 99u64
         }
     ];
-    let wide_ok: |im|::IncomingSelectResult = |ep|::select_element_memberships_with_scratch(
+    let wide_ok: |im|::IncomingSelectResult = |im|::select_element_memberships_with_scratch(
         |im|::INC_SHAPE_FIXED_ARRAY,
         5u64,
         5u64,
@@ -412,7 +411,7 @@ public machine incoming_memberships_unbounded_scratch_past_4096_test()
     assert_true(wide_ok.valid && !wide_ok.used_uniform_fast_path && wide_ok.qual_count == 1u64 && out[0u64] == 88u64);
 
     mutable undersized_words: [u64; 64];
-    let wide_fail: |im|::IncomingSelectResult = |ep|::select_element_memberships_with_scratch(
+    let wide_fail: |im|::IncomingSelectResult = |im|::select_element_memberships_with_scratch(
         |im|::INC_SHAPE_FIXED_ARRAY,
         5u64,
         5u64,
@@ -426,7 +425,7 @@ public machine incoming_memberships_unbounded_scratch_past_4096_test()
     // 2. Uniform fast path succeeds even with a zero-length seen_words scratch slice.
     let uniform_only: [|im|::ProjectedQualRow; 1] = [|im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 77u64 }];
     mutable empty_words: [u64; 0];
-    let fast_ok: |im|::IncomingSelectResult = |ep|::select_element_memberships_with_scratch(
+    let fast_ok: |im|::IncomingSelectResult = |im|::select_element_memberships_with_scratch(
         |im|::INC_SHAPE_FIXED_ARRAY,
         5u64,
         5u64,
@@ -442,7 +441,7 @@ public machine incoming_memberships_unbounded_scratch_past_4096_test()
     populate_full_coverage_rows_step(@mutable full_70[..], 0u64, 70u64);
     full_70[70u64] = |im|::ProjectedQualRow { kind: |im|::QUAL_FIXED_INDEX, index: 0u64, domain_id: 600u64 };
     dirty_seen_words_step(@mutable seen_words[..], 0u64);
-    let full_ok: |im|::IncomingSelectResult = |ep|::select_element_memberships_with_scratch(
+    let full_ok: |im|::IncomingSelectResult = |im|::select_element_memberships_with_scratch(
         |im|::INC_SHAPE_FIXED_ARRAY,
         5u64,
         5u64,

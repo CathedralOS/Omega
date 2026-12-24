@@ -1,7 +1,7 @@
 use flat_payload_targets_and_replacements.omg as fptr;
 use range_and_address.omg as ra;
 use target_replacement_policy.omg as trp;
-use contents_queries_entrypoints.omg as cqe;
+use contents_queries.omg as cqe;
 
 public trait DescriptorDataflowContentsQueriesTests {
     machine run()
