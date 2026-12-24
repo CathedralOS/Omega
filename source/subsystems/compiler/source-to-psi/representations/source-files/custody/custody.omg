@@ -27,60 +27,17 @@ public const STRATUM_DEP_ACTIVATION_EXT: u8 = 2u8;
 
 // ".omega/generated"
 public const GENERATED_SOURCE_DIRECTORY: [u8; 16] = [
-    0x2eu8,
-    0x6fu8,
-    0x6du8,
-    0x65u8,
-    0x67u8,
-    0x61u8,
-    0x2fu8,
-    0x67u8,
-    0x65u8,
-    0x6eu8,
-    0x65u8,
-    0x72u8,
-    0x61u8,
-    0x74u8,
-    0x65u8,
-    0x64u8
+    0x2eu8, 0x6fu8, 0x6du8, 0x65u8, 0x67u8, 0x61u8, 0x2fu8, 0x67u8, 0x65u8, 0x6eu8, 0x65u8, 0x72u8, 0x61u8, 0x74u8, 0x65u8, 0x64u8
 ];
 
 // "<default-build>"
 public const DEFAULT_BUILD_PATH: [u8; 15] = [
-    0x3cu8,
-    0x64u8,
-    0x65u8,
-    0x66u8,
-    0x61u8,
-    0x75u8,
-    0x6cu8,
-    0x74u8,
-    0x2du8,
-    0x62u8,
-    0x75u8,
-    0x69u8,
-    0x6cu8,
-    0x64u8,
-    0x3eu8
+    0x3cu8, 0x64u8, 0x65u8, 0x66u8, 0x61u8, 0x75u8, 0x6cu8, 0x74u8, 0x2du8, 0x62u8, 0x75u8, 0x69u8, 0x6cu8, 0x64u8, 0x3eu8
 ];
 
 // "<build-prelude>"
 public const BUILD_PRELUDE_ROOT: [u8; 15] = [
-    0x3cu8,
-    0x62u8,
-    0x75u8,
-    0x69u8,
-    0x6cu8,
-    0x64u8,
-    0x2du8,
-    0x70u8,
-    0x72u8,
-    0x65u8,
-    0x6cu8,
-    0x75u8,
-    0x64u8,
-    0x65u8,
-    0x3eu8
+    0x3cu8, 0x62u8, 0x75u8, 0x69u8, 0x6cu8, 0x64u8, 0x2du8, 0x70u8, 0x72u8, 0x65u8, 0x6cu8, 0x75u8, 0x64u8, 0x65u8, 0x3eu8
 ];
 
 // --- Status codes -----------------------------------------------------------
@@ -187,7 +144,7 @@ machine bytes_eq(
                     true -> cmp_loop(a, b, i + 1u64),
                     _ -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -348,7 +305,7 @@ machine check_logical_dir_bytes(
                 true -> check_logical_dir_bytes(s, i + 1u64),
                 _ -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -532,7 +489,7 @@ public machine source_file_continues_capture_of(
 ) -> bool8 {
     let pkg_ok: bool8 = match earlier.has_package_identity {
         true -> later.has_package_identity && |sp|::package_key_eq(later.package_identity, earlier.package_identity),
-        _ -> true
+        false -> true
     };
     later.origin == earlier.origin && later.resolution_stratum == earlier.resolution_stratum && later.dependency_scope == earlier.dependency_scope
         && pkg_ok && text_span_eq(later.path, later_bytes, earlier.path, earlier_bytes) && text_span_eq(
@@ -625,7 +582,7 @@ public machine logical_filename(
                     },
                     _ -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -654,7 +611,7 @@ public machine logical_filename(
                                     },
                                     _ -> false
                                 },
-                            _ -> true
+                            false -> true
                         };
                         let after_sep: u64 = match idx > 0u64 {
                             true ->
@@ -734,7 +691,7 @@ machine check_prelude_namespace(
                 true -> check_prelude_namespace(s, i + 1u64),
                 _ -> false
             },
-        _ -> true
+        false -> true
     }
 }
 

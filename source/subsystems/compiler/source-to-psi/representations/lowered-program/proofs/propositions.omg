@@ -103,7 +103,7 @@ public machine mp_share_body_header(
             header.body_node_len = header.node_len;
             header.body_shared = true;
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -135,7 +135,7 @@ machine mp_slice_eq_u64(
                     _ -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -200,7 +200,7 @@ machine mp_intern_u64_span_slice(
                 buf[cur_len + i] = items[i];
                 copy_in(buf, cur_len, items, item_len, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -306,7 +306,7 @@ machine mp_insert_sorted_unique_slice(
                 scratch[j] = scratch[j - 1u64];
                 shift(scratch, pos, j - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -444,13 +444,13 @@ public machine mp_intern_binary_values_slice(
                 true -> {
                     _ = mp_insert_sorted_unique_slice(@mutable scratch[..], @mutable slen, left_val);
                 },
-                _ -> {}
+                false -> {}
             };
             match right_val > 0u64 {
                 true -> {
                     _ = mp_insert_sorted_unique_slice(@mutable scratch[..], @mutable slen, right_val);
                 },
-                _ -> {}
+                false -> {}
             };
             mutable iv_len: u64 = header.input_value_len;
             let span_res: SpanInternResult = mp_intern_u64_span_slice(input_values, @mutable iv_len, @scratch[..], slen);
@@ -631,7 +631,7 @@ machine mp_combine_child_inputs_slice(
                     _ -> merge_parts(inputs, input_values, parts, limit, node_limit, scratch, slen, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -653,7 +653,7 @@ machine mp_combine_child_inputs_slice(
                     true -> merge_vals(input_values, start, len, scratch, slen, k + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -837,7 +837,7 @@ public machine mp_conjuncts_slice(
                 stack[dst_end - k] = sub_members[idx];
                 push_members_rev_loop(sub_members, idx, stack, dst_end)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -911,7 +911,7 @@ public machine mp_conjuncts_slice(
                     _ -> walk(nodes, limit, members, stack, next_sp, visited, rem_unvisited, out, out_len)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

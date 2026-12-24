@@ -413,14 +413,13 @@ impl SymbolTable {
             } else if !self.inherited_symbol_is_selected_raw(handle) {
                 false
             } else {
-                match self.provenance_source_span(handle) {
-                    None => true,
-                    Some(span) => {
-                        self.sources
-                            .as_deref()
-                            .is_none_or(|prev| prev.source_is_selected(span.source_id))
-                            && sources.source_is_selected(span.source_id)
-                    }
+                if let Some(span) = self.provenance_source_span(handle) {
+                    self.sources
+                        .as_deref()
+                        .is_none_or(|prev| prev.source_is_selected(span.source_id))
+                        && sources.source_is_selected(span.source_id)
+                } else {
+                    true
                 }
             };
         }
@@ -555,15 +554,14 @@ impl SymbolTable {
             } else if !self.inherited_symbol_is_selected_raw(handle) {
                 false
             } else {
-                match self.provenance_source_span(handle) {
-                    None => true,
-                    Some(span) => {
-                        self.sources
-                            .as_deref()
-                            .is_none_or(|prev| prev.source_is_selected(span.source_id))
-                            && retained_sources.source_is_selected(span.source_id)
-                            && current_sources.source_is_selected(span.source_id)
-                    }
+                if let Some(span) = self.provenance_source_span(handle) {
+                    self.sources
+                        .as_deref()
+                        .is_none_or(|prev| prev.source_is_selected(span.source_id))
+                        && retained_sources.source_is_selected(span.source_id)
+                        && current_sources.source_is_selected(span.source_id)
+                } else {
+                    true
                 }
             };
         }
@@ -630,10 +628,10 @@ impl SymbolTable {
 
     #[inline]
     fn inherited_symbol_is_selected_raw(&self, symbol: SymbolHandle) -> bool {
-        self.inherited_symbols
-            .get(symbol.arena_index() as usize)
-            .copied()
-            .unwrap_or(true)
+        !matches!(
+            self.inherited_symbols.get(symbol.arena_index() as usize),
+            Some(false)
+        )
     }
 
     /*

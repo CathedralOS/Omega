@@ -1054,10 +1054,10 @@ impl SymbolTable {
     }
 
     fn inherited_symbol_is_selected(&self, symbol: SymbolHandle) -> bool {
-        self.inherited_symbols
-            .get(symbol.arena_index() as usize)
-            .copied()
-            .unwrap_or(true)
+        !matches!(
+            self.inherited_symbols.get(symbol.arena_index() as usize),
+            Some(false)
+        )
     }
 
     /*

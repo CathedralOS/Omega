@@ -90,7 +90,7 @@ machine copy_bytes(
             dst[base + i] = src[i];
             copy_bytes(dst, base, src, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -187,7 +187,7 @@ public machine loaded_sources_text_matches(
                     true -> eq_bytes(buf, base, expected, i + 1u64),
                     _ -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }

@@ -197,14 +197,14 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
     }
 
     fn geometry(&self) -> Result<psi_target_layouts::TargetLayoutGeometry<'_>, String> {
-        match &self.layouts {
-            Some(layouts) => layouts
-                .geometry(self.artifact)
-                .map_err(|error| error.to_string()),
-            None => Ok(psi_target_layouts::TargetLayoutGeometry::unscoped(
+        let Some(layouts) = &self.layouts else {
+            return Ok(psi_target_layouts::TargetLayoutGeometry::unscoped(
                 self.artifact,
-            )),
-        }
+            ));
+        };
+        layouts
+            .geometry(self.artifact)
+            .map_err(|error| error.to_string())
     }
 
     pub fn with_application_roots(
@@ -631,21 +631,30 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
     }
 
     pub fn extent(&self, application: ScalarApplicationId) -> Result<Option<u64>, String> {
-        match self.value(application)? {
-            None => Ok(None),
-            Some(TerminalScalarValue::Integer {
+        let Some(value) = self.value(application)? else {
+            return Ok(None);
+        };
+        match value {
+            TerminalScalarValue::Integer {
                 value: IntegerValue::Unsigned(value),
                 ..
-            }) => u64::try_from(value)
+            } => u64::try_from(value)
                 .map(Some)
                 .map_err(|_| "array extent exceeds u64".into()),
-            Some(TerminalScalarValue::Integer {
+            TerminalScalarValue::Integer {
                 value: IntegerValue::Signed(value),
                 ..
-            }) => u64::try_from(value)
+            } => u64::try_from(value)
                 .map(Some)
                 .map_err(|_| "array extent is negative or exceeds u64".into()),
-            Some(_) => Err("array extent requires an integer result".into()),
+            TerminalScalarValue::BooleanBits(..)
+            | TerminalScalarValue::WideInteger { .. }
+            | TerminalScalarValue::IeeeFloat(_)
+            | TerminalScalarValue::Callable { .. }
+            | TerminalScalarValue::HostAddress { .. }
+            | TerminalScalarValue::UndeterminedNaN(_) => {
+                Err("array extent requires an integer result".into())
+            }
         }
     }
 

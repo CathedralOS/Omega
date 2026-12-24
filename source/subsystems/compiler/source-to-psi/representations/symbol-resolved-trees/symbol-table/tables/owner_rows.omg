@@ -126,7 +126,7 @@ machine osr_slice_shift_right(
             rows[cur] = rows[cur - 1u64];
             osr_slice_shift_right(rows, pos, cur - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -233,7 +233,7 @@ public machine osr_is_sorted_valid_slice(
                     _ -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

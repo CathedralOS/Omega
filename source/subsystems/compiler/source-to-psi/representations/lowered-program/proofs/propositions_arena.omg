@@ -112,7 +112,7 @@ machine pa_clear_buckets(
             idx.buckets[i] = PA_EMPTY_SLOT;
             pa_clear_buckets(idx, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -359,7 +359,7 @@ machine pa_slice_eq_loop(
                 _ -> pa_slice_eq_loop(blk, start, elems, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -428,7 +428,7 @@ machine pa_copy_elems(
             blk.elements[dst_start + i] = elems[i];
             pa_copy_elems(blk, dst_start, elems, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -618,7 +618,7 @@ machine po_push_children_rev(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 

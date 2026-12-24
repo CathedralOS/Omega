@@ -409,7 +409,7 @@ public machine validate_product_declaration_request_shape(
                     }
                 }
             },
-            _ -> SHAPE_OK
+            false -> SHAPE_OK
         }
     }
 }

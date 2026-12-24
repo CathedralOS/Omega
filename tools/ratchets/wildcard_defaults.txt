@@ -41,7 +41,3 @@
 1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/crash_routes.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/scalar_operations.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/values/collection_views.omg
-1 source/subsystems/compiler/source-to-psi/representations/provider-choice-inputs/provider_choice_inputs.omg
-1 source/subsystems/compiler/source-to-psi/representations/syntax-trees/names/display_and_root_bindings/operator_display.omg
-5 source/subsystems/compiler/source-to-psi/representations/tokens/compact.omg
-2 source/subsystems/compiler/source-to-psi/representations/tokens/punctuation.omg

@@ -128,37 +128,37 @@ public machine tp_rewind(
         true -> {
             tp.alias_header_count = ckpt.alias_header_count;
         },
-        _ -> {}
+        false -> {}
     };
     match ckpt.generic_origin_count <= tp.generic_origin_count {
         true -> {
             tp.generic_origin_count = ckpt.generic_origin_count;
         },
-        _ -> {}
+        false -> {}
     };
     match ckpt.type_alias_app_count <= tp.type_alias_app_count {
         true -> {
             tp.type_alias_app_count = ckpt.type_alias_app_count;
         },
-        _ -> {}
+        false -> {}
     };
     match ckpt.operand_owner_count <= tp.operand_owner_count {
         true -> {
             tp.operand_owner_count = ckpt.operand_owner_count;
         },
-        _ -> {}
+        false -> {}
     };
     match ckpt.pending_const_arg_count <= tp.pending_const_arg_count {
         true -> {
             tp.pending_const_arg_count = ckpt.pending_const_arg_count;
         },
-        _ -> {}
+        false -> {}
     };
     match ckpt.const_norm_count <= tp.const_norm_count {
         true -> {
             tp.const_norm_count = ckpt.const_norm_count;
         },
-        _ -> {}
+        false -> {}
     };
 }
 
@@ -255,7 +255,7 @@ public machine tp_retain_alias_header_ref(
                 refs[slot_index] = refs[prev_slot];
                 shift_right(refs, target_slot, prev_slot)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -555,7 +555,7 @@ public machine tp_retain_operand_owner(
                         true -> {
                             tp.operand_owners[slot].declaration = TP_INVALID_HANDLE;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     TP_OK
                 },
@@ -629,7 +629,7 @@ public machine tp_remap_operand_owners(
     };
     match frontier < n {
         true -> step(@mutable tp.operand_owners[..], n, src_decls, dst_decls, map_len, frontier),
-        _ -> {}
+        false -> {}
     }
 
     machine lookup_mapped(
@@ -668,11 +668,11 @@ public machine tp_remap_operand_owners(
                         let mapped: u32 = lookup_mapped(src_decls, dst_decls, map_len, rows[row_index].declaration, 0u64);
                         rows[row_index].declaration = mapped;
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 step(rows, len, src_decls, dst_decls, map_len, row_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -932,7 +932,7 @@ public machine tp_replace_type_occurrence(
             true -> {
                 tp.operand_owners[dst_slot].active = false;
             },
-            _ -> {}
+            false -> {}
         };
         match src_slot < n {
             true -> {
@@ -950,7 +950,7 @@ public machine tp_replace_type_occurrence(
                     }
                 }
             },
-            _ -> TP_OK
+            false -> TP_OK
         }
     }
 
@@ -968,14 +968,14 @@ public machine tp_replace_type_occurrence(
         clear_generic_dest(@mutable tp.generic_origins[..], n, destination, 0u64);
         let s_closed: u8 = match closed_app != TP_INVALID_HANDLE {
             true -> append_generic(tp, APP_ORIGIN_CLOSED_INSTANCE, destination, closed_app),
-            _ -> TP_OK
+            false -> TP_OK
         };
         match s_closed != TP_OK {
             true -> s_closed,
             _ ->
                 match nested_app != TP_INVALID_HANDLE {
                     true -> append_generic(tp, APP_ORIGIN_NESTED_DATA, destination, nested_app),
-                    _ -> TP_OK
+                    false -> TP_OK
                 }
         }
     }
@@ -994,11 +994,11 @@ public machine tp_replace_type_occurrence(
                     true -> {
                         rows[row_index].active = false;
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 clear_generic_dest(rows, len, destination, row_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1039,7 +1039,7 @@ public machine tp_replace_type_occurrence(
             true -> {
                 tp.const_norm_rows[dst_slot].active = false;
             },
-            _ -> {}
+            false -> {}
         };
         match src_slot < n {
             true -> {
@@ -1061,7 +1061,7 @@ public machine tp_replace_type_occurrence(
                     }
                 }
             },
-            _ -> TP_OK
+            false -> TP_OK
         }
     }
 
@@ -1092,11 +1092,11 @@ public machine tp_replace_type_occurrence(
                     true -> {
                         rows[row_index].active = false;
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 clear_pending_dest(rows, len, destination, row_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1127,7 +1127,7 @@ public machine tp_replace_type_occurrence(
                     _ -> copy_pending_src(tp, orig_n, destination, source, row_index + 1u64)
                 }
             },
-            _ -> TP_OK
+            false -> TP_OK
         }
     }
 
@@ -1158,11 +1158,11 @@ public machine tp_replace_type_occurrence(
                     true -> {
                         rows[row_index].active = false;
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 clear_alias_dest(rows, len, destination, row_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1199,7 +1199,7 @@ public machine tp_replace_type_occurrence(
                     _ -> copy_alias_src(tp, orig_n, destination, source, row_index + 1u64)
                 }
             },
-            _ -> TP_OK
+            false -> TP_OK
         }
     }
 }

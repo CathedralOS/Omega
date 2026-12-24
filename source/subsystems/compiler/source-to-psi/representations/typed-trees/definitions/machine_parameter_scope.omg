@@ -40,7 +40,7 @@ machine mps_clear_flags_slice(
             flags[i] = false;
             mps_clear_flags_slice(flags, i + 1u64, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

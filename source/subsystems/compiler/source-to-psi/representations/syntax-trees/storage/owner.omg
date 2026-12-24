@@ -232,7 +232,7 @@ public machine validate_strict_generations(
                     _ -> check(gens, generation_index + 1u64, count, current_generation)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

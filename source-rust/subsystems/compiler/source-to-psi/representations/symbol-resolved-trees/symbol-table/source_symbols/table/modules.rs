@@ -311,13 +311,11 @@ impl SymbolTable {
     }
 
     pub(super) fn source_binding_is_selected(&self, binding: &SourceScopedTopLevelBinding) -> bool {
-        match self.sources.as_deref() {
-            Some(sources) => {
-                sources.source_is_selected(binding.reference_source)
-                    && sources.source_is_selected(binding.declaration_source)
-            }
-            None => true,
-        }
+        let Some(sources) = self.sources.as_deref() else {
+            return true;
+        };
+        sources.source_is_selected(binding.reference_source)
+            && sources.source_is_selected(binding.declaration_source)
     }
 
     /*

@@ -62,7 +62,7 @@ machine mcr_is_sorted(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 

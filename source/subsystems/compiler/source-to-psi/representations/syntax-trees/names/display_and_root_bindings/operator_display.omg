@@ -95,6 +95,8 @@ public machine write_binary_operator(
     }
 }
 
+const UNARY_OPERATOR_BYTE_UNKNOWN: u8 = 0u8;
+
 // UnaryOperator tags: 0=BitwiseNot(~), 1=LogicalNot(!), 2=Dereference($).
 public machine unary_operator_byte(
     op: u8
@@ -103,7 +105,7 @@ public machine unary_operator_byte(
         0u8 -> 126u8,
         1u8 -> 33u8,
         2u8 -> 36u8,
-        _ -> 0u8
+        _ -> UNARY_OPERATOR_BYTE_UNKNOWN
     }
 }
 

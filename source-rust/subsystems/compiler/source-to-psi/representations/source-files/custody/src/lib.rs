@@ -258,15 +258,20 @@ pub mod source_identity {
             return false;
         };
         let mut parts = relative.components();
-        match parts.next() {
-            None => true,
-            Some(Component::Normal(namespace)) => {
+        let Some(part) = parts.next() else {
+            return true;
+        };
+        match part {
+            Component::Normal(namespace) => {
                 namespace.to_str().is_some_and(|name| {
                     name.bytes()
                         .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
                 }) && parts.as_path() == Path::new("mod.omg")
             }
-            _ => false,
+            Component::Prefix(_)
+            | Component::RootDir
+            | Component::CurDir
+            | Component::ParentDir => false,
         }
     }
 

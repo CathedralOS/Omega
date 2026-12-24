@@ -181,7 +181,7 @@ machine bytes_cmp(
             idx >= a.length ->
                 match a.length < b.length {
                     true -> 1u8,
-                    _ -> 0u8
+                    false -> 0u8
                 },
             idx >= b.length -> 2u8,
             a[idx] < b[idx] -> 1u8,
@@ -241,7 +241,7 @@ public machine build_provider_operator_family_coordinates(
                     _ -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -312,7 +312,7 @@ public machine build_provider_operator_family_coordinates(
                 sift_down_coords(coords, pool, heap_size, root_index);
                 build_coords_heap(coords, pool, heap_size, root_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -333,7 +333,7 @@ public machine build_provider_operator_family_coordinates(
                 sift_down_coords(coords, pool, last_index, 0u64);
                 extract_coords_heap(coords, pool, last_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -348,7 +348,7 @@ public machine build_provider_operator_family_coordinates(
                 build_coords_heap(coords, pool, count, count / 2u64);
                 extract_coords_heap(coords, pool, count);
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -369,7 +369,7 @@ public machine build_provider_operator_family_coordinates(
                     _ -> check_unique(coords, pool, i + 1u64)
                 }
             },
-            _ -> OP_FAM_OK
+            false -> OP_FAM_OK
         }
     }
 }

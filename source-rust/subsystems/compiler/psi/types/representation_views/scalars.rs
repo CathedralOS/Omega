@@ -219,7 +219,8 @@ pub fn reference_storage_view_is_compatible(stored: ScalarType, logical: ScalarT
         return match (stored.sign(), logical.sign()) {
             (IntegerSign::Signed, IntegerSign::Unsigned) => false,
             (IntegerSign::Unsigned, IntegerSign::Signed) => logical.bits() > stored.bits(),
-            _ => true,
+            (IntegerSign::Signed, IntegerSign::Signed)
+            | (IntegerSign::Unsigned, IntegerSign::Unsigned) => true,
         };
     }
     ScalarRepresentationViewPair::classify(stored, logical).is_some()

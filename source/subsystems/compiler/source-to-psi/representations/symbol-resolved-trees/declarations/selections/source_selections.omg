@@ -498,7 +498,7 @@ public machine ledger_replace_prefix_and_rebase_suffix(
                     }
                 }
             },
-            _ -> REBASE_OK
+            false -> REBASE_OK
         }
     }
 
@@ -515,7 +515,7 @@ public machine ledger_replace_prefix_and_rebase_suffix(
                 out[idx] = dst[idx];
                 copy_dest(dst, dst_len, out, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -544,7 +544,7 @@ public machine ledger_replace_prefix_and_rebase_suffix(
                 };
                 copy_suffix(ext_src, ext_dst, dest_frontier, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

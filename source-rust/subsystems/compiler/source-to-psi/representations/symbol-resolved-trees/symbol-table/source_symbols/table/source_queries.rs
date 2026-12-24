@@ -592,10 +592,10 @@ impl SymbolTable {
     /// Sorted toolchain source identity table matching
     /// `source_admission::source_identity::toolchain_source_identities(self.source_files())`.
     pub fn toolchain_source_identities(&self) -> Result<&[(SourceId, [u8; 32])], String> {
-        match &self.sources {
-            Some(sources) => sources.toolchain_source_identities(),
-            None => Ok(&[]),
-        }
+        let Some(sources) = &self.sources else {
+            return Ok(&[]);
+        };
+        sources.toolchain_source_identities()
     }
 
     /// Toolchain revision digest for one file in this symbol table.
