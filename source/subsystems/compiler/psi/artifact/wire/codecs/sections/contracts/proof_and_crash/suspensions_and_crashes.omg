@@ -1,0 +1,896 @@
+// Sections 7-9: suspension call sites & plans, scalar block invariants, and operation crash contracts.
+
+use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/declarations/places.omg;
+use codecs/sections/contracts/proof_and_crash/wire_helpers.omg as pc_wire;
+use codecs/sections/contracts/proof_and_crash_catalog.omg as cat_root;
+
+// ============================================================================
+// Section 7: Suspension call sites & plans (`suspension_wire.rs`)
+// ============================================================================
+
+machine decode_suspension_call_target(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let target_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        target_tag.status != |codec|::CODEC_OK -> target_tag.status,
+        target_tag.value == |cat_root|::TAG_SUSPENSION_TARGET_MACHINE || target_tag.value == |cat_root|::TAG_SUSPENSION_TARGET_BOUNDARY ->
+            |wire|::read_id(reader, bytes).status,
+        target_tag.value == |cat_root|::TAG_SUSPENSION_TARGET_DYNAMIC -> |pc_wire|::skip_fixed_bytes(reader, bytes, 8u64),
+        target_tag.value == |cat_root|::TAG_SUSPENSION_TARGET_CALLABLE -> {
+            let callee_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match callee_id.status != |codec|::CODEC_OK {
+                true -> callee_id.status,
+                false -> |wire|::read_id(reader, bytes).status
+            }
+        },
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+public machine decode_suspension_call_sites_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    site_index: u64,
+    site_count: u64,
+    previous_operation: u64,
+    previous_crossing: u64
+) -> u8
+    requires site_index <= site_count
+    terminates by site_count - site_index {
+    match site_index == site_count {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let operation_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let crossing_id: |wire|::ReadU64Result = match operation_id.status != |codec|::CODEC_OK {
+                true -> |wire|::ReadU64Result { status: operation_id.status, value: 0u64 },
+                false -> |wire|::read_id(reader, bytes)
+            };
+            transition {
+                crossing_id.status != |codec|::CODEC_OK -> crossing_id.status,
+                site_index > 0u64 && !|pc_wire|::pair_u64_strictly_greater(operation_id.value, crossing_id.value, previous_operation, previous_crossing) ->
+                    |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                _ -> {
+                    let target_status: u8 = decode_suspension_call_target(reader, bytes);
+                    let commitment_status: u8 = match target_status != |codec|::CODEC_OK {
+                        true -> target_status,
+                        false -> |pc_wire|::skip_fixed_bytes(reader, bytes, |cat_root|::DIGEST_BYTE_COUNT)
+                    };
+                    match commitment_status != |codec|::CODEC_OK {
+                        true -> commitment_status,
+                        false -> decode_suspension_call_sites_loop(reader, bytes, site_index + 1u64, site_count, operation_id.value, crossing_id.value)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_suspension_call_plans_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    plan_index: u64,
+    plan_count: u64,
+    previous_operation: u64,
+    previous_crossing: u64
+) -> u8
+    requires plan_index <= plan_count
+    terminates by plan_count - plan_index {
+    match plan_index == plan_count {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let operation_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let crossing_id: |wire|::ReadU64Result = match operation_id.status != |codec|::CODEC_OK {
+                true -> |wire|::ReadU64Result { status: operation_id.status, value: 0u64 },
+                false -> |wire|::read_id(reader, bytes)
+            };
+            transition {
+                crossing_id.status != |codec|::CODEC_OK -> crossing_id.status,
+                plan_index > 0u64 && !|pc_wire|::pair_u64_strictly_greater(operation_id.value, crossing_id.value, previous_operation, previous_crossing) ->
+                    |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                _ -> {
+                    let target_status: u8 = decode_suspension_call_target(reader, bytes);
+                    let live_value_count_declared: |wire|::ReadU32Result = match target_status != |codec|::CODEC_OK {
+                        true -> |wire|::ReadU32Result { status: target_status, value: 0u32 },
+                        false -> |wire|::read_u32(reader, bytes)
+                    };
+                    match live_value_count_declared.status != |codec|::CODEC_OK {
+                        true -> live_value_count_declared.status,
+                        false -> {
+                            let live_values: |cat_root|::ReadLiveValuesResult = decode_suspension_live_values(reader, bytes);
+                            match live_values.status != |codec|::CODEC_OK {
+                                true -> live_values.status,
+                                false -> {
+                                    let loans_status: u8 = |cat_root|::decode_suspension_loans(reader, bytes, live_values);
+                                    match loans_status != |codec|::CODEC_OK {
+                                        true -> loans_status,
+                                        false ->
+                                            decode_suspension_call_plans_loop(
+                                                reader,
+                                                bytes,
+                                                plan_index + 1u64,
+                                                plan_count,
+                                                operation_id.value,
+                                                crossing_id.value
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_arena_handle(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |cat_root|::ReadHandleResult {
+    let slot_result: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+    let generation_result: |wire|::ReadU32Result = match slot_result.status != |codec|::CODEC_OK {
+        true -> |wire|::ReadU32Result { status: slot_result.status, value: 0u32 },
+        false -> |wire|::read_u32(reader, bytes)
+    };
+    let canonical: bool8 = (slot_result.value == 0u32 && generation_result.value == 0u32) || (slot_result.value != 0u32 && generation_result.value == 1u32);
+    transition {
+        generation_result.status != |codec|::CODEC_OK ->
+            |cat_root|::ReadHandleResult {
+                status: generation_result.status,
+                slot: 0u32,
+                generation: 0u32,
+                is_valid: false
+            },
+        !canonical -> |cat_root|::ReadHandleResult {
+                status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                slot: 0u32,
+                generation: 0u32,
+                is_valid: false
+            },
+        _ ->
+            |cat_root|::ReadHandleResult {
+                status: |codec|::CODEC_OK,
+                slot: slot_result.value,
+                generation: generation_result.value,
+                is_valid: slot_result.value != 0u32
+            }
+    }
+}
+
+machine read_arena_span(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |cat_root|::ReadSpanHandleResult {
+    let start_handle: |cat_root|::ReadHandleResult = read_arena_handle(reader, bytes);
+    let count_result: |wire|::ReadU32Result = match start_handle.status != |codec|::CODEC_OK {
+        true -> |wire|::ReadU32Result { status: start_handle.status, value: 0u32 },
+        false -> |wire|::read_u32(reader, bytes)
+    };
+    let is_empty: bool8 = count_result.value == 0u32;
+    transition {
+        count_result.status != |codec|::CODEC_OK ->
+            |cat_root|::ReadSpanHandleResult {
+                status: count_result.status,
+                start_slot: 0u32,
+                count: 0u32,
+                is_empty: true
+            },
+        is_empty == start_handle.is_valid ->
+            |cat_root|::ReadSpanHandleResult {
+                status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                start_slot: 0u32,
+                count: 0u32,
+                is_empty: true
+            },
+        _ -> |cat_root|::ReadSpanHandleResult {
+                status: |codec|::CODEC_OK,
+                start_slot: start_handle.slot,
+                count: count_result.value,
+                is_empty: is_empty
+            }
+    }
+}
+
+machine span_fits_arena(
+    start_slot: u32,
+    span_count: u32,
+    arena_length: u64
+) -> bool8 {
+    transition {
+        span_count == 0u32 -> true,
+        start_slot == 0u32 -> false,
+        _ -> ((start_slot as u64) - 1u64) + (span_count as u64) <= arena_length
+    }
+}
+
+machine decode_suspension_live_values(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |cat_root|::ReadLiveValuesResult {
+    let value_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+    match value_count.status != |codec|::CODEC_OK {
+        true -> |cat_root|::ReadLiveValuesResult {
+                status: value_count.status,
+                live_value_count: 0u64,
+                any_retained: false,
+                max_retained_link_end: 0u64
+            },
+        false -> decode_suspension_live_values_loop(reader, bytes, 0u64, value_count.value, false, 0u64)
+    }
+}
+
+machine decode_suspension_live_values_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    value_index: u64,
+    value_count: u64,
+    any_retained: bool8,
+    max_retained_link_end: u64
+) -> |cat_root|::ReadLiveValuesResult
+    requires value_index <= value_count
+    terminates by value_count - value_index {
+    match value_index == value_count {
+        true ->
+            |cat_root|::ReadLiveValuesResult {
+                status: |codec|::CODEC_OK,
+                live_value_count: value_count,
+                any_retained: any_retained,
+                max_retained_link_end: max_retained_link_end
+            },
+        false -> {
+            let place_status: u8 = decode_suspension_place(reader, bytes);
+            let value_type_status: u8 = match place_status != |codec|::CODEC_OK {
+                true -> place_status,
+                false -> decode_suspension_value_type(reader, bytes)
+            };
+            let storage_tag: |wire|::ReadU8Result = match value_type_status != |codec|::CODEC_OK {
+                true -> |wire|::ReadU8Result { status: value_type_status, value: 0u8 },
+                false -> |wire|::read_u8(reader, bytes)
+            };
+            transition {
+                storage_tag.status != |codec|::CODEC_OK ->
+                    |cat_root|::ReadLiveValuesResult {
+                        status: storage_tag.status,
+                        live_value_count: 0u64,
+                        any_retained: false,
+                        max_retained_link_end: 0u64
+                    },
+                storage_tag.value < |cat_root|::TAG_SUSPENSION_STORAGE_PARAMETER || storage_tag.value > |cat_root|::TAG_SUSPENSION_STORAGE_CALL_ARGUMENT ->
+                    |cat_root|::ReadLiveValuesResult {
+                        status: |codec|::CODEC_ERR_INVALID_TAG,
+                        live_value_count: 0u64,
+                        any_retained: false,
+                        max_retained_link_end: 0u64
+                    },
+                _ -> {
+                    let claim_count_declared: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                    let claims_status: u8 = match claim_count_declared.status != |codec|::CODEC_OK {
+                        true -> claim_count_declared.status,
+                        false -> decode_strictly_increasing_id_list(reader, bytes)
+                    };
+                    let loans_tag: |wire|::ReadU8Result = match claims_status != |codec|::CODEC_OK {
+                        true -> |wire|::ReadU8Result { status: claims_status, value: 0u8 },
+                        false -> |wire|::read_u8(reader, bytes)
+                    };
+                    transition {
+                        loans_tag.status != |codec|::CODEC_OK ->
+                            |cat_root|::ReadLiveValuesResult {
+                                status: loans_tag.status,
+                                live_value_count: 0u64,
+                                any_retained: false,
+                                max_retained_link_end: 0u64
+                            },
+                        loans_tag.value == |cat_root|::TAG_SUSPENSION_VALUE_LOANS_UNRESOLVED || loans_tag.value == |cat_root|::TAG_SUSPENSION_VALUE_LOANS_VIEW_FREE ->
+                            decode_suspension_live_values_loop(reader, bytes, value_index + 1u64, value_count, any_retained, max_retained_link_end),
+                        loans_tag.value == |cat_root|::TAG_SUSPENSION_VALUE_LOANS_RETAINED -> {
+                            let links_span: |cat_root|::ReadSpanHandleResult = read_arena_span(reader, bytes);
+                            transition {
+                                links_span.status != |codec|::CODEC_OK ->
+                                    |cat_root|::ReadLiveValuesResult {
+                                        status: links_span.status,
+                                        live_value_count: 0u64,
+                                        any_retained: false,
+                                        max_retained_link_end: 0u64
+                                    },
+                                links_span.is_empty || links_span.start_slot == 0u32 ->
+                                    |cat_root|::ReadLiveValuesResult {
+                                        status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                                        live_value_count: 0u64,
+                                        any_retained: false,
+                                        max_retained_link_end: 0u64
+                                    },
+                                _ -> {
+                                    let link_end: u64 = ((links_span.start_slot as u64) - 1u64) + (links_span.count as u64);
+                                    let updated_max: u64 = match link_end > max_retained_link_end {
+                                        true -> link_end,
+                                        false -> max_retained_link_end
+                                    };
+                                    decode_suspension_live_values_loop(reader, bytes, value_index + 1u64, value_count, true, updated_max)
+                                }
+                            }
+                        },
+                        _ ->
+                            |cat_root|::ReadLiveValuesResult {
+                                status: |codec|::CODEC_ERR_INVALID_TAG,
+                                live_value_count: 0u64,
+                                any_retained: false,
+                                max_retained_link_end: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decode_suspension_place(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let place_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        place_tag.status != |codec|::CODEC_OK -> place_tag.status,
+        place_tag.value == |cat_root|::TAG_SUSPENSION_PLACE_SCALAR -> |wire|::read_id(reader, bytes).status,
+        place_tag.value == |cat_root|::TAG_SUSPENSION_PLACE_STRUCTURAL -> |pc_wire|::decode_structural_argument(reader, bytes),
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+machine decode_suspension_value_type(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let type_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        type_tag.status != |codec|::CODEC_OK -> type_tag.status,
+        type_tag.value == |cat_root|::TAG_SUSPENSION_TYPE_SCALAR -> |places|::decode_scalar_type_wire(reader, bytes).status,
+        type_tag.value == |cat_root|::TAG_SUSPENSION_TYPE_STRUCTURAL -> |wire|::read_id(reader, bytes).status,
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+machine decode_strictly_increasing_id_list(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let id_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
+    match id_count.status != |codec|::CODEC_OK {
+        true -> id_count.status,
+        false -> decode_strictly_increasing_ids_loop(reader, bytes, 0u64, id_count.value, 0u64)
+    }
+}
+
+machine decode_strictly_increasing_ids_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    id_index: u64,
+    id_count: u64,
+    previous_id: u64
+) -> u8
+    requires id_index <= id_count
+    terminates by id_count - id_index {
+    match id_index == id_count {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let current: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            transition {
+                current.status != |codec|::CODEC_OK -> current.status,
+                id_index > 0u64 && current.value <= previous_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                _ -> decode_strictly_increasing_ids_loop(reader, bytes, id_index + 1u64, id_count, current.value)
+            }
+        }
+    }
+}
+
+public machine decode_handle_stream(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    handle_index: u64,
+    handle_count: u64
+) -> u8
+    requires handle_index <= handle_count
+    terminates by handle_count - handle_index {
+    match handle_index == handle_count {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let handle: |cat_root|::ReadHandleResult = read_arena_handle(reader, bytes);
+            match handle.status != |codec|::CODEC_OK {
+                true -> handle.status,
+                false -> decode_handle_stream(reader, bytes, handle_index + 1u64, handle_count)
+            }
+        }
+    }
+}
+
+public machine validate_handle_stream_targets(
+    bytes: @[u8],
+    start_offset: u64,
+    handle_count: u64,
+    target_arena_length: u64
+) -> u8 {
+    mutable scan_reader: |wire|::WireReader = |wire|::WireReader { offset: start_offset };
+    validate_handle_targets_loop(@mutable scan_reader, bytes, 0u64, handle_count, target_arena_length)
+}
+
+machine validate_handle_targets_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    handle_index: u64,
+    handle_count: u64,
+    target_arena_length: u64
+) -> u8
+    requires handle_index <= handle_count
+    terminates by handle_count - handle_index {
+    match handle_index == handle_count {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let handle: |cat_root|::ReadHandleResult = read_arena_handle(reader, bytes);
+            transition {
+                handle.status != |codec|::CODEC_OK -> handle.status,
+                !handle.is_valid || (handle.slot as u64) > target_arena_length -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                _ -> validate_handle_targets_loop(reader, bytes, handle_index + 1u64, handle_count, target_arena_length)
+            }
+        }
+    }
+}
+
+public machine decode_suspension_loan_occurrences(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    loan_index: u64,
+    loan_count: u64,
+    path_length: u64,
+    supplier_links_length: u64,
+    input_links_length: u64,
+    live_value_count: u64
+) -> u8
+    requires loan_index <= loan_count
+    terminates by loan_count - loan_index {
+    match loan_index == loan_count {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let capture: |cat_root|::ReadLoanCaptureResult = decode_loan_capture(reader, bytes);
+            let backing: |cat_root|::ReadLoanBackingResult = match capture.status != |codec|::CODEC_OK {
+                true ->
+                    |cat_root|::ReadLoanBackingResult {
+                        status: capture.status,
+                        tag: 0u8,
+                        live_value: 0u32,
+                        output_loan_slot: 0u32,
+                        output_loan_valid: false
+                    },
+                false -> decode_loan_backing(reader, bytes)
+            };
+            let resource: |wire|::ReadU8Result = match backing.status != |codec|::CODEC_OK {
+                true -> |wire|::ReadU8Result { status: backing.status, value: 0u8 },
+                false -> |wire|::read_u8(reader, bytes)
+            };
+            transition {
+                resource.status != |codec|::CODEC_OK -> resource.status,
+                resource.value > |cat_root|::TAG_LOAN_RESOURCE_DESCRIPTOR_TRANSFER -> |codec|::CODEC_ERR_INVALID_TAG,
+                _ -> {
+                    let parent: |cat_root|::ReadHandleResult = read_arena_handle(reader, bytes);
+                    let suppliers: |cat_root|::ReadSpanHandleResult = match parent.status != |codec|::CODEC_OK {
+                        true -> |cat_root|::ReadSpanHandleResult {
+                                status: parent.status,
+                                start_slot: 0u32,
+                                count: 0u32,
+                                is_empty: true
+                            },
+                        false -> read_arena_span(reader, bytes)
+                    };
+                    let inputs: |cat_root|::ReadSpanHandleResult = match suppliers.status != |codec|::CODEC_OK {
+                        true -> |cat_root|::ReadSpanHandleResult {
+                                status: suppliers.status,
+                                start_slot: 0u32,
+                                count: 0u32,
+                                is_empty: true
+                            },
+                        false -> read_arena_span(reader, bytes)
+                    };
+                    let access_status: u8 = match inputs.status != |codec|::CODEC_OK {
+                        true -> inputs.status,
+                        false -> |pc_wire|::decode_access_mode(reader, bytes)
+                    };
+                    let active_at_call: |wire|::ReadBoolResult = match access_status != |codec|::CODEC_OK {
+                        true -> |wire|::ReadBoolResult { status: access_status, value: false },
+                        false -> |wire|::read_bool(reader, bytes)
+                    };
+                    transition {
+                        active_at_call.status != |codec|::CODEC_OK -> active_at_call.status,
+                        !loan_coordinates_valid(capture, backing, resource.value, parent, suppliers, inputs, active_at_call.value, path_length, supplier_links_length, input_links_length, loan_count, live_value_count) ->
+                            |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
+                        _ ->
+                            decode_suspension_loan_occurrences(
+                                reader,
+                                bytes,
+                                loan_index + 1u64,
+                                loan_count,
+                                path_length,
+                                supplier_links_length,
+                                input_links_length,
+                                live_value_count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decode_loan_capture(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |cat_root|::ReadLoanCaptureResult {
+    let capture_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        capture_tag.status != |codec|::CODEC_OK ->
+            |cat_root|::ReadLoanCaptureResult {
+                status: capture_tag.status,
+                tag: 0u8,
+                live_value: 0u32,
+                path_start_slot: 0u32,
+                path_count: 0u32,
+                has_path: false
+            },
+        capture_tag.value == |cat_root|::TAG_LOAN_CAPTURE_UNRESOLVED || capture_tag.value == |cat_root|::TAG_LOAN_CAPTURE_INPUT_DEPENDENCIES || capture_tag.value == |cat_root|::TAG_LOAN_CAPTURE_DESCRIPTOR_TRANSFER ->
+            |cat_root|::ReadLoanCaptureResult {
+                status: |codec|::CODEC_OK,
+                tag: capture_tag.value,
+                live_value: 0u32,
+                path_start_slot: 0u32,
+                path_count: 0u32,
+                has_path: false
+            },
+        capture_tag.value == |cat_root|::TAG_LOAN_CAPTURE_REFERENCE -> {
+            let formation_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let carrier_id: |wire|::ReadU64Result = match formation_id.status != |codec|::CODEC_OK {
+                true -> |wire|::ReadU64Result { status: formation_id.status, value: 0u64 },
+                false -> |wire|::read_id(reader, bytes)
+            };
+            let source_id: |wire|::ReadU64Result = match carrier_id.status != |codec|::CODEC_OK {
+                true -> |wire|::ReadU64Result { status: carrier_id.status, value: 0u64 },
+                false -> |wire|::read_id(reader, bytes)
+            };
+            let access_status: u8 = match source_id.status != |codec|::CODEC_OK {
+                true -> source_id.status,
+                false -> |pc_wire|::decode_access_mode(reader, bytes)
+            };
+            match access_status != |codec|::CODEC_OK {
+                true ->
+                    |cat_root|::ReadLoanCaptureResult {
+                        status: access_status,
+                        tag: 0u8,
+                        live_value: 0u32,
+                        path_start_slot: 0u32,
+                        path_count: 0u32,
+                        has_path: false
+                    },
+                false -> {
+                    let source_path: |cat_root|::ReadSpanHandleResult = read_arena_span(reader, bytes);
+                    |cat_root|::ReadLoanCaptureResult {
+                        status: source_path.status,
+                        tag: |cat_root|::TAG_LOAN_CAPTURE_REFERENCE,
+                        live_value: 0u32,
+                        path_start_slot: source_path.start_slot,
+                        path_count: source_path.count,
+                        has_path: true
+                    }
+                }
+            }
+        },
+        capture_tag.value == |cat_root|::TAG_LOAN_CAPTURE_RETAINED_VALUE -> {
+            let live_value: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            match live_value.status != |codec|::CODEC_OK {
+                true ->
+                    |cat_root|::ReadLoanCaptureResult {
+                        status: live_value.status,
+                        tag: 0u8,
+                        live_value: 0u32,
+                        path_start_slot: 0u32,
+                        path_count: 0u32,
+                        has_path: false
+                    },
+                false -> {
+                    let path_span: |cat_root|::ReadSpanHandleResult = read_arena_span(reader, bytes);
+                    |cat_root|::ReadLoanCaptureResult {
+                        status: path_span.status,
+                        tag: |cat_root|::TAG_LOAN_CAPTURE_RETAINED_VALUE,
+                        live_value: live_value.value,
+                        path_start_slot: path_span.start_slot,
+                        path_count: path_span.count,
+                        has_path: true
+                    }
+                }
+            }
+        },
+        capture_tag.value == |cat_root|::TAG_LOAN_CAPTURE_COMPLETED_OUTPUT || capture_tag.value == |cat_root|::TAG_LOAN_CAPTURE_CALL_INPUT -> {
+            let call_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let argument_status: u8 = match call_id.status != |codec|::CODEC_OK {
+                true -> call_id.status,
+                false -> |pc_wire|::decode_structural_argument(reader, bytes)
+            };
+            match argument_status != |codec|::CODEC_OK {
+                true ->
+                    |cat_root|::ReadLoanCaptureResult {
+                        status: argument_status,
+                        tag: 0u8,
+                        live_value: 0u32,
+                        path_start_slot: 0u32,
+                        path_count: 0u32,
+                        has_path: false
+                    },
+                false -> {
+                    let path_span: |cat_root|::ReadSpanHandleResult = read_arena_span(reader, bytes);
+                    let tail_status: u8 = match path_span.status != |codec|::CODEC_OK {
+                        true -> path_span.status,
+                        false ->
+                            match capture_tag.value == |cat_root|::TAG_LOAN_CAPTURE_CALL_INPUT {
+                                true -> |wire|::read_bool(reader, bytes).status,
+                                false -> |codec|::CODEC_OK
+                            }
+                    };
+                    |cat_root|::ReadLoanCaptureResult {
+                        status: tail_status,
+                        tag: capture_tag.value,
+                        live_value: 0u32,
+                        path_start_slot: path_span.start_slot,
+                        path_count: path_span.count,
+                        has_path: true
+                    }
+                }
+            }
+        },
+        _ ->
+            |cat_root|::ReadLoanCaptureResult {
+                status: |codec|::CODEC_ERR_INVALID_TAG,
+                tag: 0u8,
+                live_value: 0u32,
+                path_start_slot: 0u32,
+                path_count: 0u32,
+                has_path: false
+            }
+    }
+}
+
+machine decode_loan_backing(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |cat_root|::ReadLoanBackingResult {
+    let backing_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        backing_tag.status != |codec|::CODEC_OK ->
+            |cat_root|::ReadLoanBackingResult {
+                status: backing_tag.status,
+                tag: 0u8,
+                live_value: 0u32,
+                output_loan_slot: 0u32,
+                output_loan_valid: false
+            },
+        backing_tag.value == |cat_root|::TAG_LOAN_BACKING_UNRESOLVED || backing_tag.value == |cat_root|::TAG_LOAN_BACKING_INPUT_DEPENDENCIES || backing_tag.value == |cat_root|::TAG_LOAN_BACKING_CAPTURED_INPUT ->
+            |cat_root|::ReadLoanBackingResult {
+                status: |codec|::CODEC_OK,
+                tag: backing_tag.value,
+                live_value: 0u32,
+                output_loan_slot: 0u32,
+                output_loan_valid: false
+            },
+        backing_tag.value == |cat_root|::TAG_LOAN_BACKING_RETAINED_OWNER -> {
+            let live_value: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            |cat_root|::ReadLoanBackingResult {
+                status: live_value.status,
+                tag: |cat_root|::TAG_LOAN_BACKING_RETAINED_OWNER,
+                live_value: live_value.value,
+                output_loan_slot: 0u32,
+                output_loan_valid: false
+            }
+        },
+        backing_tag.value == |cat_root|::TAG_LOAN_BACKING_INCOMING_REFERENT -> {
+            let argument_status: u8 = |pc_wire|::decode_structural_argument(reader, bytes);
+            |cat_root|::ReadLoanBackingResult {
+                status: argument_status,
+                tag: |cat_root|::TAG_LOAN_BACKING_INCOMING_REFERENT,
+                live_value: 0u32,
+                output_loan_slot: 0u32,
+                output_loan_valid: false
+            }
+        },
+        backing_tag.value == |cat_root|::TAG_LOAN_BACKING_COMPLETED_OUTPUT -> {
+            let loan_handle: |cat_root|::ReadHandleResult = read_arena_handle(reader, bytes);
+            |cat_root|::ReadLoanBackingResult {
+                status: loan_handle.status,
+                tag: |cat_root|::TAG_LOAN_BACKING_COMPLETED_OUTPUT,
+                live_value: 0u32,
+                output_loan_slot: loan_handle.slot,
+                output_loan_valid: loan_handle.is_valid
+            }
+        },
+        _ ->
+            |cat_root|::ReadLoanBackingResult {
+                status: |codec|::CODEC_ERR_INVALID_TAG,
+                tag: 0u8,
+                live_value: 0u32,
+                output_loan_slot: 0u32,
+                output_loan_valid: false
+            }
+    }
+}
+
+machine loan_coordinates_valid(
+    capture: |cat_root|::ReadLoanCaptureResult,
+    backing: |cat_root|::ReadLoanBackingResult,
+    resource: u8,
+    parent: |cat_root|::ReadHandleResult,
+    suppliers: |cat_root|::ReadSpanHandleResult,
+    inputs: |cat_root|::ReadSpanHandleResult,
+    active_at_call: bool8,
+    path_length: u64,
+    supplier_links_length: u64,
+    input_links_length: u64,
+    loan_count: u64,
+    live_value_count: u64
+) -> bool8 {
+    let basic_bounds_ok: bool8 = (!parent.is_valid || (parent.slot as u64) <= loan_count) && span_fits_arena(
+        suppliers.start_slot,
+        suppliers.count,
+        supplier_links_length
+    ) && span_fits_arena(inputs.start_slot, inputs.count, input_links_length) && (!capture.has_path || span_fits_arena(
+        capture.path_start_slot,
+        capture.path_count,
+        path_length
+    )) && (capture.tag != |cat_root|::TAG_LOAN_CAPTURE_RETAINED_VALUE || (capture.live_value as u64) < live_value_count);
+
+    let incoming_ok: bool8 = resource != |cat_root|::TAG_LOAN_RESOURCE_INCOMING_REFERENCE || (capture.tag == |cat_root|::TAG_LOAN_CAPTURE_RETAINED_VALUE
+        && backing.tag == |cat_root|::TAG_LOAN_BACKING_INCOMING_REFERENT && !parent.is_valid && suppliers.is_empty && active_at_call);
+
+    let role_ok: bool8 = loan_role_valid(capture.tag, backing.tag, resource, parent.is_valid, suppliers.is_empty, inputs.is_empty, active_at_call);
+
+    let backing_ok: bool8 = (backing.tag != |cat_root|::TAG_LOAN_BACKING_INPUT_DEPENDENCIES || resource == |cat_root|::TAG_LOAN_RESOURCE_LIFETIME_DEPENDENCY)
+        && (backing.tag != |cat_root|::TAG_LOAN_BACKING_CAPTURED_INPUT || (!active_at_call && capture.tag == |cat_root|::TAG_LOAN_CAPTURE_CALL_INPUT
+        && (resource == |cat_root|::TAG_LOAN_RESOURCE_OUTPUT_INPUT || resource == |cat_root|::TAG_LOAN_RESOURCE_DIRECT_ROOT || resource == |cat_root|::TAG_LOAN_RESOURCE_REBORROW
+        || resource == |cat_root|::TAG_LOAN_RESOURCE_DESCRIPTOR_TRANSFER))) && (backing.tag != |cat_root|::TAG_LOAN_BACKING_COMPLETED_OUTPUT || (backing.output_loan_valid
+        && (backing.output_loan_slot as u64) <= loan_count)) && (backing.tag != |cat_root|::TAG_LOAN_BACKING_RETAINED_OWNER || (backing.live_value as u64) < live_value_count);
+
+    basic_bounds_ok && incoming_ok && role_ok && backing_ok
+}
+
+machine loan_role_valid(
+    capture_tag: u8,
+    backing_tag: u8,
+    resource: u8,
+    parent_valid: bool8,
+    suppliers_empty: bool8,
+    inputs_empty: bool8,
+    active_at_call: bool8
+) -> bool8 {
+    transition {
+        resource == |cat_root|::TAG_LOAN_RESOURCE_COMPLETED_OUTPUT ->
+            (capture_tag == |cat_root|::TAG_LOAN_CAPTURE_COMPLETED_OUTPUT && backing_tag == |cat_root|::TAG_LOAN_BACKING_COMPLETED_OUTPUT && !parent_valid),
+        resource == |cat_root|::TAG_LOAN_RESOURCE_LIFETIME_DEPENDENCY ->
+            (capture_tag == |cat_root|::TAG_LOAN_CAPTURE_INPUT_DEPENDENCIES && backing_tag == |cat_root|::TAG_LOAN_BACKING_INPUT_DEPENDENCIES && !parent_valid),
+        resource == |cat_root|::TAG_LOAN_RESOURCE_OUTPUT_INPUT ->
+            (capture_tag == |cat_root|::TAG_LOAN_CAPTURE_CALL_INPUT && !parent_valid && inputs_empty && !active_at_call),
+        resource == |cat_root|::TAG_LOAN_RESOURCE_DESCRIPTOR_TRANSFER ->
+            (capture_tag == |cat_root|::TAG_LOAN_CAPTURE_DESCRIPTOR_TRANSFER || capture_tag == |cat_root|::TAG_LOAN_CAPTURE_RETAINED_VALUE || capture_tag == |cat_root|::TAG_LOAN_CAPTURE_CALL_INPUT)
+                && !parent_valid && !suppliers_empty && inputs_empty,
+        _ -> inputs_empty
+    }
+}
+
+public machine decode_scalar_block_arrivals_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    arrival_index: u64,
+    arrival_count: u64,
+    previous_edge: u64
+) -> u8
+    requires arrival_index <= arrival_count
+    terminates by arrival_count - arrival_index {
+    match arrival_index == arrival_count {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let obligation_id: |wire|::ReadU64Result = match edge_id.status != |codec|::CODEC_OK {
+                true -> |wire|::ReadU64Result { status: edge_id.status, value: 0u64 },
+                false -> |wire|::read_id(reader, bytes)
+            };
+            transition {
+                obligation_id.status != |codec|::CODEC_OK -> obligation_id.status,
+                arrival_index > 0u64 && edge_id.value <= previous_edge -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                _ -> decode_scalar_block_arrivals_loop(reader, bytes, arrival_index + 1u64, arrival_count, edge_id.value)
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Section 9: Operation crash contracts (`operation_crash_contract_wire.rs`)
+// ============================================================================
+
+public machine decode_operation_crash_contracts_rows_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    out_rows: @mutable [|cat_root|::OperationCrashContractRow],
+    index_rows: bool8,
+    contract_index: u64,
+    contract_count: u64,
+    previous_machine: u64,
+    previous_operation: u64
+) -> u8
+    requires contract_index <= contract_count && (!index_rows || contract_count <= out_rows.length)
+    terminates by contract_count - contract_index {
+    match contract_index == contract_count {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            mutable row: |cat_root|::OperationCrashContractRow;
+            let status: u8 = decode_operation_crash_contract_row(reader, bytes, @mutable row);
+            transition {
+                status != |codec|::CODEC_OK -> status,
+                contract_index > 0u64 && !|pc_wire|::pair_u64_strictly_greater(row.machine_id, row.operation_id, previous_machine, previous_operation) ->
+                    |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                _ -> {
+                    match index_rows {
+                        true -> {
+                            out_rows[contract_index] = row;
+                        },
+                        false -> {}
+                    };
+                    decode_operation_crash_contracts_rows_loop(
+                        reader,
+                        bytes,
+                        out_rows,
+                        index_rows,
+                        contract_index + 1u64,
+                        contract_count,
+                        row.machine_id,
+                        row.operation_id
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine decode_operation_crash_contract_row(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    row: @mutable |cat_root|::OperationCrashContractRow
+) -> u8 {
+    let start_offset: u64 = reader.offset;
+    let machine_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let operation_id: |wire|::ReadU64Result = match machine_id.status != |codec|::CODEC_OK {
+        true -> |wire|::ReadU64Result { status: machine_id.status, value: 0u64 },
+        false -> |wire|::read_id(reader, bytes)
+    };
+    match operation_id.status != |codec|::CODEC_OK {
+        true -> operation_id.status,
+        false -> {
+            // `canonical_order.rs`: published_routes must be non-empty.
+            let published: |wire|::ReadU64Result = |routes|::read(reader, bytes);
+            transition {
+                published.status != |codec|::CODEC_OK -> published.status,
+                published.value == 0 -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                _ -> {
+                    let continuations: |wire|::ReadU64Result = |routes|::read(reader, bytes);
+                    match continuations.status != |codec|::CODEC_OK {
+                        true -> continuations.status,
+                        false -> {
+                            row.start_offset = start_offset;
+                            row.end_offset = reader.offset;
+                            row.machine_id = machine_id.value;
+                            row.operation_id = operation_id.value;
+                            row.published_bucket_count = published.value;
+                            row.continuation_bucket_count = continuations.value;
+                            |codec|::CODEC_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
