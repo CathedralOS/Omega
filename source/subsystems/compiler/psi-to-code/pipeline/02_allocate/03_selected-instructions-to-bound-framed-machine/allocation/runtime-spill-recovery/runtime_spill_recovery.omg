@@ -4,6 +4,7 @@
 // - `runtime_spill_recovery.omg`: entry facade
 // - `candidates.omg`, `frontier.omg`, `next_use.omg`, `traffic.omg`, `uses.omg`: spill recovery candidate, frontier, next-use, and traffic analysis
 
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {wire}/codec_bytes.omg as cb;
 use candidates.omg as cand;
 use frontier.omg as fr;
@@ -49,18 +50,6 @@ public machine spill_recovery_collect_natural_loop_latches_csr(
 }
 
 // 2. frontier.omg
-public machine spill_recovery_find_shortage_clique(
-    adjacency: @[u64],
-    peer_count: u64,
-    seeds: @[u64],
-    seed_count: u64,
-    capacity: u64,
-    out_members: @mutable [u64]
-) -> u64
-    ensures result <= out_members.length {
-    |fr|::find_shortage_clique(adjacency, peer_count, seeds, seed_count, capacity, out_members)
-}
-
 public machine spill_recovery_find_shortage_clique_bitset(
     adj_words: @[u64],
     row_words: u64,
@@ -118,6 +107,7 @@ public machine spill_recovery_find_shortage_witness_bitset(
 }
 
 public machine spill_recovery_certify_shortage_bitset(
+    selected: |selections|::OptimizationSelections,
     domain_rows: @[|fr|::FrontierDomainRow],
     sorted_views: @[u32],
     edges: @[|fr|::FrontierEdge],
@@ -132,14 +122,20 @@ public machine spill_recovery_certify_shortage_bitset(
     seeds_scratch: @mutable [u64],
     witness_peers_scratch: @mutable [u64],
     cand_members_scratch: @mutable [u64],
+    eligible_words_scratch: @mutable [u64],
+    shortage_words_scratch: @mutable [u64],
+    cover_chosen_scratch: @mutable [u64],
     members_out: @mutable [u32],
     obstruction_out: @mutable [u32],
-    rematerialize_out: @mutable [u32]
+    rematerialize_out: @mutable [u32],
+    simultaneous_out: @mutable [u32]
 ) -> |fr|::ShortageCertificateSummary
     ensures result.member_count <= members_out.length
     ensures result.obstruction_count <= obstruction_out.length
-    ensures result.rematerialize_count <= rematerialize_out.length {
+    ensures result.rematerialize_count <= rematerialize_out.length
+    ensures result.simultaneous_count <= simultaneous_out.length {
     |fr|::certify_shortage_bitset(
+        selected,
         domain_rows,
         sorted_views,
         edges,
@@ -154,9 +150,13 @@ public machine spill_recovery_certify_shortage_bitset(
         seeds_scratch,
         witness_peers_scratch,
         cand_members_scratch,
+        eligible_words_scratch,
+        shortage_words_scratch,
+        cover_chosen_scratch,
         members_out,
         obstruction_out,
-        rematerialize_out
+        rematerialize_out,
+        simultaneous_out
     )
 }
 
