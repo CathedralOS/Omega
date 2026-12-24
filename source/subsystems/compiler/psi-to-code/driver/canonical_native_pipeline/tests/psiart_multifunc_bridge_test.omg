@@ -1336,9 +1336,15 @@ machine check_call(
             require_ok(image.text_byte_length >= 4 && patch <= image.text_byte_length - 4 && target < image.text_byte_length);
             require_ok(patch <= LAST_REL32 && image.text_file_offset <= LAST_REL32 - patch);
             let at: u64 = image.text_file_offset + patch;
-            require_ok(at <= LAST_REL32);
-            let delta: u64 = (bufs.image_output[at] as u64) | ((bufs.image_output[at + 1] as u64) <<% 8) | ((bufs.image_output[at + 2] as u64) <<% 16) | ((bufs.image_output[at + 3] as u64) <<% 24);
-            require_ok(target == ((patch +% 4 +% delta) & 4294967295u64));
+            transition at > LAST_REL32 {
+                true -> {
+                    crash Trap;
+                },
+                false -> {
+                    let delta: u64 = (bufs.image_output[at] as u64) | ((bufs.image_output[at + 1] as u64) <<% 8) | ((bufs.image_output[at + 2] as u64) <<% 16) | ((bufs.image_output[at + 3] as u64) <<% 24);
+                    require_ok(target == ((patch +% 4 +% delta) & 4294967295u64));
+                }
+            }
         }
     }
 }
