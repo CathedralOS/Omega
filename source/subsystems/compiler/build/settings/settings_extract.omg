@@ -64,7 +64,7 @@ machine bytes_eq(
 ) -> bool8 {
     transition left.length != right.length {
         true -> false,
-        _ -> walk(left, right, 0u64)
+        false -> walk(left, right, 0u64)
     }
 
     machine walk(
@@ -74,23 +74,27 @@ machine bytes_eq(
     ) -> bool8
         requires byte_index <= left.length && left.length == right.length
         terminates by left.length - byte_index {
-        transition {
-            left.length >= 8u64 && byte_index <= left.length - 8u64 ->
-                match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
-                    true -> walk(left, right, byte_index + 8u64),
-                    _ -> false
-                },
-            left.length >= 4u64 && byte_index <= left.length - 4u64 ->
-                match |byte_obs|::load_u32_le(left, byte_index) == |byte_obs|::load_u32_le(right, byte_index) {
-                    true -> walk(left, right, byte_index + 4u64),
-                    _ -> false
-                },
-            byte_index < left.length ->
-                match left[byte_index] == right[byte_index] {
-                    true -> walk(left, right, byte_index + 1u64),
-                    _ -> false
-                },
-            _ -> true
+        transition byte_index < left.length {
+            false -> true,
+            true -> {
+                transition {
+                    left.length >= 8u64 && byte_index <= left.length - 8u64 ->
+                        match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
+                            true -> walk(left, right, byte_index + 8u64),
+                            false -> false
+                        },
+                    left.length >= 4u64 && byte_index <= left.length - 4u64 ->
+                        match |byte_obs|::load_u32_le(left, byte_index) == |byte_obs|::load_u32_le(right, byte_index) {
+                            true -> walk(left, right, byte_index + 4u64),
+                            false -> false
+                        },
+                    _ ->
+                        match left[byte_index] == right[byte_index] {
+                            true -> walk(left, right, byte_index + 1u64),
+                            false -> false
+                        }
+                }
+            }
         }
     }
 }
@@ -102,28 +106,28 @@ public machine classify_plain_setting_field(
 ) -> u8 {
     transition bytes_eq(name, "subsystem") {
         true -> SETTING_FIELD_SUBSYSTEM,
-        _ -> {
+        false -> {
             transition bytes_eq(name, "identifier") {
                 true -> SETTING_FIELD_IDENTIFIER,
-                _ -> {
+                false -> {
                     transition bytes_eq(name, "optimizations") {
                         true -> SETTING_FIELD_OPTIMIZATIONS,
-                        _ -> {
+                        false -> {
                             transition bytes_eq(name, "x86_deployment_features") {
                                 true -> SETTING_FIELD_X86_DEPLOYMENT_FEATURES,
-                                _ -> {
+                                false -> {
                                     transition bytes_eq(name, "elf_interpreter") {
                                         true -> SETTING_FIELD_ELF_INTERPRETER,
-                                        _ -> {
+                                        false -> {
                                             transition bytes_eq(name, "tests") {
                                                 true -> SETTING_FIELD_TESTS,
-                                                _ -> {
+                                                false -> {
                                                     transition bytes_eq(name, "proof") {
                                                         true -> SETTING_FIELD_PROOF,
-                                                        _ -> {
+                                                        false -> {
                                                             match bytes_eq(name, "cpu_features") {
                                                                 true -> SETTING_FIELD_CPU_FEATURES,
-                                                                _ -> SETTING_FIELD_IGNORED
+                                                                false -> SETTING_FIELD_IGNORED
                                                             }
                                                         }
                                                     }
@@ -151,7 +155,7 @@ public machine resolve_backing_field(
 ) -> FieldResolveResult {
     transition starts.length != ends.length {
         true -> FieldResolveResult { status: SETTINGS_ERR_LOST_DECLARATION, field_index: 0u64 },
-        _ -> walk(label_pool, starts, ends, target_name, 0u64, false, 0u64)
+        false -> walk(label_pool, starts, ends, target_name, 0u64, false, 0u64)
     }
 
     machine walk(
@@ -178,22 +182,22 @@ public machine resolve_backing_field(
                                             status: SETTINGS_ERR_AMBIGUOUS_FIELD,
                                             field_index: field_index
                                         },
-                                    _ -> walk(label_pool, starts, ends, target_name, field_index + 1u64, true, field_index)
+                                    false -> walk(label_pool, starts, ends, target_name, field_index + 1u64, true, field_index)
                                 }
                             },
-                            _ -> walk(label_pool, starts, ends, target_name, field_index + 1u64, found, matched_field_index)
+                            false -> walk(label_pool, starts, ends, target_name, field_index + 1u64, found, matched_field_index)
                         }
                     },
-                    _ -> FieldResolveResult {
+                    false -> FieldResolveResult {
                             status: SETTINGS_ERR_LOST_DECLARATION,
                             field_index: field_index
                         }
                 }
             },
-            _ -> {
+            false -> {
                 match found {
                     true -> FieldResolveResult { status: SETTINGS_OK, field_index: matched_field_index },
-                    _ -> FieldResolveResult { status: SETTINGS_ERR_MISSING_FIELD, field_index: 0u64 }
+                    false -> FieldResolveResult { status: SETTINGS_ERR_MISSING_FIELD, field_index: 0u64 }
                 }
             }
         }
@@ -209,7 +213,7 @@ public machine validate_setting_field_shape(
 ) -> u8 {
     transition is_erased {
         true -> SETTINGS_ERR_ERASED_FIELD,
-        _ -> {
+        false -> {
             match shape_kind {
                 1u8 -> SETTINGS_OK,
                 2u8 -> SETTINGS_OK,
@@ -218,7 +222,7 @@ public machine validate_setting_field_shape(
                 5u8 -> {
                     match array_has_literal_extent {
                         true -> SETTINGS_OK,
-                        _ -> SETTINGS_ERR_ARRAY_NO_EXTENT
+                        false -> SETTINGS_ERR_ARRAY_NO_EXTENT
                     }
                 },
                 _ -> SETTINGS_ERR_UNSUPPORTED_SHAPE
@@ -234,7 +238,7 @@ public machine admit_unsigned_leaf_integer(
 ) -> LeafIntResult {
     transition value > 9223372036854775807u64 {
         true -> LeafIntResult { status: SETTINGS_ERR_INT_OVERFLOW, value: 0i64 },
-        _ -> LeafIntResult { status: SETTINGS_OK, value: value as i64 }
+        false -> LeafIntResult { status: SETTINGS_OK, value: value as i64 }
     }
 }
 

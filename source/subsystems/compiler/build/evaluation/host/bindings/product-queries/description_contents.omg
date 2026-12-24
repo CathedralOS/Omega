@@ -92,7 +92,8 @@ machine identify(
                         Projection::Member { slot, contents } -> {
                             let valid: bool8 = match contents {
                                 Contents::Bytes { span } -> span.start <= size && span.len <= size - span.start,
-                                _ -> true
+                                Contents::Word { value as _ } -> true,
+                                Contents::Boolean { value as _ } -> true
                             };
                             transition valid {
                                 false -> false,

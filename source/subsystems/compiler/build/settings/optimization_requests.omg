@@ -185,7 +185,7 @@ public machine rollback_from_exact_names(
                 duplicate_tag: 0u8,
                 rollback: rollback_empty()
             },
-        _ -> walk(name_pool, starts, ends, 0u64, 0u128, 0u128)
+        false -> walk(name_pool, starts, ends, 0u64, 0u128, 0u128)
     }
 
     machine walk(
@@ -210,11 +210,11 @@ public machine rollback_from_exact_names(
                                 let bit: u128 = |cat|::opt_bit(tag);
                                 let next_duplicate_mask: u128 = match (mask & bit) != 0u128 {
                                     true -> duplicate_mask | bit,
-                                    _ -> duplicate_mask
+                                    false -> duplicate_mask
                                 };
                                 walk(name_pool, starts, ends, name_index + 1u64, mask | bit, next_duplicate_mask)
                             },
-                            _ ->
+                            false ->
                                 OptimizationRollbackBuildResult {
                                     status: ROLLBACK_ERR_UNKNOWN_NAME,
                                     bad_index: name_index,
@@ -223,7 +223,7 @@ public machine rollback_from_exact_names(
                                 }
                         }
                     },
-                    _ ->
+                    false ->
                         OptimizationRollbackBuildResult {
                             status: ROLLBACK_ERR_UNKNOWN_NAME,
                             bad_index: name_index,
@@ -232,7 +232,7 @@ public machine rollback_from_exact_names(
                         }
                 }
             },
-            _ -> {
+            false -> {
                 transition duplicate_mask != 0u128 {
                     true ->
                         OptimizationRollbackBuildResult {
@@ -241,7 +241,7 @@ public machine rollback_from_exact_names(
                             duplicate_tag: first_set_tag(duplicate_mask, 1u8),
                             rollback: rollback_empty()
                         },
-                    _ ->
+                    false ->
                         OptimizationRollbackBuildResult {
                             status: ROLLBACK_OK,
                             bad_index: 0u64,
@@ -265,10 +265,10 @@ public machine rollback_from_exact_names(
             true -> {
                 transition (mask & |cat|::opt_bit(tag)) != 0u128 {
                     true -> tag,
-                    _ -> first_set_tag(mask, tag + 1u8)
+                    false -> first_set_tag(mask, tag + 1u8)
                 }
             },
-            _ -> 0u8
+            false -> 0u8
         }
     }
 }
@@ -314,7 +314,7 @@ public machine rollback_settle(
                 has_receipt: false,
                 receipt: rollback_receipt_new(build_selected, rollback.requested_disabled)
             },
-        _ -> {
+        false -> {
             let receipt: OptimizationRollbackReceipt = rollback_receipt_new(build_selected, rollback.requested_disabled);
             OptimizationRollbackSettlement {
                 effective: receipt.effective,
@@ -335,14 +335,14 @@ public machine rollback_receipt_format_display(
         && mask_is_in_catalog(receipt.effective.mask);
     transition !valid_masks {
         true -> DisplayFormatResult { ok: false, len: 0u64 },
-        _ -> {
+        false -> {
             let req_len: u64 = measure_selections(receipt.requested_disabled.mask, 1u8, false, 0u64);
             let app_len: u64 = measure_selections(receipt.actually_disabled.mask, 1u8, false, 0u64);
             let eff_len: u64 = measure_selections(receipt.effective.mask, 1u8, false, 0u64);
             let total_len: u64 = 38u64 + req_len + app_len + eff_len;
             transition total_len > output.length {
                 true -> DisplayFormatResult { ok: false, len: 0u64 },
-                _ -> {
+                false -> {
                     let after_requested_prefix: DisplayFormatResult = append_bytes(output, 0u64, "requested=[");
                     let after_requested_names: DisplayFormatResult = append_selections(output, after_requested_prefix, receipt.requested_disabled);
                     let after_applied_prefix: DisplayFormatResult = append_literal(output, after_requested_names, "]; applied=[");
@@ -370,18 +370,18 @@ public machine rollback_receipt_format_display(
                     true -> {
                         let sep_len: u64 = match emitted {
                             true -> 2u64,
-                            _ -> 0u64
+                            false -> 0u64
                         };
                         let name_len: u64 = |cat|::opt_name_len(tag);
                         transition name_len <= 1024u64 && acc + sep_len + name_len <= 1000000u64 {
                             true -> measure_selections(mask, tag + 1u8, true, acc + sep_len + name_len),
-                            _ -> 1000000u64
+                            false -> 1000000u64
                         }
                     },
-                    _ -> measure_selections(mask, tag + 1u8, emitted, acc)
+                    false -> measure_selections(mask, tag + 1u8, emitted, acc)
                 }
             },
-            _ -> acc
+            false -> acc
         }
     }
 
@@ -392,7 +392,7 @@ public machine rollback_receipt_format_display(
     ) -> DisplayFormatResult {
         transition !current.ok {
             true -> current,
-            _ -> append_bytes(output, current.len, literal_bytes)
+            false -> append_bytes(output, current.len, literal_bytes)
         }
     }
 
@@ -403,7 +403,7 @@ public machine rollback_receipt_format_display(
     ) -> DisplayFormatResult {
         transition write_offset <= 1000000000u64 && source_bytes.length <= 1000000u64 {
             true -> copy_literal(output, write_offset, source_bytes),
-            _ -> DisplayFormatResult { ok: false, len: write_offset }
+            false -> DisplayFormatResult { ok: false, len: write_offset }
         }
     }
 
@@ -418,7 +418,7 @@ public machine rollback_receipt_format_display(
                 copy_loop(output, write_offset, source_bytes, 0u64);
                 DisplayFormatResult { ok: true, len: write_offset + source_bytes.length }
             },
-            _ -> DisplayFormatResult { ok: false, len: write_offset }
+            false -> DisplayFormatResult { ok: false, len: write_offset }
         }
     }
 
@@ -442,20 +442,24 @@ public machine rollback_receipt_format_display(
         )
             requires src.length <= dst.length && offset <= src.length
             terminates by src.length - offset {
-            transition {
-                src.length >= 8u64 && offset <= src.length - 8u64 -> {
-                    |byte_obs|::store_u64_le(dst, offset, |byte_obs|::load_u64_le(src, offset));
-                    copy_words(dst, src, offset + 8u64)
-                },
-                src.length >= 4u64 && offset <= src.length - 4u64 -> {
-                    |byte_obs|::store_u32_le(dst, offset, |byte_obs|::load_u32_le(src, offset));
-                    copy_words(dst, src, offset + 4u64)
-                },
-                offset < src.length -> {
-                    dst[offset] = src[offset];
-                    copy_words(dst, src, offset + 1u64)
-                },
-                _ -> {}
+            transition offset < src.length {
+                false -> {},
+                true -> {
+                    transition {
+                        src.length >= 8u64 && offset <= src.length - 8u64 -> {
+                            |byte_obs|::store_u64_le(dst, offset, |byte_obs|::load_u64_le(src, offset));
+                            copy_words(dst, src, offset + 8u64)
+                        },
+                        src.length >= 4u64 && offset <= src.length - 4u64 -> {
+                            |byte_obs|::store_u32_le(dst, offset, |byte_obs|::load_u32_le(src, offset));
+                            copy_words(dst, src, offset + 4u64)
+                        },
+                        _ -> {
+                            dst[offset] = src[offset];
+                            copy_words(dst, src, offset + 1u64)
+                        }
+                    }
+                }
             }
         }
     }
@@ -467,7 +471,7 @@ public machine rollback_receipt_format_display(
     ) -> DisplayFormatResult {
         transition !current.ok {
             true -> current,
-            _ -> walk_tags(output, current, selections.mask, 1u8, false)
+            false -> walk_tags(output, current, selections.mask, 1u8, false)
         }
     }
 
@@ -486,15 +490,15 @@ public machine rollback_receipt_format_display(
                     true -> {
                         let after_separator: DisplayFormatResult = match emitted {
                             true -> append_literal(output, current, ", "),
-                            _ -> current
+                            false -> current
                         };
                         let after_name: DisplayFormatResult = append_optimization_name(output, after_separator, tag);
                         walk_tags(output, after_name, mask, tag + 1u8, true)
                     },
-                    _ -> walk_tags(output, current, mask, tag + 1u8, emitted)
+                    false -> walk_tags(output, current, mask, tag + 1u8, emitted)
                 }
             },
-            _ -> current
+            false -> current
         }
     }
 
@@ -508,7 +512,7 @@ public machine rollback_receipt_format_display(
         let name_length: u64 = |cat|::opt_name_len(tag);
         transition current.ok && write_offset <= 1000000000u64 && name_length <= 1024u64 {
             true -> write_name(output, write_offset, name_length, tag),
-            _ -> DisplayFormatResult { ok: false, len: write_offset }
+            false -> DisplayFormatResult { ok: false, len: write_offset }
         }
     }
 
@@ -524,10 +528,10 @@ public machine rollback_receipt_format_display(
                 let wrote: u64 = |cat|::opt_name_copy(tag, @mutable output[write_offset..write_offset + name_length]);
                 match wrote == name_length {
                     true -> DisplayFormatResult { ok: true, len: write_offset + name_length },
-                    _ -> DisplayFormatResult { ok: false, len: write_offset }
+                    false -> DisplayFormatResult { ok: false, len: write_offset }
                 }
             },
-            _ -> DisplayFormatResult { ok: false, len: write_offset }
+            false -> DisplayFormatResult { ok: false, len: write_offset }
         }
     }
 }

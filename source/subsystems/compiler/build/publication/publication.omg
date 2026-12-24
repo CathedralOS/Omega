@@ -104,9 +104,9 @@ public machine requirement_is_tsv_safe(
             true ->
                 match s[i] == 9u8 || s[i] == 10u8 || s[i] == 13u8 {
                     true -> false,
-                    _ -> scan(s, i + 1u64)
+                    false -> scan(s, i + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -121,7 +121,7 @@ public machine format_component_export_index(
     let hdr: [u8; 27] = index_header();
     match out.length < 27u64 {
         true -> FormatIndexResult { status: PUB_ERR_BUFFER_SMALL, len: 0u64 },
-        _ -> {
+        false -> {
             copy_bytes(@mutable out[0u64..27u64], @hdr[..], 0u64);
             loop_rows(expected_target, rows, pool, out, 0u64, 27u64)
         }
@@ -144,11 +144,11 @@ public machine format_component_export_index(
                     true ->
                         match rows[j].description_hash == desc {
                             true -> 1u8,
-                            _ -> 2u8
+                            false -> 2u8
                         },
-                    _ -> check_prior(rows, loc, desc, j + 1u64, limit)
+                    false -> check_prior(rows, loc, desc, j + 1u64, limit)
                 },
-            _ -> 0u8
+            false -> 0u8
         }
     }
 
@@ -178,7 +178,7 @@ public machine format_component_export_index(
     ) -> bool8 {
         match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
             true -> requirement_is_tsv_safe(@pool[s.start..s.start + s.len]),
-            _ -> false
+            false -> false
         }
     }
 
@@ -188,7 +188,7 @@ public machine format_component_export_index(
         FormatIndexResult {
             status: match status != PUB_OK {
                 true -> status,
-                _ -> PUB_ERR_BUFFER_SMALL
+                false -> PUB_ERR_BUFFER_SMALL
             },
             len: 0u64
         }
@@ -210,7 +210,7 @@ public machine format_component_export_index(
                 let r: ComponentExportRow = rows[i];
                 match r.target_tag != exp_t {
                     true -> FormatIndexResult { status: PUB_ERR_TARGET_MISMATCH, len: 0u64 },
-                    _ -> {
+                    false -> {
                         let prior: u8 = check_prior(rows, r.locator_hash, r.description_hash, 0u64, i);
                         match prior {
                             2u8 -> FormatIndexResult { status: PUB_ERR_SHARED_DISAGREE, len: 0u64 },
@@ -225,17 +225,17 @@ public machine format_component_export_index(
                                         let w1: FormatIndexResult = append_span(pool, r.requirement, out, pos);
                                         match w1.status != PUB_OK || w1.len >= out.length {
                                             true -> fail_status(w1.status),
-                                            _ -> {
+                                            false -> {
                                                 out[w1.len] = 9u8; // '\t'
                                                 let w2: FormatIndexResult = append_span(pool, r.image_filename, out, w1.len + 1u64);
                                                 match w2.status != PUB_OK || w2.len >= out.length {
                                                     true -> fail_status(w2.status),
-                                                    _ -> {
+                                                    false -> {
                                                         out[w2.len] = 9u8; // '\t'
                                                         let w3: FormatIndexResult = append_span(pool, r.export_symbol, out, w2.len + 1u64);
                                                         match w3.status != PUB_OK || w3.len >= out.length {
                                                             true -> fail_status(w3.status),
-                                                            _ -> {
+                                                            false -> {
                                                                 out[w3.len] = 10u8; // '\n'
                                                                 loop_rows(exp_t, rows, pool, out, i + 1u64, w3.len + 1u64)
                                                             }
@@ -250,7 +250,7 @@ public machine format_component_export_index(
                     }
                 }
             },
-            _ -> FormatIndexResult { status: PUB_OK, len: pos }
+            false -> FormatIndexResult { status: PUB_OK, len: pos }
         }
     }
 }
@@ -282,7 +282,7 @@ public machine check_companion_files(
                     false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -301,12 +301,12 @@ public machine check_companion_files(
                     true ->
                         match |cw|::bytes_eq(@pool[s.start..s.start + s.len], name) {
                             true -> true,
-                            _ -> collides_with_components(comp_names, pool, name, j + 1u64)
+                            false -> collides_with_components(comp_names, pool, name, j + 1u64)
                         },
-                    _ -> collides_with_components(comp_names, pool, name, j + 1u64)
+                    false -> collides_with_components(comp_names, pool, name, j + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -328,12 +328,12 @@ public machine check_companion_files(
                     true ->
                         match |cw|::bytes_eq(@pool[s.start..s.start + s.len], name) {
                             true -> comps[j].contents_hash != hash,
-                            _ -> prior_disagrees(comps, pool, name, hash, j + 1u64, limit)
+                            false -> prior_disagrees(comps, pool, name, hash, j + 1u64, limit)
                         },
-                    _ -> prior_disagrees(comps, pool, name, hash, j + 1u64, limit)
+                    false -> prior_disagrees(comps, pool, name, hash, j + 1u64, limit)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -355,16 +355,16 @@ public machine check_companion_files(
                         let name: @[u8] = @pool[c.filename.start..c.filename.start + c.filename.len];
                         match |cw|::bytes_eq(out_name, name) || collides_with_components(comp_names, pool, name, 0u64) {
                             true -> PUB_ERR_COMPANION_COLLISION,
-                            _ ->
+                            false ->
                                 match prior_disagrees(comps, pool, name, c.contents_hash, 0u64, i) {
                                     true -> PUB_ERR_COMPANION_DISAGREE,
-                                    _ -> scan(out_name, comp_names, comps, pool, i + 1u64)
+                                    false -> scan(out_name, comp_names, comps, pool, i + 1u64)
                                 }
                         }
                     }
                 }
             },
-            _ -> PUB_OK
+            false -> PUB_OK
         }
     }
 }

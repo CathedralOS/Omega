@@ -74,7 +74,7 @@ public machine evaluated_binding_usage_validate(
 ) -> u8 {
     match usage.usage_schema_version == 0u32 || usage.step_schedule_marker == 0u32 {
         true -> EVAL_BIND_ERR_ZERO_SCHEMA_OR_SCHEDULE,
-        _ -> EVAL_BIND_OK
+        false -> EVAL_BIND_OK
     }
 }
 
@@ -109,7 +109,7 @@ public machine evaluated_binding_receipt_from_evaluation(
                             |dde|::dde_byte(enc, 1u8);
                             |dde|::dde_bytes(enc, @inputs.producer_package[..]);
                         },
-                        _ -> {
+                        false -> {
                             |dde|::dde_byte(enc, 0u8);
                         }
                     };
@@ -228,7 +228,7 @@ public machine validate_evaluated_foreign_import(
 ) -> u8 {
     match |acc|::digest32_eq(@receipt.inputs.locator_identity_digest[..], @locator_digest[..]) {
         true -> EVAL_BIND_OK,
-        _ -> EVAL_BIND_ERR_LOCATOR_MISMATCH
+        false -> EVAL_BIND_ERR_LOCATOR_MISMATCH
     }
 }
 

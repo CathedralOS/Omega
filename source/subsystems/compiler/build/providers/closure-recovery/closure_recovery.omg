@@ -35,19 +35,19 @@ public machine check_external_requirement_application(
 ) -> u8 {
     match check.selected_requirement_identity == 0u64 || check.requirement_identity == 0u64 || check.provider_plan_fingerprint == 0u64 || check.selected_requirement_identity == check.requirement_identity {
         true -> EXTERNAL_APP_INVALID_IDENTITIES,
-        _ -> {
+        false -> {
             match !check.plan_is_selected {
                 true -> EXTERNAL_APP_UNSELECTED_PLAN,
-                _ -> {
+                false -> {
                     match check.expected_plan_digest == 0u64 || check.actual_plan_digest == 0u64 || check.expected_plan_digest != check.actual_plan_digest {
                         true -> EXTERNAL_APP_PLAN_DIGEST_MISMATCH,
-                        _ -> {
+                        false -> {
                             match check.matching_row_count != 1u64 || check.matched_binding_kind != BINDING_KIND_IMPORT {
                                 true -> EXTERNAL_APP_REQUIRES_UNIQUE_IMPORT,
-                                _ -> {
+                                false -> {
                                     match check.conflicts_with_specialization_or_plan_row {
                                         true -> EXTERNAL_APP_CONFLICTS_WITH_SELECTED,
-                                        _ -> EXTERNAL_APP_OK
+                                        false -> EXTERNAL_APP_OK
                                     }
                                 }
                             }
@@ -71,7 +71,7 @@ machine requirement_seen_before_slice(
         true -> {
             match rows[index].requirement_identity == requirement_identity {
                 true -> true,
-                _ -> requirement_seen_before_slice(rows, limit, requirement_identity, index + 1u64)
+                false -> requirement_seen_before_slice(rows, limit, requirement_identity, index + 1u64)
             }
         },
         false -> false
@@ -140,7 +140,7 @@ machine count_non_adapter_slice_loop(
         true -> {
             let next_retained: u64 = match rows[row_index].is_checked_adapter_binding {
                 true -> retained_count,
-                _ -> retained_count + 1u64
+                false -> retained_count + 1u64
             };
             count_non_adapter_slice_loop(rows, row_index + 1u64, next_retained)
         },

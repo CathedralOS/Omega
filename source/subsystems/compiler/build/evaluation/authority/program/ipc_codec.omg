@@ -77,7 +77,7 @@ machine copy_bytes(
             dst[byte_index] = src[byte_index];
             copy_bytes(dst, src, byte_index + 1u64)
         },
-        _ -> done()
+        false -> done()
     }
 
     machine done() {
@@ -103,9 +103,9 @@ machine bytes_eq8(
             true ->
                 match a[byte_index] == b[byte_index] {
                     true -> loop_eq(a, b, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -134,18 +134,18 @@ public machine is_valid_utf8(
                 let index1: u64 = byte_index + 1u64;
                 match b0 < 128u8 {
                     true -> scan(s, index1),
-                    _ ->
+                    false ->
                         match b0 >= 194u8 && b0 <= 223u8 {
                             true ->
                                 match index1 < s.length {
                                     true ->
                                         match is_cont(s[index1]) {
                                             true -> scan(s, index1 + 1u64),
-                                            _ -> false
+                                            false -> false
                                         },
-                                    _ -> false
+                                    false -> false
                                 },
-                            _ ->
+                            false ->
                                 match b0 >= 224u8 && b0 <= 239u8 {
                                     true ->
                                         match index1 < s.length {
@@ -158,15 +158,15 @@ public machine is_valid_utf8(
                                                             && b1 >= 160u8);
                                                         match ok3 {
                                                             true -> scan(s, index2 + 1u64),
-                                                            _ -> false
+                                                            false -> false
                                                         }
                                                     },
-                                                    _ -> false
+                                                    false -> false
                                                 }
                                             },
-                                            _ -> false
+                                            false -> false
                                         },
-                                    _ ->
+                                    false ->
                                         match b0 >= 240u8 && b0 <= 244u8 {
                                             true ->
                                                 match index1 < s.length {
@@ -182,24 +182,24 @@ public machine is_valid_utf8(
                                                                             && !(b0 == 240u8 && b1 < 144u8) && !(b0 == 244u8 && b1 >= 144u8);
                                                                         match ok4 {
                                                                             true -> scan(s, index3 + 1u64),
-                                                                            _ -> false
+                                                                            false -> false
                                                                         }
                                                                     },
-                                                                    _ -> false
+                                                                    false -> false
                                                                 }
                                                             },
-                                                            _ -> false
+                                                            false -> false
                                                         }
                                                     },
-                                                    _ -> false
+                                                    false -> false
                                                 },
-                                            _ -> false
+                                            false -> false
                                         }
                                 }
                         }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -220,9 +220,9 @@ public machine validate_launch_argument(
             true ->
                 match s[byte_index] == 0u8 {
                     true -> false,
-                    _ -> no_nul(s, byte_index + 1u64)
+                    false -> no_nul(s, byte_index + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -241,11 +241,11 @@ public machine encode_status(
     let cap: u64 = out.length;
     let needed: u64 = match status.tag == STATUS_EXITED {
         true -> 17u64,
-        _ -> 13u64
+        false -> 13u64
     };
     match status.tag > STATUS_TIMED_OUT || cap < needed {
         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-        _ -> {
+        false -> {
             let magic: [u8; 8] = status_magic();
             copy_bytes(@mutable out[0u64..8u64], @magic[..], 0u64);
             let wv: |cb|::WriteResult = |cb|::write_u32(out, 8u64, IPC_VERSION);
@@ -255,7 +255,7 @@ public machine encode_status(
                     let wc: |cb|::WriteResult = |cb|::write_u32(out, 13u64, status.exit_code);
                     |cb|::WriteResult { ok: wv.ok && wc.ok, next_pos: 17u64 }
                 },
-                _ -> |cb|::WriteResult { ok: wv.ok, next_pos: 13u64 }
+                false -> |cb|::WriteResult { ok: wv.ok, next_pos: 13u64 }
             }
         }
     }
@@ -268,23 +268,23 @@ public machine decode_status(
     let empty: RunStatus = RunStatus { tag: STATUS_START_FAILED, exit_code: 0u32 };
     match bytes.length < 13u64 {
         true -> DecodeStatusResult { err: IPC_ERR_TRUNCATED, status: empty },
-        _ ->
+        false ->
             match !bytes_eq8(@bytes[0u64..8u64], status_magic()) {
                 true -> DecodeStatusResult { err: IPC_ERR_HEADER, status: empty },
-                _ -> {
+                false -> {
                     let ver: |cb|::OptU32 = |cb|::u32_at(bytes, 8u64);
                     match !ver.some || ver.value != IPC_VERSION {
                         true -> DecodeStatusResult { err: IPC_ERR_VERSION, status: empty },
-                        _ -> {
+                        false -> {
                             let tag: u8 = bytes[12u64];
                             match tag {
                                 0u8 ->
                                     match bytes.length < 17u64 {
                                         true -> DecodeStatusResult { err: IPC_ERR_TRUNCATED, status: empty },
-                                        _ ->
+                                        false ->
                                             match bytes.length != 17u64 {
                                                 true -> DecodeStatusResult { err: IPC_ERR_TRAILING, status: empty },
-                                                _ -> {
+                                                false -> {
                                                     let code: |cb|::OptU32 = |cb|::u32_at(bytes, 13u64);
                                                     DecodeStatusResult {
                                                         err: IPC_OK,
@@ -296,7 +296,7 @@ public machine decode_status(
                                 1u8 ->
                                     match bytes.length != 13u64 {
                                         true -> DecodeStatusResult { err: IPC_ERR_TRAILING, status: empty },
-                                        _ -> DecodeStatusResult {
+                                        false -> DecodeStatusResult {
                                                 err: IPC_OK,
                                                 status: RunStatus { tag: STATUS_START_FAILED, exit_code: 0u32 }
                                             }
@@ -304,7 +304,7 @@ public machine decode_status(
                                 2u8 ->
                                     match bytes.length != 13u64 {
                                         true -> DecodeStatusResult { err: IPC_ERR_TRAILING, status: empty },
-                                        _ -> DecodeStatusResult {
+                                        false -> DecodeStatusResult {
                                                 err: IPC_OK,
                                                 status: RunStatus { tag: STATUS_ABNORMAL_EXIT, exit_code: 0u32 }
                                             }
@@ -312,7 +312,7 @@ public machine decode_status(
                                 3u8 ->
                                     match bytes.length != 13u64 {
                                         true -> DecodeStatusResult { err: IPC_ERR_TRAILING, status: empty },
-                                        _ -> DecodeStatusResult {
+                                        false -> DecodeStatusResult {
                                                 err: IPC_OK,
                                                 status: RunStatus { tag: STATUS_TIMED_OUT, exit_code: 0u32 }
                                             }
@@ -335,11 +335,11 @@ machine encode_span_list(
     requires pos <= out.length {
     match spans.length > 4294967295u64 {
         true -> |cb|::WriteResult { ok: false, next_pos: pos },
-        _ -> {
+        false -> {
             let wc: |cb|::WriteResult = |cb|::write_u32(out, pos, spans.length as u32);
             match !wc.ok || wc.next_pos > out.length {
                 true -> |cb|::WriteResult { ok: false, next_pos: pos },
-                _ -> write_items(spans, pool, out, 0u64, wc.next_pos)
+                false -> write_items(spans, pool, out, 0u64, wc.next_pos)
             }
         }
     }
@@ -359,11 +359,11 @@ machine encode_span_list(
                 let s: ByteSpan = xs[span_index];
                 match s.len > 4294967295u64 || s.start > pool.length || s.len > pool.length - s.start || s.start > U64_MAX - s.len {
                     true -> |cb|::WriteResult { ok: false, next_pos: p },
-                    _ -> {
+                    false -> {
                         let wl: |cb|::WriteResult = |cb|::write_u32(buf, p, s.len as u32);
                         match !wl.ok || wl.next_pos > buf.length || s.len > buf.length - wl.next_pos || wl.next_pos > U64_MAX - s.len {
                             true -> |cb|::WriteResult { ok: false, next_pos: p },
-                            _ -> {
+                            false -> {
                                 let start_p: u64 = wl.next_pos;
                                 let end_p: u64 = start_p + s.len;
                                 copy_bytes(@mutable buf[start_p..end_p], @pool[s.start..s.start + s.len], 0u64);
@@ -373,7 +373,7 @@ machine encode_span_list(
                     }
                 }
             },
-            _ -> |cb|::WriteResult { ok: true, next_pos: p }
+            false -> |cb|::WriteResult { ok: true, next_pos: p }
         }
     }
 }
@@ -385,7 +385,7 @@ machine measure_span_list(
 ) -> |cb|::WriteResult {
     match spans.length > 4294967295u64 {
         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-        _ -> measure_items(spans, pool, require_utf8, 0u64, 4u64)
+        false -> measure_items(spans, pool, require_utf8, 0u64, 4u64)
     }
 
     machine measure_items(
@@ -403,13 +403,13 @@ machine measure_span_list(
                 let s: ByteSpan = sp[span_index];
                 match s.len > 4294967295u64 || s.start > pl.length || s.len > pl.length - s.start {
                     true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                    _ ->
+                    false ->
                         match utf8_only && !is_valid_utf8(@pl[s.start..s.start + s.len]) {
                             true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                            _ ->
+                            false ->
                                 match acc > U64_MAX - 4u64 || s.len > U64_MAX - (acc + 4u64) {
                                     true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                                    _ -> measure_items(sp, pl, utf8_only, span_index + 1u64, acc + 4u64 + s.len)
+                                    false -> measure_items(sp, pl, utf8_only, span_index + 1u64, acc + 4u64 + s.len)
                                 }
                         }
                 }
@@ -434,36 +434,36 @@ public machine encode_request(
     let m3: |cb|::WriteResult = measure_span_list(outputs, pool, false);
     match !m1.ok || !m2.ok || !m3.ok || out.length < 17u64 {
         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-        _ -> {
+        false -> {
             let body_budget: u64 = out.length - 17u64;
             match m1.next_pos > body_budget || m2.next_pos > body_budget - m1.next_pos || m3.next_pos > body_budget - m1.next_pos - m2.next_pos {
                 true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                _ -> {
+                false -> {
                     let magic: [u8; 8] = request_magic();
                     copy_bytes(@mutable out[0u64..8u64], @magic[..], 0u64);
                     let wv: |cb|::WriteResult = |cb|::write_u32(out, 8u64, IPC_VERSION);
                     match !wv.ok || wv.next_pos > out.length {
                         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                        _ -> {
+                        false -> {
                             let w1: |cb|::WriteResult = encode_span_list(arguments, pool, out, wv.next_pos);
                             match !w1.ok || w1.next_pos > out.length {
                                 true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                                _ -> {
+                                false -> {
                                     let w2: |cb|::WriteResult = encode_span_list(inputs, pool, out, w1.next_pos);
                                     match !w2.ok || w2.next_pos > out.length {
                                         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                                        _ -> {
+                                        false -> {
                                             let w3: |cb|::WriteResult = encode_span_list(outputs, pool, out, w2.next_pos);
                                             match !w3.ok || w3.next_pos > out.length || 5u64 > out.length - w3.next_pos {
                                                 true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                                                _ -> {
+                                                false -> {
                                                     let w4: |cb|::WriteResult = |cb|::write_u32(out, w3.next_pos, observation_socket_bits);
                                                     match !w4.ok || w4.next_pos >= out.length {
                                                         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
-                                                        _ -> {
+                                                        false -> {
                                                             out[w4.next_pos] = match admission_probe {
                                                                 true -> 1u8,
-                                                                _ -> 0u8
+                                                                false -> 0u8
                                                             };
                                                             |cb|::WriteResult { ok: true, next_pos: w4.next_pos + 1u64 }
                                                         }
@@ -491,17 +491,17 @@ machine validate_span_list(
     requires pos <= bytes.length {
     match 4u64 > bytes.length - pos {
         true -> DecodeListResult { err: IPC_ERR_TRUNCATED, count: 0u64, next_pos: pos },
-        _ -> {
+        false -> {
             let cnt_opt: |cb|::OptU32 = |cb|::u32_at(bytes, pos);
             let cnt: u64 = cnt_opt.value as u64;
             let p0: u64 = pos + 4u64;
             let rem: u64 = bytes.length - p0;
             match cnt > rem / 4u64 {
                 true -> DecodeListResult { err: IPC_ERR_TRUNCATED, count: 0u64, next_pos: p0 },
-                _ ->
+                false ->
                     match cnt > max_spans {
                         true -> DecodeListResult { err: IPC_ERR_CAPACITY, count: 0u64, next_pos: p0 },
-                        _ -> check_items(bytes, p0, cnt, require_utf8, 0u64)
+                        false -> check_items(bytes, p0, cnt, require_utf8, 0u64)
                     }
             }
         }
@@ -521,23 +521,23 @@ machine validate_span_list(
             true ->
                 match 4u64 > bs.length - p {
                     true -> DecodeListResult { err: IPC_ERR_TRUNCATED, count: 0u64, next_pos: p },
-                    _ -> {
+                    false -> {
                         let len_opt: |cb|::OptU32 = |cb|::u32_at(bs, p);
                         let len: u64 = len_opt.value as u64;
                         let data_start: u64 = p + 4u64;
                         match len > bs.length - data_start || data_start > U64_MAX - len {
                             true -> DecodeListResult { err: IPC_ERR_TRUNCATED, count: 0u64, next_pos: data_start },
-                            _ -> {
+                            false -> {
                                 let data_end: u64 = data_start + len;
                                 match utf8_only && !is_valid_utf8(@bs[data_start..data_end]) {
                                     true -> DecodeListResult { err: IPC_ERR_INVALID_UTF8, count: 0u64, next_pos: data_start },
-                                    _ -> check_items(bs, data_end, cnt, utf8_only, span_index + 1u64)
+                                    false -> check_items(bs, data_end, cnt, utf8_only, span_index + 1u64)
                                 }
                             }
                         }
                     }
                 },
-            _ -> DecodeListResult { err: IPC_OK, count: cnt, next_pos: p }
+            false -> DecodeListResult { err: IPC_OK, count: cnt, next_pos: p }
         }
     }
 }
@@ -551,7 +551,7 @@ machine decode_span_list(
     requires pos <= bytes.length {
     match 4u64 > bytes.length - pos {
         true -> DecodeListResult { err: IPC_ERR_TRUNCATED, count: 0u64, next_pos: pos },
-        _ -> {
+        false -> {
             let cnt_opt: |cb|::OptU32 = |cb|::u32_at(bytes, pos);
             let cnt: u64 = cnt_opt.value as u64;
             let p0: u64 = pos + 4u64;
@@ -559,10 +559,10 @@ machine decode_span_list(
             // 4-byte minimum per item prevents over-allocation on malformed payloads.
             match cnt > rem / 4u64 {
                 true -> DecodeListResult { err: IPC_ERR_TRUNCATED, count: 0u64, next_pos: p0 },
-                _ ->
+                false ->
                     match cnt > out_spans.length {
                         true -> DecodeListResult { err: IPC_ERR_CAPACITY, count: 0u64, next_pos: p0 },
-                        _ -> read_items(bytes, p0, cnt, require_utf8, out_spans, 0u64)
+                        false -> read_items(bytes, p0, cnt, require_utf8, out_spans, 0u64)
                     }
             }
         }
@@ -584,17 +584,17 @@ machine decode_span_list(
             true ->
                 match 4u64 > bs.length - p {
                     true -> DecodeListResult { err: IPC_ERR_TRUNCATED, count: 0u64, next_pos: p },
-                    _ -> {
+                    false -> {
                         let len_opt: |cb|::OptU32 = |cb|::u32_at(bs, p);
                         let len: u64 = len_opt.value as u64;
                         let data_start: u64 = p + 4u64;
                         match len > bs.length - data_start || data_start > U64_MAX - len {
                             true -> DecodeListResult { err: IPC_ERR_TRUNCATED, count: 0u64, next_pos: data_start },
-                            _ -> {
+                            false -> {
                                 let data_end: u64 = data_start + len;
                                 match utf8_only && !is_valid_utf8(@bs[data_start..data_end]) {
                                     true -> DecodeListResult { err: IPC_ERR_INVALID_UTF8, count: 0u64, next_pos: data_start },
-                                    _ -> {
+                                    false -> {
                                         out[span_index] = ByteSpan { start: data_start, len: len };
                                         read_items(bs, data_end, cnt, utf8_only, out, span_index + 1u64)
                                     }
@@ -603,7 +603,7 @@ machine decode_span_list(
                         }
                     }
                 },
-            _ -> DecodeListResult { err: IPC_OK, count: cnt, next_pos: p }
+            false -> DecodeListResult { err: IPC_OK, count: cnt, next_pos: p }
         }
     }
 }
@@ -626,7 +626,7 @@ public machine decode_request(
     };
     match bytes.length < 12u64 {
         true -> fail_empty,
-        _ ->
+        false ->
             match !bytes_eq8(@bytes[0u64..8u64], request_magic()) {
                 true ->
                     DecodeRequestResult {
@@ -637,7 +637,7 @@ public machine decode_request(
                         observation_socket_bits: 0u32,
                         admission_probe: false
                     },
-                _ -> {
+                false -> {
                     let ver: |cb|::OptU32 = |cb|::u32_at(bytes, 8u64);
                     match !ver.some || ver.value != IPC_VERSION {
                         true ->
@@ -649,7 +649,7 @@ public machine decode_request(
                                 observation_socket_bits: 0u32,
                                 admission_probe: false
                             },
-                        _ -> {
+                        false -> {
                             // Pass 1: read-only validation of all three lists and the 5-byte tail.
                             let v1: DecodeListResult = validate_span_list(bytes, 12u64, true, out_args.length);
                             match v1.err != IPC_OK || v1.next_pos > bytes.length {
@@ -662,7 +662,7 @@ public machine decode_request(
                                         observation_socket_bits: 0u32,
                                         admission_probe: false
                                     },
-                                _ -> {
+                                false -> {
                                     let v2: DecodeListResult = validate_span_list(bytes, v1.next_pos, false, out_inputs.length);
                                     match v2.err != IPC_OK || v2.next_pos > bytes.length {
                                         true ->
@@ -674,7 +674,7 @@ public machine decode_request(
                                                 observation_socket_bits: 0u32,
                                                 admission_probe: false
                                             },
-                                        _ -> {
+                                        false -> {
                                             let v3: DecodeListResult = validate_span_list(bytes, v2.next_pos, false, out_outputs.length);
                                             match v3.err != IPC_OK || v3.next_pos > bytes.length {
                                                 true ->
@@ -686,7 +686,7 @@ public machine decode_request(
                                                         observation_socket_bits: 0u32,
                                                         admission_probe: false
                                                     },
-                                                _ ->
+                                                false ->
                                                     match 5u64 <= bytes.length - v3.next_pos {
                                                         false -> fail_empty,
                                                         true -> {
@@ -703,7 +703,7 @@ public machine decode_request(
                                                                         observation_socket_bits: 0u32,
                                                                         admission_probe: false
                                                                     },
-                                                                _ ->
+                                                                false ->
                                                                     match tail.length != 5u64 {
                                                                         true ->
                                                                             DecodeRequestResult {
@@ -714,12 +714,12 @@ public machine decode_request(
                                                                                 observation_socket_bits: 0u32,
                                                                                 admission_probe: false
                                                                             },
-                                                                        _ -> {
+                                                                        false -> {
                                                                             // Pass 2: populate output slices only after full message validation succeeded.
                                                                             let r1: DecodeListResult = decode_span_list(bytes, 12u64, true, out_args);
                                                                             match r1.err != IPC_OK || r1.next_pos > bytes.length {
                                                                                 true -> fail_empty,
-                                                                                _ -> {
+                                                                                false -> {
                                                                                     let r2: DecodeListResult = decode_span_list(
                                                                                         bytes,
                                                                                         r1.next_pos,
@@ -728,7 +728,7 @@ public machine decode_request(
                                                                                     );
                                                                                     match r2.err != IPC_OK || r2.next_pos > bytes.length {
                                                                                         true -> fail_empty,
-                                                                                        _ -> {
+                                                                                        false -> {
                                                                                             let r3: DecodeListResult = decode_span_list(
                                                                                                 bytes,
                                                                                                 r2.next_pos,
@@ -737,7 +737,7 @@ public machine decode_request(
                                                                                             );
                                                                                             match r3.err != IPC_OK {
                                                                                                 true -> fail_empty,
-                                                                                                _ ->
+                                                                                                false ->
                                                                                                     DecodeRequestResult {
                                                                                                         err: IPC_OK,
                                                                                                         arg_count: r1.count,

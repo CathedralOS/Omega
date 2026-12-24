@@ -72,23 +72,27 @@ machine span_bytes_eq(
     ) -> bool8
         requires total <= left.length && total <= right.length && offset <= total
         terminates by total - offset {
-        transition {
-            total >= 8u64 && offset <= total - 8u64 ->
-                match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) {
-                    true -> word_eq(left, right, total, offset + 8u64),
-                    _ -> false
-                },
-            total >= 4u64 && offset <= total - 4u64 ->
-                match |byte_obs|::load_u32_le(left, offset) == |byte_obs|::load_u32_le(right, offset) {
-                    true -> word_eq(left, right, total, offset + 4u64),
-                    _ -> false
-                },
-            offset < total ->
-                match left[offset] == right[offset] {
-                    true -> word_eq(left, right, total, offset + 1u64),
-                    _ -> false
-                },
-            _ -> true
+        transition offset < total {
+            false -> true,
+            true -> {
+                transition {
+                    total >= 8u64 && offset <= total - 8u64 ->
+                        match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) {
+                            true -> word_eq(left, right, total, offset + 8u64),
+                            false -> false
+                        },
+                    total >= 4u64 && offset <= total - 4u64 ->
+                        match |byte_obs|::load_u32_le(left, offset) == |byte_obs|::load_u32_le(right, offset) {
+                            true -> word_eq(left, right, total, offset + 4u64),
+                            false -> false
+                        },
+                    _ ->
+                        match left[offset] == right[offset] {
+                            true -> word_eq(left, right, total, offset + 1u64),
+                            false -> false
+                        }
+                }
+            }
         }
     }
 }
@@ -145,7 +149,7 @@ public machine publish_behavior_exclusion_span(
                             source_span: authored.source_span
                         }
                     },
-                _ -> PublishExclusionSpanResult { ok: false, exclusion: empty_out }
+                false -> PublishExclusionSpanResult { ok: false, exclusion: empty_out }
             }
         },
         _ -> PublishExclusionSpanResult { ok: false, exclusion: empty_out }
@@ -160,7 +164,7 @@ public machine published_exclusion_span_kind_eq(
 ) -> bool8 {
     match a.kind != b.kind {
         true -> false,
-        _ ->
+        false ->
             match a.kind {
                 0u8 -> a.tag == b.tag,
                 1u8 -> a.tag == b.tag,
@@ -171,7 +175,7 @@ public machine published_exclusion_span_kind_eq(
                     match la == b.service_identity_len && la >= 1u64 && sa <= pool_a.length && la <= pool_a.length - sa && sb <= pool_b.length
                             && la <= pool_b.length - sb {
                         true -> span_bytes_eq(pool_a, sa, pool_b, sb, la, 0u64),
-                        _ -> false
+                        false -> false
                     }
                 },
                 _ -> false
@@ -195,7 +199,7 @@ public machine publish_behavior_exclusions_span_batch(
 ) -> PublishBatchResult {
     match authored.length > out.length || !validate_span_loop(pool, authored, 0u64) {
         true -> PublishBatchResult { ok: false, count: 0u64 },
-        _ -> copy_span_loop(pool, authored, out, 0u64)
+        false -> copy_span_loop(pool, authored, out, 0u64)
     }
 
     machine validate_span_loop(
@@ -209,9 +213,9 @@ public machine publish_behavior_exclusions_span_batch(
             true ->
                 match publish_behavior_exclusion_span(pool, @src[i]).ok {
                     true -> validate_span_loop(pool, src, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -231,10 +235,10 @@ public machine publish_behavior_exclusions_span_batch(
                         dst[i] = res.exclusion;
                         copy_span_loop(pool, src, dst, i + 1u64)
                     },
-                    _ -> PublishBatchResult { ok: false, count: 0u64 }
+                    false -> PublishBatchResult { ok: false, count: 0u64 }
                 }
             },
-            _ -> PublishBatchResult { ok: true, count: src.length }
+            false -> PublishBatchResult { ok: true, count: src.length }
         }
     }
 }

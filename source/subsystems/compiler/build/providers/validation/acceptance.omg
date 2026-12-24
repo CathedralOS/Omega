@@ -56,7 +56,7 @@ public machine role_canonical_tag(
         2u8 -> 2u8,
         3u8 -> 3u8,
         10u8 -> 10u8,
-        _ -> 0u8
+        _ -> ROLE_INVALID
     }
 }
 
@@ -90,9 +90,9 @@ public machine digest32_eq(
             true ->
                 match a[i] == b[i] {
                     true -> loop_eq(a, b, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -113,9 +113,9 @@ public machine digest32_is_zero(
             true ->
                 match a[i] == 0u8 {
                     true -> loop_z(a, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -143,10 +143,10 @@ machine invalid_text(
                 // Unicode C0, DEL and C1 controls in valid UTF-8.
                 match b < 32u8 || b == 127u8 || (after_c2 && b <= 159u8) {
                     true -> true,
-                    _ -> scan(bytes, start, len, i + 1u64, b == 194u8)
+                    false -> scan(bytes, start, len, i + 1u64, b == 194u8)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -176,23 +176,27 @@ machine copy_slice_bytes(
 )
     requires dst.length == src.length && i <= dst.length
     terminates by dst.length - i {
-    transition {
-        dst.length >= 32u64 && i <= dst.length - 32u64 -> {
-            |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(src, i));
-            |byte_obs|::store_u64_le(dst, i + 8u64, |byte_obs|::load_u64_le(src, i + 8u64));
-            |byte_obs|::store_u64_le(dst, i + 16u64, |byte_obs|::load_u64_le(src, i + 16u64));
-            |byte_obs|::store_u64_le(dst, i + 24u64, |byte_obs|::load_u64_le(src, i + 24u64));
-            copy_slice_bytes(dst, src, i + 32u64)
-        },
-        dst.length >= 8u64 && i <= dst.length - 8u64 -> {
-            |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(src, i));
-            copy_slice_bytes(dst, src, i + 8u64)
-        },
-        i < dst.length -> {
-            dst[i] = src[i];
-            copy_slice_bytes(dst, src, i + 1u64)
-        },
-        _ -> {}
+    transition i < dst.length {
+        false -> {},
+        true -> {
+            transition {
+                dst.length >= 32u64 && i <= dst.length - 32u64 -> {
+                    |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(src, i));
+                    |byte_obs|::store_u64_le(dst, i + 8u64, |byte_obs|::load_u64_le(src, i + 8u64));
+                    |byte_obs|::store_u64_le(dst, i + 16u64, |byte_obs|::load_u64_le(src, i + 16u64));
+                    |byte_obs|::store_u64_le(dst, i + 24u64, |byte_obs|::load_u64_le(src, i + 24u64));
+                    copy_slice_bytes(dst, src, i + 32u64)
+                },
+                dst.length >= 8u64 && i <= dst.length - 8u64 -> {
+                    |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(src, i));
+                    copy_slice_bytes(dst, src, i + 8u64)
+                },
+                _ -> {
+                    dst[i] = src[i];
+                    copy_slice_bytes(dst, src, i + 1u64)
+                }
+            }
+        }
     }
 }
 
@@ -373,20 +377,20 @@ machine cmp_slice_bytes(
             let cb: u8 = b[i];
             match ca < cb {
                 true -> -1i8,
-                _ ->
+                false ->
                     match ca > cb {
                         true -> 1i8,
-                        _ -> cmp_slice_bytes(a, b, i + 1u64)
+                        false -> cmp_slice_bytes(a, b, i + 1u64)
                     }
             }
         },
-        _ ->
+        false ->
             match a.length < b.length {
                 true -> -1i8,
-                _ ->
+                false ->
                     match a.length > b.length {
                         true -> 1i8,
-                        _ -> 0i8
+                        false -> 0i8
                     }
             }
     }
@@ -435,18 +439,18 @@ machine validate_single_pass_slice(
             let console_bad: bool8 = role == ROLE_CONSOLE_IO && (p.permitted_mask & ~AUTH_CONSOLE_ALLOWED_MASK) != 0u32;
             match console_bad {
                 true -> ACC_BIND_ERR_CONSOLE_AUTHORITY,
-                _ ->
+                false ->
                     match !digest32_eq(@p.service_schema[..], @schema_digest[..]) {
                         true -> ACC_BIND_ERR_SCHEMA_MISMATCH,
-                        _ ->
+                        false ->
                             match !id_slice_text_valid(src_bytes, src_spans, src_ident_count, p.requirement_identity) {
                                 true -> ACC_BIND_ERR_INVALID_REQ_IDENTITY,
-                                _ -> validate_single_pass_slice(role, schema_digest, permissions, src_bytes, src_spans, src_ident_count, i + 1u64)
+                                false -> validate_single_pass_slice(role, schema_digest, permissions, src_bytes, src_spans, src_ident_count, i + 1u64)
                             }
                     }
             }
         },
-        _ -> ACC_BIND_OK
+        false -> ACC_BIND_OK
     }
 }
 
@@ -584,7 +588,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                 dst[i] = src[i];
                 copy_perms_slice(dst, src, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -704,10 +708,10 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                 let cmp: i8 = id_slice_cmp(src_bytes, src_spans, src_ident_count, arr[i - 1u64].requirement_identity, arr[i].requirement_identity);
                 match cmp == 0i8 || cmp == CMP_ERR_OOB {
                     true -> true,
-                    _ -> has_dup_req_slice(arr, src_bytes, src_spans, src_ident_count, i + 1u64)
+                    false -> has_dup_req_slice(arr, src_bytes, src_spans, src_ident_count, i + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -739,7 +743,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 

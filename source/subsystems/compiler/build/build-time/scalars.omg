@@ -65,10 +65,10 @@ public machine validate_scope_preconditions(
         || address_model.semantics_version == 0u32);
     match bad_address_model {
         true -> SCALAR_ERR_ADDRESS_MODEL_MISMATCH,
-        _ ->
+        false ->
             match has_import_realizations && !has_deployment {
                 true -> SCALAR_ERR_IMPORTS_REQUIRE_DEPLOYMENT,
-                _ -> SCALAR_OK
+                false -> SCALAR_OK
             }
     }
 }
@@ -81,13 +81,13 @@ public machine check_entry_supply_requirements(
 ) -> u8 {
     match missing_provider_count > 0u64 {
         true -> SCALAR_ERR_MISSING_PROVIDERS,
-        _ ->
+        false ->
             match unrealized_import_count > 0u64 {
                 true -> SCALAR_ERR_UNREALIZED_IMPORTS,
-                _ ->
+                false ->
                     match external_completion_count > 0u64 {
                         true -> SCALAR_ERR_EXTERNAL_COMPLETIONS,
-                        _ -> SCALAR_OK
+                        false -> SCALAR_OK
                     }
             }
     }
@@ -103,13 +103,13 @@ public machine classify_retained_entry_result(
 ) -> u8 {
     match !job_is_entry || !machine_matches {
         true -> RETAIN_ERR_WRONG_ROOT,
-        _ ->
+        false ->
             match !has_observed_value || result_already_present {
                 true -> RETAIN_OK_EXISTING,
-                _ ->
+                false ->
                     match extends_completed_application {
                         true -> RETAIN_NEEDS_ADDITIONAL_RUN,
-                        _ -> RETAIN_ERR_UNOBSERVED
+                        false -> RETAIN_ERR_UNOBSERVED
                     }
             }
     }
@@ -121,10 +121,10 @@ public machine job_execution_action(
 ) -> u8 {
     match job.already_observed && !job.additional_results {
         true -> JOB_ACTION_SKIP,
-        _ ->
+        false ->
             match job.is_entry {
                 true -> JOB_ACTION_ENTRY,
-                _ -> JOB_ACTION_LAYOUT
+                false -> JOB_ACTION_LAYOUT
             }
     }
 }
@@ -147,7 +147,7 @@ public machine plan_scope_execution(
                 cycle_application_id: 0u64,
                 ..
             },
-        _ -> {
+        false -> {
             let order: |dm|::ExecutionOrderResult = |dm|::execution_order(
                 jobs,
                 dependency_identifiers,
@@ -165,7 +165,7 @@ public machine plan_scope_execution(
                         cycle_application_id: order.cycle_application_id,
                         ..
                     },
-                _ -> tally(jobs, @order_output[0u64..order.count], actions_output, 0u64, 0u64, 0u64, 0u64)
+                false -> tally(jobs, @order_output[0u64..order.count], actions_output, 0u64, 0u64, 0u64, 0u64)
             }
         }
     }
@@ -196,7 +196,7 @@ public machine plan_scope_execution(
                             cycle_application_id: 0u64,
                             ..
                         },
-                    _ -> {
+                    false -> {
                         let action: u8 = job_execution_action(jobs[job_index]);
                         actions[order_index] = action;
                         match action {
@@ -207,7 +207,7 @@ public machine plan_scope_execution(
                     }
                 }
             },
-            _ ->
+            false ->
                 ScalarScheduleResult {
                     ok: true,
                     status: SCALAR_OK,
@@ -243,10 +243,10 @@ public machine select_entry_work_budget(
                         sponsored: true,
                         effective_ceiling: 0u64
                     },
-                _ -> {
+                false -> {
                     let eff: u64 = match sponsor_remaining < ceiling {
                         true -> sponsor_remaining,
-                        _ -> ceiling
+                        false -> ceiling
                     };
                     MeterBudgetPlan {
                         ok: true,

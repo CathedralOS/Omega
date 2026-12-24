@@ -145,9 +145,9 @@ public machine same_account(
         true ->
             match expected_present {
                 true -> expected_id == actual_id,
-                _ -> true
+                false -> true
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -161,6 +161,6 @@ public machine validate_receipt_inputs(
 ) -> u8 {
     match !arguments_same || !inputs_same || !same_account(expected_account_present, expected_account_id, actual_account_present, actual_account_id) {
         true -> INV_RECEIPT_INPUTS_CHANGED,
-        _ -> INV_OK
+        false -> INV_OK
     }
 }

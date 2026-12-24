@@ -79,7 +79,7 @@ public machine bytes_eq(
 ) -> bool8 {
     match a.length == b.length {
         true -> scan(a, b, 0),
-        _ -> false
+        false -> false
     }
 
     machine scan(
@@ -94,9 +94,9 @@ public machine bytes_eq(
             true ->
                 match x[byte_index] == y[byte_index] {
                     true -> scan(x, y, byte_index + 1),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -156,16 +156,16 @@ public machine operation_from_canonical_name(
         let o4: [u8; 4] = "sync";
         match bytes_eq(s, @o1[..]) {
             true -> OP_OPEN,
-            _ ->
+            false ->
                 match bytes_eq(s, @o2[..]) {
                     true -> OP_READ,
-                    _ ->
+                    false ->
                         match bytes_eq(s, @o3[..]) {
                             true -> OP_SEEK,
-                            _ ->
+                            false ->
                                 match bytes_eq(s, @o4[..]) {
                                     true -> OP_SYNC,
-                                    _ -> OP_UNKNOWN
+                                    false -> OP_UNKNOWN
                                 }
                         }
                 }
@@ -180,13 +180,13 @@ public machine operation_from_canonical_name(
         let o3: [u8; 5] = "errno";
         match bytes_eq(s, @o1[..]) {
             true -> OP_WRITE,
-            _ ->
+            false ->
                 match bytes_eq(s, @o2[..]) {
                     true -> OP_CLOSE,
-                    _ ->
+                    false ->
                         match bytes_eq(s, @o3[..]) {
                             true -> OP_ERRNO,
-                            _ -> OP_UNKNOWN
+                            false -> OP_UNKNOWN
                         }
                 }
         }
@@ -200,13 +200,13 @@ public machine operation_from_canonical_name(
         let o3: [u8; 6] = "rename";
         match bytes_eq(s, @o1[..]) {
             true -> OP_CREATE,
-            _ ->
+            false ->
                 match bytes_eq(s, @o2[..]) {
                     true -> OP_REMOVE,
-                    _ ->
+                    false ->
                         match bytes_eq(s, @o3[..]) {
                             true -> OP_RENAME,
-                            _ -> OP_UNKNOWN
+                            false -> OP_UNKNOWN
                         }
                 }
         }
@@ -221,16 +221,16 @@ public machine operation_from_canonical_name(
         let o4: [u8; 7] = "set_len";
         match bytes_eq(s, @o1[..]) {
             true -> OP_READ_AT,
-            _ ->
+            false ->
                 match bytes_eq(s, @o2[..]) {
                     true -> OP_OPEN_AT,
-                    _ ->
+                    false ->
                         match bytes_eq(s, @o3[..]) {
                             true -> OP_SYMLINK,
-                            _ ->
+                            false ->
                                 match bytes_eq(s, @o4[..]) {
                                     true -> OP_SET_LEN,
-                                    _ -> OP_UNKNOWN
+                                    false -> OP_UNKNOWN
                                 }
                         }
                 }
@@ -244,10 +244,10 @@ public machine operation_from_canonical_name(
         let o2: [u8; 8] = "read_dir";
         match bytes_eq(s, @o1[..]) {
             true -> OP_WRITE_AT,
-            _ ->
+            false ->
                 match bytes_eq(s, @o2[..]) {
                     true -> OP_READ_DIR,
-                    _ -> OP_UNKNOWN
+                    false -> OP_UNKNOWN
                 }
         }
     }
@@ -264,25 +264,25 @@ public machine operation_from_canonical_name(
         let o7: [u8; 9] = "lock_file";
         match bytes_eq(s, @o1[..]) {
             true -> OP_UNLINK_AT,
-            _ ->
+            false ->
                 match bytes_eq(s, @o2[..]) {
                     true -> OP_HARD_LINK,
-                    _ ->
+                    false ->
                         match bytes_eq(s, @o3[..]) {
                             true -> OP_READ_LINK,
-                            _ ->
+                            false ->
                                 match bytes_eq(s, @o4[..]) {
                                     true -> OP_FIND_NEXT,
-                                    _ ->
+                                    false ->
                                         match bytes_eq(s, @o5[..]) {
                                             true -> OP_SYNC_DATA,
-                                            _ ->
+                                            false ->
                                                 match bytes_eq(s, @o6[..]) {
                                                     true -> OP_DUPLICATE,
-                                                    _ ->
+                                                    false ->
                                                         match bytes_eq(s, @o7[..]) {
                                                             true -> OP_LOCK_FILE,
-                                                            _ -> OP_UNKNOWN
+                                                            false -> OP_UNKNOWN
                                                         }
                                                 }
                                         }
@@ -301,16 +301,16 @@ public machine operation_from_canonical_name(
         let o4: [u8; 10] = "find_close";
         match bytes_eq(s, @o1[..]) {
             true -> OP_CREATE_DIR,
-            _ ->
+            false ->
                 match bytes_eq(s, @o2[..]) {
                     true -> OP_REMOVE_DIR,
-                    _ ->
+                    false ->
                         match bytes_eq(s, @o3[..]) {
                             true -> OP_FIND_FIRST,
-                            _ ->
+                            false ->
                                 match bytes_eq(s, @o4[..]) {
                                     true -> OP_FIND_CLOSE,
-                                    _ -> OP_UNKNOWN
+                                    false -> OP_UNKNOWN
                                 }
                         }
                 }
@@ -325,13 +325,13 @@ public machine operation_from_canonical_name(
         let o3: [u8; 11] = "remove_name";
         match bytes_eq(s, @o1[..]) {
             true -> OP_OPEN_CREATE,
-            _ ->
+            false ->
                 match bytes_eq(s, @o2[..]) {
                     true -> OP_UNLOCK_FILE,
-                    _ ->
+                    false ->
                         match bytes_eq(s, @o3[..]) {
                             true -> OP_REMOVE_NAME,
-                            _ -> OP_UNKNOWN
+                            false -> OP_UNKNOWN
                         }
                 }
         }
@@ -346,16 +346,16 @@ public machine operation_from_canonical_name(
         let o4: [u8; 12] = "change_owner";
         match bytes_eq(s, @o1[..]) {
             true -> OP_CANONICALIZE,
-            _ ->
+            false ->
                 match bytes_eq(s, @o2[..]) {
                     true -> OP_CLOSE_HANDLE,
-                    _ ->
+                    false ->
                         match bytes_eq(s, @o3[..]) {
                             true -> OP_LOCK_FILE_EX,
-                            _ ->
+                            false ->
                                 match bytes_eq(s, @o4[..]) {
                                     true -> OP_CHANGE_OWNER,
-                                    _ -> OP_UNKNOWN
+                                    false -> OP_UNKNOWN
                                 }
                         }
                 }
@@ -370,13 +370,13 @@ public machine operation_from_canonical_name(
         let o3: [u8; 13] = "read_metadata";
         match bytes_eq(s, @o1[..]) {
             true -> OP_GET_OSF_HANDLE,
-            _ ->
+            false ->
                 match bytes_eq(s, @o2[..]) {
                     true -> OP_SET_FILE_TIME,
-                    _ ->
+                    false ->
                         match bytes_eq(s, @o3[..]) {
                             true -> OP_READ_METADATA,
-                            _ -> OP_UNKNOWN
+                            false -> OP_UNKNOWN
                         }
                 }
         }
@@ -389,10 +389,10 @@ public machine operation_from_canonical_name(
         let o2: [u8; 14] = "set_file_times";
         match bytes_eq(s, @o1[..]) {
             true -> OP_GET_LAST_ERROR,
-            _ ->
+            false ->
                 match bytes_eq(s, @o2[..]) {
                     true -> OP_SET_FILE_TIMES,
-                    _ -> OP_UNKNOWN
+                    false -> OP_UNKNOWN
                 }
         }
     }
@@ -405,13 +405,13 @@ public machine operation_from_canonical_name(
         let o3: [u8; 15] = "remove_dir_name";
         match bytes_eq(s, @o1[..]) {
             true -> OP_CREATE_DIR_NAME,
-            _ ->
+            false ->
                 match bytes_eq(s, @o2[..]) {
                     true -> OP_SET_PERMISSIONS,
-                    _ ->
+                    false ->
                         match bytes_eq(s, @o3[..]) {
                             true -> OP_REMOVE_DIR_NAME,
-                            _ -> OP_UNKNOWN
+                            false -> OP_UNKNOWN
                         }
                 }
         }
@@ -424,10 +424,10 @@ public machine operation_from_canonical_name(
         let o2: [u8; 16] = "open_path_handle";
         match bytes_eq(s, @o1[..]) {
             true -> OP_CREATE_HARD_LINK,
-            _ ->
+            false ->
                 match bytes_eq(s, @o2[..]) {
                     true -> OP_OPEN_PATH_HANDLE,
-                    _ -> OP_UNKNOWN
+                    false -> OP_UNKNOWN
                 }
         }
     }
@@ -438,7 +438,7 @@ public machine operation_from_canonical_name(
         let o1: [u8; 17] = "change_file_owner";
         match bytes_eq(s, @o1[..]) {
             true -> OP_CHANGE_FILE_OWNER,
-            _ -> OP_UNKNOWN
+            false -> OP_UNKNOWN
         }
     }
 
@@ -448,7 +448,7 @@ public machine operation_from_canonical_name(
         let o1: [u8; 18] = "read_file_metadata";
         match bytes_eq(s, @o1[..]) {
             true -> OP_READ_FILE_METADATA,
-            _ -> OP_UNKNOWN
+            false -> OP_UNKNOWN
         }
     }
 
@@ -458,7 +458,7 @@ public machine operation_from_canonical_name(
         let o1: [u8; 20] = "set_file_permissions";
         match bytes_eq(s, @o1[..]) {
             true -> OP_SET_FILE_PERMISSIONS,
-            _ -> OP_UNKNOWN
+            false -> OP_UNKNOWN
         }
     }
 
@@ -468,7 +468,7 @@ public machine operation_from_canonical_name(
         let o1: [u8; 21] = "read_symlink_metadata";
         match bytes_eq(s, @o1[..]) {
             true -> OP_READ_SYMLINK_METADATA,
-            _ -> OP_UNKNOWN
+            false -> OP_UNKNOWN
         }
     }
 
@@ -478,7 +478,7 @@ public machine operation_from_canonical_name(
         let o1: [u8; 22] = "change_owner_no_follow";
         match bytes_eq(s, @o1[..]) {
             true -> OP_CHANGE_OWNER_NO_FOLLOW,
-            _ -> OP_UNKNOWN
+            false -> OP_UNKNOWN
         }
     }
 
@@ -488,7 +488,7 @@ public machine operation_from_canonical_name(
         let o1: [u8; 25] = "final_path_name_by_handle";
         match bytes_eq(s, @o1[..]) {
             true -> OP_FINAL_PATH_NAME_BY_HANDLE,
-            _ -> OP_UNKNOWN
+            false -> OP_UNKNOWN
         }
     }
 }
@@ -501,11 +501,11 @@ public machine push_framed(
 ) -> |cb|::WriteResult {
     match pos <= out.length && 8 <= out.length - pos && bytes.length <= out.length - pos - 8 {
         false -> |cb|::WriteResult { ok: false, next_pos: pos },
-        _ -> {
+        true -> {
             let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, bytes.length);
             match w1.ok {
                 true -> |cb|::write_bytes(out, w1.next_pos, bytes),
-                _ -> w1
+                false -> w1
             }
         }
     }

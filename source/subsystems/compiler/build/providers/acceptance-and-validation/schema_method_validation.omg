@@ -142,23 +142,23 @@ public machine validate_progress_premise_slice(
 ) -> u8 {
     match !header.method_terminates_guarantee {
         true -> VALIDATION_PREMISE_WITHOUT_TERMINATION,
-        _ -> {
+        false -> {
             match !header.profile_non_empty {
                 true -> VALIDATION_PREMISE_EMPTY_PROFILE,
-                _ -> {
+                false -> {
                     match routes.length == 0u64 {
                         true -> VALIDATION_PREMISE_NO_ROUTES,
-                        _ -> {
+                        false -> {
                             let route_status: u8 = validate_progress_routes_loop(routes, routes.length, 0u64);
                             match route_status != VALIDATION_OK {
                                 true -> route_status,
-                                _ -> {
+                                false -> {
                                     match header.subject_is_parameter && header.subject_parameter_index >= header.method_parameter_count {
                                         true -> VALIDATION_PREMISE_PARAMETER_OUT_OF_RANGE,
-                                        _ -> {
+                                        false -> {
                                             match header.has_empty_subject_projection {
                                                 true -> VALIDATION_PREMISE_EMPTY_PROJECTION,
-                                                _ -> VALIDATION_OK
+                                                false -> VALIDATION_OK
                                             }
                                         }
                                     }
@@ -178,10 +178,10 @@ machine entry_claim_strictly_less(
 ) -> bool8 {
     match left.parameter_index != right.parameter_index {
         true -> left.parameter_index < right.parameter_index,
-        _ -> {
+        false -> {
             match left.carrier_identity != right.carrier_identity {
                 true -> left.carrier_identity < right.carrier_identity,
-                _ -> left.domain_identity < right.domain_identity
+                false -> left.domain_identity < right.domain_identity
             }
         }
     }
@@ -310,10 +310,10 @@ public machine validate_result_claims_slice(
 ) -> u8 {
     match has_result != result_type_identity_valid {
         true -> CLAIM_RESULT_PRESENCE_MISMATCH,
-        _ -> {
+        false -> {
             match claims.length > 0u64 && (!has_result || !result_type_identity_valid) {
                 true -> CLAIM_RESULT_WITHOUT_RESULT,
-                _ -> validate_result_claims_loop(claims, claims.length, 0u64)
+                false -> validate_result_claims_loop(claims, claims.length, 0u64)
             }
         }
     }
@@ -330,10 +330,10 @@ public machine calling_application_agrees(
     let plan_agrees: bool8 = match agreement_mode == AGREEMENT_EXACT_APPLICATION {
         true ->
             left.report_fingerprint == right.report_fingerprint && left.commitment_digest == right.commitment_digest && left.promise_digest == right.promise_digest,
-        _ ->
+        false ->
             match agreement_mode == AGREEMENT_PLAN_PROMISE {
                 true -> left.promise_digest == right.promise_digest,
-                _ -> false
+                false -> false
             }
     };
     non_zero && left.abi_key == right.abi_key && plan_agrees

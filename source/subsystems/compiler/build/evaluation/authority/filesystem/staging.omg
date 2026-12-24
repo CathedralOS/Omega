@@ -128,7 +128,7 @@ public machine account_init(
     clear_writers(writers, 0);
     let init_writer_count: u64 = match writers.length > 0 {
         true -> 1,
-        _ -> 0
+        false -> 0
     };
     FilesystemAccountRuntime {
         id: id,
@@ -151,7 +151,7 @@ public machine account_init(
                 slots[slot_index] = StagingWriterSlot { active: false, extent: 0 };
                 clear_writers(slots, slot_index + 1)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -162,7 +162,7 @@ public machine check_account_id(
 ) -> u8 {
     match account_id == target_account_id {
         true -> STAGING_OK,
-        _ -> STAGING_CROSS_ACCOUNT_OPERATION
+        false -> STAGING_CROSS_ACCOUNT_OPERATION
     }
 }
 
@@ -177,24 +177,24 @@ public machine admit_growth(
             let next_entries: u64 = state.entries + add_entries;
             match next_entries > state.limits.maximum_entries {
                 true -> STAGING_ENTRY_LIMIT_EXCEEDED,
-                _ ->
+                false ->
                     match state.logical_bytes <= U64_MAX - add_bytes {
                         true -> {
                             let next_bytes: u64 = state.logical_bytes + add_bytes;
                             match next_bytes > state.limits.maximum_total_logical_bytes {
                                 true -> STAGING_TOTAL_BYTES_LIMIT_EXCEEDED,
-                                _ ->
+                                false ->
                                     match extent > state.limits.maximum_object_extent {
                                         true -> STAGING_OBJECT_EXTENT_LIMIT_EXCEEDED,
-                                        _ -> STAGING_OK
+                                        false -> STAGING_OK
                                     }
                             }
                         },
-                        _ -> STAGING_ARITHMETIC_OVERFLOW
+                        false -> STAGING_ARITHMETIC_OVERFLOW
                     }
             }
         },
-        _ -> STAGING_ARITHMETIC_OVERFLOW
+        false -> STAGING_ARITHMETIC_OVERFLOW
     }
 }
 
@@ -214,21 +214,21 @@ machine check_no_root_escape(
         ensures result <= 1000000001u64 {
         match seg_start >= seg_end {
             true -> depth,
-            _ -> {
+            false -> {
                 let seg_len: u64 = seg_end - seg_start;
                 match seg_len == 1 && src[seg_start] == 46u8 {
                     true -> depth,
-                    _ ->
+                    false ->
                         match seg_len == 2 && src[seg_start] == 46u8 && src[seg_start + 1] == 46u8 {
                             true ->
                                 match depth == 0 {
                                     true -> 1000000001u64,
-                                    _ -> depth - 1
+                                    false -> depth - 1
                                 },
-                            _ ->
+                            false ->
                                 match depth < 1000000000u64 {
                                     true -> depth + 1,
-                                    _ -> 1000000001u64
+                                    false -> 1000000001u64
                                 }
                         }
                 }
@@ -246,16 +246,16 @@ machine check_no_root_escape(
         terminates by src.length - pos {
         match pos >= src.length {
             true -> step_seg(src, seg_start, pos, depth) <= 1000000000u64,
-            _ ->
+            false ->
                 match src[pos] == 47u8 {
                     true -> {
                         let next_d: u64 = step_seg(src, seg_start, pos, depth);
                         match next_d <= 1000000000u64 {
                             true -> walk_depth(src, pos + 1, pos + 1, next_d),
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> walk_depth(src, pos + 1, seg_start, depth)
+                    false -> walk_depth(src, pos + 1, seg_start, depth)
                 }
         }
     }
@@ -270,16 +270,16 @@ public machine normalize_absolute_posix(
     ensures result.len <= out.length {
     match path.length == 0 {
         true -> PathNormalizeResult { status: STAGING_PATH_MUST_BE_ABSOLUTE, len: 0 },
-        _ ->
+        false ->
             match path[0] != 47u8 {
                 true -> PathNormalizeResult { status: STAGING_PATH_MUST_BE_ABSOLUTE, len: 0 },
-                _ ->
+                false ->
                     match check_no_root_escape(path) {
                         false -> PathNormalizeResult { status: STAGING_PATH_ESCAPES_ROOT, len: 0 },
-                        _ ->
+                        true ->
                             match out.length == 0 {
                                 true -> PathNormalizeResult { status: STAGING_BUFFER_TOO_SMALL, len: 0 },
-                                _ -> {
+                                false -> {
                                     out[0] = 47u8;
                                     walk(path, 1, 1, out, 1)
                                 }
@@ -297,11 +297,11 @@ public machine normalize_absolute_posix(
         terminates by cur_len {
         match cur_len <= 1 {
             true -> 1,
-            _ -> {
+            false -> {
                 let prev: u64 = cur_len - 1;
                 match buf[prev] == 47u8 {
                     true -> prev,
-                    _ -> pop_last_segment(buf, prev)
+                    false -> pop_last_segment(buf, prev)
                 }
             }
         }
@@ -322,7 +322,7 @@ public machine normalize_absolute_posix(
                 dst[dst_pos] = src[src_pos];
                 copy_seg(src, src_pos + 1, src_end, dst, dst_pos + 1)
             },
-            _ -> dst_pos
+            false -> dst_pos
         }
     }
 
@@ -337,18 +337,18 @@ public machine normalize_absolute_posix(
         ensures result.len <= dst.length {
         match seg_start >= seg_end {
             true -> PathNormalizeResult { status: STAGING_OK, len: out_len },
-            _ -> {
+            false -> {
                 let seg_len: u64 = seg_end - seg_start;
                 match seg_len == 1 && src[seg_start] == 46u8 {
                     true -> PathNormalizeResult { status: STAGING_OK, len: out_len },
-                    _ ->
+                    false ->
                         match seg_start + 1 < seg_end && seg_len == 2 && src[seg_start] == 46u8 && src[seg_start + 1] == 46u8 {
                             true ->
                                 match out_len == 1 {
                                     true -> PathNormalizeResult { status: STAGING_PATH_ESCAPES_ROOT, len: 0 },
-                                    _ -> PathNormalizeResult { status: STAGING_OK, len: pop_last_segment(dst, out_len) }
+                                    false -> PathNormalizeResult { status: STAGING_OK, len: pop_last_segment(dst, out_len) }
                                 },
-                            _ ->
+                            false ->
                                 match out_len > 1 {
                                     true ->
                                         match seg_len <= dst.length && 1 <= dst.length - seg_len && out_len <= dst.length - seg_len - 1 {
@@ -357,15 +357,15 @@ public machine normalize_absolute_posix(
                                                 let next_len: u64 = copy_seg(src, seg_start, seg_end, dst, out_len + 1);
                                                 PathNormalizeResult { status: STAGING_OK, len: next_len }
                                             },
-                                            _ -> PathNormalizeResult { status: STAGING_BUFFER_TOO_SMALL, len: 0 }
+                                            false -> PathNormalizeResult { status: STAGING_BUFFER_TOO_SMALL, len: 0 }
                                         },
-                                    _ ->
+                                    false ->
                                         match seg_len <= dst.length && out_len <= dst.length - seg_len {
                                             true -> {
                                                 let next_len: u64 = copy_seg(src, seg_start, seg_end, dst, out_len);
                                                 PathNormalizeResult { status: STAGING_OK, len: next_len }
                                             },
-                                            _ -> PathNormalizeResult { status: STAGING_BUFFER_TOO_SMALL, len: 0 }
+                                            false -> PathNormalizeResult { status: STAGING_BUFFER_TOO_SMALL, len: 0 }
                                         }
                                 }
                         }
@@ -386,16 +386,16 @@ public machine normalize_absolute_posix(
         terminates by src.length - pos {
         match pos >= src.length {
             true -> flush_segment(src, seg_start, pos, dst, out_len),
-            _ ->
+            false ->
                 match src[pos] == 47u8 {
                     true -> {
                         let flushed: PathNormalizeResult = flush_segment(src, seg_start, pos, dst, out_len);
                         match flushed.status == STAGING_OK && flushed.len >= 1 {
                             true -> walk(src, pos + 1, pos + 1, dst, flushed.len),
-                            _ -> flushed
+                            false -> flushed
                         }
                     },
-                    _ -> walk(src, pos + 1, seg_start, dst, out_len)
+                    false -> walk(src, pos + 1, seg_start, dst, out_len)
                 }
         }
     }
@@ -406,13 +406,13 @@ machine is_canonical_normalized_posix(
 ) -> bool8 {
     match path.length == 0 || path[0] != 47u8 {
         true -> false,
-        _ ->
+        false ->
             match path.length == 1 {
                 true -> true,
-                _ ->
+                false ->
                     match path[path.length - 1] == 47u8 {
                         true -> false,
-                        _ -> scan(path, 1, 1)
+                        false -> scan(path, 1, 1)
                     }
             }
     }
@@ -425,11 +425,11 @@ machine is_canonical_normalized_posix(
         requires seg_start <= seg_end && seg_end <= src.length {
         match seg_start >= seg_end {
             true -> false,
-            _ -> {
+            false -> {
                 let seg_len: u64 = seg_end - seg_start;
                 match seg_len == 1 && src[seg_start] == 46u8 {
                     true -> false,
-                    _ -> !(seg_len == 2 && src[seg_start] == 46u8 && src[seg_start + 1] == 46u8)
+                    false -> !(seg_len == 2 && src[seg_start] == 46u8 && src[seg_start + 1] == 46u8)
                 }
             }
         }
@@ -444,17 +444,17 @@ machine is_canonical_normalized_posix(
         terminates by src.length - pos {
         match pos >= src.length {
             true -> seg_valid(src, seg_start, pos),
-            _ ->
+            false ->
                 match src[pos] == 0u8 {
                     true -> false,
-                    _ ->
+                    false ->
                         match src[pos] == 47u8 {
                             true ->
                                 match seg_valid(src, seg_start, pos) {
                                     true -> scan(src, pos + 1, pos + 1),
-                                    _ -> false
+                                    false -> false
                                 },
-                            _ -> scan(src, pos + 1, seg_start)
+                            false -> scan(src, pos + 1, seg_start)
                         }
                 }
         }
@@ -472,9 +472,9 @@ machine bytes_equal_prefix(
         true ->
             match prefix[idx] == candidate[idx] {
                 true -> bytes_equal_prefix(prefix, candidate, idx + 1),
-                _ -> false
+                false -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -491,14 +491,14 @@ public machine bind_normalized_path(
                 rel_start: 0,
                 rel_len: 0
             },
-        _ ->
+        false ->
             match is_canonical_normalized_posix(session_root) && is_canonical_normalized_posix(normalized_path) {
                 false -> BindPathResult {
                         status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
                         rel_start: 0,
                         rel_len: 0
                     },
-                _ ->
+                true ->
                     match session_root.length < normalized_path.length {
                         true ->
                             match bytes_equal_prefix(session_root, normalized_path, 0) {
@@ -509,7 +509,7 @@ public machine bind_normalized_path(
                                                 rel_start: 1,
                                                 rel_len: normalized_path.length - 1
                                             },
-                                        _ ->
+                                        false ->
                                             match normalized_path[session_root.length] == 47u8 {
                                                 true -> {
                                                     let rel_start: u64 = session_root.length + 1;
@@ -520,23 +520,23 @@ public machine bind_normalized_path(
                                                                 rel_start: 0,
                                                                 rel_len: 0
                                                             },
-                                                        _ -> BindPathResult { status: STAGING_OK, rel_start: rel_start, rel_len: rel_len }
+                                                        false -> BindPathResult { status: STAGING_OK, rel_start: rel_start, rel_len: rel_len }
                                                     }
                                                 },
-                                                _ -> BindPathResult {
+                                                false -> BindPathResult {
                                                         status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
                                                         rel_start: 0,
                                                         rel_len: 0
                                                     }
                                             }
                                     },
-                                _ -> BindPathResult {
+                                false -> BindPathResult {
                                         status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
                                         rel_start: 0,
                                         rel_len: 0
                                     }
                             },
-                        _ ->
+                        false ->
                             match session_root.length == normalized_path.length {
                                 true ->
                                     match bytes_equal_prefix(session_root, normalized_path, 0) {
@@ -545,13 +545,13 @@ public machine bind_normalized_path(
                                                 rel_start: 0,
                                                 rel_len: 0
                                             },
-                                        _ -> BindPathResult {
+                                        false -> BindPathResult {
                                                 status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
                                                 rel_start: 0,
                                                 rel_len: 0
                                             }
                                     },
-                                _ -> BindPathResult {
+                                false -> BindPathResult {
                                         status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
                                         rel_start: 0,
                                         rel_len: 0
@@ -571,7 +571,7 @@ public machine owns_private_staging_root(
 ) -> bool8 {
     match live {
         true -> bind_normalized_path(private_root, candidate_normalized).status == STAGING_OK,
-        _ -> false
+        false -> false
     }
 }
 
@@ -589,7 +589,7 @@ machine reserve_transaction(
                 status: STAGING_TRANSACTION_ALREADY_PREPARED,
                 transaction_id: 0
             },
-        _ -> {
+        false -> {
             let state: StagingAccountState = StagingAccountState {
                 limits: account.limits,
                 entries: account.entries,
@@ -598,10 +598,10 @@ machine reserve_transaction(
             let growth_status: u8 = admit_growth(state, add_entries, add_bytes, extent);
             match growth_status != STAGING_OK {
                 true -> StagingPrepareResult { status: growth_status, transaction_id: 0 },
-                _ ->
+                false ->
                     match account.next_transaction_id == U64_MAX {
                         true -> StagingPrepareResult { status: STAGING_ARITHMETIC_OVERFLOW, transaction_id: 0 },
-                        _ -> {
+                        false -> {
                             let tx_id: u64 = account.next_transaction_id;
                             account.next_transaction_id = tx_id + 1;
                             account.prepared = PreparedTransactionState {
@@ -627,10 +627,10 @@ public machine prepare_create_directory(
     let acct_check: u8 = check_account_id(account.id, path_account_id);
     match acct_check != STAGING_OK {
         true -> StagingPrepareResult { status: acct_check, transaction_id: 0 },
-        _ ->
+        false ->
             match entry_exists {
                 true -> StagingPrepareResult { status: STAGING_ENTRY_ALREADY_EXISTS, transaction_id: 0 },
-                _ -> reserve_transaction(account, CHANGE_DIRECTORY, 0, 0, 1, 0, 0)
+                false -> reserve_transaction(account, CHANGE_DIRECTORY, 0, 0, 1, 0, 0)
             }
     }
 }
@@ -645,13 +645,13 @@ public machine prepare_create_object_open(
     let acct_check: u8 = check_account_id(account.id, path_account_id);
     match acct_check != STAGING_OK {
         true -> StagingPrepareResult { status: acct_check, transaction_id: 0 },
-        _ ->
+        false ->
             match entry_exists {
                 true -> StagingPrepareResult { status: STAGING_ENTRY_ALREADY_EXISTS, transaction_id: 0 },
-                _ ->
+                false ->
                     match account.writer_count >= writer_capacity {
                         true -> StagingPrepareResult { status: STAGING_WRITER_CAPACITY_EXHAUSTED, transaction_id: 0 },
-                        _ -> reserve_transaction(account, CHANGE_CREATE_WRITER, 0, initial_extent, 1, initial_extent, initial_extent)
+                        false -> reserve_transaction(account, CHANGE_CREATE_WRITER, 0, initial_extent, 1, initial_extent, initial_extent)
                     }
             }
     }
@@ -667,23 +667,23 @@ public machine prepare_write(
     let acct_check: u8 = check_account_id(account.id, descriptor.account_id);
     match acct_check != STAGING_OK {
         true -> StagingPrepareResult { status: acct_check, transaction_id: 0 },
-        _ ->
+        false ->
             match descriptor.writer_id >= account.writer_count || descriptor.writer_id >= writers.length {
                 true -> StagingPrepareResult { status: STAGING_OPEN_DESCRIPTOR_NOT_FOUND, transaction_id: 0 },
-                _ -> {
+                false -> {
                     let slot: StagingWriterSlot = writers[descriptor.writer_id];
                     match !slot.active {
                         true -> StagingPrepareResult { status: STAGING_OPEN_DESCRIPTOR_NOT_FOUND, transaction_id: 0 },
-                        _ ->
+                        false ->
                             match offset != slot.extent {
                                 true -> StagingPrepareResult {
                                         status: STAGING_UNSUPPORTED_NON_APPEND_WRITE,
                                         transaction_id: 0
                                     },
-                                _ ->
+                                false ->
                                     match slot.extent > U64_MAX - requested_bytes {
                                         true -> StagingPrepareResult { status: STAGING_ARITHMETIC_OVERFLOW, transaction_id: 0 },
-                                        _ -> {
+                                        false -> {
                                             let end_extent: u64 = slot.extent + requested_bytes;
                                             reserve_transaction(account, CHANGE_APPEND, descriptor.writer_id, requested_bytes, 0, requested_bytes, end_extent)
                                         }
@@ -703,14 +703,14 @@ public machine prepare_close(
     let acct_check: u8 = check_account_id(account.id, descriptor.account_id);
     match acct_check != STAGING_OK {
         true -> StagingPrepareResult { status: acct_check, transaction_id: 0 },
-        _ ->
+        false ->
             match descriptor.writer_id >= account.writer_count || descriptor.writer_id >= writers.length {
                 true -> StagingPrepareResult { status: STAGING_OPEN_DESCRIPTOR_NOT_FOUND, transaction_id: 0 },
-                _ -> {
+                false -> {
                     let slot: StagingWriterSlot = writers[descriptor.writer_id];
                     match !slot.active {
                         true -> StagingPrepareResult { status: STAGING_OPEN_DESCRIPTOR_NOT_FOUND, transaction_id: 0 },
-                        _ -> reserve_transaction(account, CHANGE_CLOSE_WRITER, descriptor.writer_id, 0, 0, 0, 0)
+                        false -> reserve_transaction(account, CHANGE_CLOSE_WRITER, descriptor.writer_id, 0, 0, 0, 0)
                     }
                 }
             }
@@ -728,7 +728,7 @@ public machine commit_mutation(
                 has_descriptor: false,
                 descriptor: empty_descriptor()
             },
-        _ ->
+        false ->
             match account.prepared.change_kind == CHANGE_DIRECTORY {
                 true ->
                     match account.entries == U64_MAX {
@@ -737,7 +737,7 @@ public machine commit_mutation(
                                 has_descriptor: false,
                                 descriptor: empty_descriptor()
                             },
-                        _ -> {
+                        false -> {
                             account.entries = account.entries + 1;
                             account.prepared = empty_prepared_transaction();
                             StagingCommitResult {
@@ -747,7 +747,7 @@ public machine commit_mutation(
                             }
                         }
                     },
-                _ ->
+                false ->
                     match account.prepared.change_kind == CHANGE_CLOSE_WRITER {
                         true -> {
                             let wid: u64 = account.prepared.writer_id;
@@ -757,7 +757,7 @@ public machine commit_mutation(
                                         has_descriptor: false,
                                         descriptor: empty_descriptor()
                                     },
-                                _ ->
+                                false ->
                                     match !writers[wid].active {
                                         true ->
                                             StagingCommitResult {
@@ -765,7 +765,7 @@ public machine commit_mutation(
                                                 has_descriptor: false,
                                                 descriptor: empty_descriptor()
                                             },
-                                        _ -> {
+                                        false -> {
                                             writers[wid] = StagingWriterSlot { active: false, extent: 0 };
                                             account.prepared = empty_prepared_transaction();
                                             StagingCommitResult {
@@ -777,7 +777,7 @@ public machine commit_mutation(
                                     }
                             }
                         },
-                        _ -> StagingCommitResult {
+                        false -> StagingCommitResult {
                                 status: STAGING_TRANSACTION_NO_LONGER_CURRENT,
                                 has_descriptor: false,
                                 descriptor: empty_descriptor()
@@ -798,7 +798,7 @@ public machine commit_open(
                 has_descriptor: false,
                 descriptor: empty_descriptor()
             },
-        _ -> {
+        false -> {
             let wid: u64 = account.writer_count;
             let initial_extent: u64 = account.prepared.prepared_bytes;
             match wid >= writers.length {
@@ -807,14 +807,14 @@ public machine commit_open(
                         has_descriptor: false,
                         descriptor: empty_descriptor()
                     },
-                _ ->
+                false ->
                     match account.entries == U64_MAX || account.logical_bytes > U64_MAX - initial_extent {
                         true -> StagingCommitResult {
                                 status: STAGING_ARITHMETIC_OVERFLOW,
                                 has_descriptor: false,
                                 descriptor: empty_descriptor()
                             },
-                        _ -> {
+                        false -> {
                             account.entries = account.entries + 1;
                             account.logical_bytes = account.logical_bytes + initial_extent;
                             writers[wid] = StagingWriterSlot { active: true, extent: initial_extent };
@@ -844,14 +844,14 @@ public machine commit_written(
                 has_descriptor: false,
                 descriptor: empty_descriptor()
             },
-        _ ->
+        false ->
             match actual_bytes > account.prepared.prepared_bytes {
                 true -> StagingCommitResult {
                         status: STAGING_PARTIAL_WRITE_EXCEEDS_PREPARED,
                         has_descriptor: false,
                         descriptor: empty_descriptor()
                     },
-                _ -> {
+                false -> {
                     let wid: u64 = account.prepared.writer_id;
                     match wid >= account.writer_count || wid >= writers.length {
                         true -> StagingCommitResult {
@@ -859,7 +859,7 @@ public machine commit_written(
                                 has_descriptor: false,
                                 descriptor: empty_descriptor()
                             },
-                        _ -> {
+                        false -> {
                             let slot: StagingWriterSlot = writers[wid];
                             match !slot.active {
                                 true -> StagingCommitResult {
@@ -867,7 +867,7 @@ public machine commit_written(
                                         has_descriptor: false,
                                         descriptor: empty_descriptor()
                                     },
-                                _ ->
+                                false ->
                                     match slot.extent > U64_MAX - actual_bytes || account.logical_bytes > U64_MAX - actual_bytes {
                                         true ->
                                             StagingCommitResult {
@@ -875,7 +875,7 @@ public machine commit_written(
                                                 has_descriptor: false,
                                                 descriptor: empty_descriptor()
                                             },
-                                        _ -> {
+                                        false -> {
                                             writers[wid] = StagingWriterSlot { active: true, extent: slot.extent + actual_bytes };
                                             account.logical_bytes = account.logical_bytes + actual_bytes;
                                             account.prepared = empty_prepared_transaction();
@@ -904,6 +904,6 @@ public machine abort_transaction(
             account.prepared = empty_prepared_transaction();
             true
         },
-        _ -> false
+        false -> false
     }
 }

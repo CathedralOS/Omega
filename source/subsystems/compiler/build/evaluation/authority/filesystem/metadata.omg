@@ -64,9 +64,9 @@ machine has_nul_or_backslash(
             true ->
                 match bytes[byte_index] == 0u8 || bytes[byte_index] == 92u8 {
                     true -> true,
-                    _ -> scan(bytes, byte_index + 1)
+                    false -> scan(bytes, byte_index + 1)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -77,16 +77,16 @@ public machine canonical_filesystem_metadata_path_is_canonical(
 ) -> bool8 {
     match relative.length > |gr|::FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT {
         true -> false,
-        _ ->
+        false ->
             match has_nul_or_backslash(relative) {
                 true -> false,
-                _ ->
+                false ->
                     match relative.length == 0 {
                         true -> allow_empty,
-                        _ ->
+                        false ->
                             match relative[0] == 47u8 {
                                 true -> false,
-                                _ -> |gr|::canonical_slash_components_valid(relative)
+                                false -> |gr|::canonical_slash_components_valid(relative)
                             }
                     }
             }
@@ -111,19 +111,19 @@ machine cmp_bytes(
             true ->
                 match x[byte_index] < y[byte_index] {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match x[byte_index] > y[byte_index] {
                             true -> 1i8,
-                            _ -> scan(x, y, byte_index + 1)
+                            false -> scan(x, y, byte_index + 1)
                         }
                 },
-            _ ->
+            false ->
                 match x.length < y.length {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match x.length > y.length {
                             true -> 1i8,
-                            _ -> 0i8
+                            false -> 0i8
                         }
                 }
         }
@@ -146,10 +146,10 @@ machine rfind_slash(
                 let byte_index: u64 = rem - 1;
                 match bytes[byte_index] == 47u8 {
                     true -> byte_index,
-                    _ -> scan(bytes, byte_index)
+                    false -> scan(bytes, byte_index)
                 }
             },
-            _ -> bytes.length
+            false -> bytes.length
         }
     }
 }
@@ -163,24 +163,24 @@ machine metadata_rows_strictly_sorted(
     terminates by rows.length - idx {
     match idx < rows.length {
         false -> true,
-        _ -> {
+        true -> {
             let cur: MetadataRowRef = rows[idx];
             match cur.path_start <= paths.length && cur.path_len <= paths.length - cur.path_start && cur.path_start <= U64_MAX - cur.path_len {
                 false -> false,
-                _ ->
+                true ->
                     match idx == 0 {
                         true -> metadata_rows_strictly_sorted(rows, paths, idx + 1),
-                        _ -> {
+                        false -> {
                             let prev: MetadataRowRef = rows[idx - 1];
                             match prev.path_start <= paths.length && prev.path_len <= paths.length - prev.path_start && prev.path_start <= U64_MAX - prev.path_len {
                                 false -> false,
-                                _ ->
+                                true ->
                                     match cmp_bytes(
                                             @paths[prev.path_start..prev.path_start + prev.path_len],
                                             @paths[cur.path_start..cur.path_start + cur.path_len]
                                         ) < 0i8 {
                                         true -> metadata_rows_strictly_sorted(rows, paths, idx + 1),
-                                        _ -> false
+                                        false -> false
                                     }
                             }
                         }
@@ -197,39 +197,39 @@ public machine lookup_metadata_row(
 ) -> RowLookupResult {
     match rows.length == 0 || !metadata_rows_strictly_sorted(rows, paths, 0) {
         true -> RowLookupResult { found: false, index: 0 },
-        _ -> {
+        false -> {
             let first: MetadataRowRef = rows[0];
             match first.path_start <= paths.length && first.path_len <= paths.length - first.path_start && first.path_start <= U64_MAX - first.path_len {
                 true -> {
                     let first_cmp: i8 = cmp_bytes(@paths[first.path_start..first.path_start + first.path_len], relative_path);
                     match first_cmp == 0i8 {
                         true -> RowLookupResult { found: true, index: 0 },
-                        _ ->
+                        false ->
                             match first_cmp > 0i8 {
                                 true -> RowLookupResult { found: false, index: 0 },
-                                _ -> {
+                                false -> {
                                     let last_index: u64 = rows.length - 1;
                                     match last_index == 0 {
                                         true -> RowLookupResult { found: false, index: 1 },
-                                        _ -> {
+                                        false -> {
                                             let last: MetadataRowRef = rows[last_index];
                                             match last.path_start <= paths.length && last.path_len <= paths.length - last.path_start && last.path_start <= U64_MAX - last.path_len {
                                                 true -> {
                                                     let last_cmp: i8 = cmp_bytes(@paths[last.path_start..last.path_start + last.path_len], relative_path);
                                                     match last_cmp == 0i8 {
                                                         true -> RowLookupResult { found: true, index: last_index },
-                                                        _ ->
+                                                        false ->
                                                             match last_cmp < 0i8 {
                                                                 true -> RowLookupResult { found: false, index: rows.length },
-                                                                _ ->
+                                                                false ->
                                                                     match last_index > 1 {
                                                                         true -> bsearch(rows, paths, relative_path, 1, last_index),
-                                                                        _ -> RowLookupResult { found: false, index: 1 }
+                                                                        false -> RowLookupResult { found: false, index: 1 }
                                                                     }
                                                             }
                                                     }
                                                 },
-                                                _ -> RowLookupResult { found: false, index: 0 }
+                                                false -> RowLookupResult { found: false, index: 0 }
                                             }
                                         }
                                     }
@@ -237,7 +237,7 @@ public machine lookup_metadata_row(
                             }
                     }
                 },
-                _ -> RowLookupResult { found: false, index: 0 }
+                false -> RowLookupResult { found: false, index: 0 }
             }
         }
     }
@@ -261,28 +261,28 @@ public machine lookup_metadata_row(
                         let cmp: i8 = cmp_bytes(@ps[r.path_start..r.path_start + r.path_len], target);
                         match cmp == 0i8 {
                             true -> RowLookupResult { found: true, index: mid },
-                            _ ->
+                            false ->
                                 match cmp < 0i8 {
                                     true -> {
                                         let next_lo: u64 = mid + 1;
                                         transition hi - next_lo < hi - lo {
                                             true -> bsearch(rs, ps, target, next_lo, hi),
-                                            _ -> RowLookupResult { found: false, index: lo }
+                                            false -> RowLookupResult { found: false, index: lo }
                                         }
                                     },
-                                    _ -> {
+                                    false -> {
                                         transition mid - lo < hi - lo {
                                             true -> bsearch(rs, ps, target, lo, mid),
-                                            _ -> RowLookupResult { found: false, index: lo }
+                                            false -> RowLookupResult { found: false, index: lo }
                                         }
                                     }
                                 }
                         }
                     },
-                    _ -> RowLookupResult { found: false, index: 0 }
+                    false -> RowLookupResult { found: false, index: 0 }
                 }
             },
-            _ -> RowLookupResult { found: false, index: lo }
+            false -> RowLookupResult { found: false, index: lo }
         }
     }
 }
@@ -301,13 +301,13 @@ public machine validate_metadata_index(
 ) -> u8 {
     match policy_version != CANONICAL_FILESYSTEM_METADATA_POLICY_VERSION {
         true -> META_UNSUPPORTED_POLICY,
-        _ ->
+        false ->
             match rows.length > CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
                 true -> META_ROW_LIMIT_EXCEEDED,
-                _ ->
+                false ->
                     match rows.length == 0 {
                         true -> META_MISSING_ROOT_DIRECTORY,
-                        _ -> check_rows(rows, paths, 0, 0, false, 0)
+                        false -> check_rows(rows, paths, 0, 0, false, 0)
                     }
             }
     }
@@ -326,10 +326,10 @@ public machine validate_metadata_index(
                 let c: MetadataRowRef = rs[cached_idx];
                 match c.path_start <= ps.length && c.path_len <= ps.length - c.path_start && c.path_start <= U64_MAX - c.path_len {
                     true -> cmp_bytes(@ps[c.path_start..c.path_start + c.path_len], parent) == 0i8,
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -348,19 +348,19 @@ public machine validate_metadata_index(
                 let parent: @[u8] = @p[0..sep];
                 match parent_matches_cached(rs, ps, row_index, has_cached, cached_idx, parent) {
                     true -> ParentCheckResult { code: META_OK, has_parent: true, parent_idx: cached_idx },
-                    _ -> {
+                    false -> {
                         let lk: RowLookupResult = lookup_metadata_row(@rs[0..row_index], ps, parent);
                         match lk.found && lk.index < row_index {
                             true ->
                                 match rs[lk.index].kind == ROW_DIRECTORY {
                                     true -> ParentCheckResult { code: META_OK, has_parent: true, parent_idx: lk.index },
-                                    _ -> ParentCheckResult {
+                                    false -> ParentCheckResult {
                                             code: META_PARENT_IS_NOT_DIRECTORY,
                                             has_parent: false,
                                             parent_idx: 0
                                         }
                                 },
-                            _ -> ParentCheckResult {
+                            false -> ParentCheckResult {
                                     code: META_MISSING_PARENT_DIRECTORY,
                                     has_parent: false,
                                     parent_idx: 0
@@ -369,7 +369,7 @@ public machine validate_metadata_index(
                     }
                 }
             },
-            _ -> ParentCheckResult {
+            false -> ParentCheckResult {
                     code: META_OK,
                     has_parent: has_cached,
                     parent_idx: cached_idx
@@ -393,7 +393,7 @@ public machine validate_metadata_index(
                 let r: MetadataRowRef = rs[row_index];
                 match r.kind > ROW_SYMLINK {
                     true -> META_INVALID_ROW_KIND,
-                    _ ->
+                    false ->
                         match r.path_start <= ps.length && r.path_len <= ps.length - r.path_start && r.path_start <= U64_MAX - r.path_len {
                             true -> {
                                 let p: @[u8] = @ps[r.path_start..r.path_start + r.path_len];
@@ -409,11 +409,11 @@ public machine validate_metadata_index(
                                                                     true ->
                                                                         match r.kind == ROW_DIRECTORY {
                                                                             true -> check_rows(rs, ps, 1, total_path_bytes, false, 0),
-                                                                            _ -> META_ROOT_IS_NOT_DIRECTORY
+                                                                            false -> META_ROOT_IS_NOT_DIRECTORY
                                                                         },
-                                                                    _ -> META_MISSING_ROOT_DIRECTORY
+                                                                    false -> META_MISSING_ROOT_DIRECTORY
                                                                 },
-                                                            _ -> {
+                                                            false -> {
                                                                 let prev: MetadataRowRef = rs[row_index - 1];
                                                                 match prev.path_start <= ps.length && prev.path_len <= ps.length - prev.path_start
                                                                         && prev.path_start <= U64_MAX - prev.path_len {
@@ -438,27 +438,27 @@ public machine validate_metadata_index(
                                                                                             pr.has_parent,
                                                                                             pr.parent_idx
                                                                                         ),
-                                                                                    _ -> pr.code
+                                                                                    false -> pr.code
                                                                                 }
                                                                             },
-                                                                            _ -> META_DUPLICATE_OR_UNSORTED_PATH
+                                                                            false -> META_DUPLICATE_OR_UNSORTED_PATH
                                                                         },
-                                                                    _ -> META_INVALID_RANGE
+                                                                    false -> META_INVALID_RANGE
                                                                 }
                                                             }
                                                         },
-                                                    _ -> META_LENGTH_EXCEEDS_I64
+                                                    false -> META_LENGTH_EXCEEDS_I64
                                                 },
-                                            _ -> META_PATH_BYTES_LIMIT_EXCEEDED
+                                            false -> META_PATH_BYTES_LIMIT_EXCEEDED
                                         },
-                                    _ -> META_INVALID_PATH
+                                    false -> META_INVALID_PATH
                                 }
                             },
-                            _ -> META_INVALID_RANGE
+                            false -> META_INVALID_RANGE
                         }
                 }
             },
-            _ -> META_OK
+            false -> META_OK
         }
     }
 }

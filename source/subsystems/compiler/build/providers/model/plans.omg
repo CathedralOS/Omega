@@ -142,7 +142,7 @@ public machine cmp_bytes(
 ) -> i8 {
     let min_len: u64 = match a.length <= b.length {
         true -> a.length,
-        _ -> b.length
+        false -> b.length
     };
     scan(a, b, min_len, 0u64)
 
@@ -159,19 +159,19 @@ public machine cmp_bytes(
             i < n ->
                 match a[i] < b[i] {
                     true -> CMP_LESS,
-                    _ ->
+                    false ->
                         match a[i] > b[i] {
                             true -> CMP_GREATER,
-                            _ -> scan(a, b, n, i + 1u64)
+                            false -> scan(a, b, n, i + 1u64)
                         }
                 },
             _ ->
                 match a.length < b.length {
                     true -> CMP_LESS,
-                    _ ->
+                    false ->
                         match a.length > b.length {
                             true -> CMP_GREATER,
-                            _ -> CMP_EQUAL
+                            false -> CMP_EQUAL
                         }
                 }
         }
@@ -215,7 +215,7 @@ machine cmp_lifetime_parts(
     requires a_len <= a.length && b_len <= b.length {
     let min_len: u64 = match a_len <= b_len {
         true -> a_len,
-        _ -> b_len
+        false -> b_len
     };
     scan(a, b, a_len, b_len, min_len, 0u64)
 
@@ -233,19 +233,19 @@ machine cmp_lifetime_parts(
             true ->
                 match a[i] < b[i] {
                     true -> CMP_LESS,
-                    _ ->
+                    false ->
                         match a[i] > b[i] {
                             true -> CMP_GREATER,
-                            _ -> scan(a, b, a_len, b_len, n, i + 1u64)
+                            false -> scan(a, b, a_len, b_len, n, i + 1u64)
                         }
                 },
-            _ ->
+            false ->
                 match a_len < b_len {
                     true -> CMP_LESS,
-                    _ ->
+                    false ->
                         match a_len > b_len {
                             true -> CMP_GREATER,
-                            _ -> CMP_EQUAL
+                            false -> CMP_EQUAL
                         }
                 }
         }
@@ -260,11 +260,11 @@ public machine cmp_plan_row_canonical(
     let c0: i8 = cmp_short_text(@a.method, @b.method);
     match c0 != CMP_EQUAL {
         true -> c0,
-        _ -> {
+        false -> {
             let c1: i8 = cmp_short_text(@a.requirement_identity, @b.requirement_identity);
             match c1 != CMP_EQUAL {
                 true -> c1,
-                _ ->
+                false ->
                     match a.lifetime_partition_len <= MAX_LIFETIME_PARTS && b.lifetime_partition_len <= MAX_LIFETIME_PARTS {
                         false -> CMP_INVALID,
                         true -> cmp_lifetime_parts(@a.lifetime_partition[..], a.lifetime_partition_len, @b.lifetime_partition[..], b.lifetime_partition_len)
@@ -299,25 +299,25 @@ public machine selection_order_with_fingerprints(
     let c0: i8 = cmp_short_text(@a.name, @b.name);
     match c0 != CMP_EQUAL {
         true -> c0,
-        _ -> {
+        false -> {
             let c1: i8 = cmp_optional_digest32(@a.origin_package_identity, @b.origin_package_identity);
             match c1 != CMP_EQUAL {
                 true -> c1,
-                _ -> {
+                false -> {
                     let c2: i8 = cmp_optional_digest32(@a.provider_type_package_identity, @b.provider_type_package_identity);
                     match c2 != CMP_EQUAL {
                         true -> c2,
-                        _ -> {
+                        false -> {
                             let c3: i8 = cmp_optional_digest32(@a.trait_package_identity, @b.trait_package_identity);
                             match c3 != CMP_EQUAL {
                                 true -> c3,
-                                _ ->
+                                false ->
                                     match left_fingerprint < right_fingerprint {
                                         true -> CMP_LESS,
-                                        _ ->
+                                        false ->
                                             match left_fingerprint > right_fingerprint {
                                                 true -> CMP_GREATER,
-                                                _ -> CMP_EQUAL
+                                                false -> CMP_EQUAL
                                             }
                                     }
                             }
@@ -335,7 +335,7 @@ machine encode_short_text(
 ) {
     let n: u64 = match t.len <= MAX_SHORT_TEXT {
         true -> t.len,
-        _ -> MAX_SHORT_TEXT
+        false -> MAX_SHORT_TEXT
     };
     |dde|::dde_bytes(enc, @t.bytes[0u64..n]);
 }
@@ -349,7 +349,7 @@ machine encode_optional_package_identity(
             |dde|::dde_byte(enc, 1u8);
             |dde|::dde_raw(enc, @id.digest[..]);
         },
-        _ -> |dde|::dde_byte(enc, 0u8)
+        false -> |dde|::dde_byte(enc, 0u8)
     };
 }
 
@@ -361,10 +361,7 @@ public machine encode_provider_binding(
 ) -> bool8 {
     transition provider_binding_record_is_well_formed(b) {
         false -> false,
-        true -> {
-            write_binding(enc, target, b);
-            true
-        }
+        true -> write_binding(enc, target, b)
     }
 }
 
@@ -372,63 +369,78 @@ machine write_binding(
     enc: @mutable |dde|::DomainDigestEncoder,
     target: @[u8],
     b: @ProviderBindingRecord
-) {
+) -> bool8 {
     match b.kind {
         0u8 -> {
             |dde|::dde_byte(enc, 0u8);
             |dde|::dde_bytes(enc, target);
-            match b.locator_kind {
+            let locator_ok: bool8 = match b.locator_kind {
                 0u8 -> {
                     |dde|::dde_byte(enc, 0u8);
                     encode_short_text(enc, @b.locator_first);
                     encode_short_text(enc, @b.locator_second);
+                    true
                 },
                 1u8 -> {
                     |dde|::dde_byte(enc, 1u8);
                     encode_short_text(enc, @b.locator_first);
                     |dde|::dde_u16(enc, b.ordinal);
+                    true
                 },
                 2u8 -> {
                     |dde|::dde_byte(enc, 2u8);
                     encode_short_text(enc, @b.locator_first);
                     encode_short_text(enc, @b.locator_second);
                     encode_short_text(enc, @b.locator_third);
+                    true
                 },
                 3u8 -> {
                     |dde|::dde_byte(enc, 3u8);
                     encode_short_text(enc, @b.locator_first);
                     encode_short_text(enc, @b.locator_second);
+                    true
                 },
                 4u8 -> {
                     |dde|::dde_byte(enc, 4u8);
                     encode_short_text(enc, @b.locator_first);
                     encode_short_text(enc, @b.locator_second);
+                    true
                 },
-                _ -> {}
+                _ -> false
             };
-            |dde|::dde_bytes(enc, @b.receipt_digest[..]);
+            match locator_ok {
+                false -> false,
+                true -> {
+                    |dde|::dde_bytes(enc, @b.receipt_digest[..]);
+                    true
+                }
+            }
         },
         8u8 -> {
             |dde|::dde_byte(enc, 8u8);
             |dde|::dde_bytes(enc, target);
             |dde|::dde_bytes(enc, @b.selector_digest[..]);
             |dde|::dde_bytes(enc, @b.receipt_digest[..]);
+            true
         },
         2u8 -> {
             |dde|::dde_byte(enc, 2u8);
             |dde|::dde_i64(enc, b.number_or_slot);
+            true
         },
         3u8 -> {
             |dde|::dde_byte(enc, 3u8);
             |dde|::dde_bytes(enc, target);
+            true
         },
         7u8 -> {
             |dde|::dde_byte(enc, 7u8);
             |dde|::dde_bytes(enc, target);
             encode_optional_package_identity(enc, @b.package_identity);
+            true
         },
-        _ -> {}
-    };
+        _ -> false
+    }
 }
 
 // Populates `order[0..n]` with canonical row indices; uses an O(N) fast check when already sorted.
@@ -441,7 +453,7 @@ machine sort_row_indices(
     init_identity(order, n, 0u64);
     match n <= 1u64 || is_already_sorted(rows, n, 1u64) {
         true -> done(),
-        _ -> heapsort_row_indices(rows, order, n)
+        false -> heapsort_row_indices(rows, order, n)
     }
 
     machine done() {
@@ -459,7 +471,7 @@ machine sort_row_indices(
                 ord[i] = i;
                 init_identity(ord, n, i + 1u64)
             },
-            _ -> done()
+            false -> done()
         }
     }
 
@@ -474,9 +486,9 @@ machine sort_row_indices(
             true ->
                 match i > 0u64 && cmp_plan_row_canonical(@rs[i - 1u64], @rs[i]) == CMP_GREATER {
                     true -> false,
-                    _ -> is_already_sorted(rs, n, i + 1u64)
+                    false -> is_already_sorted(rs, n, i + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -644,7 +656,7 @@ machine encode_plan(
                 |dde|::dde_u64(enc, parts[i] as u64);
                 encode_lifetimes(parts, len, i + 1u64, enc)
             },
-            _ -> done()
+            false -> done()
         }
 
         machine done() {
@@ -674,25 +686,27 @@ machine encode_plan(
                                 |dde|::dde_byte(enc, 1u8);
                                 |dde|::dde_u64(enc, r.calling_signature);
                             },
-                            _ -> |dde|::dde_byte(enc, 0u8)
+                            false -> |dde|::dde_byte(enc, 0u8)
                         };
                         let lp: u64 = match r.lifetime_partition_len <= MAX_LIFETIME_PARTS {
                             true -> r.lifetime_partition_len,
-                            _ -> MAX_LIFETIME_PARTS
+                            false -> MAX_LIFETIME_PARTS
                         };
                         |dde|::dde_len(enc, lp);
                         encode_lifetimes(@r.lifetime_partition[..], lp, 0u64, enc);
                         |dde|::dde_u64(enc, r.admitted_same_stack_bytes);
                         match r.binding_target.len <= MAX_SHORT_TEXT {
-                            true -> write_binding(enc, @r.binding_target.bytes[..r.binding_target.len], @r.binding),
+                            true -> {
+                                _ = write_binding(enc, @r.binding_target.bytes[..r.binding_target.len], @r.binding);
+                            },
                             false -> {}
                         };
                         encode_rows(rows, ord, n, i + 1u64, enc)
                     },
-                    _ -> encode_rows(rows, ord, n, i + 1u64, enc)
+                    false -> encode_rows(rows, ord, n, i + 1u64, enc)
                 }
             },
-            _ -> done()
+            false -> done()
         }
 
         machine done() {
@@ -725,7 +739,7 @@ machine provider_plan_header_and_rows_are_well_formed(
         && (!header.has_provider_declaration || header.provider_declaration.len <= MAX_SHORT_TEXT) && header.target.len <= MAX_SHORT_TEXT && header.trait_name.len <= MAX_SHORT_TEXT;
     transition hdr_ok {
         true -> check_rows(rows, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine check_rows(
@@ -740,10 +754,10 @@ machine provider_plan_header_and_rows_are_well_formed(
                     && rows[i].lifetime_partition_len <= MAX_LIFETIME_PARTS && rows[i].binding_target.len <= MAX_SHORT_TEXT && provider_binding_record_is_well_formed(@rows[i].binding);
                 transition row_ok {
                     true -> check_rows(rows, i + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
