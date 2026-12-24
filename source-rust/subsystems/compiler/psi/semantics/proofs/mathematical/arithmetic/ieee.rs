@@ -445,12 +445,7 @@ pub(super) fn emit_ieee_order_laws(
                                 declarations: &mut Vec<Declaration>,
                                 from_rel: Rel,
                                 to_rel: Rel,
-                                int_step: &dyn Fn(
-        &Builder<'_>,
-        TermHandle,
-        TermHandle,
-        TermHandle,
-    ) -> TermHandle| {
+                                bin_step: u32| {
         let from_d = from_rel.decl(ord_eq, ord_lt, ord_le);
         let to_d = to_rel.decl(ord_eq, ord_lt, ord_le);
         let ord_thm = push_def(
@@ -536,7 +531,10 @@ pub(super) fn emit_ieee_order_laws(
                                             b.two_one(),
                                         );
                                         b.lam("h", p_ty, |b| {
-                                            int_step(b, b.var("a"), b.var("b"), b.var("h"))
+                                            b.apps(
+                                                b.c0(bin_step),
+                                                &[b.var("a"), b.var("b"), b.var("h")],
+                                            )
                                         })
                                     }
                                 }
@@ -580,15 +578,11 @@ pub(super) fn emit_ieee_order_laws(
 
     // 10. ieee_eq_to_le
     let ieee_eq_to_le =
-        emit_unary_weakening(arena, declarations, Rel::Eq, Rel::Le, &|b, a, q, h| {
-            b.apps(b.c0(bl.bin_eq_to_le), &[a, q, h])
-        })?;
+        emit_unary_weakening(arena, declarations, Rel::Eq, Rel::Le, bl.bin_eq_to_le)?;
 
     // 11. ieee_lt_to_le
     let ieee_lt_to_le =
-        emit_unary_weakening(arena, declarations, Rel::Lt, Rel::Le, &|b, a, q, h| {
-            b.apps(b.c0(bl.bin_lt_to_le), &[a, q, h])
-        })?;
+        emit_unary_weakening(arena, declarations, Rel::Lt, Rel::Le, bl.bin_lt_to_le)?;
 
     // Helper for binary transitivity:
     // `Π(x y z : IeeeMeaning). Id Two (r1 x y) One -> Id Two (r2 y z) One -> Id Two (r3 x z) One`

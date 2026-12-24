@@ -1244,73 +1244,68 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                 fold_arrows(b, &[h1, h2, h3, h4, h5, h6, h7, h8, h9], goal)
             };
 
-            let wrap_hyps =
-                |b: &Builder<'_>,
-                 q1: TermHandle,
-                 q2: TermHandle,
-                 inner: &dyn Fn(&Builder<'_>) -> TermHandle| {
-                    let fmt = b.var("fmt");
-                    let mag1 = b.var("mag1");
-                    let mag2 = b.var("mag2");
-                    let num = b.var("num");
-                    let sig2 = b.var("sig2");
-                    let q = b.var("q");
-                    let r = b.var("r");
-                    let exp_q = b.var("exp_q");
-                    let neg = b.var("neg");
-                    let hyps = [
-                        (
-                            "h1",
-                            b.id(bi, b.app1(bin_abs, q1), b.app1(bin.bin_pos_ctor, mag1)),
+            let build_hyps = |b: &Builder<'_>, q1: TermHandle, q2: TermHandle| {
+                let fmt = b.var("fmt");
+                let mag1 = b.var("mag1");
+                let mag2 = b.var("mag2");
+                let num = b.var("num");
+                let sig2 = b.var("sig2");
+                let q = b.var("q");
+                let r = b.var("r");
+                let exp_q = b.var("exp_q");
+                let neg = b.var("neg");
+                [
+                    (
+                        "h1",
+                        b.id(bi, b.app1(bin_abs, q1), b.app1(bin.bin_pos_ctor, mag1)),
+                    ),
+                    (
+                        "h2",
+                        b.id(bi, b.app1(bin_abs, q2), b.app1(bin.bin_pos_ctor, mag2)),
+                    ),
+                    (
+                        "h3",
+                        b.id(
+                            two,
+                            two_xor(b, b.app1(bin_is_neg, q1), b.app1(bin_is_neg, q2)),
+                            neg,
                         ),
-                        (
-                            "h2",
-                            b.id(bi, b.app1(bin_abs, q2), b.app1(bin.bin_pos_ctor, mag2)),
-                        ),
-                        (
-                            "h3",
-                            b.id(
-                                two,
-                                two_xor(b, b.app1(bin_is_neg, q1), b.app1(bin_is_neg, q2)),
-                                neg,
+                    ),
+                    (
+                        "h4",
+                        b.id(p, b.apps(b.c0(div_num), &[fmt, mag1, mag2]), num),
+                    ),
+                    ("h5", b.id(p, b.app2(div_den, fmt, mag2), sig2)),
+                    (
+                        "h6",
+                        b.id(bi, b.apps(b.c0(div_exp), &[fmt, mag1, mag2]), exp_q),
+                    ),
+                    (
+                        "h7",
+                        b.id(
+                            bi,
+                            b.app2(
+                                arith.bin_add,
+                                b.app1(bin.bin_pos_ctor, b.app2(arith.pos_mul, q, sig2)),
+                                r,
                             ),
+                            b.app1(bin.bin_pos_ctor, num),
                         ),
-                        (
-                            "h4",
-                            b.id(p, b.apps(b.c0(div_num), &[fmt, mag1, mag2]), num),
+                    ),
+                    (
+                        "h8",
+                        b.id(two, b.app2(bin.bin_le, b.c0(bin.bin_zero), r), b.two_one()),
+                    ),
+                    (
+                        "h9",
+                        b.id(
+                            two,
+                            b.app2(bin.bin_lt, r, b.app1(bin.bin_pos_ctor, sig2)),
+                            b.two_one(),
                         ),
-                        ("h5", b.id(p, b.app2(div_den, fmt, mag2), sig2)),
-                        (
-                            "h6",
-                            b.id(bi, b.apps(b.c0(div_exp), &[fmt, mag1, mag2]), exp_q),
-                        ),
-                        (
-                            "h7",
-                            b.id(
-                                bi,
-                                b.app2(
-                                    arith.bin_add,
-                                    b.app1(bin.bin_pos_ctor, b.app2(arith.pos_mul, q, sig2)),
-                                    r,
-                                ),
-                                b.app1(bin.bin_pos_ctor, num),
-                            ),
-                        ),
-                        (
-                            "h8",
-                            b.id(two, b.app2(bin.bin_le, b.c0(bin.bin_zero), r), b.two_one()),
-                        ),
-                        (
-                            "h9",
-                            b.id(
-                                two,
-                                b.app2(bin.bin_lt, r, b.app1(bin.bin_pos_ctor, sig2)),
-                                b.two_one(),
-                            ),
-                        ),
-                    ];
-                    bind_lams_shifted(b, &hyps, 0, |b| inner(b))
-                };
+                    ),
+                ]
+            };
 
             let goal_for = |b: &Builder<'_>, q1: TermHandle, q2: TermHandle| {
                 b.id(
@@ -1357,7 +1352,8 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
             ];
             bind_lams(b, &params, |b| {
                 let m1 = b.lam("q1_", bi, |b| body_for(b, b.var("q1_"), b.var("q2")));
-                let q1_z = wrap_hyps(b, b.c0(bin.bin_zero), b.var("q2"), &|b| {
+                let q1_z_hyps = build_hyps(b, b.c0(bin.bin_zero), b.var("q2"));
+                let q1_z = bind_lams_shifted(b, &q1_z_hyps, 0, |b| {
                     let goal = goal_for(b, b.c0(bin.bin_zero), b.var("q2"));
                     disc_z_pos(b, b.var("mag1"), b.var("h1"), goal)
                 });
@@ -1371,12 +1367,12 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                         let m2 = b.lam("q2_", bi, |b| {
                             body_for(b, b.app1(ctor1, b.var("a1")), b.var("q2_"))
                         });
-                        let q2_z =
-                            wrap_hyps(b, b.app1(ctor1, b.var("a1")), b.c0(bin.bin_zero), &|b| {
-                                let goal =
-                                    goal_for(b, b.app1(ctor1, b.var("a1")), b.c0(bin.bin_zero));
-                                disc_z_pos(b, b.var("mag2"), b.var("h2"), goal)
-                            });
+                        let q2_z_hyps =
+                            build_hyps(b, b.app1(ctor1, b.var("a1")), b.c0(bin.bin_zero));
+                        let q2_z = bind_lams_shifted(b, &q2_z_hyps, 0, |b| {
+                            let goal = goal_for(b, b.app1(ctor1, b.var("a1")), b.c0(bin.bin_zero));
+                            disc_z_pos(b, b.var("mag2"), b.var("h2"), goal)
+                        });
                         let q2_nz = |b: &Builder<'_>, q2_neg: bool| {
                             let ctor2 = if q2_neg {
                                 bin.bin_neg_ctor
@@ -1389,22 +1385,22 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
                                 } else {
                                     b.two_zero()
                                 };
-                                wrap_hyps(
+                                let nz_hyps = build_hyps(
                                     b,
                                     b.app1(ctor1, b.var("a1")),
                                     b.app1(ctor2, b.var("a2")),
-                                    &|b| {
-                                        prove_core(
-                                            b,
-                                            b.var("a1"),
-                                            b.var("a2"),
-                                            neg_lit,
-                                            b.var("h1"),
-                                            b.var("h2"),
-                                            b.var("h3"),
-                                        )
-                                    },
-                                )
+                                );
+                                bind_lams_shifted(b, &nz_hyps, 0, |b| {
+                                    prove_core(
+                                        b,
+                                        b.var("a1"),
+                                        b.var("a2"),
+                                        neg_lit,
+                                        b.var("h1"),
+                                        b.var("h2"),
+                                        b.var("h3"),
+                                    )
+                                })
                             })
                         };
                         b.apps(

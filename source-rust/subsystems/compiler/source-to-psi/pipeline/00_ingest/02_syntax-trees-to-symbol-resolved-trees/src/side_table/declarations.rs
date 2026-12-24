@@ -53,14 +53,19 @@ pub(crate) fn index_file_aliases(
     );
 }
 
-fn source_map_files<'a>(
+fn for_each_source_map_file<'a>(
     source_map: &'a SourceMap,
     selected_only: bool,
-) -> Box<dyn Iterator<Item = &'a source_admission::SourceFile> + 'a> {
+    mut visit: impl FnMut(&'a source_admission::SourceFile),
+) {
     if selected_only {
-        Box::new(source_map.selected_files())
+        for file in source_map.selected_files() {
+            visit(file);
+        }
     } else {
-        Box::new(source_map.files())
+        for file in source_map.files() {
+            visit(file);
+        }
     }
 }
 
@@ -80,9 +85,11 @@ pub(super) fn index_scoped_aliases(
         Vec::with_capacity(sources.map_or(0, |map| map.len()) + 4)
     };
     if let Some(source_map) = sources {
-        for file in source_map_files(source_map, selected_only).filter(|file| include(file)) {
-            all_source_ids.push(file.source_id);
-        }
+        for_each_source_map_file(source_map, selected_only, |file| {
+            if include(file) {
+                all_source_ids.push(file.source_id);
+            }
+        });
     }
     all_source_ids.push(ast.source_id);
     let mut last_item_source: Option<SourceId> = None;
@@ -107,7 +114,10 @@ pub(super) fn index_scoped_aliases(
             &["Level", "Type", "Strict", "Squash", "Box", "Identity"];
         let prelude_root = source_admission::source_identity::BUILD_PRELUDE_ROOT;
         let mut user_build_files: Vec<&source_admission::SourceFile> = Vec::new();
-        for file in source_map_files(source_map, selected_only).filter(|file| include(file)) {
+        for_each_source_map_file(source_map, selected_only, |file| {
+            if !include(file) {
+                return;
+            }
             if file.dependency_scope == source_provenance::DependencyScope::Build {
                 symbols.mark_build_scope_source(file.source_id);
                 sink.side_table.build_sources.push(file.source_id);
@@ -123,7 +133,7 @@ pub(super) fn index_scoped_aliases(
                 }
             }
             if file.origin != source_admission::SourceOrigin::Toolchain {
-                continue;
+                return;
             }
             symbols.mark_toolchain_source(file.source_id);
             let stripped_relative = file.path.strip_prefix(&file.package_root).ok();
@@ -248,7 +258,7 @@ pub(super) fn index_scoped_aliases(
                 }
             }
             if !source_map.source_is_selected(file.source_id) {
-                continue;
+                return;
             }
             let core = source_map.bundled_core_file(file.source_id);
             if let Some(
@@ -365,7 +375,7 @@ pub(super) fn index_scoped_aliases(
                     }
                 }
             }
-        }
+        });
         // Record same-package product module scopes visible to user `DependencyScope::Build`
         // sources (e.g. `build.omg` referencing `InitSlot` / `plugin_init` declared in sibling
         // `main.omg` under the same `package_root` and `package_identity`).
@@ -397,9 +407,9 @@ pub(super) fn index_scoped_aliases(
                     ));
                 }
             }
-            for product_file in source_map_files(source_map, selected_only) {
+            for_each_source_map_file(source_map, selected_only, |product_file| {
                 if product_file.dependency_scope != source_provenance::DependencyScope::Product {
-                    continue;
+                    return;
                 }
                 let target_root = product_file.package_root.as_path();
                 let group_index = groups.binary_search_by(|group| {
@@ -412,7 +422,7 @@ pub(super) fn index_scoped_aliases(
                     let scope = symbols.ensure_source_module(product_file.source_id);
                     groups[index].3.push(scope);
                 }
-            }
+            });
             symbols.add_build_package_product_groups(
                 groups
                     .into_iter()
