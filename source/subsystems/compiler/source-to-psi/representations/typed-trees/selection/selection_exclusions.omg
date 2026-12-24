@@ -1,20 +1,6 @@
 // Sorted deduplicated authored declaration selection exclusions, ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/storage/selection_exclusions.rs`.
 
-public const EXCL_MAX_OCCURRENCES: u64 = 64u64;
-
-public data AuthoredSelectionExclusions {
-    len: u64;
-    occurrences: [u64; 64];
-}
-
-public machine exclusions_init(
-    ex: @mutable AuthoredSelectionExclusions
-)
-    ensures ex.len == 0u64 {
-    ex.len = 0u64;
-}
-
 machine lower_bound_u64_slice(
     occurrences: @[u64],
     low: u64,
@@ -275,34 +261,4 @@ public machine exclusions_compact_slice(
                     }
             }
     }
-}
-
-// Inserts `occurrence` maintaining strictly increasing order (deduplicated).
-public machine exclusions_insert(
-    ex: @mutable AuthoredSelectionExclusions,
-    occurrence: u64
-) -> bool8 {
-    mutable n: u64 = match ex.len <= EXCL_MAX_OCCURRENCES {
-        true -> ex.len,
-        _ -> EXCL_MAX_OCCURRENCES
-    };
-    let ok: bool8 = exclusions_insert_slice(@mutable ex.occurrences[..], @mutable n, occurrence);
-    match ok {
-        true -> {
-            ex.len = n;
-            true
-        },
-        false -> false
-    }
-}
-
-public machine exclusions_contains(
-    ex: @AuthoredSelectionExclusions,
-    occurrence: u64
-) -> bool8 {
-    let n: u64 = match ex.len <= EXCL_MAX_OCCURRENCES {
-        true -> ex.len,
-        _ -> EXCL_MAX_OCCURRENCES
-    };
-    exclusions_contains_slice(@ex.occurrences[..], n, occurrence)
 }
