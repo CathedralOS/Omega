@@ -8,7 +8,7 @@ The driver retains source files for later inspection outside this stage.
 
 Public contract: [Terminal Psi product](../../../../../../../wiki/spec/terminal-psi/product.md).
 
-The [source driver](../../../driver/judge_lowered_source.rs) lowers the frozen
+The [source driver](../../../driver/side_table_pipeline.rs) lowers the frozen
 source, then passes that input to the lowered-form checker. The
 [accepted-source factory](src/production/accepted.rs) receives the verdicts and source
 correspondence of that one compilation. It publishes the module and its evidence, then binds the emitted Build request

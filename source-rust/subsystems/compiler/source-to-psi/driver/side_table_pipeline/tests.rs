@@ -9656,3 +9656,326 @@ fn declaration_only_product_checks_as_inventory_and_stays_non_executable() {
         Some((0, 255))
     );
 }
+
+fn bundled_inline_request(source: &str) -> SideTablePipelineRequest {
+    SideTablePipelineRequest::from_cached_bundled_core_files(&[], &[("main.omg", source)])
+        .expect("inline source parses")
+}
+
+fn check_and_publish_inline(source: &str) -> [Result<(), Vec<diagnostics::Diagnostic>>; 2] {
+    let check = check_syntax_via_side_tables(bundled_inline_request(source)).map(|_| ());
+    let publish = publish_syntax_via_side_tables(bundled_inline_request(source)).map(|_| ());
+    [check, publish]
+}
+
+#[test]
+fn judge_prepared_side_table_checks_positive_and_refuses_invalid() {
+    let checked = check_syntax_via_side_tables(bundled_inline_request(
+        "machine main(x: u64) -> u64 requires x > 0 reaches none { x }",
+    ))
+    .expect("valid side-table program should pass Stage 05 + Stage 06");
+    assert!(checked.stats.typed.machine_count > 0);
+
+    let refusal = check_syntax_via_side_tables(bundled_inline_request(
+        "machine main(x: u64) -> u64 ensures result > 10 reaches none { x }",
+    ))
+    .err()
+    .expect("unproved postcondition must fail closed in Stage 06");
+    assert!(!refusal.is_empty());
+}
+
+#[test]
+fn judge_and_publish_prepared_side_table_seals_valid_and_refuses_invalid() {
+    let produced = publish_syntax_via_side_tables(bundled_inline_request(
+        "machine main() -> u64 reaches none { 42u64 }",
+    ))
+    .expect("valid side-table program should publish sealed Psi");
+    let sealed = produced
+        .into_portable_publication()
+        .expect("portable Psi seal");
+    assert!(sealed.semantic_bytes().starts_with(b"PSITERM\0"));
+
+    let refusal = publish_syntax_via_side_tables(bundled_inline_request(
+        "machine main(x: u64) -> u64 ensures result > 10 reaches none { x }",
+    ))
+    .expect_err("invalid side-table program must fail closed before publication");
+    assert!(!refusal.is_empty());
+}
+
+#[test]
+fn prepared_contract_call_refusal_points_to_the_nested_call() {
+    let source = "machine above(x: u64) -> bool8 reaches none {
+        mutable flag: bool8 = false;
+        flag = x > 0;
+        flag
+    }
+    machine main(x: u64) -> u64 requires x < 10 && above(x) reaches none { x }";
+    for result in check_and_publish_inline(source) {
+        let diagnostics =
+            result.expect_err("the predicate uses an assignment outside the inline subset");
+        let [error] = diagnostics.as_slice() else {
+            panic!("{diagnostics:?}");
+        };
+        assert!(
+            error
+                .message
+                .contains("unsupported call expression in contract proposition")
+        );
+        let span = error.source_span.expect("predicate call").span;
+        assert_eq!(span.start, source.rfind("above(x)").unwrap());
+    }
+}
+
+#[test]
+fn prepared_unused_result_keeps_the_rule_and_call_site() {
+    let source = "machine read() -> u64 { 1 } machine main() { read(); }";
+    for result in check_and_publish_inline(source) {
+        let diagnostics = result.expect_err("a call result needs an explicit discard");
+        let [error] = diagnostics.as_slice() else {
+            panic!("{diagnostics:?}");
+        };
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::CheckingRefusalKind::RuleViolation.into())
+        );
+        assert_eq!(
+            error.message,
+            "use the returned value or explicitly discard it with `_ =`"
+        );
+        assert_eq!(
+            error.source_span.expect("call site").span.start,
+            source.rfind("read()").unwrap()
+        );
+    }
+}
+
+#[test]
+fn prepared_indexed_constructors_reach_their_law_in_check_and_publication() {
+    use diagnostics::{CheckingRefusalKind, RefusalKind};
+    let family = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../samples/spec/language/source_indexed_type_parameter");
+    for variant in ["local", "invalid_local"] {
+        let source = std::fs::read_to_string(family.join(variant).join("main.omg")).unwrap();
+        for result in check_and_publish_inline(&source) {
+            if variant == "local" {
+                result.expect("the constructor adds seven to the total");
+            } else {
+                let diagnostics = result.expect_err("adding eight cannot establish the same total");
+                assert!(
+                    diagnostics.iter().any(|diagnostic| diagnostic.refusal_kind
+                        == Some(RefusalKind::Checking(CheckingRefusalKind::UnprovedLaw))),
+                    "{diagnostics:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn nested_inductive_citation_uses_the_actual_arguments() {
+    use diagnostics::{CheckingRefusalKind, RefusalKind};
+
+    for arguments in ["right, left", "right, right"] {
+        let source = format!(
+            "data Count {{ case Zero; case Next(previous: Count); }}
+             boundary machine equal(first: Count, second: Count) -> Count
+             reaches none ensures first == second;
+             machine lemma(first: Count, second: Count) -> Count
+             ensures first == second {{
+                 transition {{ _ -> step(second, first) }}
+                 machine step(left: Count, right: Count) -> Count {{
+                     equal({arguments});
+                     transition {{ _ -> Count::Zero }}
+                 }}
+             }}
+             machine main() -> u64 {{ 0u64 }}"
+        );
+        let verdict = check_syntax_via_side_tables(bundled_inline_request(&source));
+        if arguments == "right, left" {
+            verdict.expect("the helper substitutes the two caller arguments");
+        } else {
+            let diagnostics = verdict
+                .err()
+                .expect("a reflexive citation cannot establish equality");
+            assert!(
+                diagnostics.iter().any(|diagnostic| diagnostic.refusal_kind
+                    == Some(RefusalKind::Checking(CheckingRefusalKind::UnprovedLaw))),
+                "{diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn recursive_runtime_parameter_still_requires_finite_storage() {
+    let source = "data Count { case Zero; case Next(previous: Count); }
+         machine main(value: Count) -> Count { value }";
+    let request = bundled_inline_request(source);
+    let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
+    assert!(resolved.is_ok(), "Stage 02 resolution should succeed");
+    let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+    assert!(typed.is_ok(), "Stage 03 typing should succeed");
+    let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_requests(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &typed.typed,
+        &[],
+    );
+    use terminal_check_tables::{Construct, RefusalReason, RefusalSite};
+    let Err(refusal) =
+        prepared_typed_trees_to_lowered_program::side_table_lowering::lower_with_mathematics(
+            prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
+                syntax: &typed.ast,
+                dense_index: &typed.dense_index,
+                resolved: &typed.resolved,
+                typed: &typed.typed,
+                prepared: &prepared,
+                entry_specialization: None,
+            },
+        )
+    else {
+        panic!("a recursive runtime parameter cannot have a finite layout")
+    };
+    assert_eq!(refusal.reason, RefusalReason::Unsupported);
+    assert!(matches!(
+        refusal.site,
+        RefusalSite::Machine(_, Construct::Machine)
+    ));
+    let diagnostics = check_syntax_via_side_tables(bundled_inline_request(source))
+        .err()
+        .expect("recursive runtime storage must be refused");
+    assert_eq!(
+        diagnostics[0].message,
+        format!("unsupported construct: {}", refusal.detail)
+    );
+}
+
+#[test]
+fn conditional_boundary_is_not_an_unconditional_inductive_axiom() {
+    let source = "data Count { case Zero; case Next(previous: Count); }
+         boundary machine conditional(first: Count, second: Count) -> Count
+         reaches none requires first == second ensures first == second;
+         machine lemma(first: Count, second: Count) -> Count
+         ensures first == second {
+             conditional(first, second);
+             transition { _ -> Count::Zero }
+         }
+         machine main() -> u64 { 0u64 }";
+    let diagnostics = check_syntax_via_side_tables(bundled_inline_request(source))
+        .err()
+        .expect("the citation has no evidence for its precondition");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.stage == Some(diagnostics::DiagnosticStage::Lowering))
+    );
+}
+
+#[test]
+fn internal_inductive_citation_requires_the_instantiated_premise() {
+    for premise in ["left == right", "left == left"] {
+        let source = format!(
+            "data Count {{ case Zero; case Next(previous: Count); }}
+             machine first(left: Count, right: Count) -> Count {{
+                 transition {{ _ -> left }}
+             }}
+             machine equal(left: Count, right: Count) -> Count
+             requires left == right ensures left == right {{
+                 transition {{ _ -> first(left, right) }}
+             }}
+             machine cite(left: Count, right: Count) -> Count
+             requires {premise} ensures first(left, left) == first(left, right) {{
+                 _ = equal(left, right);
+                 transition {{ _ -> first(left, right) }}
+             }}
+             machine main() {{}}"
+        );
+        let verdict = check_syntax_via_side_tables(bundled_inline_request(&source));
+        if premise == "left == right" {
+            verdict.expect("the caller establishes the premise");
+        } else {
+            let diagnostics = verdict
+                .err()
+                .expect("reflexivity cannot discharge the citation");
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.message.contains("premise")),
+                "{diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn borrowed_array_predicate_checks_the_referent() {
+    for last in [0, 1] {
+        let source = format!(
+            "domain [u16; 2]::Terminated requires self[1] == 0;
+             data Name<'scope> {{ words: @'scope [u16; 2] in Terminated; }}
+             machine main() {{
+                 mutable words: [u16; 2];
+                 words[0] = 5;
+                 words[1] = {last};
+                 let name: Name = Name {{ words: (@words) as +Terminated }};
+             }}"
+        );
+        let verdict = check_syntax_via_side_tables(bundled_inline_request(&source));
+        if last == 0 {
+            verdict.expect("the final word establishes the predicate");
+        } else {
+            let diagnostics = verdict.err().expect("the last element is nonzero");
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.message.contains("Terminated")),
+                "{diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn selected_decoder_preserves_the_proved_payload_field() {
+    let source = "data Pair [copy] { first: u8; last: u8; }
+        data Result [copy] { case Ok(value: Pair); case Invalid; }
+        trait Decoder {
+            machine valid(input: Pair) -> bool8 reaches none;
+            machine decode(input: Pair) -> Result reaches none;
+        }
+        Local satisfies Decoder {
+            machine valid(input: Pair) -> bool8 reaches none { input.first == 1u8 }
+            machine decode(input: Pair) -> Result reaches none {
+                transition input.first == 1u8 {
+                    true -> Result::Ok { value: Pair { first: input.first, last: input.FIELD } },
+                    false -> Result::Invalid
+                }
+            }
+        }
+        machine read(input: Pair) -> Result
+        requires input.first == 1u8
+        ensures result in Result::Ok
+        ensures result.value.last == input.last { Local::decode(input) }
+        machine inspect(input: Pair) -> Result {
+            transition Local::valid(input) { true -> read(input), false -> Result::Invalid }
+        }
+        machine main() {}";
+    for field in ["last", "first"] {
+        let verdict =
+            check_syntax_via_side_tables(bundled_inline_request(&source.replace("FIELD", field)));
+        if field == "last" {
+            verdict.expect("validity implies the decoder returns both fields");
+        } else {
+            let diagnostics = verdict
+                .err()
+                .expect("the first field cannot stand in for the last");
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.message.contains("ensures")),
+                "{diagnostics:?}"
+            );
+        }
+    }
+}
