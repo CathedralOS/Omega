@@ -61,7 +61,7 @@ public machine require_ordinary_image_root(
 ) -> u32 {
     match has_installed_entry_execution {
         true -> STATUS_INSTALLED_PRIVATE_ROOT_FORBIDDEN,
-        _ -> STATUS_OK
+        false -> STATUS_OK
     }
 }
 
@@ -72,7 +72,7 @@ public machine validate_dynamic_elf_target(
     let valid: bool8 = check.artifact_target_id == check.image_target_id && check.object_format == OBJECT_FORMAT_ELF && arch_supported;
     match valid {
         true -> STATUS_OK,
-        _ -> STATUS_TARGET_MISMATCH
+        false -> STATUS_TARGET_MISMATCH
     }
 }
 
@@ -81,24 +81,24 @@ public machine validate_dynamic_elf_image_emission(
 ) -> u32 {
     match check.fragment_replay_valid {
         false -> STATUS_FRAGMENT_REPLAY_FAILED,
-        _ -> {
+        true -> {
             let target_status: u32 = validate_dynamic_elf_target(check.target_check);
             match target_status != STATUS_OK {
                 true -> target_status,
-                _ -> {
+                false -> {
                     match check.entry_preparation_valid {
                         false -> STATUS_ENTRY_PREPARATION_FAILED,
-                        _ -> {
+                        true -> {
                             match check.terminal_image_valid {
                                 false -> STATUS_TERMINAL_IMAGE_VALIDATION_FAILED,
-                                _ -> {
+                                true -> {
                                     match check.entry_image_build_valid {
                                         false -> STATUS_ENTRY_IMAGE_BUILD_FAILED,
-                                        _ -> {
+                                        true -> {
                                             let replay_ok: bool8 = check.replayed_image_matches && check.replayed_symbol_digest == check.admitted_symbol_digest;
                                             match replay_ok {
                                                 true -> STATUS_OK,
-                                                _ -> STATUS_REPLAYED_IMAGE_MISMATCH
+                                                false -> STATUS_REPLAYED_IMAGE_MISMATCH
                                             }
                                         }
                                     }
@@ -117,10 +117,10 @@ public machine validate_requested_dynamic_elf_image(
 ) -> u32 {
     match check.artifact_object_format != OBJECT_FORMAT_ELF || check.normalized_import_count == 0u64 {
         true -> STATUS_REQUIRES_NORMALIZED_ELF_IMPORTS,
-        _ -> {
+        false -> {
             match check.artifact_matches {
                 false -> STATUS_SOURCE_ARTIFACT_MISMATCH,
-                _ -> validate_dynamic_elf_image_emission(check.emission)
+                true -> validate_dynamic_elf_image_emission(check.emission)
             }
         }
     }
@@ -135,16 +135,16 @@ public machine dynamic_elf_orchestration_owner(
 ) -> u32 {
     match has_installed_entry_execution {
         true -> ORCHESTRATION_OWNER_PRODUCTION_BRIDGE,
-        _ -> {
+        false -> {
             match !entry_preparation_ok || !entry_image_build_ok {
                 true -> ORCHESTRATION_OWNER_HOSTED_ENTRY_PREP,
-                _ -> {
+                false -> {
                     match !elf_emission_ok {
                         true -> ORCHESTRATION_OWNER_ELF,
-                        _ -> {
+                        false -> {
                             match target_valid {
                                 true -> ORCHESTRATION_OWNER_NONE,
-                                _ -> ORCHESTRATION_OWNER_PRODUCTION_BRIDGE
+                                false -> ORCHESTRATION_OWNER_PRODUCTION_BRIDGE
                             }
                         }
                     }

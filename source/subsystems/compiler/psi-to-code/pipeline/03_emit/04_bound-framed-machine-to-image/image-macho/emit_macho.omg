@@ -98,7 +98,7 @@ machine copy_slice_at(
                 dst[dst_pos] = src[i];
                 loop (src, dst, dst_pos + 1u64, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -132,12 +132,16 @@ machine zero_range(
                 bytes[offset + 7] = 0;
                 clear(bytes, offset + 8, limit)
             },
-            offset < limit -> {
+_ -> {
+transition offset < limit {
+true -> {
                 bytes[offset] = 0;
                 clear(bytes, offset + 1, limit)
             },
-            _ -> {}
-        }
+false -> {}
+}
+}
+}
     }
 }
 

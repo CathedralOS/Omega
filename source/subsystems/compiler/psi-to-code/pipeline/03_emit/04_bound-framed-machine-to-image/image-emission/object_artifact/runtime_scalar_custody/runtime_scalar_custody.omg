@@ -82,7 +82,7 @@ public machine single_i32_register_argument_matches(
     let argument: RuntimeScalarArgument = settlement.first_runtime_argument;
     let register_ok: bool8 = match check_expected_register {
         true -> argument.register_id == expected_register_id,
-        _ -> true
+        false -> true
     };
     settlement.runtime_scalar_argument_count == 1u32 && argument.parameter_index == 0u32 && argument.code_offset == settlement.code_offset && argument.byte_count == settlement.byte_count
         && argument.shape_is_integer_4_4 && argument.location_count == 1u32 && argument.location_kind == LOCATION_REGISTER && argument.value_byte_offset == 0u32
@@ -116,17 +116,17 @@ public machine selected_byte_output_shape_is_exact(
         && settlement.realization_kind == REALIZATION_HOSTED_WRITE_BYTE_I32 && settlement_carries_only_runtime_scalars(settlement);
     match base_ok {
         false -> false,
-        _ -> {
+        true -> {
             match target_kind == TARGET_LINUX_X64 {
                 true -> settlement.byte_count == 40u64,
-                _ -> {
+                false -> {
                     match target_kind == TARGET_MACOS_X64 {
                         true -> settlement.byte_count == 42u64,
-                        _ -> {
+                        false -> {
                             match target_kind == TARGET_LINUX_ARM64 || target_kind == TARGET_MACOS_ARM64 {
                                 true ->
                                     argument.scratch_byte_offset <= MAX_U32 && aarch64_expected_byte_count_valid && settlement.byte_count == aarch64_expected_byte_count,
-                                _ -> false
+                                false -> false
                             }
                         }
                     }
@@ -164,7 +164,7 @@ public machine process_exit_shape_is_exact(
         && settlement_carries_only_runtime_scalars(settlement);
     match base_ok {
         false -> false,
-        _ -> {
+        true -> {
             match target_kind == TARGET_LINUX_X64 || target_kind == TARGET_MACOS_X64 {
                 true -> {
                     let expected_x64_bytes: u64 = match argument.register_id == X86_REGISTER_RDI {
@@ -173,10 +173,10 @@ public machine process_exit_shape_is_exact(
                     };
                     settlement.byte_count == expected_x64_bytes
                 },
-                _ -> {
+                false -> {
                     match target_kind == TARGET_LINUX_ARM64 || target_kind == TARGET_MACOS_ARM64 {
                         true -> settlement.byte_count == 16u64,
-                        _ -> false
+                        false -> false
                     }
                 }
             }

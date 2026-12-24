@@ -77,7 +77,7 @@ public machine pe_dll_characteristics(
     let dynamic_base: bool8 = has_reloc || isa == PE_ISA_AARCH64;
     match dynamic_base {
         true -> DLL_CHAR_NX_COMPAT | DLL_CHAR_DYNAMIC_BASE,
-        _ -> DLL_CHAR_NX_COMPAT
+        false -> DLL_CHAR_NX_COMPAT
     }
 }
 
@@ -262,7 +262,7 @@ public machine write_section_header(
         requires pos <= 18446744073709551575u64 && buf.length >= SECTION_HEADER_SIZE && pos <= buf.length - SECTION_HEADER_SIZE {
         let copy_len: u64 = match name.length < 8u64 {
             true -> name.length,
-            _ -> 8u64
+            false -> 8u64
         };
         copy_prefix(buf, pos, name, 0u64, copy_len);
         put_u32_le(buf, pos + 8u64, virtual_size);
@@ -287,7 +287,7 @@ public machine write_section_header(
                 buf[dst_pos] = name[byte_index];
                 copy_prefix(buf, dst_pos + 1u64, name, byte_index + 1u64, len)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

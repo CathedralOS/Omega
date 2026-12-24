@@ -67,7 +67,7 @@ public machine dirty_range_write_bytes(
                 dst[dst_pos] = src[source_index];
                 copy_loop(src, dst, dst_pos + 1u64, source_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

@@ -530,14 +530,14 @@ machine collect_text_relocations_loop(
                             spans_out[write_index] = IndexedTextRelocationSpan { span_start: start_val, prefix_max_end: end_val };
                             $span_count = write_index + 1u64;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             collect_text_relocations_loop(sections, offsets, widths, record_index + 1u64, spans_out, span_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -681,7 +681,7 @@ machine accumulate_prefix_max_end_loop(
             spans[slot_index] = IndexedTextRelocationSpan { span_start: entry.span_start, prefix_max_end: next_max };
             accumulate_prefix_max_end_loop(spans, span_count, slot_index + 1u64, next_max)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -698,7 +698,7 @@ public machine build_text_relocation_spans(
         true -> {
             sort_relocation_spans_loop(spans_out, span_count, 1u64);
         },
-        _ -> {}
+        false -> {}
     };
     accumulate_prefix_max_end_loop(spans_out, span_count, 0u64, 0u64);
     span_count

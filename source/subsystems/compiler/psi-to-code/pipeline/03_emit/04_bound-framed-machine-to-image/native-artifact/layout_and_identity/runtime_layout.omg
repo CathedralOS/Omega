@@ -69,15 +69,15 @@ machine decode_regions_slice_loop(
                                         out_region_lengths
                                     )
                                 },
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             },
-        _ -> includes_entry
+        false -> includes_entry
     }
 }
 
@@ -129,13 +129,13 @@ public machine read_runtime_code_layout_slices(
                                 out_region_lengths
                             )
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -152,9 +152,9 @@ machine check_pair_unique_loop(
         true ->
             match i < rows.length && (rows[i].machine_id == rows[j].machine_id || rows[i].data_offset == rows[j].data_offset) {
                 true -> false,
-                _ -> check_pair_unique_loop(rows, i, j + 1u64)
+                false -> check_pair_unique_loop(rows, i, j + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -168,9 +168,9 @@ machine check_all_unique_loop(
         true ->
             match check_pair_unique_loop(rows, i, i + 1u64) {
                 true -> check_all_unique_loop(rows, i + 1u64),
-                _ -> false
+                false -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -184,9 +184,9 @@ machine strictly_increasing_both_loop(
         true ->
             match rows[i - 1u64].machine_id < rows[i].machine_id && rows[i - 1u64].data_offset < rows[i].data_offset {
                 true -> strictly_increasing_both_loop(rows, i + 1u64),
-                _ -> false
+                false -> false
             },
-        _ -> true
+        false -> true
     }
 }
 

@@ -147,12 +147,12 @@ public machine elf_hash(
                 let high: u32 = h1 & 4026531840u32;
                 let h2: u32 = match high != 0u32 {
                     true -> h1 ^ (high >> 24u32),
-                    _ -> h1
+                    false -> h1
                 };
                 let h3: u32 = h2 & (high ^ 4294967295u32);
                 step(bytes, i + 1u64, h3)
             },
-            _ -> hash
+            false -> hash
         }
     }
 }
@@ -174,7 +174,7 @@ public machine gnu_hash(
                 let next: u64 = (((hash as u64) * 33u64) + (bytes[i] as u64)) & 4294967295u64;
                 step(bytes, i + 1u64, next as u32)
             },
-            _ -> hash
+            false -> hash
         }
     }
 }
@@ -191,10 +191,10 @@ public machine build_sysv_hash_slices(
     let fail: ElfSysvHashHeader = ElfSysvHashHeader { ok: false, bucket_count: 0u32, chain_count: 0u32 };
     match names.length > 4294967294u64 {
         true -> fail,
-        _ -> {
+        false -> {
             let bcount: u64 = match names.length == 0u64 {
                 true -> 1u64,
-                _ -> names.length
+                false -> names.length
             };
             let ccount: u64 = names.length + 1u64;
             transition bcount <= buckets.length && bcount <= tails.length && ccount <= chains.length {
@@ -209,7 +209,7 @@ public machine build_sysv_hash_slices(
                                 bucket_count: bcount as u32,
                                 chain_count: ccount as u32
                             },
-                        _ -> fail
+                        false -> fail
                     }
                 }
             }
@@ -230,7 +230,7 @@ public machine build_sysv_hash_slices(
                 tails[i] = 0u32;
                 zero_buckets(buckets, tails, i + 1u64, n)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -246,7 +246,7 @@ public machine build_sysv_hash_slices(
                 chains[i] = 0u32;
                 zero_chains(chains, i + 1u64, n)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -274,7 +274,7 @@ public machine build_sysv_hash_slices(
                 let ln: u64 = sp.len;
                 match st > pool.length || ln > pool.length - st {
                     true -> false,
-                    _ -> {
+                    false -> {
                         let end: u64 = st + ln;
                         let h: u32 = elf_hash(@pool[st..end]);
                         let bucket_idx: u64 = (h as u64) % bcount;
@@ -286,7 +286,7 @@ public machine build_sysv_hash_slices(
                                 tails[bucket_idx] = sym_idx;
                                 true
                             },
-                            _ -> {
+                            false -> {
                                 let tidx: u64 = tail as u64;
                                 match tidx < ccount {
                                     true -> {
@@ -294,18 +294,18 @@ public machine build_sysv_hash_slices(
                                         tails[bucket_idx] = sym_idx;
                                         true
                                     },
-                                    _ -> false
+                                    false -> false
                                 }
                             }
                         };
                         match ok {
                             true -> insert_all(buckets, chains, tails, pool, names, i + 1u64, bcount, ccount),
-                            _ -> false
+                            false -> false
                         }
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -338,11 +338,11 @@ public machine build_gnu_hash_slices(
                             let last: u64 = names.length - 1u64;
                             chains[last] = chains[last] | 1u32;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     let b0: u32 = match names.length == 0u64 {
                         true -> 0u32,
-                        _ -> GNU_HASH_SYMBOL_OFFSET
+                        false -> GNU_HASH_SYMBOL_OFFSET
                     };
                     ElfGnuHashHeader {
                         ok: true,
@@ -375,7 +375,7 @@ public machine build_gnu_hash_slices(
                 let ln: u64 = sp.len;
                 match st > pool.length || ln > pool.length - st {
                     true -> GnuFillResult { ok: false, bloom0: 0u64 },
-                    _ -> {
+                    false -> {
                         let end: u64 = st + ln;
                         let h: u32 = gnu_hash(@pool[st..end]);
                         let bit1: u64 = (h % GNU_HASH_WORD_BITS) as u64;
@@ -386,7 +386,7 @@ public machine build_gnu_hash_slices(
                     }
                 }
             },
-            _ -> GnuFillResult { ok: true, bloom0: bloom }
+            false -> GnuFillResult { ok: true, bloom0: bloom }
         }
     }
 }
@@ -422,10 +422,10 @@ public machine encode_dynsym(
                 let r5: |cb|::WriteResult = |cb|::write_u64(out, r4.next_pos, s.size);
                 match r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok {
                     true -> walk(out, r5.next_pos, syms, symbol_index + 1u64),
-                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                    false -> |cb|::WriteResult { ok: false, next_pos: pos }
                 }
             },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+            false -> |cb|::WriteResult { ok: true, next_pos: pos }
         }
     }
 }
@@ -444,10 +444,10 @@ machine write_u32_slice(
             let r: |cb|::WriteResult = |cb|::write_u32(out, pos, values[idx]);
             match r.ok {
                 true -> write_u32_slice(out, r.next_pos, values, idx + 1u64, count),
-                _ -> r
+                false -> r
             }
         },
-        _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        false -> |cb|::WriteResult { ok: true, next_pos: pos }
     }
 }
 
@@ -467,11 +467,11 @@ public machine encode_sysv_hash_slices(
             let r1: |cb|::WriteResult = |cb|::write_u32(out, r0.next_pos, header.chain_count);
             match !(r0.ok && r1.ok) {
                 true -> |cb|::WriteResult { ok: false, next_pos: pos },
-                _ -> {
+                false -> {
                     let r2: |cb|::WriteResult = write_u32_slice(out, r1.next_pos, buckets, 0u64, bc);
                     match !r2.ok {
                         true -> r2,
-                        _ -> write_u32_slice(out, r2.next_pos, chains, 0u64, cc)
+                        false -> write_u32_slice(out, r2.next_pos, chains, 0u64, cc)
                     }
                 }
             }
@@ -496,7 +496,7 @@ public machine encode_gnu_hash_slices(
             let r5: |cb|::WriteResult = |cb|::write_u32(out, r4.next_pos, header.bucket0);
             match r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok {
                 true -> write_u32_slice(out, r5.next_pos, chains, 0u64, header.chain_count),
-                _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                false -> |cb|::WriteResult { ok: false, next_pos: pos }
             }
         }
     }
@@ -522,10 +522,10 @@ public machine encode_versym(
                 let r: |cb|::WriteResult = |cb|::write_u16(out, pos, versions[version_index]);
                 match r.ok {
                     true -> walk(out, r.next_pos, versions, version_index + 1u64),
-                    _ -> r
+                    false -> r
                 }
             },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+            false -> |cb|::WriteResult { ok: true, next_pos: pos }
         }
     }
 }
@@ -550,7 +550,7 @@ public machine encode_verneed(
             true ->
                 match aux_index < auxiliaries.length {
                     false -> |cb|::WriteResult { ok: false, next_pos: pos },
-                    _ -> {
+                    true -> {
                         let a: ElfVersionNeedAuxiliary = auxiliaries[aux_index];
                         let r0: |cb|::WriteResult = |cb|::write_u32(out, pos, a.hash);
                         let r1: |cb|::WriteResult = |cb|::write_u16(out, r0.next_pos, a.flags);
@@ -559,11 +559,11 @@ public machine encode_verneed(
                         let r4: |cb|::WriteResult = |cb|::write_u32(out, r3.next_pos, a.next_offset);
                         match r0.ok && r1.ok && r2.ok && r3.ok && r4.ok {
                             true -> walk_aux(out, r4.next_pos, auxiliaries, aux_index + 1u64, remaining - 1u64),
-                            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                            false -> |cb|::WriteResult { ok: false, next_pos: pos }
                         }
                     }
                 },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+            false -> |cb|::WriteResult { ok: true, next_pos: pos }
         }
     }
 
@@ -583,10 +583,10 @@ public machine encode_verneed(
                 let aux_count: u64 = n.count as u64;
                 match start <= auxiliaries.length {
                     false -> |cb|::WriteResult { ok: false, next_pos: pos },
-                    _ ->
+                    true ->
                         match aux_count <= auxiliaries.length - start {
                             false -> |cb|::WriteResult { ok: false, next_pos: pos },
-                            _ -> {
+                            true -> {
                                 let r0: |cb|::WriteResult = |cb|::write_u16(out, pos, n.version);
                                 let r1: |cb|::WriteResult = |cb|::write_u16(out, r0.next_pos, n.count);
                                 let r2: |cb|::WriteResult = |cb|::write_u32(out, r1.next_pos, n.file);
@@ -597,16 +597,16 @@ public machine encode_verneed(
                                         let ra: |cb|::WriteResult = walk_aux(out, r4.next_pos, auxiliaries, start, aux_count);
                                         match ra.ok {
                                             true -> walk_needs(out, ra.next_pos, needs, auxiliaries, need_index + 1u64),
-                                            _ -> ra
+                                            false -> ra
                                         }
                                     },
-                                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                                    false -> |cb|::WriteResult { ok: false, next_pos: pos }
                                 }
                             }
                         }
                 }
             },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+            false -> |cb|::WriteResult { ok: true, next_pos: pos }
         }
     }
 }
@@ -617,11 +617,11 @@ public machine dynamic_table_byte_size(
 ) -> |cb|::OptU64 {
     let fixed_rows: u64 = match has_verneed {
         true -> 18u64,
-        _ -> 15u64
+        false -> 15u64
     };
     match needed_count > 1000000u64 {
         true -> |cb|::OptU64 { some: false, value: 0u64 },
-        _ -> |cb|::OptU64 {
+        false -> |cb|::OptU64 {
                 some: true,
                 value: (needed_count + fixed_rows) * |se|::ELF64_DYNAMIC_ROW_SIZE
             }
@@ -652,7 +652,7 @@ public machine encode_dynamic_table(
     let r_need: |cb|::WriteResult = write_needed(out, pos, needed, 0u64);
     match !r_need.ok {
         true -> r_need,
-        _ -> {
+        false -> {
             let r0: |cb|::WriteResult = push_dyn_row(out, r_need.next_pos, DT_PLTRELSZ, rela_plt_size);
             let r1: |cb|::WriteResult = push_dyn_row(out, r0.next_pos, DT_PLTGOT, addrs.got_plt);
             let r2: |cb|::WriteResult = push_dyn_row(out, r1.next_pos, DT_HASH, addrs.sysv_hash);
@@ -673,7 +673,7 @@ public machine encode_dynamic_table(
                     let v2: |cb|::WriteResult = push_dyn_row(out, v1.next_pos, DT_VERNEEDNUM, verneed_count);
                     |cb|::WriteResult { ok: v0.ok && v1.ok && v2.ok, next_pos: v2.next_pos }
                 },
-                _ -> |cb|::WriteResult { ok: true, next_pos: r12.next_pos }
+                false -> |cb|::WriteResult { ok: true, next_pos: r12.next_pos }
             };
             let r13: |cb|::WriteResult = push_dyn_row(out, r_ver.next_pos, DT_FLAGS, DF_BIND_NOW);
             let r14: |cb|::WriteResult = push_dyn_row(out, r13.next_pos, DT_NULL, 0u64);
@@ -698,10 +698,10 @@ public machine encode_dynamic_table(
                 let r: |cb|::WriteResult = push_dyn_row(out, pos, DT_NEEDED, needed[needed_index] as u64);
                 match r.ok {
                     true -> write_needed(out, r.next_pos, needed, needed_index + 1u64),
-                    _ -> r
+                    false -> r
                 }
             },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+            false -> |cb|::WriteResult { ok: true, next_pos: pos }
         }
     }
 }
@@ -713,11 +713,11 @@ public machine aarch64_page_delta_covers_extent(
 ) -> bool8 {
     match target_size == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             let span: u64 = target_size - 1u64;
             match target_start > 18446744073709551615u64 - span {
                 true -> false,
-                _ -> {
+                false -> {
                     let target_last: u64 = target_start + span;
                     let src_page: u64 = source / |se|::AARCH64_RELOCATION_PAGE_SIZE;
                     let start_page: u64 = target_start / |se|::AARCH64_RELOCATION_PAGE_SIZE;
@@ -734,7 +734,7 @@ public machine aarch64_page_delta_covers_extent(
     ) -> bool8 {
         match dst_page >= src_page {
             true -> dst_page - src_page <= 1048575u64,
-            _ -> src_page - dst_page <= 1048576u64
+            false -> src_page - dst_page <= 1048576u64
         }
     }
 }
@@ -745,7 +745,7 @@ public machine validate_pt_load_headers(
 ) -> u8 {
     match page_size == 0u64 || !|se|::is_power_of_two_u64(page_size) {
         true -> LAYOUT_ERR_CONGRUENCE,
-        _ -> check_each(headers, page_size, 0u64)
+        false -> check_each(headers, page_size, 0u64)
     }
 
     machine check_each(
@@ -760,26 +760,26 @@ public machine validate_pt_load_headers(
                 let h: PlannedProgramHeader = headers[header_index];
                 match h.alignment != page_size || (h.file_offset % page_size) != (h.virtual_address % page_size) {
                     true -> LAYOUT_ERR_CONGRUENCE,
-                    _ ->
+                    false ->
                         match (h.flags & |se|::PF_R) == 0u32 || (h.flags & (|se|::PF_W | |se|::PF_X)) == (|se|::PF_W | |se|::PF_X) {
                             true -> LAYOUT_ERR_WX_POLICY,
-                            _ ->
+                            false ->
                                 match h.file_size > h.memory_size {
                                     true -> LAYOUT_ERR_FILE_GT_MEM,
-                                    _ ->
+                                    false ->
                                         match h.file_size > 18446744073709551615u64 - h.file_offset {
                                             true -> LAYOUT_ERR_FILE_OVERLAP,
-                                            _ ->
+                                            false ->
                                                 match h.memory_size > 18446744073709551615u64 - h.virtual_address {
                                                     true -> LAYOUT_ERR_MEM_OVERLAP,
-                                                    _ -> check_each(headers, page_size, header_index + 1u64)
+                                                    false -> check_each(headers, page_size, header_index + 1u64)
                                                 }
                                         }
                                 }
                         }
                 }
             },
-            _ -> check_pairs(headers, 0u64)
+            false -> check_pairs(headers, 0u64)
         }
     }
 
@@ -795,14 +795,14 @@ public machine validate_pt_load_headers(
                 let b: PlannedProgramHeader = headers[header_index + 1u64];
                 match a.file_size > 18446744073709551615u64 - a.file_offset || a.file_offset + a.file_size > b.file_offset {
                     true -> LAYOUT_ERR_FILE_OVERLAP,
-                    _ ->
+                    false ->
                         match a.memory_size > 18446744073709551615u64 - a.virtual_address || a.virtual_address + a.memory_size > b.virtual_address {
                             true -> LAYOUT_ERR_MEM_OVERLAP,
-                            _ -> check_pairs(headers, header_index + 1u64)
+                            false -> check_pairs(headers, header_index + 1u64)
                         }
                 }
             },
-            _ -> LAYOUT_OK
+            false -> LAYOUT_OK
         }
     }
 }
@@ -813,14 +813,14 @@ public machine require_disjoint_fragments_with_scratch(
 ) -> bool8 {
     match already_sorted_disjoint(frags, 0u64, false, 0u64) {
         true -> true,
-        _ ->
+        false ->
             match frags.length > sorted.length {
                 true -> false,
-                _ -> {
+                false -> {
                     let ok_ins: bool8 = insert_all(sorted, frags, 0u64);
                     match !ok_ins {
                         true -> false,
-                        _ -> check_adjacent(sorted, 0u64, frags.length)
+                        false -> check_adjacent(sorted, 0u64, frags.length)
                     }
                 }
             }
@@ -839,10 +839,10 @@ public machine require_disjoint_fragments_with_scratch(
                 let f: FileFragment = frags[i];
                 match f.start <= f.end && (!has_prev || prev_end <= f.start) {
                     true -> already_sorted_disjoint(frags, i + 1u64, true, f.end),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -859,9 +859,9 @@ public machine require_disjoint_fragments_with_scratch(
             true ->
                 match sorted[i].start > start {
                     true -> i,
-                    _ -> find_slot(sorted, i + 1u64, n, start)
+                    false -> find_slot(sorted, i + 1u64, n, start)
                 },
-            _ -> n
+            false -> n
         }
     }
 
@@ -877,7 +877,7 @@ public machine require_disjoint_fragments_with_scratch(
                 sorted[pos] = sorted[pos - 1u64];
                 shift_right(sorted, slot, pos - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -893,7 +893,7 @@ public machine require_disjoint_fragments_with_scratch(
                 let f: FileFragment = frags[i];
                 match f.start > f.end {
                     true -> false,
-                    _ -> {
+                    false -> {
                         let slot: u64 = find_slot(sorted, 0u64, i, f.start);
                         shift_right(sorted, slot, i);
                         sorted[slot] = f;
@@ -901,7 +901,7 @@ public machine require_disjoint_fragments_with_scratch(
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -916,9 +916,9 @@ public machine require_disjoint_fragments_with_scratch(
             true ->
                 match sorted[i].end <= sorted[i + 1u64].start {
                     true -> check_adjacent(sorted, i + 1u64, n),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }

@@ -129,10 +129,10 @@ public machine unwind_table_reset(
 ) {
     transition state.dirty == 0u8 {
         true -> {},
-        _ -> {
+        false -> {
             let clear_end: u64 = match
             state.count <= entries.length {
-                true -> state.count, _ -> entries.length
+                true -> state.count, false -> entries.length
             }
             ;
             clear_loop(entries, 0u64, clear_end);
@@ -153,7 +153,7 @@ public machine unwind_table_reset(
                 entries[entry_index] = unwind_entry_zero();
                 clear_loop(entries, entry_index + 1u64, clear_end)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -166,7 +166,7 @@ public machine unwind_table_find_pc(
 ) -> TableLookupResult {
     let active: u64 = match
     state.count <= entries.length {
-        true -> state.count, _ -> entries.length
+        true -> state.count, false -> entries.length
     }
     ;
     search_loop(entries, active, pc_offset, 0u64, active)
@@ -199,13 +199,13 @@ public machine unwind_table_find_pc(
                                     _ -> TableLookupResult { found: true, index: mid_index }
                                 }
                             },
-                            _ -> TableLookupResult { found: false, index: 0u64 }
+                            false -> TableLookupResult { found: false, index: 0u64 }
                         }
                     },
-                    _ -> TableLookupResult { found: false, index: 0u64 }
+                    false -> TableLookupResult { found: false, index: 0u64 }
                 }
             },
-            _ -> TableLookupResult { found: false, index: 0u64 }
+            false -> TableLookupResult { found: false, index: 0u64 }
         }
     }
 }
@@ -244,10 +244,10 @@ public machine line_map_reset(
 ) {
     transition state.dirty == 0u8 {
         true -> {},
-        _ -> {
+        false -> {
             let clear_end: u64 = match
             state.count <= entries.length {
-                true -> state.count, _ -> entries.length
+                true -> state.count, false -> entries.length
             }
             ;
             clear_loop(entries, 0u64, clear_end);
@@ -268,7 +268,7 @@ public machine line_map_reset(
                 entries[entry_index] = line_map_entry_zero();
                 clear_loop(entries, entry_index + 1u64, clear_end)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -281,12 +281,12 @@ public machine line_map_find_pc(
 ) -> TableLookupResult {
     let active: u64 = match
     state.count <= entries.length {
-        true -> state.count, _ -> entries.length
+        true -> state.count, false -> entries.length
     }
     ;
     transition active == 0u64 || pc_offset < entries[0].code_offset {
         true -> TableLookupResult { found: false, index: 0u64 },
-        _ -> upper_bound_loop(entries, active, pc_offset, 0u64, active, 0u64)
+        false -> upper_bound_loop(entries, active, pc_offset, 0u64, active, 0u64)
     }
 
     machine upper_bound_loop(
@@ -313,15 +313,15 @@ public machine line_map_find_pc(
                                         let right_span: u64 = remaining_span - consumed_span;
                                         upper_bound_loop(entries, active, pc_offset, mid_index + 1u64, right_span, mid_index)
                                     },
-                                    _ -> upper_bound_loop(entries, active, pc_offset, low_index, half_span, best_index)
+                                    false -> upper_bound_loop(entries, active, pc_offset, low_index, half_span, best_index)
                                 },
-                            _ -> TableLookupResult { found: true, index: best_index }
+                            false -> TableLookupResult { found: true, index: best_index }
                         }
                     },
-                    _ -> TableLookupResult { found: true, index: best_index }
+                    false -> TableLookupResult { found: true, index: best_index }
                 }
             },
-            _ -> TableLookupResult { found: true, index: best_index }
+            false -> TableLookupResult { found: true, index: best_index }
         }
     }
 }

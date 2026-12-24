@@ -42,7 +42,7 @@ public machine call_linkage_bytes(
 ) -> u32 {
     match architecture == ARCH_X86_64 {
         true -> 8u32,
-        _ -> 0u32
+        false -> 0u32
     }
 }
 
@@ -77,26 +77,26 @@ machine accumulate_stack_calls(
                         scalar_call_stack_count: 0u64,
                         max_caller_live_bytes: 0u32
                     },
-                _ -> {
+                false -> {
                     let caller_live_bytes: u32 = match call.is_tail_call {
                         true -> 0u32,
-                        _ -> frame_bytes + linkage_bytes
+                        false -> frame_bytes + linkage_bytes
                     };
                     let next_peak: u32 = match caller_live_bytes > local_peak {
                         true -> caller_live_bytes,
-                        _ -> local_peak
+                        false -> local_peak
                     };
                     let next_max_live: u32 = match caller_live_bytes > max_caller_live {
                         true -> caller_live_bytes,
-                        _ -> max_caller_live
+                        false -> max_caller_live
                     };
                     let next_unit_count: u64 = match is_unit_result {
                         true -> unit_count + 1u64,
-                        _ -> unit_count
+                        false -> unit_count
                     };
                     let next_scalar_count: u64 = match is_unit_result {
                         false -> scalar_count + 1u64,
-                        _ -> scalar_count
+                        true -> scalar_count
                     };
                     accumulate_stack_calls(
                         frame_bytes,
@@ -113,7 +113,7 @@ machine accumulate_stack_calls(
                 }
             }
         },
-        _ ->
+        false ->
             FunctionStackProjection {
                 status: STATUS_OK,
                 has_unit_stack: is_unit_result,
@@ -150,7 +150,7 @@ public machine project_function_stack(
                 scalar_call_stack_count: 0u64,
                 max_caller_live_bytes: 0u32
             },
-        _ -> {
+        true -> {
             let empty_overflow: FunctionStackProjection = FunctionStackProjection {
                 status: STATUS_OVERFLOW,
                 has_unit_stack: false,
@@ -164,19 +164,19 @@ public machine project_function_stack(
             };
             let effective_frame_u64: u64 = match has_frame_geometry {
                 true -> frame_size_bytes,
-                _ -> 0u64
+                false -> 0u64
             };
             let effective_alignment: u32 = match has_frame_geometry {
                 true -> abi_stack_alignment_bytes,
-                _ -> 16u32
+                false -> 16u32
             };
             match effective_frame_u64 > MAX_U32_AS_U64 {
                 true -> empty_overflow,
-                _ -> {
+                false -> {
                     let frame_bytes: u32 = effective_frame_u64 as u32;
                     match frame_bytes > MAX_U32 - temporary_stack_bytes {
                         true -> empty_overflow,
-                        _ -> {
+                        false -> {
                             let base_local_peak: u32 = frame_bytes + temporary_stack_bytes;
                             let linkage_bytes: u32 = call_linkage_bytes(architecture);
                             accumulate_stack_calls(
@@ -211,10 +211,10 @@ machine check_attribution_offsets(
             let code_offset: u64 = code_offsets[attribution_index];
             match function_text_offset > MAX_U64 - code_offset {
                 true -> STATUS_OVERFLOW,
-                _ -> check_attribution_offsets(function_text_offset, code_offsets, attribution_index + 1u64)
+                false -> check_attribution_offsets(function_text_offset, code_offsets, attribution_index + 1u64)
             }
         },
-        _ -> STATUS_OK
+        false -> STATUS_OK
     }
 }
 
@@ -231,10 +231,10 @@ public machine validate_fragment_replay_attachment(
 ) -> u32 {
     match same_issuance {
         false -> STATUS_DIFFERENT_PUBLICATION,
-        _ -> {
+        true -> {
             match artifact_already_has_replay {
                 true -> STATUS_ALREADY_HAS_REPLAY,
-                _ -> STATUS_OK
+                false -> STATUS_OK
             }
         }
     }

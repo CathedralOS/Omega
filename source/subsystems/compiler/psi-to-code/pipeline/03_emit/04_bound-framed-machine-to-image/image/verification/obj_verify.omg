@@ -1184,10 +1184,12 @@ public machine verify_native_executable(
         expected.architecture != architecture || checked.architecture != architecture -> {
             checked.error = VERIFY_ERR_UNSUPPORTED_MACHINE;
         },
-        checked.entry_point == 0 || checked.entry_point != entry_address -> {
+_ -> match checked.entry_point == 0 || checked.entry_point != entry_address {
+true -> {
             checked.error = VERIFY_ERR_INVALID_ENTRY_POINT;
         },
-        _ -> {}
-    };
+false -> {}
+}
+};
     checked
 }
