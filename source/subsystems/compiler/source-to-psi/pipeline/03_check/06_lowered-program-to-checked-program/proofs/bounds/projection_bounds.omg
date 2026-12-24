@@ -42,10 +42,13 @@ public machine record(
     history.previous[slot] = history.latest;
     match {
         op == |ir|::OP_LOAD_LOCAL || op == |ir|::OP_PARAM || op == |ir|::OP_BLOCK_PARAM -> {},
-        op == |ir|::OP_CONST_UINT || op == |ir|::OP_CONST_INT || op == |ir|::OP_CONST_BOOL || op == |ir|::OP_CONST_BYTES -> {},
-        op == |ir|::OP_COLLECTION_LENGTH || op == |ir|::OP_FIELD_READ || op == |ir|::OP_INDEX_READ || op == |ir|::OP_BYTE_WORD_READ || op == |ir|::OP_CASE_TEST || op == |ir|::OP_DEREF -> {},
-        op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_GT || op == |ir|::OP_GE || op == |ir|::OP_LOG_NOT || op == |ir|::OP_LOG_AND -> {},
+        op == |ir|::OP_CONST_UINT || op == |ir|::OP_CONST_INT || op == |ir|::OP_CONST_INTEGER128 || op == |ir|::OP_CONST_BOOL || op == |ir|::OP_CONST_FLOAT || op == |ir|::OP_CONST_BYTES -> {},
+        op == |ir|::OP_SIZE_OF || op == |ir|::OP_ALIGN_OF || op == |ir|::OP_CPU_SUPPORTS || op == |ir|::OP_MACHINE_VALUE -> {},
+        op == |ir|::OP_COLLECTION_LENGTH || op == |ir|::OP_STORAGE_ALIGNMENT || op == |ir|::OP_STORAGE_ADDRESS || op == |ir|::OP_BYTE_PREDICATE -> {},
+        op == |ir|::OP_FIELD_READ || op == |ir|::OP_INDEX_READ || op == |ir|::OP_BYTE_WORD_READ || op == |ir|::OP_CASE_TEST || op == |ir|::OP_DEREF -> {},
+        op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_GT || op == |ir|::OP_GE || op == |ir|::OP_LOG_NOT || op == |ir|::OP_LOG_AND || op == |ir|::OP_LOG_OR -> {},
         op == |ir|::OP_ADD || op == |ir|::OP_SUB || op == |ir|::OP_MUL || op == |ir|::OP_DIV || op == |ir|::OP_MOD -> {},
+        op == |ir|::OP_BIT_AND || op == |ir|::OP_BIT_OR || op == |ir|::OP_BIT_XOR || op == |ir|::OP_BIT_NOT || op == |ir|::OP_SHL || op == |ir|::OP_SHR || op == |ir|::OP_SCALAR_BIT || op == |ir|::OP_FLOAT_OPERATION -> {},
         _ -> {
             history.latest = (slot + 1) as u32;
         }
@@ -289,7 +292,7 @@ machine effect_preserves_field(
         write.op == |ir|::OP_STORE_LOCAL && write.arg_a != local && write.arg_a > 0u32 && ((write.arg_a as u64) -| 1u64) < program.locals.length && program.locals[(write.arg_a as u64) -| 1u64].type_id == write.type_id ->
             true,
         (write.op == |ir|::OP_FIELD_WRITE || write.op == |ir|::OP_INDEX_WRITE) && disjoint_target -> true,
-        field != 0u64 && write.op == |ir|::OP_FIELD_WRITE && write.imm_u64 != field - 1u64 && |bounds|::loaded_local(program, write.arg_a) == local -> true,
+        field != 0u64 && write.op == |ir|::OP_FIELD_WRITE && write.imm_u64 != field - 1u64 && local_subject(program, write.arg_a) == local -> true,
         _ -> false
     }
 }
@@ -709,7 +712,19 @@ machine same_path_with_types(
                 },
                 x.op == |ir|::OP_INDEX_READ && same_index(program, x.arg_b, y.arg_b) ->
                     same_path_with_types(program, facts, history, x.arg_a, y.arg_a, 0, remaining - 1),
-                x.op == |ir|::OP_DEREF -> same_path_with_types(program, facts, history, x.arg_a, y.arg_a, 0, remaining - 1),
+                x.op == |ir|::OP_DEREF ->
+                    same_path_with_types(
+                        program,
+                        facts,
+                        history,
+                        x.arg_a,
+                        y.arg_a,
+                        match local_subject(program, x.arg_a) != 0u32 {
+                            true -> field,
+                            false -> 0u64
+                        },
+                        remaining - 1
+                    ),
                 _ -> false
             }
         }
@@ -731,9 +746,20 @@ machine same_collection(
     left: u32,
     right: u32
 ) -> bool8 {
-    let owner: u32 = |bounds|::stable_collection_local(program, @program.types, left);
-    left != 0 && right != 0 && ((owner != 0 && owner == |bounds|::stable_collection_local(program, @program.types, right)) || same_path(
+    same_collection_with_types(program, @program.types, history, left, right)
+}
+
+machine same_collection_with_types(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    left: u32,
+    right: u32
+) -> bool8 {
+    let owner: u32 = |bounds|::stable_collection_local(program, facts, left);
+    left != 0 && right != 0 && ((owner != 0 && owner == |bounds|::stable_collection_local(program, facts, right)) || same_path_with_types(
         program,
+        facts,
         history,
         left,
         right,
@@ -757,7 +783,7 @@ public machine interval(
     let id: u64 = value as u64;
     transition {
         id == 0 || id > program.insts.length || (!prior.known && observation in Observation::Length) -> prior,
-        observation in Observation::Length && |bounds|::stable_collection_local(program, @program.types, value) != 0 ->
+        observation in Observation::Length && |bounds|::stable_collection_local(program, facts, value) != 0 ->
             refine(program, facts, history, verdict, value, observation, branches, positive, negative, 0, prior),
         program.insts[id - 1].op != |ir|::OP_FIELD_READ && program.insts[id - 1].op != |ir|::OP_INDEX_READ && program.insts[id - 1].op != |ir|::OP_DEREF ->
             prior,
@@ -796,6 +822,7 @@ public machine interval(
 
 machine narrow_projection_single(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     history: @History,
     value: u32,
     observation: Observation,
@@ -813,17 +840,17 @@ machine narrow_projection_single(
     };
     let left_s: ShiftedMatch = match observation {
         Observation::Length -> ShiftedMatch {
-                matched: same_collection(program, history, a, value),
+                matched: same_collection_with_types(program, facts, history, a, value),
                 delta: 0i128
             },
-        Observation::Value -> shifted_same_path(program, history, a, value)
+        Observation::Value -> shifted_same_path(program, facts, history, a, value)
     };
     let right_s: ShiftedMatch = match observation {
         Observation::Length -> ShiftedMatch {
-                matched: same_collection(program, history, b, value),
+                matched: same_collection_with_types(program, facts, history, b, value),
                 delta: 0i128
             },
-        Observation::Value -> shifted_same_path(program, history, b, value)
+        Observation::Value -> shifted_same_path(program, facts, history, b, value)
     };
     narrow_shifted_branch(branch, yes, left_s, right_s, prior)
 }
@@ -839,7 +866,7 @@ machine narrow_projection_branch(
     yes: bool8,
     prior: |checks|::Interval
 ) -> |checks|::Interval {
-    let direct: |checks|::Interval = narrow_projection_single(program, history, value, observation, branch, yes, prior);
+    let direct: |checks|::Interval = narrow_projection_single(program, facts, history, value, observation, branch, yes, prior);
     transition {
         branch.op == |ir|::OP_LOG_AND && yes -> {
             mutable ids: [u32; 16];
@@ -954,9 +981,10 @@ machine step_projection_condition(
                         false -> ProjectionConditionStep { next_count: top, interval: prior }
                     }
                 },
-                _ -> ProjectionConditionStep {
+                _ ->
+                    ProjectionConditionStep {
                         next_count: top,
-                        interval: narrow_projection_single(program, history, value, observation, sub, eff_pos, prior)
+                        interval: narrow_projection_single(program, facts, history, value, observation, sub, eff_pos, prior)
                     }
             }
         }
@@ -1021,7 +1049,8 @@ machine local_subject(
             match {
                 (inst.op == |ir|::OP_LOAD_LOCAL || inst.op == |ir|::OP_PARAM) && local > 0u64 && local <= (program.local_count as u64) && local <= program.locals.length && program.locals[local - 1u64].type_id == inst.type_id ->
                     inst.arg_a,
-                inst.op == |ir|::OP_BORROW && inst.arg_a > 0u32 && (inst.arg_a as u64) <= program.insts.length -> |bounds|::loaded_local(program, inst.arg_a),
+                (inst.op == |ir|::OP_BORROW || inst.op == |ir|::OP_DEREF) && inst.arg_a > 0u32 && (inst.arg_a as u64) <= program.insts.length ->
+                    |bounds|::loaded_local(program, inst.arg_a),
                 _ -> 0u32
             }
         }
@@ -1669,11 +1698,12 @@ machine const_int_delta(
 
 machine shifted_same_path(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     history: @History,
     candidate: u32,
     target: u32
 ) -> ShiftedMatch {
-    let direct: bool8 = same_path(program, history, candidate, target, 0, program.insts.length);
+    let direct: bool8 = same_path_with_types(program, facts, history, candidate, target, 0, program.insts.length);
     let id: u64 = candidate as u64;
     transition {
         direct -> ShiftedMatch { matched: true, delta: 0i128 },
@@ -1683,11 +1713,11 @@ machine shifted_same_path(
             let rhs_c: ConstDelta = const_int_delta(program, row.arg_b);
             let lhs_c: ConstDelta = const_int_delta(program, row.arg_a);
             match {
-                row.op == |ir|::OP_SUB && row.imm_u64 == 0u64 && rhs_c.known && same_path(program, history, row.arg_a, target, 0, program.insts.length) ->
+                row.op == |ir|::OP_SUB && row.imm_u64 == 0u64 && rhs_c.known && same_path_with_types(program, facts, history, row.arg_a, target, 0, program.insts.length) ->
                     ShiftedMatch { matched: true, delta: 0i128 -% rhs_c.value },
-                row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && rhs_c.known && same_path(program, history, row.arg_a, target, 0, program.insts.length) ->
+                row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && rhs_c.known && same_path_with_types(program, facts, history, row.arg_a, target, 0, program.insts.length) ->
                     ShiftedMatch { matched: true, delta: rhs_c.value },
-                row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && lhs_c.known && same_path(program, history, row.arg_b, target, 0, program.insts.length) ->
+                row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && lhs_c.known && same_path_with_types(program, facts, history, row.arg_b, target, 0, program.insts.length) ->
                     ShiftedMatch { matched: true, delta: lhs_c.value },
                 _ -> ShiftedMatch { .. }
             }
