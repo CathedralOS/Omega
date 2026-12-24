@@ -696,7 +696,6 @@
 52 source/subsystems/compiler/psi/artifact/codec/publication/sections/entries/entry_receipt.omg
 60 source/subsystems/compiler/psi/artifact/codec/publication/sections/tables/service_sections.omg
 88 source/subsystems/compiler/psi/artifact/codec/publication/synchronization.omg
-124 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/invocations.omg
 60 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/places.omg
 92 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/results_dispatch.omg
 60 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/content_projections.omg
