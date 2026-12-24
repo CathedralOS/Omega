@@ -2228,11 +2228,49 @@ machine strict_below_guard_field(
     }
 }
 
+machine param_strict_below(
+    program: @|ir|::LoweredProgram,
+    owner: u64,
+    low_local: u32,
+    high_local: u32
+) -> bool8 {
+    let limit: u64 = match program.comparison_count <= program.comparisons.length {
+        true -> program.comparison_count,
+        false -> program.comparisons.length
+    };
+    low_local != 0u32 && high_local != 0u32 && scan(program, owner, low_local, high_local, 0u64, limit)
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        owner: u64,
+        low_local: u32,
+        high_local: u32,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= program.comparisons.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> false,
+            false -> {
+                let c: |ir|::ParameterComparison = program.comparisons[slot];
+                let hit: bool8 = c.owner == owner && c.carrier == |types|::TYPE_U64 && !c.left_length && !c.right_length && c.left == low_local
+                    && c.right == high_local && (c.relation in |ir|::ParameterRelation::Less);
+                transition hit {
+                    true -> true,
+                    false -> scan(program, owner, low_local, high_local, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
 machine strict_below_guard_subject(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     history: @|projection|::History,
+    caller: u32,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet,
@@ -2241,7 +2279,9 @@ machine strict_below_guard_subject(
 ) -> bool8 {
     match {
         subj.is_length || subj.local == 0u32 -> false,
-        subj.field == 0u32 -> strict_below_guard_val(branches, positive, negative, op.value, subj.local),
+        subj.field == 0u32 ->
+            strict_below_guard_val(branches, positive, negative, op.value, subj.local) || (caller > 0u32 && op.value.local != 0u32 && op.value.delta == 0i128
+                && param_strict_below(program, (caller - 1u32) as u64, op.value.local, subj.local)),
         _ -> strict_below_guard_field(program, facts, verdict, history, branches, positive, negative, op, subj, 0u64)
     }
 }
@@ -2266,13 +2306,17 @@ machine check_eg_strict_row(
         false ->
             match g.predicate {
                 |ir|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
+                    let upper_matches: bool8 = upper.local == want_upper_local && (!want_upper_length || upper.is_length);
+                    let upper_le_want: bool8 = want_upper_local == 0u32 || upper_matches || (!upper.is_length && want_upper_length && caller > 0u32
+                        && param_upper_le_collection_length(program, (caller - 1u32) as u64, upper.local, want_upper_local));
                     let ok_shape: bool8 = !value.is_length && value.local != 0u32 && !lower.is_length && lower.local != 0u32 && upper.field == 0u32
-                        && upper.local != 0u32 && (want_upper_local == 0u32 || (upper.local == want_upper_local && (!want_upper_length || upper.is_length)));
+                        && upper.local != 0u32 && upper_le_want;
                     let strict_ab: bool8 = ok_shape && addend_matches_guard_subject(program, a_op, lower) && strict_below_guard_subject(
                         program,
                         facts,
                         verdict,
                         history,
+                        caller,
                         branches,
                         positive,
                         negative,
@@ -2284,6 +2328,7 @@ machine check_eg_strict_row(
                         facts,
                         verdict,
                         history,
+                        caller,
                         branches,
                         positive,
                         negative,
@@ -2365,6 +2410,45 @@ machine scan_eg_strict(
                         slot + 1u64,
                         limit
                     )
+            }
+        }
+    }
+}
+
+machine param_upper_le_collection_length(
+    program: @|ir|::LoweredProgram,
+    owner: u64,
+    upper_local: u32,
+    want_col_local: u32
+) -> bool8 {
+    let limit: u64 = match program.comparison_count <= program.comparisons.length {
+        true -> program.comparison_count,
+        false -> program.comparisons.length
+    };
+    upper_local != 0u32 && want_col_local != 0u32 && scan(program, owner, upper_local, want_col_local, 0u64, limit)
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        owner: u64,
+        upper_local: u32,
+        want_col_local: u32,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= program.comparisons.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> false,
+            false -> {
+                let c: |ir|::ParameterComparison = program.comparisons[slot];
+                let fwd: bool8 = c.owner == owner && c.carrier == |types|::TYPE_U64 && !c.left_length && c.left == upper_local && c.right_length
+                    && c.right == want_col_local;
+                let rev_eq: bool8 = c.owner == owner && c.carrier == |types|::TYPE_U64 && c.left_length && c.left == want_col_local && !c.right_length
+                    && c.right == upper_local && (c.relation in |ir|::ParameterRelation::Equal);
+                transition fwd || rev_eq {
+                    true -> true,
+                    false -> scan(program, owner, upper_local, want_col_local, slot + 1u64, limit)
+                }
             }
         }
     }
