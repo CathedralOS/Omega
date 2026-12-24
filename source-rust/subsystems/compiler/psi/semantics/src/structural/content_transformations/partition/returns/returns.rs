@@ -747,13 +747,15 @@ impl Flow {
                 let (Some(a), Some(b)) = (self.booleans.get(left), self.booleans.get(right)) else {
                     return Ok(());
                 };
-                let predicate = match (a, b) {
-                    (Boolean::Literal(true), x) | (x, Boolean::Literal(true)) => x.clone(),
-                    (Boolean::Literal(false), x) | (x, Boolean::Literal(false)) => match x {
+                let Some(predicate) = (match (a, b) {
+                    (Boolean::Literal(true), x) | (x, Boolean::Literal(true)) => Some(x.clone()),
+                    (Boolean::Literal(false), x) | (x, Boolean::Literal(false)) => Some(match x {
                         Boolean::Not(inner) => (**inner).clone(),
                         other => Boolean::Not(Box::new(other.clone())),
-                    },
-                    _ => return Ok(()),
+                    }),
+                    _ => None,
+                }) else {
+                    return Ok(());
                 };
                 boolean(self, predicate)
             }
@@ -849,7 +851,7 @@ impl Flow {
     }
 
     fn assume_requirement(&mut self, p: &Proposition) -> Checked<()> {
-        let (left, right, equal) = match p {
+        let Some((left, right, equal)) = (match p {
             Proposition::Equal(a, b)
             | Proposition::LessOrEqual(a, b)
             | Proposition::LessThan(a, b) => {
@@ -859,20 +861,22 @@ impl Flow {
                 if closed_predicates::check_integer_math_term_size(&a, &b).is_err() {
                     return Ok(());
                 }
-                (a, b, matches!(p, Proposition::Equal(..)))
+                Some((a, b, matches!(p, Proposition::Equal(..))))
             }
             Proposition::IntegerMathEqual(a, b)
             | Proposition::IntegerMathLessOrEqual(a, b)
             | Proposition::IntegerMathLessThan(a, b) => {
                 closed_predicates::check_integer_math_term_size(a, b)
                     .map_err(|_| "interval assumption exceeds its proof budget")?;
-                (
+                Some((
                     normalize_entry_math_term(a, 0)?,
                     normalize_entry_math_term(b, 0)?,
                     matches!(p, Proposition::IntegerMathEqual(..)),
-                )
+                ))
             }
-            _ => return Ok(()),
+            _ => None,
+        }) else {
+            return Ok(());
         };
         if equal {
             self.bounds.order(right.clone(), left.clone());

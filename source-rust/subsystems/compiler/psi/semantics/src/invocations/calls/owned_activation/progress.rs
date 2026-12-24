@@ -49,23 +49,23 @@ fn park_protocol(
     let Some(declaration) = boundary.declaration.as_ref() else {
         return Ok(None);
     };
-    match declaration.execution {
+    Ok(match declaration.execution {
         CheckedBoundaryExecution::OwnedActivation(ActivationOperation::Park) => {
             let shape = park_shape(module, boundary)?;
-            Ok(Some(PauseProtocolKind::Reply { reply: shape.reply }))
+            Some(PauseProtocolKind::Reply { reply: shape.reply })
         }
         CheckedBoundaryExecution::OwnedActivation(
             ActivationOperation::ParkShared | ActivationOperation::ParkMutable,
         ) => {
             let shape = lease_park_shape(module, boundary)?;
-            Ok(Some(PauseProtocolKind::Lease {
+            Some(PauseProtocolKind::Lease {
                 mode: shape.mode,
                 payload: shape.payload,
                 reply: shape.reply,
-            }))
+            })
         }
-        _ => Ok(None),
-    }
+        _ => None,
+    })
 }
 
 fn for_each_callable_target(

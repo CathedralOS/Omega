@@ -195,14 +195,14 @@ fn declares_worker(
     };
     // A result sum carries the owner as a type argument. Check both the
     // owner's selection and the lifetime and value exposed alongside it.
-    let owner = match (family, outer.as_slice()) {
+    let Some(owner) = (match (family, outer.as_slice()) {
         ("ActivationPreparation", [storage, args, ready]) => {
             let owner = owner_args(ready, "ReadyActivation")?;
             if !matches!(owner.as_slice(), [backing, arguments, _, _, _] if (backing, arguments) == (storage, args))
             {
                 return Ok(false);
             }
-            owner
+            Some(owner)
         }
         ("ActivationStep", [storage, value, parked]) => {
             let owner = owner_args(parked, "SuspendedActivation")?;
@@ -210,7 +210,7 @@ fn declares_worker(
             {
                 return Ok(false);
             }
-            owner
+            Some(owner)
         }
         ("SplitActivationStep", [storage, value, ready, parked]) => {
             let owner = owner_args(parked, "SuspendedActivation")?;
@@ -219,7 +219,7 @@ fn declares_worker(
             {
                 return Ok(false);
             }
-            owner
+            Some(owner)
         }
         ("ResumeAttempt", [scope, value, ready, parked]) => {
             if *scope != schema_region(1) || Some(*value) != reply {
@@ -229,10 +229,12 @@ fn declares_worker(
             if owner != owner_args(parked, "SuspendedActivation")? {
                 return Ok(false);
             }
-            owner
+            Some(owner)
         }
-        ("ReadyActivation" | "SuspendedActivation", _) => outer,
-        _ => return Ok(false),
+        ("ReadyActivation" | "SuspendedActivation", _) => Some(outer),
+        _ => None,
+    }) else {
+        return Ok(false);
     };
     let [backing, arguments, result, entry, storage] = owner.as_slice() else {
         return Ok(false);
@@ -301,14 +303,14 @@ fn result_carries_owner(
     let owner_id = text(owner.identity)?;
     let outer = operands(text(result.identity)?, family)?;
     let inner = operands(owner_id, owner_family)?;
-    let (value, stored, owner_args) = match (family, outer.as_slice(), inner.as_slice()) {
+    let Some((value, stored, owner_args)) = (match (family, outer.as_slice(), inner.as_slice()) {
         ("SplitActivationStep", [value, ready, parked], [_, _, _, _]) => {
             let stored = if owner_family == "ReadyActivation" {
                 ready
             } else {
                 parked
             };
-            (value, stored, inner.as_slice())
+            Some((value, stored, inner.as_slice()))
         }
         ("SplitActivationStep", [scope, value, ready, parked], [backing, rest @ ..])
             if scope == backing && rest.len() == 4 =>
@@ -318,15 +320,17 @@ fn result_carries_owner(
             } else {
                 parked
             };
-            (value, stored, rest)
+            Some((value, stored, rest))
         }
-        (_, [value, stored], [_, _, _, _]) => (value, stored, inner.as_slice()),
+        (_, [value, stored], [_, _, _, _]) => Some((value, stored, inner.as_slice())),
         (_, [scope, value, stored], [backing, rest @ ..])
             if scope == backing && rest.len() == 4 =>
         {
-            (value, stored, rest)
+            Some((value, stored, rest))
         }
-        _ => return Ok(false),
+        _ => None,
+    }) else {
+        return Ok(false);
     };
     Ok(*stored == owner_id && owner_args.get(value_position) == Some(value))
 }

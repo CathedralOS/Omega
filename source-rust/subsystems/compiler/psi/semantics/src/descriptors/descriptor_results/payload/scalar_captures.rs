@@ -555,7 +555,10 @@ pub(crate) fn scalar_storage_writes(
                     }
                 }
             }
-            _ => return Ok(false),
+            _ => {
+                let captured = false;
+                return Ok(captured);
+            }
         }
         Ok(true)
     };

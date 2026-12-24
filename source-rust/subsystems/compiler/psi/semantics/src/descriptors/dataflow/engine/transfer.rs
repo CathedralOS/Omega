@@ -306,11 +306,11 @@ impl<'a> DescriptorDataflow<'a> {
                 }
                 Origin::ProducedContents(_) => None,
                 Origin::CapturedStorage(account) => {
-                    let reason =
-                        account.unavailable().or_else(|| {
-                            projection.has_captured_reference_crossing().unwrap_or(true).then_some(
-                        "projected captured reference crossing needs its actual prestate")
-                        });
+                    let reason = account.unavailable().or_else(|| {
+                        (projection.has_captured_reference_crossing() != Ok(false)).then_some(
+                            "projected captured reference crossing needs its actual prestate",
+                        )
+                    });
                     let origin = account.singular_coordinate()?.origin();
                     let values = self.project(
                         machine,

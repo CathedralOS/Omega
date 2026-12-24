@@ -51,10 +51,12 @@ impl TypeIdentityPackageOwnerVisitor for MachineCallerDescription {
         digest: Option<[u8; 32]>,
         path: &str,
     ) -> Result<(), TypeIdentityVisitError> {
-        let rows = match (self.applications, self.argument) {
-            (0, _) | (1, 0) => &mut self.machine,
-            (1, 1) => &mut self.entry,
-            _ => return Ok(()),
+        let Some(rows) = (match (self.applications, self.argument) {
+            (0, _) | (1, 0) => Some(&mut self.machine),
+            (1, 1) => Some(&mut self.entry),
+            _ => None,
+        }) else {
+            return Ok(());
         };
         self.remaining = self
             .remaining
@@ -239,49 +241,47 @@ pub(super) fn machine_caller_application_matches(
         return Ok(false);
     }
     let arguments = &described.static_arguments;
-    match &declaration.specialization {
-        None => Ok(arguments.is_empty()),
-        Some(specialization) => {
-            let application = current
-                .closed_reach_application
-                .as_ref()
-                .ok_or_else(|| error("current caller has no checked static argument account"))?;
-            if specialization.capture.is_some() || application.capture.is_some() {
-                return Err(error(
-                    "current caller needs its complete checked capture argument account",
-                ));
-            }
-            if specialization.commitment != application.specialization_commitment
-                || specialization.template_semantic_declaration != application.template_identity
-                || arguments.len() != application.telescope.len()
-            {
-                return Ok(false);
-            }
-            crate::calls::closed_reach::validate_machine_application_arguments(module, current)
-                .map_err(error)?;
-            for (argument, parameter) in arguments.iter().zip(&application.telescope) {
-                match parameter {
-                    terminal_psi::ClosedReachParameter::Type { argument: expected } => {
-                        if argument != expected {
-                            return Ok(false);
-                        }
-                    }
-                    terminal_psi::ClosedReachParameter::Const { argument: expected } => {
-                        if expected.index_identity().as_deref() != Some(argument.as_str()) {
-                            return Ok(false);
-                        }
-                    }
-                    terminal_psi::ClosedReachParameter::Machine(_)
-                    | terminal_psi::ClosedReachParameter::Proposition { .. } => {
-                        return Err(error(
-                            "current caller needs its complete checked machine or proof argument account",
-                        ));
-                    }
+    let Some(specialization) = &declaration.specialization else {
+        return Ok(arguments.is_empty());
+    };
+    let application = current
+        .closed_reach_application
+        .as_ref()
+        .ok_or_else(|| error("current caller has no checked static argument account"))?;
+    if specialization.capture.is_some() || application.capture.is_some() {
+        return Err(error(
+            "current caller needs its complete checked capture argument account",
+        ));
+    }
+    if specialization.commitment != application.specialization_commitment
+        || specialization.template_semantic_declaration != application.template_identity
+        || arguments.len() != application.telescope.len()
+    {
+        return Ok(false);
+    }
+    crate::calls::closed_reach::validate_machine_application_arguments(module, current)
+        .map_err(error)?;
+    for (argument, parameter) in arguments.iter().zip(&application.telescope) {
+        match parameter {
+            terminal_psi::ClosedReachParameter::Type { argument: expected } => {
+                if argument != expected {
+                    return Ok(false);
                 }
             }
-            Ok(true)
+            terminal_psi::ClosedReachParameter::Const { argument: expected } => {
+                if expected.index_identity().as_deref() != Some(argument.as_str()) {
+                    return Ok(false);
+                }
+            }
+            terminal_psi::ClosedReachParameter::Machine(_)
+            | terminal_psi::ClosedReachParameter::Proposition { .. } => {
+                return Err(error(
+                    "current caller needs its complete checked machine or proof argument account",
+                ));
+            }
         }
     }
+    Ok(true)
 }
 
 /// Compare a description with this module's actual checked machine and its

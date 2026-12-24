@@ -625,9 +625,10 @@ pub struct CheckedTargetRow {
 
 impl CheckedTargetRow {
     pub fn require_complete(self) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-        match self.missing_supplies {
-            Some(missing) => Err(missing.into()),
-            None => Ok(self.advisories),
+        if let Some(missing) = self.missing_supplies {
+            Err(missing.into())
+        } else {
+            Ok(self.advisories)
         }
     }
 

@@ -60,7 +60,7 @@ pub fn operation_safety_goal(
         }
         Ok(ScalarTerm::value(id, count))
     };
-    let (obligation, goal) = match &operation.kind {
+    let Some((obligation, goal)) = (match &operation.kind {
         OperationKind::ByteSequenceRead {
             index,
             length,
@@ -95,7 +95,7 @@ pub fn operation_safety_goal(
                 );
                 Proposition::IntegerMathLessOrEqual(end, embedded_length)
             };
-            (*obligation, goal)
+            Some((*obligation, goal))
         }
         OperationKind::StructuralByteSequenceFieldRead {
             index,
@@ -110,10 +110,10 @@ pub fn operation_safety_goal(
             ..
         } => {
             let tag = OperationSemanticTag::for_operation(&operation.kind);
-            (
+            Some((
                 *obligation,
                 Proposition::LessThan(value(*index, tag)?, value(*length, tag)?),
-            )
+            ))
         }
         OperationKind::ByteSequenceSubslice {
             start,
@@ -132,13 +132,13 @@ pub fn operation_safety_goal(
             let tag = OperationSemanticTag::for_operation(&operation.kind);
             let (start, end, length) =
                 (value(*start, tag)?, value(*end, tag)?, value(*length, tag)?);
-            (
+            Some((
                 *obligation,
                 Proposition::Conjunction(vec![
                     Proposition::LessOrEqual(start, end.clone()),
                     Proposition::LessOrEqual(end, length),
                 ]),
-            )
+            ))
         }
         OperationKind::ElementViewFixedArray {
             length,
@@ -147,7 +147,7 @@ pub fn operation_safety_goal(
             ..
         } => {
             let tag = OperationSemanticTag::for_operation(&operation.kind);
-            (
+            Some((
                 *obligation,
                 Proposition::Equal(
                     value(*length, tag)?,
@@ -157,9 +157,11 @@ pub fn operation_safety_goal(
                     )
                     .map_err(OperationSemanticError::InvalidProposition)?,
                 ),
-            )
+            ))
         }
-        _ => return Ok(None),
+        _ => None,
+    }) else {
+        return Ok(None);
     };
     Ok(Some((obligation, goal)))
 }

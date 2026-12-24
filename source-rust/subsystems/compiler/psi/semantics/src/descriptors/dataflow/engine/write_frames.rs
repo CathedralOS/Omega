@@ -347,9 +347,12 @@ impl<'a> DescriptorDataflow<'a> {
         call: &DescriptorInvocation,
         write_effect: ProviderWriteEffect,
     ) -> bool {
+        if matches!(write_effect, ProviderWriteEffect::None) {
+            return true;
+        }
         match write_effect {
             ProviderWriteEffect::Opaque | ProviderWriteEffect::CheckedProvider(_) => false,
-            ProviderWriteEffect::None => true,
+            ProviderWriteEffect::None => unreachable!(),
             ProviderWriteEffect::AccessViewWrite => {
                 self.argument_is_access_view_provider(machine, before, call, 0)
             }
@@ -838,23 +841,31 @@ impl<'a> DescriptorDataflow<'a> {
             let callee = match machine.activation_access(position, call.owner) {
                 Some(ActivationAccess::Prepare(_) | ActivationAccess::Resume) => continue,
                 Some(ActivationAccess::Step(worker)) => worker,
-                None => match &call.target {
-                    DescriptorInvocationTarget::Machine(callee) => *callee,
-                    DescriptorInvocationTarget::Public {
-                        effects_machine: Some(callee),
-                        ..
-                    } if is_direct_call => *callee,
-                    DescriptorInvocationTarget::Provider {
-                        write_effect: ProviderWriteEffect::CheckedProvider(callee),
-                        ..
-                    } if is_direct_call => *callee,
-                    DescriptorInvocationTarget::Provider {
-                        write_effect:
-                            ProviderWriteEffect::None | ProviderWriteEffect::AccessViewWrite,
-                        ..
-                    } => continue,
-                    _ => return Ok(None),
-                },
+                None => {
+                    let Some(step) = (match &call.target {
+                        DescriptorInvocationTarget::Machine(callee) => Some(Some(*callee)),
+                        DescriptorInvocationTarget::Public {
+                            effects_machine: Some(callee),
+                            ..
+                        } if is_direct_call => Some(Some(*callee)),
+                        DescriptorInvocationTarget::Provider {
+                            write_effect: ProviderWriteEffect::CheckedProvider(callee),
+                            ..
+                        } if is_direct_call => Some(Some(*callee)),
+                        DescriptorInvocationTarget::Provider {
+                            write_effect:
+                                ProviderWriteEffect::None | ProviderWriteEffect::AccessViewWrite,
+                            ..
+                        } => Some(None),
+                        _ => None,
+                    }) else {
+                        return Ok(None);
+                    };
+                    let Some(callee) = step else {
+                        continue;
+                    };
+                    callee
+                }
             };
             self.prepare_write_frame(callee)?;
         }
@@ -1080,16 +1091,16 @@ impl<'a> DescriptorDataflow<'a> {
                     }
                 }
             }
-            let callee = match &call.target {
-                DescriptorInvocationTarget::Machine(callee) => *callee,
+            let Some(step) = (match &call.target {
+                DescriptorInvocationTarget::Machine(callee) => Some(Some(*callee)),
                 DescriptorInvocationTarget::Public {
                     effects_machine: Some(callee),
                     ..
-                } if is_direct_call => *callee,
+                } if is_direct_call => Some(Some(*callee)),
                 DescriptorInvocationTarget::Provider {
                     write_effect: ProviderWriteEffect::CheckedProvider(callee),
                     ..
-                } if is_direct_call => *callee,
+                } if is_direct_call => Some(Some(*callee)),
                 DescriptorInvocationTarget::Provider { write_effect, .. } => {
                     if self.provider_call_has_no_descriptor_writes(
                         machine,
@@ -1097,11 +1108,17 @@ impl<'a> DescriptorDataflow<'a> {
                         call,
                         *write_effect,
                     ) {
-                        continue;
+                        Some(None)
+                    } else {
+                        None
                     }
-                    return Ok(None);
                 }
-                _ => return Ok(None),
+                _ => None,
+            }) else {
+                return Ok(None);
+            };
+            let Some(callee) = step else {
+                continue;
             };
             let callee_body = self
                 .machine(callee)
@@ -1476,16 +1493,18 @@ impl<'a> DescriptorDataflow<'a> {
                 let callee = match machine.activation_access(position, invocation.owner) {
                     Some(ActivationAccess::Prepare(_) | ActivationAccess::Resume) => continue,
                     Some(ActivationAccess::Step(worker)) => worker,
-                    None => match invocation.callee() {
-                        Some(callee) => callee,
-                        None if isolated
+                    None => {
+                        if let Some(callee) = invocation.callee() {
+                            callee
+                        } else if isolated
                             .binary_search(&(position, invocation.owner))
-                            .is_ok() =>
+                            .is_ok()
                         {
                             continue;
+                        } else {
+                            return Ok(None);
                         }
-                        None => return Ok(None),
-                    },
+                    }
                 };
                 // Direct access analysis visits every known callee separately.
                 // Ordinary transitive frame queries still require its full summary.
@@ -1873,23 +1892,31 @@ impl<'a> DescriptorDataflow<'a> {
                 let callee = match machine.activation_access(position, call.owner) {
                     Some(ActivationAccess::Prepare(_) | ActivationAccess::Resume) => continue,
                     Some(ActivationAccess::Step(worker)) => worker,
-                    None => match &call.target {
-                        DescriptorInvocationTarget::Machine(callee) => *callee,
-                        DescriptorInvocationTarget::Public {
-                            effects_machine: Some(callee),
-                            ..
-                        } if is_direct_call => *callee,
-                        DescriptorInvocationTarget::Provider {
-                            write_effect: ProviderWriteEffect::CheckedProvider(callee),
-                            ..
-                        } if is_direct_call => *callee,
-                        DescriptorInvocationTarget::Provider {
-                            write_effect:
-                                ProviderWriteEffect::None | ProviderWriteEffect::AccessViewWrite,
-                            ..
-                        } => continue,
-                        _ => return Ok(RawDirectWriteFrameDependency::opaque()),
-                    },
+                    None => {
+                        let Some(step) = (match &call.target {
+                            DescriptorInvocationTarget::Machine(callee) => Some(Some(*callee)),
+                            DescriptorInvocationTarget::Public {
+                                effects_machine: Some(callee),
+                                ..
+                            } if is_direct_call => Some(Some(*callee)),
+                            DescriptorInvocationTarget::Provider {
+                                write_effect: ProviderWriteEffect::CheckedProvider(callee),
+                                ..
+                            } if is_direct_call => Some(Some(*callee)),
+                            DescriptorInvocationTarget::Provider {
+                                write_effect:
+                                    ProviderWriteEffect::None | ProviderWriteEffect::AccessViewWrite,
+                                ..
+                            } => Some(None),
+                            _ => None,
+                        }) else {
+                            return Ok(RawDirectWriteFrameDependency::opaque());
+                        };
+                        let Some(callee) = step else {
+                            continue;
+                        };
+                        callee
+                    }
                 };
                 sibling_callees.push(callee);
             }
@@ -2049,74 +2076,69 @@ impl<'a> DescriptorDataflow<'a> {
                                     return Ok(RawDirectWriteFrameDependency::opaque());
                                 };
                                 let mut resolved = Vec::new();
-                                match self.append_element_view_write_targets(
+                                let Some(handled) = self.append_element_view_write_targets(
                                     machine,
                                     before,
                                     execution,
                                     &mut resolved,
-                                ) {
-                                    Some(true) => {
-                                        for target in resolved {
-                                            let Some(classified) =
-                                                self.classify_fixed_write(machine, target)?
-                                            else {
-                                                return Ok(RawDirectWriteFrameDependency::opaque());
-                                            };
-                                            if let Some(target) = classified {
-                                                fixed_writes.push(target);
-                                            }
-                                        }
-                                    }
-                                    Some(false) => {
-                                        if let Some(targets) =
-                                            self.native_write_targets(machine, before, execution)
-                                        {
-                                            for target in targets {
-                                                let Some(classified) =
-                                                    self.classify_fixed_write(machine, target)?
-                                                else {
-                                                    return Ok(
-                                                        RawDirectWriteFrameDependency::opaque(),
-                                                    );
-                                                };
-                                                if let Some(target) = classified {
-                                                    fixed_writes.push(target);
-                                                }
-                                            }
-                                        } else if let Some(storage) =
-                                            self.canonical_storage(machine, before, execution, None)
-                                        {
-                                            let Some(classified) = self.classify_fixed_write(
-                                                machine,
-                                                StorageWriteTarget::Storage(storage),
-                                            )?
-                                            else {
-                                                return Ok(RawDirectWriteFrameDependency::opaque());
-                                            };
-                                            if let Some(target) = classified {
-                                                fixed_writes.push(target);
-                                            }
-                                        } else {
+                                ) else {
+                                    return Ok(RawDirectWriteFrameDependency::opaque());
+                                };
+                                if handled {
+                                    for target in resolved {
+                                        let Some(classified) =
+                                            self.classify_fixed_write(machine, target)?
+                                        else {
                                             return Ok(RawDirectWriteFrameDependency::opaque());
+                                        };
+                                        if let Some(target) = classified {
+                                            fixed_writes.push(target);
                                         }
                                     }
-                                    None => return Ok(RawDirectWriteFrameDependency::opaque()),
+                                } else if let Some(targets) =
+                                    self.native_write_targets(machine, before, execution)
+                                {
+                                    for target in targets {
+                                        let Some(classified) =
+                                            self.classify_fixed_write(machine, target)?
+                                        else {
+                                            return Ok(RawDirectWriteFrameDependency::opaque());
+                                        };
+                                        if let Some(target) = classified {
+                                            fixed_writes.push(target);
+                                        }
+                                    }
+                                } else if let Some(storage) =
+                                    self.canonical_storage(machine, before, execution, None)
+                                {
+                                    let Some(classified) = self.classify_fixed_write(
+                                        machine,
+                                        StorageWriteTarget::Storage(storage),
+                                    )?
+                                    else {
+                                        return Ok(RawDirectWriteFrameDependency::opaque());
+                                    };
+                                    if let Some(target) = classified {
+                                        fixed_writes.push(target);
+                                    }
+                                } else {
+                                    return Ok(RawDirectWriteFrameDependency::opaque());
                                 }
                             }
                             continue;
                         }
                     }
                 }
-                let callee_id = match &call.target {
-                    DescriptorInvocationTarget::Machine(callee) => *callee,
+                let Some(step) = (match &call.target {
+                    DescriptorInvocationTarget::Machine(callee) => Some(Some(*callee)),
                     DescriptorInvocationTarget::Public {
                         effects_machine: Some(callee),
                         ..
-                    } if is_direct_call => *callee,
+                    } if is_direct_call => Some(Some(*callee)),
                     DescriptorInvocationTarget::Provider {
                         write_effect: ProviderWriteEffect::CheckedProvider(callee),
                         ..
-                    } if is_direct_call => *callee,
+                    } if is_direct_call => Some(Some(*callee)),
                     DescriptorInvocationTarget::Provider { write_effect, .. } => {
                         if self.provider_call_has_no_descriptor_writes(
                             machine,
@@ -2124,11 +2146,17 @@ impl<'a> DescriptorDataflow<'a> {
                             call,
                             *write_effect,
                         ) {
-                            continue;
+                            Some(None)
+                        } else {
+                            None
                         }
-                        return Ok(RawDirectWriteFrameDependency::opaque());
                     }
-                    _ => return Ok(RawDirectWriteFrameDependency::opaque()),
+                    _ => None,
+                }) else {
+                    return Ok(RawDirectWriteFrameDependency::opaque());
+                };
+                let Some(callee_id) = step else {
+                    continue;
                 };
                 let Some(frame) = self
                     .summaries
@@ -2238,56 +2266,53 @@ impl<'a> DescriptorDataflow<'a> {
                         }
                     } else {
                         let mut resolved = Vec::new();
-                        match self.append_element_view_write_targets(
+                        let Some(handled) = self.append_element_view_write_targets(
                             machine,
                             before,
                             &actual,
                             &mut resolved,
-                        ) {
-                            Some(true) => {
-                                for target in resolved {
-                                    let Some(classified) =
-                                        self.classify_fixed_write(machine, target)?
-                                    else {
-                                        return Ok(RawDirectWriteFrameDependency::opaque());
-                                    };
-                                    if let Some(target) = classified {
-                                        fixed_writes.push(target);
-                                    }
-                                }
-                            }
-                            Some(false) => {
-                                if let Some(targets) =
-                                    self.native_write_targets(machine, before, &actual)
-                                {
-                                    for target in targets {
-                                        let Some(classified) =
-                                            self.classify_fixed_write(machine, target)?
-                                        else {
-                                            return Ok(RawDirectWriteFrameDependency::opaque());
-                                        };
-                                        if let Some(target) = classified {
-                                            fixed_writes.push(target);
-                                        }
-                                    }
-                                } else if let Some(storage) =
-                                    self.canonical_storage(machine, before, &actual, None)
-                                {
-                                    let Some(classified) = self.classify_fixed_write(
-                                        machine,
-                                        StorageWriteTarget::Storage(storage),
-                                    )?
-                                    else {
-                                        return Ok(RawDirectWriteFrameDependency::opaque());
-                                    };
-                                    if let Some(target) = classified {
-                                        fixed_writes.push(target);
-                                    }
-                                } else {
+                        ) else {
+                            return Ok(RawDirectWriteFrameDependency::opaque());
+                        };
+                        if handled {
+                            for target in resolved {
+                                let Some(classified) =
+                                    self.classify_fixed_write(machine, target)?
+                                else {
                                     return Ok(RawDirectWriteFrameDependency::opaque());
+                                };
+                                if let Some(target) = classified {
+                                    fixed_writes.push(target);
                                 }
                             }
-                            None => return Ok(RawDirectWriteFrameDependency::opaque()),
+                        } else if let Some(targets) =
+                            self.native_write_targets(machine, before, &actual)
+                        {
+                            for target in targets {
+                                let Some(classified) =
+                                    self.classify_fixed_write(machine, target)?
+                                else {
+                                    return Ok(RawDirectWriteFrameDependency::opaque());
+                                };
+                                if let Some(target) = classified {
+                                    fixed_writes.push(target);
+                                }
+                            }
+                        } else if let Some(storage) =
+                            self.canonical_storage(machine, before, &actual, None)
+                        {
+                            let Some(classified) = self.classify_fixed_write(
+                                machine,
+                                StorageWriteTarget::Storage(storage),
+                            )?
+                            else {
+                                return Ok(RawDirectWriteFrameDependency::opaque());
+                            };
+                            if let Some(target) = classified {
+                                fixed_writes.push(target);
+                            }
+                        } else {
+                            return Ok(RawDirectWriteFrameDependency::opaque());
                         }
                     }
                 }

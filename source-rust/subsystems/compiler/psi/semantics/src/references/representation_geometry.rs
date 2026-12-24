@@ -876,15 +876,18 @@ fn viewed_source_is_total(
             all_bit_patterns_are_valid_indexed(types, &module.types.scalar_qualifications, source)
         };
     }
-    match crate::runtime_read_projection_tip(types, source, path) {
-        Some(crate::Position::Declared(ty)) => {
+    let Some(tip) = crate::runtime_read_projection_tip(types, source, path) else {
+        return Ok(false);
+    };
+    match tip {
+        crate::Position::Declared(ty) => {
             if let Some(properties) = properties {
                 properties.all_bits_valid(types, ty)
             } else {
                 all_bit_patterns_are_valid_indexed(types, &module.types.scalar_qualifications, ty)
             }
         }
-        Some(crate::Position::ScalarField(scalar)) => {
+        crate::Position::ScalarField(scalar) => {
             if !total_scalar(scalar) {
                 return Ok(false);
             }
@@ -921,8 +924,7 @@ fn viewed_source_is_total(
                 field.id,
             ))
         }
-        Some(crate::Position::ByteElement) => Ok(true),
-        None => Ok(false),
+        crate::Position::ByteElement => Ok(true),
     }
 }
 
@@ -1104,10 +1106,16 @@ fn check_bit_patterns(
             if !qualifications.fields.is_empty() {
                 fields.push(field.id);
             }
-            match field.field_type {
-                StructuralFieldType::Structural(child) => enqueue(pending, child)?,
-                StructuralFieldType::Scalar(scalar) if total_scalar(scalar) => {}
-                _ => return Ok(false),
+            let field_valid = match field.field_type {
+                StructuralFieldType::Structural(child) => {
+                    enqueue(pending, child)?;
+                    true
+                }
+                StructuralFieldType::Scalar(scalar) if total_scalar(scalar) => true,
+                _ => false,
+            };
+            if !field_valid {
+                return Ok(false);
             }
         }
         Ok(true)
@@ -1145,11 +1153,17 @@ fn check_bit_patterns(
         {
             return Ok(false);
         }
-        match &declaration.shape {
+        let shape_valid = match &declaration.shape {
             StructuralTypeShape::PrimitiveScalar(scalar)
                 if total_scalar(*scalar)
-                    && !primitive_has_scalar_qualification(qualifications, declaration.id) => {}
-            StructuralTypeShape::FixedArray { element, .. } => enqueue(&mut pending, *element)?,
+                    && !primitive_has_scalar_qualification(qualifications, declaration.id) =>
+            {
+                true
+            }
+            StructuralTypeShape::FixedArray { element, .. } => {
+                enqueue(&mut pending, *element)?;
+                true
+            }
             StructuralTypeShape::Record {
                 fields: stored,
                 storage,
@@ -1158,11 +1172,12 @@ fn check_bit_patterns(
                 StructuralRecordStorage::AccessView(_) | StructuralRecordStorage::Accessor(_)
             ) =>
             {
-                if !check_fields(&mut pending, stored)? {
-                    return Ok(false);
-                }
+                check_fields(&mut pending, stored)?
             }
-            _ => return Ok(false),
+            _ => false,
+        };
+        if !shape_valid {
+            return Ok(false);
         }
     }
     if fields.is_empty() {

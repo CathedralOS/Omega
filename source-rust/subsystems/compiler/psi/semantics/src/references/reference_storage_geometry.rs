@@ -390,9 +390,10 @@ pub fn schema_field_layout_source(
                 records.realization(identity, *application)?;
                 return Ok(TargetLayoutFieldLayoutSource::Explicit);
             }
-            _ => return Ok(TargetLayoutFieldLayoutSource::Default),
+            _ => break,
         }
     }
+    Ok(TargetLayoutFieldLayoutSource::Default)
 }
 
 pub struct ReferenceRecordField<'storage> {
