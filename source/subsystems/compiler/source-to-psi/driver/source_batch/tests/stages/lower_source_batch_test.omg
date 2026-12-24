@@ -851,6 +851,32 @@ public machine test_record_fields_keep_their_page_owner()
     check(program.field_count == 0 && |ir|::record_for(@program, first) in |ir|::SourceRecord::Absent);
 }
 
+public trait CrossPageConstStringTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_cross_page_const_string_array_lowers_and_checks()
+    satisfies CrossPageConstStringTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "machine take(s: @[u8]) -> u64 { s.length } machine read_tag() -> u64 { take(@TAG[..]) } public const TAG: [u8; 6] = \"abc\\0de\";";
+    let split: u64 = 88;
+    check(split <= bytes.length);
+    mutable pair: PreparedPair;
+    prepare_pair(bytes, split, false, @mutable pair);
+    mutable program: |ir|::LoweredProgram;
+    check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+    check(program.const_string_literal_count == 1 && program.literal_count == 6);
+    check(program.literal_bytes[0] == 97u8 && program.literal_bytes[1] == 98u8 && program.literal_bytes[2] == 99u8 && program.literal_bytes[3] == 0u8
+        && program.literal_bytes[4] == 100u8 && program.literal_bytes[5] == 101u8);
+    mutable checked: |verdict|::CheckedProgramVerdict;
+    |checking|::check_lowered_program(@program, @mutable checked);
+    check(|checking|::is_admitted(@checked));
+    // Negative twin: out-of-range recorded byte span must fail closed.
+    let bad: u32 = |ir|::append_recorded_bytes(@mutable program, 1u32, |types|::TYPE_U8, 0u32, 7u32);
+    check(bad == |ir|::VALUE_NONE && program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
+}
+
 public machine test_constants_keep_the_selected_nullary_case()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {

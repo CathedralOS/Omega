@@ -2467,6 +2467,7 @@ machine schedule_aggregate_constant(
         constant.kind != |pside|::CONST_AGGREGATE -> {},
         imported_aggregate(constant, resolved.active_module) ->
             schedule_aggregate(typed, prepared, program, stack, handle, get_expr_type(typed, handle), constant, 0, symbol),
+        constant.u64_val == 0 && |lpir|::find_const_string_bytes(program, constant.source_module, constant.source_expression).source_expression != 0u32 -> {},
         constant.source_module != resolved.active_module || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || get_expr_type(typed, literal) != get_expr_type(typed, handle) ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::StructLiteral) && !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::ArrayLiteral) && !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::String) ->
@@ -3569,6 +3570,20 @@ machine finish_lower_expr(
                                         |tside|::is_variant(typed, constructor) ->
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_INIT, expr_ty, next_arg, 0, constructor as u64),
                                         imported_aggregate(sym_const, resolved.active_module) -> get_expr_val(val_map, handle),
+                                        sym_const.kind == |pside|::CONST_AGGREGATE && sym_const.u64_val == 0 && |lpir|::find_const_string_bytes(program, sym_const.source_module, sym_const.source_expression).source_expression != 0u32 -> {
+                                            let rec: |lpir|::ConstStringLiteral = |lpir|::find_const_string_bytes(
+                                                program,
+                                                sym_const.source_module,
+                                                sym_const.source_expression
+                                            );
+                                            match |tside|::accepts_byte_literal(@typed.pool, expr_ty, rec.byte_len as u64) {
+                                                true -> |lpir|::append_recorded_bytes(program, block_id, expr_ty, rec.byte_start, rec.byte_len),
+                                                false -> {
+                                                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, sym);
+                                                    |lpir|::VALUE_NONE
+                                                }
+                                            }
+                                        },
                                         sym_const.kind == |pside|::CONST_AGGREGATE -> {
                                             let literal: |rel|::PageHandle = |rel|::PageHandle {
                                                 arena_index: sym_const.source_expression,
