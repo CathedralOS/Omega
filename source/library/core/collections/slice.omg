@@ -1,3 +1,5 @@
+use collections/byte_observation.omg as byte_obs;
+
 public machine slice_index<Element [copy]>(
     items: @[Element],
     index: u64
@@ -16,24 +18,90 @@ public machine slice_range<'backing, Element>(
     @items[start..end]
 }
 
-// Copy between disjoint slices. Validate both extents before the first
-// write so a refused copy leaves the destination unchanged.
+// Copy between disjoint slices. Validate both extents once before the first
+// write so a refused copy leaves the destination unchanged and the inner loop
+// runs over equal-length sub-slices with a single index.
 public machine copy_range<Element [copy]>(
     input: @[Element],
     output: @mutable [Element],
     first: u64,
     destination: u64,
     count: u64
-) -> bool8
-    terminates by count {
+) -> bool8 {
     transition {
         first > input.length || count > input.length - first -> false,
         destination > output.length || count > output.length - destination -> false,
-        count == 0 -> true,
-        first >= input.length || destination >= output.length -> false,
         _ -> {
-            output[destination] = input[first];
-            copy_range::<Element>(input, output, first + 1, destination + 1, count - 1)
+            copy_elements::<Element>(@input[first..first + count], @mutable output[destination..destination + count], 0u64);
+            true
+        }
+    }
+
+    machine copy_elements<Item [copy]>(
+        source: @[Item],
+        target: @mutable [Item],
+        index: u64
+    )
+        requires index <= source.length && source.length == target.length
+        terminates by source.length - index {
+        transition index < source.length {
+            true -> {
+                target [index] = source[index];
+                copy_elements::<Item>(source, target, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Copy bytes between disjoint slices using unaligned 64-bit word moves (16 B
+// and 8 B steps) with a single upfront extent check and a byte tail.
+public machine copy_bytes_range(
+    input: @[u8],
+    output: @mutable [u8],
+    first: u64,
+    destination: u64,
+    count: u64
+) -> bool8 {
+    transition {
+        first > input.length || count > input.length - first -> false,
+        destination > output.length || count > output.length - destination -> false,
+        _ -> {
+            copy_words(@input[first..first + count], @mutable output[destination..destination + count], 0u64);
+            true
+        }
+    }
+
+    machine copy_words(
+        source: @[u8],
+        target: @mutable [u8],
+        index: u64
+    )
+        requires index <= source.length && source.length == target.length
+        terminates by source.length - index {
+        transition source.length >= 16u64 && index <= source.length - 16u64 {
+            true -> {
+                |byte_obs|::store_u64_le(target, index, |byte_obs|::load_u64_le(source, index));
+                |byte_obs|::store_u64_le(target, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
+                copy_words(source, target, index + 16u64)
+            },
+            false -> {
+                transition source.length >= 8u64 && index <= source.length - 8u64 {
+                    true -> {
+                        |byte_obs|::store_u64_le(target, index, |byte_obs|::load_u64_le(source, index));
+                        copy_words(source, target, index + 8u64)
+                    },
+                    false -> {
+                        transition index < source.length {
+                            true -> {
+                                target [index] = source[index];
+                                copy_words(source, target, index + 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
         }
     }
 }

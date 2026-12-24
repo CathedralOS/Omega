@@ -397,9 +397,9 @@ machine store_tokens_decoded_bytes_through_roots_conformances_items(
     let roots_conformances_items: Split = split(entry.roots_conformances_items, page.roots.conformances.items.length);
     transition {
         !spelling_bytes.valid || spelling_bytes.block >= blocks.length -> false,
-        !|slice|::copy_range::<u8>(@page.roots.tables.spellings.bytes[..], @mutable blocks[spelling_bytes.block].parsed.roots.tables.spellings.bytes[..], 0, spelling_bytes.slot, spelling_bytes.first) ->
+        !|slice|::copy_bytes_range(@page.roots.tables.spellings.bytes[..], @mutable blocks[spelling_bytes.block].parsed.roots.tables.spellings.bytes[..], 0, spelling_bytes.slot, spelling_bytes.first) ->
             false,
-        spelling_bytes.second > 0 && (spelling_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@page.roots.tables.spellings.bytes[..], @mutable blocks[spelling_bytes.block + 1].parsed.roots.tables.spellings.bytes[..], spelling_bytes.first, 0, spelling_bytes.second)) ->
+        spelling_bytes.second > 0 && (spelling_bytes.block + 1 >= blocks.length || !|slice|::copy_bytes_range(@page.roots.tables.spellings.bytes[..], @mutable blocks[spelling_bytes.block + 1].parsed.roots.tables.spellings.bytes[..], spelling_bytes.first, 0, spelling_bytes.second)) ->
             false,
         !spelling_entries.valid || spelling_entries.block >= blocks.length -> false,
         !|slice|::copy_range::<|string_pool|::Occurrence>(@page.roots.tables.spellings.entries[..], @mutable blocks[spelling_entries.block].parsed.roots.tables.spellings.entries[..], 0, spelling_entries.slot, spelling_entries.first) ->
@@ -407,9 +407,9 @@ machine store_tokens_decoded_bytes_through_roots_conformances_items(
         spelling_entries.second > 0 && (spelling_entries.block + 1 >= blocks.length || !|slice|::copy_range::<|string_pool|::Occurrence>(@page.roots.tables.spellings.entries[..], @mutable blocks[spelling_entries.block + 1].parsed.roots.tables.spellings.entries[..], spelling_entries.first, 0, spelling_entries.second)) ->
             false,
         !tokens_decoded_bytes.valid || tokens_decoded_bytes.block >= blocks.length -> false,
-        !|slice|::copy_range::<u8>(@page.tokens.decoded_bytes[..], @mutable blocks[tokens_decoded_bytes.block].parsed.tokens.decoded_bytes[..], 0, tokens_decoded_bytes.slot, tokens_decoded_bytes.first) ->
+        !|slice|::copy_bytes_range(@page.tokens.decoded_bytes[..], @mutable blocks[tokens_decoded_bytes.block].parsed.tokens.decoded_bytes[..], 0, tokens_decoded_bytes.slot, tokens_decoded_bytes.first) ->
             false,
-        tokens_decoded_bytes.second > 0 && (tokens_decoded_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@page.tokens.decoded_bytes[..], @mutable blocks[tokens_decoded_bytes.block + 1].parsed.tokens.decoded_bytes[..], tokens_decoded_bytes.first, 0, tokens_decoded_bytes.second)) ->
+        tokens_decoded_bytes.second > 0 && (tokens_decoded_bytes.block + 1 >= blocks.length || !|slice|::copy_bytes_range(@page.tokens.decoded_bytes[..], @mutable blocks[tokens_decoded_bytes.block + 1].parsed.tokens.decoded_bytes[..], tokens_decoded_bytes.first, 0, tokens_decoded_bytes.second)) ->
             false,
         !roots_items.valid || roots_items.block / 2 >= blocks.length -> false,
         !copy_roots_to_block(@page.roots.items[..], @mutable blocks[roots_items.block / 2], roots_items.block, 0, roots_items.slot, roots_items.first) -> false,
@@ -821,9 +821,9 @@ machine store_expr_nodes_through_expr_fields(
         expr_path_members.second > 0 && (expr_path_members.block + 1 >= blocks.length || !|slice|::copy_range::<|ids|::Identifier>(@page.roots.tables.expressions.path_members[..], @mutable blocks[expr_path_members.block + 1].parsed.roots.tables.expressions.path_members[..], expr_path_members.first, 0, expr_path_members.second)) ->
             false,
         !expr_path_text_owned_bytes.valid || expr_path_text_owned_bytes.block >= blocks.length -> false,
-        !|slice|::copy_range::<u8>(@page.roots.tables.expressions.path_text.owned_bytes[..], @mutable blocks[expr_path_text_owned_bytes.block].parsed.roots.tables.expressions.path_text.owned_bytes[..], 0, expr_path_text_owned_bytes.slot, expr_path_text_owned_bytes.first) ->
+        !|slice|::copy_bytes_range(@page.roots.tables.expressions.path_text.owned_bytes[..], @mutable blocks[expr_path_text_owned_bytes.block].parsed.roots.tables.expressions.path_text.owned_bytes[..], 0, expr_path_text_owned_bytes.slot, expr_path_text_owned_bytes.first) ->
             false,
-        expr_path_text_owned_bytes.second > 0 && (expr_path_text_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@page.roots.tables.expressions.path_text.owned_bytes[..], @mutable blocks[expr_path_text_owned_bytes.block + 1].parsed.roots.tables.expressions.path_text.owned_bytes[..], expr_path_text_owned_bytes.first, 0, expr_path_text_owned_bytes.second)) ->
+        expr_path_text_owned_bytes.second > 0 && (expr_path_text_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_bytes_range(@page.roots.tables.expressions.path_text.owned_bytes[..], @mutable blocks[expr_path_text_owned_bytes.block + 1].parsed.roots.tables.expressions.path_text.owned_bytes[..], expr_path_text_owned_bytes.first, 0, expr_path_text_owned_bytes.second)) ->
             false,
         !expr_fields.valid || expr_fields.block >= blocks.length -> false,
         !|slice|::copy_range::<|values|::TableStructLiteralField>(@page.roots.tables.expressions.fields[..], @mutable blocks[expr_fields.block].parsed.roots.tables.expressions.fields[..], 0, expr_fields.slot, expr_fields.first) ->
@@ -1047,14 +1047,14 @@ machine store_flow_targets_through_refs_names(
         flow_selectors.second > 0 && (flow_selectors.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TableProofOutputSelector>(@page.roots.tables.statements.selectors[..], @mutable blocks[flow_selectors.block + 1].parsed.roots.tables.statements.selectors[..], flow_selectors.first, 0, flow_selectors.second)) ->
             false,
         !flow_generated_names_owned_bytes.valid || flow_generated_names_owned_bytes.block >= blocks.length -> false,
-        !|slice|::copy_range::<u8>(@page.roots.tables.statements.generated_names.owned_bytes[..], @mutable blocks[flow_generated_names_owned_bytes.block].parsed.roots.tables.statements.generated_names.owned_bytes[..], 0, flow_generated_names_owned_bytes.slot, flow_generated_names_owned_bytes.first) ->
+        !|slice|::copy_bytes_range(@page.roots.tables.statements.generated_names.owned_bytes[..], @mutable blocks[flow_generated_names_owned_bytes.block].parsed.roots.tables.statements.generated_names.owned_bytes[..], 0, flow_generated_names_owned_bytes.slot, flow_generated_names_owned_bytes.first) ->
             false,
-        flow_generated_names_owned_bytes.second > 0 && (flow_generated_names_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@page.roots.tables.statements.generated_names.owned_bytes[..], @mutable blocks[flow_generated_names_owned_bytes.block + 1].parsed.roots.tables.statements.generated_names.owned_bytes[..], flow_generated_names_owned_bytes.first, 0, flow_generated_names_owned_bytes.second)) ->
+        flow_generated_names_owned_bytes.second > 0 && (flow_generated_names_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_bytes_range(@page.roots.tables.statements.generated_names.owned_bytes[..], @mutable blocks[flow_generated_names_owned_bytes.block + 1].parsed.roots.tables.statements.generated_names.owned_bytes[..], flow_generated_names_owned_bytes.first, 0, flow_generated_names_owned_bytes.second)) ->
             false,
         !refs_generated_names_owned_bytes.valid || refs_generated_names_owned_bytes.block >= blocks.length -> false,
-        !|slice|::copy_range::<u8>(@page.roots.tables.type_references.generated_names.owned_bytes[..], @mutable blocks[refs_generated_names_owned_bytes.block].parsed.roots.tables.type_references.generated_names.owned_bytes[..], 0, refs_generated_names_owned_bytes.slot, refs_generated_names_owned_bytes.first) ->
+        !|slice|::copy_bytes_range(@page.roots.tables.type_references.generated_names.owned_bytes[..], @mutable blocks[refs_generated_names_owned_bytes.block].parsed.roots.tables.type_references.generated_names.owned_bytes[..], 0, refs_generated_names_owned_bytes.slot, refs_generated_names_owned_bytes.first) ->
             false,
-        refs_generated_names_owned_bytes.second > 0 && (refs_generated_names_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@page.roots.tables.type_references.generated_names.owned_bytes[..], @mutable blocks[refs_generated_names_owned_bytes.block + 1].parsed.roots.tables.type_references.generated_names.owned_bytes[..], refs_generated_names_owned_bytes.first, 0, refs_generated_names_owned_bytes.second)) ->
+        refs_generated_names_owned_bytes.second > 0 && (refs_generated_names_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_bytes_range(@page.roots.tables.type_references.generated_names.owned_bytes[..], @mutable blocks[refs_generated_names_owned_bytes.block + 1].parsed.roots.tables.type_references.generated_names.owned_bytes[..], refs_generated_names_owned_bytes.first, 0, refs_generated_names_owned_bytes.second)) ->
             false,
         !refs_nodes.valid || refs_nodes.block / 2 >= blocks.length -> false,
         !copy_types_to_block(@page.roots.tables.type_references.nodes[..], @mutable blocks[refs_nodes.block / 2], refs_nodes.block, 0, refs_nodes.slot, refs_nodes.first) ->
@@ -1127,9 +1127,9 @@ machine load_tokens_decoded_bytes_through_roots_conformances_items(
     let roots_conformances_items: Split = split(entry.roots_conformances_items, page.roots.conformances.items.length);
     transition {
         !spelling_bytes.valid || spelling_bytes.block >= blocks.length -> false,
-        !|slice|::copy_range::<u8>(@blocks[spelling_bytes.block].parsed.roots.tables.spellings.bytes[..], @mutable page.roots.tables.spellings.bytes[..], spelling_bytes.slot, 0, spelling_bytes.first) ->
+        !|slice|::copy_bytes_range(@blocks[spelling_bytes.block].parsed.roots.tables.spellings.bytes[..], @mutable page.roots.tables.spellings.bytes[..], spelling_bytes.slot, 0, spelling_bytes.first) ->
             false,
-        spelling_bytes.second > 0 && (spelling_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@blocks[spelling_bytes.block + 1].parsed.roots.tables.spellings.bytes[..], @mutable page.roots.tables.spellings.bytes[..], 0, spelling_bytes.first, spelling_bytes.second)) ->
+        spelling_bytes.second > 0 && (spelling_bytes.block + 1 >= blocks.length || !|slice|::copy_bytes_range(@blocks[spelling_bytes.block + 1].parsed.roots.tables.spellings.bytes[..], @mutable page.roots.tables.spellings.bytes[..], 0, spelling_bytes.first, spelling_bytes.second)) ->
             false,
         !spelling_entries.valid || spelling_entries.block >= blocks.length -> false,
         !|slice|::copy_range::<|string_pool|::Occurrence>(@blocks[spelling_entries.block].parsed.roots.tables.spellings.entries[..], @mutable page.roots.tables.spellings.entries[..], spelling_entries.slot, 0, spelling_entries.first) ->
@@ -1137,9 +1137,9 @@ machine load_tokens_decoded_bytes_through_roots_conformances_items(
         spelling_entries.second > 0 && (spelling_entries.block + 1 >= blocks.length || !|slice|::copy_range::<|string_pool|::Occurrence>(@blocks[spelling_entries.block + 1].parsed.roots.tables.spellings.entries[..], @mutable page.roots.tables.spellings.entries[..], 0, spelling_entries.first, spelling_entries.second)) ->
             false,
         !tokens_decoded_bytes.valid || tokens_decoded_bytes.block >= blocks.length -> false,
-        !|slice|::copy_range::<u8>(@blocks[tokens_decoded_bytes.block].parsed.tokens.decoded_bytes[..], @mutable page.tokens.decoded_bytes[..], tokens_decoded_bytes.slot, 0, tokens_decoded_bytes.first) ->
+        !|slice|::copy_bytes_range(@blocks[tokens_decoded_bytes.block].parsed.tokens.decoded_bytes[..], @mutable page.tokens.decoded_bytes[..], tokens_decoded_bytes.slot, 0, tokens_decoded_bytes.first) ->
             false,
-        tokens_decoded_bytes.second > 0 && (tokens_decoded_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@blocks[tokens_decoded_bytes.block + 1].parsed.tokens.decoded_bytes[..], @mutable page.tokens.decoded_bytes[..], 0, tokens_decoded_bytes.first, tokens_decoded_bytes.second)) ->
+        tokens_decoded_bytes.second > 0 && (tokens_decoded_bytes.block + 1 >= blocks.length || !|slice|::copy_bytes_range(@blocks[tokens_decoded_bytes.block + 1].parsed.tokens.decoded_bytes[..], @mutable page.tokens.decoded_bytes[..], 0, tokens_decoded_bytes.first, tokens_decoded_bytes.second)) ->
             false,
         !roots_items.valid || roots_items.block / 2 >= blocks.length -> false,
         !copy_roots_from_block(@blocks[roots_items.block / 2], roots_items.block, @mutable page.roots.items[..], roots_items.slot, 0, roots_items.first) ->
@@ -1422,9 +1422,9 @@ machine load_expr_nodes_through_expr_fields(
         expr_path_members.second > 0 && (expr_path_members.block + 1 >= blocks.length || !|slice|::copy_range::<|ids|::Identifier>(@blocks[expr_path_members.block + 1].parsed.roots.tables.expressions.path_members[..], @mutable page.roots.tables.expressions.path_members[..], 0, expr_path_members.first, expr_path_members.second)) ->
             false,
         !expr_path_text_owned_bytes.valid || expr_path_text_owned_bytes.block >= blocks.length -> false,
-        !|slice|::copy_range::<u8>(@blocks[expr_path_text_owned_bytes.block].parsed.roots.tables.expressions.path_text.owned_bytes[..], @mutable page.roots.tables.expressions.path_text.owned_bytes[..], expr_path_text_owned_bytes.slot, 0, expr_path_text_owned_bytes.first) ->
+        !|slice|::copy_bytes_range(@blocks[expr_path_text_owned_bytes.block].parsed.roots.tables.expressions.path_text.owned_bytes[..], @mutable page.roots.tables.expressions.path_text.owned_bytes[..], expr_path_text_owned_bytes.slot, 0, expr_path_text_owned_bytes.first) ->
             false,
-        expr_path_text_owned_bytes.second > 0 && (expr_path_text_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@blocks[expr_path_text_owned_bytes.block + 1].parsed.roots.tables.expressions.path_text.owned_bytes[..], @mutable page.roots.tables.expressions.path_text.owned_bytes[..], 0, expr_path_text_owned_bytes.first, expr_path_text_owned_bytes.second)) ->
+        expr_path_text_owned_bytes.second > 0 && (expr_path_text_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_bytes_range(@blocks[expr_path_text_owned_bytes.block + 1].parsed.roots.tables.expressions.path_text.owned_bytes[..], @mutable page.roots.tables.expressions.path_text.owned_bytes[..], 0, expr_path_text_owned_bytes.first, expr_path_text_owned_bytes.second)) ->
             false,
         !expr_fields.valid || expr_fields.block >= blocks.length -> false,
         !|slice|::copy_range::<|values|::TableStructLiteralField>(@blocks[expr_fields.block].parsed.roots.tables.expressions.fields[..], @mutable page.roots.tables.expressions.fields[..], expr_fields.slot, 0, expr_fields.first) ->
@@ -1648,14 +1648,14 @@ machine load_flow_targets_through_refs_names(
         flow_selectors.second > 0 && (flow_selectors.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TableProofOutputSelector>(@blocks[flow_selectors.block + 1].parsed.roots.tables.statements.selectors[..], @mutable page.roots.tables.statements.selectors[..], 0, flow_selectors.first, flow_selectors.second)) ->
             false,
         !flow_generated_names_owned_bytes.valid || flow_generated_names_owned_bytes.block >= blocks.length -> false,
-        !|slice|::copy_range::<u8>(@blocks[flow_generated_names_owned_bytes.block].parsed.roots.tables.statements.generated_names.owned_bytes[..], @mutable page.roots.tables.statements.generated_names.owned_bytes[..], flow_generated_names_owned_bytes.slot, 0, flow_generated_names_owned_bytes.first) ->
+        !|slice|::copy_bytes_range(@blocks[flow_generated_names_owned_bytes.block].parsed.roots.tables.statements.generated_names.owned_bytes[..], @mutable page.roots.tables.statements.generated_names.owned_bytes[..], flow_generated_names_owned_bytes.slot, 0, flow_generated_names_owned_bytes.first) ->
             false,
-        flow_generated_names_owned_bytes.second > 0 && (flow_generated_names_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@blocks[flow_generated_names_owned_bytes.block + 1].parsed.roots.tables.statements.generated_names.owned_bytes[..], @mutable page.roots.tables.statements.generated_names.owned_bytes[..], 0, flow_generated_names_owned_bytes.first, flow_generated_names_owned_bytes.second)) ->
+        flow_generated_names_owned_bytes.second > 0 && (flow_generated_names_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_bytes_range(@blocks[flow_generated_names_owned_bytes.block + 1].parsed.roots.tables.statements.generated_names.owned_bytes[..], @mutable page.roots.tables.statements.generated_names.owned_bytes[..], 0, flow_generated_names_owned_bytes.first, flow_generated_names_owned_bytes.second)) ->
             false,
         !refs_generated_names_owned_bytes.valid || refs_generated_names_owned_bytes.block >= blocks.length -> false,
-        !|slice|::copy_range::<u8>(@blocks[refs_generated_names_owned_bytes.block].parsed.roots.tables.type_references.generated_names.owned_bytes[..], @mutable page.roots.tables.type_references.generated_names.owned_bytes[..], refs_generated_names_owned_bytes.slot, 0, refs_generated_names_owned_bytes.first) ->
+        !|slice|::copy_bytes_range(@blocks[refs_generated_names_owned_bytes.block].parsed.roots.tables.type_references.generated_names.owned_bytes[..], @mutable page.roots.tables.type_references.generated_names.owned_bytes[..], refs_generated_names_owned_bytes.slot, 0, refs_generated_names_owned_bytes.first) ->
             false,
-        refs_generated_names_owned_bytes.second > 0 && (refs_generated_names_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@blocks[refs_generated_names_owned_bytes.block + 1].parsed.roots.tables.type_references.generated_names.owned_bytes[..], @mutable page.roots.tables.type_references.generated_names.owned_bytes[..], 0, refs_generated_names_owned_bytes.first, refs_generated_names_owned_bytes.second)) ->
+        refs_generated_names_owned_bytes.second > 0 && (refs_generated_names_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_bytes_range(@blocks[refs_generated_names_owned_bytes.block + 1].parsed.roots.tables.type_references.generated_names.owned_bytes[..], @mutable page.roots.tables.type_references.generated_names.owned_bytes[..], 0, refs_generated_names_owned_bytes.first, refs_generated_names_owned_bytes.second)) ->
             false,
         !refs_nodes.valid || refs_nodes.block / 2 >= blocks.length -> false,
         !copy_types_from_block(@blocks[refs_nodes.block / 2], refs_nodes.block, @mutable page.roots.tables.type_references.nodes[..], refs_nodes.slot, 0, refs_nodes.first) ->
