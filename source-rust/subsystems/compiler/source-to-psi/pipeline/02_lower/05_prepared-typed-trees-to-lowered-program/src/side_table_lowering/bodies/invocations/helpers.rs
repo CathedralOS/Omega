@@ -75,7 +75,7 @@ pub(super) fn lower_user_measure_ranking(
             let field = metadata
                 .field_names
                 .iter()
-                .position(|field| field == name.as_str(lowerer.context.syntax))
+                .position(|field| field.as_ref() == name.as_str(lowerer.context.syntax))
                 .ok_or_else(unsupported)?;
             let result = fields.get(field).ok_or_else(unsupported)?.value_type;
             measures.push(Expression {

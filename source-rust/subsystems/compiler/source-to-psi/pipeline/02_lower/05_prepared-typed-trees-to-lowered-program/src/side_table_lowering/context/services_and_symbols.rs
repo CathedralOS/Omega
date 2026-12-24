@@ -219,7 +219,8 @@ impl<'a> SideTableContext<'a> {
         {
             match member {
                 ConformanceMember::Selection { requirement, .. } => {
-                    let req_name = requirement.as_str(self.syntax).to_owned();
+                    let req_name: std::sync::Arc<str> =
+                        std::sync::Arc::from(requirement.as_str(self.syntax));
                     let id = self
                         .resolved
                         .conformance_member_symbol(owner_symbol, ordinal)
@@ -237,16 +238,18 @@ impl<'a> SideTableContext<'a> {
                     machine,
                 } => {
                     members.push((
-                        machine.name.as_str(self.syntax).to_owned(),
+                        std::sync::Arc::from(machine.name.as_str(self.syntax)),
                         super::CanonicalConformanceMember::TraitDefault {
-                            declaring_trait: declaring_trait.as_str(self.syntax).to_owned(),
+                            declaring_trait: std::sync::Arc::from(
+                                declaring_trait.as_str(self.syntax),
+                            ),
                             requirement_ordinal: *requirement_ordinal,
                         },
                     ));
                 }
                 ConformanceMember::Machine(machine) | ConformanceMember::Synthesized(machine) => {
                     members.push((
-                        machine.name.as_str(self.syntax).to_owned(),
+                        std::sync::Arc::from(machine.name.as_str(self.syntax)),
                         super::CanonicalConformanceMember::OwnMember(owner_symbol, ordinal),
                     ));
                 }
@@ -458,7 +461,7 @@ impl<'a> SideTableContext<'a> {
                     return (
                         CanonicalGenericArg::Reference {
                             access: arg_row.data_second,
-                            inner: Box::new(inner),
+                            inner: std::sync::Arc::new(inner),
                         },
                         substituted,
                     );
@@ -469,7 +472,10 @@ impl<'a> SideTableContext<'a> {
                         spec_type_args,
                         depth + 1,
                     );
-                    return (CanonicalGenericArg::Slice(Box::new(inner)), substituted);
+                    return (
+                        CanonicalGenericArg::Slice(std::sync::Arc::new(inner)),
+                        substituted,
+                    );
                 }
                 _ => {}
             }
@@ -1267,7 +1273,7 @@ impl<'a> SideTableContext<'a> {
     pub(crate) fn trait_record(&self, record_id: StructuralTypeId) -> Option<(SymbolId, &str)> {
         self.trait_records
             .iter()
-            .find_map(|(id, owner, name)| (*id == record_id).then_some((*owner, name.as_str())))
+            .find_map(|(id, owner, name)| (*id == record_id).then_some((*owner, name.as_ref())))
     }
 
     pub(crate) fn trait_field_is_machine_requirement(

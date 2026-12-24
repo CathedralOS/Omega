@@ -438,12 +438,19 @@ fn register_boundary_trait_method_with_owner_and_signatures(
     if !requires_text.1.is_empty() {
         let index = boundary_id.get() as usize;
         context.boundary_requires.resize_with(index + 1, || None);
-        context.boundary_requires[index] = Some(requires_text);
+        context.boundary_requires[index] = Some((
+            requires_text
+                .0
+                .into_iter()
+                .map(std::sync::Arc::from)
+                .collect(),
+            requires_text.1,
+        ));
     }
     if let Some(display_name) = display_name {
         context
             .boundary_display_names
-            .push((boundary_id, display_name));
+            .push((boundary_id, std::sync::Arc::from(display_name)));
     }
     let installed_protocol = match known_installed_protocol {
         Some(protocol) => protocol,
@@ -1788,7 +1795,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
                                 && !domains.is_empty()
                             {
                                 super::super::context::ServiceArgKey::Qualified(
-                                    Box::new(base),
+                                    std::sync::Arc::new(base),
                                     domains.clone(),
                                 )
                             } else {

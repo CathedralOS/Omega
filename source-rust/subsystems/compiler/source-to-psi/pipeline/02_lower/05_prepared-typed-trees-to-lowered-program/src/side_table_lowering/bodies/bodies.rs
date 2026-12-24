@@ -1331,7 +1331,7 @@ fn lower_single_machine(
     {
         for (offset, (const_name, _)) in spec.symbolic_const_params.iter().enumerate() {
             let slot_position = param_handles.len() + offset;
-            scratch.names.formals.push(const_name.clone());
+            scratch.names.formals.push(const_name.as_ref().to_owned());
             scratch
                 .scope
                 .bind_formal(slot_position, None, const_name.clone());

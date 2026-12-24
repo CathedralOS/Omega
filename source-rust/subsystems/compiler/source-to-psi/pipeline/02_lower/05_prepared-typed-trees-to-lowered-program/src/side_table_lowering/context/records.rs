@@ -572,8 +572,8 @@ impl<'a> SideTableContext<'a> {
         }
         self.record_metadata.push(LoweredRecordMetadata {
             owner: SymbolId::new(owner_symbol),
-            field_names,
-            case_names,
+            field_names: field_names.into_iter().map(std::sync::Arc::from).collect(),
+            case_names: case_names.into_iter().map(std::sync::Arc::from).collect(),
             case_field_names,
         });
         if let Some(policy) = definition.access_policy.as_deref() {
@@ -1002,7 +1002,7 @@ impl<'a> SideTableContext<'a> {
             self.trait_records
                 .iter()
                 .find(|(_, existing_owner, existing_name)| {
-                    *existing_owner == owner && *existing_name == trait_name
+                    *existing_owner == owner && existing_name.as_ref() == trait_name.as_str()
                 })
         {
             if let Some(type_id) = cache_type_id {
@@ -1396,11 +1396,12 @@ impl<'a> SideTableContext<'a> {
         });
         self.record_metadata.push(LoweredRecordMetadata {
             owner: None,
-            field_names,
+            field_names: field_names.into_iter().map(std::sync::Arc::from).collect(),
             case_names: Vec::new(),
             case_field_names: CaseFieldNames::new(),
         });
-        self.trait_records.push((record_id, owner, trait_name));
+        self.trait_records
+            .push((record_id, owner, std::sync::Arc::from(trait_name)));
         if let Some(type_id) = cache_type_id {
             self.bind_type_record(type_id, record_id);
         }

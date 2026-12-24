@@ -107,7 +107,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .syntax
                         .expressions
                         .match_fields(local.pattern_fields);
-                    let field_names: Vec<String> = self
+                    let field_names: Vec<std::sync::Arc<str>> = self
                         .context
                         .record_metadata_for(record_id)
                         .map(|meta| meta.field_names.clone())
@@ -135,7 +135,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .iter()
                                 .filter(|entry| match entry.selector {
                                     language_core::PatternSelector::Name => {
-                                        entry.member.as_str(self.context.syntax) == field
+                                        entry.member.as_str(self.context.syntax) == field.as_ref()
                                     }
                                     language_core::PatternSelector::Position(position) => {
                                         position as usize == index

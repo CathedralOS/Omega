@@ -239,19 +239,20 @@ pub(super) fn scalar_application(
         .collect()
 }
 
-pub(super) fn applied_path(path: &str, arguments: &[String]) -> String {
+pub(super) fn applied_path<S: AsRef<str>>(path: &str, arguments: &[S]) -> String {
     use application_identity::type_identity::encoding::{atom, compound};
     use application_identity::type_identity::vocabulary::{Label, TypeForm};
     compound(
         TypeForm::Generic,
-        std::iter::once(atom(Label::Name, path)).chain(arguments.iter().cloned()),
+        std::iter::once(atom(Label::Name, path))
+            .chain(arguments.iter().map(|arg| arg.as_ref().to_owned())),
     )
 }
 
 fn issuer(
     context: &SideTableContext<'_>,
     route: ExpressionHandle,
-    application: Option<&[String]>,
+    application: Option<&[std::sync::Arc<str>]>,
 ) -> Option<Vec<Issuer>> {
     resolve_issuer(context, route, application, true)
 }
@@ -265,7 +266,7 @@ fn issuer_resolves(context: &SideTableContext<'_>, route: ExpressionHandle) -> b
 fn resolve_issuer(
     context: &SideTableContext<'_>,
     route: ExpressionHandle,
-    application: Option<&[String]>,
+    application: Option<&[std::sync::Arc<str>]>,
     publishes: bool,
 ) -> Option<Vec<Issuer>> {
     let syntax = context.syntax;
@@ -1474,7 +1475,13 @@ pub(super) fn instance_with_argument_refs(
                 .generic_access_domains
                 .iter()
                 .position(|(sym, args, _, ids)| {
-                    *sym == symbol && args == &canonical_args && ids == &arg_identities
+                    *sym == symbol
+                        && args == &canonical_args
+                        && ids.len() == arg_identities.len()
+                        && ids
+                            .iter()
+                            .zip(arg_identities.iter())
+                            .all(|(lhs, rhs)| lhs.as_ref() == rhs.as_str())
                 })
         {
             return Ok(DomainInstance {
@@ -1487,8 +1494,11 @@ pub(super) fn instance_with_argument_refs(
         context.generic_access_domains.push((
             symbol,
             canonical_args,
-            format!("<{}>", labels.join(", ")),
-            arg_identities,
+            std::sync::Arc::from(format!("<{}>", labels.join(", "))),
+            arg_identities
+                .into_iter()
+                .map(std::sync::Arc::from)
+                .collect(),
         ));
         return Ok(DomainInstance {
             declaration,
@@ -1759,7 +1769,7 @@ pub(super) fn declarations(
             application_index = Some(instance.identity.0.saturating_sub(1) as usize);
             let mut parts = Vec::with_capacity(1 + arg_identities.len());
             parts.push(atom(Label::Name, &name));
-            parts.extend(arg_identities.iter().cloned());
+            parts.extend(arg_identities.iter().map(|id| id.as_ref().to_owned()));
             name = compound(TypeForm::Generic, parts);
         }
         let carrier = if let Some(record) = concrete_record {

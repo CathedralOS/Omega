@@ -224,7 +224,7 @@ fn compare_record(
     for (field, name) in fields.iter().zip(&metadata.field_names) {
         let Some(value) = supplied
             .iter()
-            .find(|value| value.name.as_str(syntax) == name)
+            .find(|value| value.name.as_str(syntax) == name.as_ref())
         else {
             return Ok(None);
         };
@@ -252,7 +252,7 @@ fn compare_record(
                 }
                 let Some(value) = values
                     .iter()
-                    .find(|value| value.name.as_str(syntax) == name)
+                    .find(|value| value.name.as_str(syntax) == name.as_ref())
                 else {
                     return Ok(None);
                 };
@@ -336,7 +336,7 @@ fn projected_identity(
             .case_field_names
             .get(expected.1 as usize)
             .and_then(|names| names.first())
-            .map(String::as_str)
+            .map(std::sync::Arc::as_ref)
             != Some(value.name.as_str(context.syntax))
     {
         return Ok(None);

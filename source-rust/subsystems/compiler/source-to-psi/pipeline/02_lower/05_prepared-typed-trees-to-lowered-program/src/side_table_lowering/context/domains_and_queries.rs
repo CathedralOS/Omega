@@ -1111,7 +1111,7 @@ impl<'a> SideTableContext<'a> {
         metadata
             .case_names
             .iter()
-            .position(|name| name == local_member)
+            .position(|name| name.as_ref() == local_member)
     }
 
     pub(crate) fn bind_callable_signature(

@@ -2110,12 +2110,12 @@ pub(super) fn check_static_callback_reach_bounds(
             if !context
                 .callback_bound_violations
                 .iter()
-                .any(|(_, _, existing)| existing == &statement)
+                .any(|(_, _, existing)| existing.as_ref() == statement.as_str())
             {
                 context.callback_bound_violations.push((
                     machine_id,
                     Some(machine_decl.name.source_span()),
-                    statement,
+                    std::sync::Arc::from(statement),
                 ));
             }
         }

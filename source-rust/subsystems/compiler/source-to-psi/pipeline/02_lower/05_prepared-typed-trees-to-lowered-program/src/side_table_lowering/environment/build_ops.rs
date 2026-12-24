@@ -382,8 +382,8 @@ pub(super) fn emit_root_binding(
     let delegated = implementation_operand.is_valid();
     lowerer.context.root_bindings.push(SideTableRootBinding {
         machine: lowerer.machine_id,
-        slot_path: slot_path.clone(),
-        implementation_path: implementation_path.clone(),
+        slot_path: std::sync::Arc::from(slot_path.as_str()),
+        implementation_path: std::sync::Arc::from(implementation_path.as_str()),
         span: call_span,
     });
     let builder_expr = if receiver_handle.is_valid() {

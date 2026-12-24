@@ -296,11 +296,7 @@ pub(in crate::side_table_lowering) fn collect_record_declaration_identities(
             record_id,
             declaration: std::sync::Arc::from(declaration),
             field_names: field_names.into_iter().map(std::sync::Arc::from).collect(),
-            case_names: metadata
-                .case_names
-                .iter()
-                .map(|case_name| std::sync::Arc::from(case_name.as_str()))
-                .collect(),
+            case_names: metadata.case_names.clone(),
             case_field_names: metadata.case_field_names.clone(),
         });
     }

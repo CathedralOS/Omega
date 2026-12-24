@@ -1226,7 +1226,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             self.context
                 .record_metadata_for(record_id)
                 .and_then(|meta| meta.case_field_names.get(case_index))
-                .map(<[String]>::to_vec)
+                .map(<[std::sync::Arc<str>]>::to_vec)
                 .unwrap_or_default()
         };
         let field_types: Vec<ValueType> = self
@@ -1249,7 +1249,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             let field_index = if !member_name.is_empty() {
                 field_names
                     .iter()
-                    .position(|name| name == member_name)
+                    .position(|name| name.as_ref() == member_name)
                     .unwrap_or(ordinal)
             } else {
                 ordinal
@@ -1669,7 +1669,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     && let Some(index) = metadata
                         .case_names
                         .iter()
-                        .position(|name| name == applied_case)
+                        .position(|name| name.as_ref() == applied_case)
                 {
                     return Ok(index);
                 }
@@ -1682,7 +1682,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if let Some(index) = metadata
                     .case_names
                     .iter()
-                    .position(|name| name == case_name)
+                    .position(|name| name.as_ref() == case_name)
                 {
                     return Ok(index);
                 }

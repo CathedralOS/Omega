@@ -97,7 +97,8 @@ impl<'a> SideTableContext<'a> {
             execution: None,
         });
         if let Some(base) = disambiguated_base {
-            self.disambiguated_boundaries.push((boundary_id, base));
+            self.disambiguated_boundaries
+                .push((boundary_id, std::sync::Arc::from(base)));
         }
         boundary_id
     }

@@ -1097,9 +1097,12 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
                     proof_position,
                     contract,
                 });
-            context
-                .theorem_param_bindings
-                .push((machine_id, tp_index, param_name, proof_position));
+            context.theorem_param_bindings.push((
+                machine_id,
+                tp_index,
+                std::sync::Arc::from(param_name),
+                proof_position,
+            ));
             proof_position = proof_position.saturating_add(1);
         }
     }

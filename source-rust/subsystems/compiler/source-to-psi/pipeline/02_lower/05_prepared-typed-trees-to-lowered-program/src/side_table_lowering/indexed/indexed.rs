@@ -200,7 +200,7 @@ pub(super) fn declare(
             || metadata
                 .case_names
                 .iter()
-                .any(|name| name == variant.name.as_str(syntax))
+                .any(|name| name.as_ref() == variant.name.as_str(syntax))
         {
             return Err(invalid());
         }
@@ -264,7 +264,9 @@ pub(super) fn declare(
                 payload.push(scalar);
             }
         }
-        metadata.case_names.push(case_name.clone());
+        metadata
+            .case_names
+            .push(std::sync::Arc::from(case_name.as_str()));
         metadata.case_field_names.push_case(names);
         shape.push(CaseType {
             id: case,

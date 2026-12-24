@@ -70,15 +70,15 @@ pub(crate) enum ResolvedSideTableCall {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SideTableRootBinding {
     pub machine: MachineId,
-    pub slot_path: String,
-    pub implementation_path: String,
+    pub slot_path: std::sync::Arc<str>,
+    pub implementation_path: std::sync::Arc<str>,
     pub span: source_text::SourceSpan,
 }
 
 /// Flat CSR storage of sum-case payload field names indexed by case ordinal.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CaseFieldNames {
-    names: Vec<String>, // Concatenated field names across all cases.
+    names: Vec<std::sync::Arc<str>>, // Concatenated field names across all cases.
     offsets: Vec<u32>, // Length `case_count + 1` once populated; case `i` owns `offsets[i]..offsets[i + 1]`.
 }
 
@@ -87,11 +87,11 @@ impl CaseFieldNames {
         Self::default()
     }
 
-    pub(crate) fn push_field(&mut self, name: String) {
+    pub(crate) fn push_field(&mut self, name: impl Into<std::sync::Arc<str>>) {
         if self.offsets.is_empty() {
             self.offsets.push(0);
         }
-        self.names.push(name);
+        self.names.push(name.into());
     }
 
     pub(crate) fn finish_case(&mut self) {
@@ -102,22 +102,25 @@ impl CaseFieldNames {
         self.offsets.push(end);
     }
 
-    pub(crate) fn push_case(&mut self, fields: impl IntoIterator<Item = String>) {
+    pub(crate) fn push_case<S: Into<std::sync::Arc<str>>>(
+        &mut self,
+        fields: impl IntoIterator<Item = S>,
+    ) {
         if self.offsets.is_empty() {
             self.offsets.push(0);
         }
-        self.names.extend(fields);
+        self.names.extend(fields.into_iter().map(Into::into));
         let end = u32::try_from(self.names.len()).expect("case field name pool fits in u32");
         self.offsets.push(end);
     }
 
-    pub(crate) fn get(&self, case_index: usize) -> Option<&[String]> {
+    pub(crate) fn get(&self, case_index: usize) -> Option<&[std::sync::Arc<str>]> {
         let start = *self.offsets.get(case_index)? as usize;
         let end = *self.offsets.get(case_index + 1)? as usize;
         Some(&self.names[start..end])
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &[String]> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &[std::sync::Arc<str>]> {
         let case_count = self.offsets.len().saturating_sub(1);
         (0..case_count).map(|case_index| {
             let start = self.offsets[case_index] as usize;
@@ -128,7 +131,7 @@ impl CaseFieldNames {
 }
 
 impl std::ops::Index<usize> for CaseFieldNames {
-    type Output = [String];
+    type Output = [std::sync::Arc<str>];
 
     fn index(&self, case_index: usize) -> &Self::Output {
         self.get(case_index)
@@ -140,8 +143,8 @@ impl std::ops::Index<usize> for CaseFieldNames {
 #[derive(Debug, Clone)]
 pub(crate) struct LoweredRecordMetadata {
     pub owner: Option<SymbolId>,
-    pub field_names: Vec<String>,
-    pub case_names: Vec<String>,
+    pub field_names: Vec<std::sync::Arc<str>>,
+    pub case_names: Vec<std::sync::Arc<str>>,
     pub case_field_names: CaseFieldNames,
 }
 
@@ -169,7 +172,7 @@ pub(super) enum ServiceArgKey {
     Symbol(SymbolId),
     Type(u32),
     Applied(SymbolId, Vec<ServiceArgKey>),
-    Qualified(Box<ServiceArgKey>, Vec<u32>),
+    Qualified(std::sync::Arc<ServiceArgKey>, Vec<u32>),
     Unresolved(TypeReferenceHandle),
 }
 
@@ -252,8 +255,8 @@ pub(crate) struct LoweredNativeCallback {
     pub(crate) native_ordinal: u32,
     pub(crate) inbound_boundary: BoundaryMachineId,
     pub(crate) inbound_trait_symbol: u32,
-    pub(crate) inbound_owner_name: String,
-    pub(crate) inbound_method_name: String,
+    pub(crate) inbound_owner_name: std::sync::Arc<str>,
+    pub(crate) inbound_method_name: std::sync::Arc<str>,
     pub(crate) body_machine: MachineId,
     pub(crate) body_span: Option<source_text::SourceSpan>,
 }
@@ -329,7 +332,7 @@ pub(crate) struct SyntheticConformanceSpec {
     pub const_overrides: Vec<(usize, u64)>,
     pub boundary_id: Option<BoundaryMachineId>,
     pub calling_policy_owner_trait: Option<u32>,
-    pub symbolic_const_params: Vec<(String, semantic_vocabulary::IntegerType)>,
+    pub symbolic_const_params: Vec<(std::sync::Arc<str>, semantic_vocabulary::IntegerType)>,
 }
 
 impl MachineSource {
@@ -454,7 +457,7 @@ pub(crate) struct LoweredMachinePlan {
 pub(super) enum CanonicalConformanceMember {
     Selected(u32),
     TraitDefault {
-        declaring_trait: String,
+        declaring_trait: std::sync::Arc<str>,
         requirement_ordinal: usize,
     },
     OwnMember(u32, usize),
@@ -474,13 +477,13 @@ pub(super) enum CanonicalGenericArg {
     ConformanceValue {
         trait_symbol: u32,
         trait_args: Vec<CanonicalGenericArg>,
-        members: Vec<(String, CanonicalConformanceMember)>,
+        members: Vec<(std::sync::Arc<str>, CanonicalConformanceMember)>,
     },
     Reference {
         access: u32,
-        inner: Box<CanonicalGenericArg>,
+        inner: std::sync::Arc<CanonicalGenericArg>,
     },
-    Slice(Box<CanonicalGenericArg>),
+    Slice(std::sync::Arc<CanonicalGenericArg>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -957,7 +960,11 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) structural_laws: Vec<(&'a Machine, u32, MachineId, u32)>,
     pub(super) machine_contract_texts:
         Vec<Option<(Vec<crate::ClauseText>, Vec<crate::ClauseText>)>>,
-    pub(super) callback_bound_violations: Vec<(MachineId, Option<source_text::SourceSpan>, String)>,
+    pub(super) callback_bound_violations: Vec<(
+        MachineId,
+        Option<source_text::SourceSpan>,
+        std::sync::Arc<str>,
+    )>,
     /// Open-generic callback binders (`const F: Step`) lowered into abstract
     /// requirement `MachineId`s during generic template form checking.
     pub(super) open_callback_binders: Vec<(
@@ -965,8 +972,8 @@ pub(crate) struct SideTableContext<'a> {
         MachineId,
         Signature,
     )>,
-    pub(super) boundary_requires: Vec<Option<(Vec<String>, Vec<crate::ClauseText>)>>,
-    pub(super) boundary_display_names: Vec<(BoundaryMachineId, String)>,
+    pub(super) boundary_requires: Vec<Option<(Vec<std::sync::Arc<str>>, Vec<crate::ClauseText>)>>,
+    pub(super) boundary_display_names: Vec<(BoundaryMachineId, std::sync::Arc<str>)>,
     pub(super) finite_contracts: Vec<(StructuralTypeId, Vec<(u64, CallableContractId)>)>,
     /// Structural field IDs declared `[erased]` on a record or sum case whose
     /// carrier is itself an erased zero-byte custody record (e.g. `Region`).
@@ -1099,7 +1106,12 @@ pub(crate) struct SideTableContext<'a> {
     /// Issued domains appearing in lowered types and casts. Contract-only
     /// occurrences are collected from the completed signatures.
     pub(super) issued_domains: Vec<(crate::body::DomainInstance, Option<crate::body::ValueType>)>,
-    pub(super) generic_access_domains: Vec<(u32, Vec<CanonicalGenericArg>, String, Vec<String>)>,
+    pub(super) generic_access_domains: Vec<(
+        u32,
+        Vec<CanonicalGenericArg>,
+        std::sync::Arc<str>,
+        Vec<std::sync::Arc<str>>,
+    )>,
     pub(super) content_projectors: Vec<(SymbolId, SymbolId, &'a Machine)>,
     pub(super) sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
     nominal_source_owners: FlatFnvMap<usize, super::declarations::NominalSourceOwner>,
@@ -1151,7 +1163,7 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) service_aliases: Vec<(SymbolId, semantic_vocabulary::ServiceId)>,
     pub(super) service_keys: Vec<ServiceKey>,
     /// Nominal trait records retain their declaration across generic instantiations.
-    trait_records: Vec<(StructuralTypeId, SymbolId, String)>,
+    trait_records: Vec<(StructuralTypeId, SymbolId, std::sync::Arc<str>)>,
     /// Builtin generic `Atomic<T>` owner symbols (no user `Item::Data`).
     builtin_atomic_generic_symbols: Vec<u32>,
     /// Builtin generic unsigned fixed-width `u<N>` owner symbols.
@@ -1176,7 +1188,7 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) activation_applications: Vec<(BoundaryMachineId, Vec<u32>)>,
     pub(super) delegated_boundaries: Vec<super::contracts::DelegatedBoundaryRecord>,
     pub(super) last_boundary_delegation: Option<super::contracts::BoundaryDelegationEvaluation>,
-    pub(super) disambiguated_boundaries: Vec<(BoundaryMachineId, String)>,
+    pub(super) disambiguated_boundaries: Vec<(BoundaryMachineId, std::sync::Arc<str>)>,
     pub(crate) specialized_boundary_methods: Vec<SpecializedBoundaryMethod>,
     pub(crate) deferred_boundary_refusal: Option<terminal_check_tables::Refusal>,
     /// Synthetic specializations for generic provider conformance members planned in Pass 4.
@@ -1200,7 +1212,7 @@ pub(crate) struct SideTableContext<'a> {
     /// Lowered logical theorem parameters attached to machines with theorem-typed value binders.
     pub(crate) theorem_parameters: Vec<terminal_psi::TheoremParameter>,
     /// Mapping `(machine_id, type_param_index, param_name, proof_position)` for theorem parameters.
-    pub(crate) theorem_param_bindings: Vec<(MachineId, usize, String, u32)>,
+    pub(crate) theorem_param_bindings: Vec<(MachineId, usize, std::sync::Arc<str>, u32)>,
     /// Prepared Build-selected provider entries for matching applied generic schemas and
     /// supplying extra conformance type parameters not present on the boundary trait.
     pub(crate) prepared_provider_selections: &'a [super::PreparedProviderSelection],
@@ -2031,6 +2043,25 @@ impl<'a> SideTableContext<'a> {
         self.boundary_groups.clone_from(&snap.boundary_groups);
         self.boundary_group_by_id
             .clone_from(&snap.boundary_group_by_id);
+    }
+
+    pub(super) fn populate_elaboration_boundary_diagnostics(
+        &self,
+        elaboration: &mut crate::Elaboration,
+    ) {
+        elaboration.callback_bound_violations = self
+            .callback_bound_violations
+            .iter()
+            .map(|(machine, span, message)| (*machine, *span, message.as_ref().to_owned()))
+            .collect();
+        elaboration.boundary_display_names = self
+            .boundary_display_names
+            .iter()
+            .map(|(id, name)| (*id, name.as_ref().to_owned()))
+            .collect();
+        elaboration
+            .boundary_display_names
+            .sort_unstable_by_key(|(id, _)| *id);
     }
 
     pub(super) fn pass3c_pre_state_matches(

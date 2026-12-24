@@ -680,7 +680,7 @@ fn resolve_contract_match_case_index(
             && let Some(index) = metadata
                 .case_names
                 .iter()
-                .position(|name| name == case_name)
+                .position(|name| name.as_ref() == case_name)
         {
             return Ok(index);
         }
@@ -840,7 +840,7 @@ fn lower_match_proposition(
                             let field_index = if !member_name.is_empty() {
                                 field_names
                                     .iter()
-                                    .position(|name| name == member_name)
+                                    .position(|name| name.as_ref() == member_name)
                                     .ok_or_else(|| {
                                         refuse(
                                             scope.machine_id,
@@ -1446,7 +1446,7 @@ pub(super) fn lower_scalar_term(
                 && let Some(offset) = metadata
                     .field_names
                     .iter()
-                    .position(|name| name == member_name)
+                    .position(|name| name.as_ref() == member_name)
                 && let Some(scalar) = fields
                     .get(offset)
                     .and_then(|field| field.value_type.scalar())
@@ -2225,7 +2225,7 @@ pub(in super::super) fn lookup_record_or_sum_field(
             let field_index = metadata
                 .field_names
                 .iter()
-                .position(|name| name == field_name)?;
+                .position(|name| name.as_ref() == field_name)?;
             let field = fields.get(field_index)?;
             Some((
                 vec![CanonicalStructuralPathSegment::Field(field.id)],
@@ -2237,8 +2237,9 @@ pub(in super::super) fn lookup_record_or_sum_field(
                 for (case_index, case) in cases.iter().enumerate() {
                     if case.id == target_case_id
                         && let Some(case_fields) = metadata.case_field_names.get(case_index)
-                        && let Some(field_index) =
-                            case_fields.iter().position(|name| name == field_name)
+                        && let Some(field_index) = case_fields
+                            .iter()
+                            .position(|name| name.as_ref() == field_name)
                         && let Some(field) = case.fields.get(field_index)
                     {
                         return Some((
@@ -2252,7 +2253,9 @@ pub(in super::super) fn lookup_record_or_sum_field(
                 }
             }
             for (case_index, case_fields) in metadata.case_field_names.iter().enumerate() {
-                if let Some(field_index) = case_fields.iter().position(|name| name == field_name)
+                if let Some(field_index) = case_fields
+                    .iter()
+                    .position(|name| name.as_ref() == field_name)
                     && let Some(case) = cases.get(case_index)
                     && let Some(field) = case.fields.get(field_index)
                 {
