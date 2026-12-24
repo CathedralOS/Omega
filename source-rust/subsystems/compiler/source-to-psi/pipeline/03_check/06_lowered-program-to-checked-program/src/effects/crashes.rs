@@ -450,8 +450,8 @@ pub(crate) fn specialize_crash_routes(
                 let mut proposed = machine.contract.clone();
                 for bucket in &mut proposed.crash_routes {
                     if let Some(projected) =
-                        terminal_semantics::calls::operational_dependencies::callback_crash_route(
-                            machine, bucket,
+                        terminal_semantics::calls::operational_dependencies::callback_crash_route_in_module(
+                            module, machine, bucket,
                         )
                     {
                         *bucket = projected;

@@ -2107,7 +2107,53 @@ machine read_boundary_callable(
     };
     match arguments_status != |codec|::CODEC_OK {
         true -> |execution|::ReadResult { status: arguments_status, .. },
-        false -> |execution|::read(reader, bytes)
+        false -> {
+            let execution_result: |execution|::ReadResult = |execution|::read(reader, bytes);
+            match execution_result.status != |codec|::CODEC_OK {
+                true -> execution_result,
+                false -> {
+                    let deps_status: u8 = skip_boundary_operational_dependencies(reader, bytes);
+                    match deps_status != |codec|::CODEC_OK {
+                        true -> |execution|::ReadResult { status: deps_status, .. },
+                        false -> execution_result
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine skip_boundary_operational_dependencies(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let has_deps: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+    transition {
+        has_deps.status != |codec|::CODEC_OK -> has_deps.status,
+        !has_deps.value -> |codec|::CODEC_OK,
+        _ -> skip_boundary_operational_dependency_axes(reader, bytes, 5u64)
+    }
+}
+
+machine skip_boundary_operational_dependency_axes(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining: u64
+) -> u8
+    terminates by remaining {
+    match remaining == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let concrete: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
+            let params_status: u8 = match concrete.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u32_list_count(reader, bytes).status,
+                false -> concrete.status
+            };
+            match params_status != |codec|::CODEC_OK {
+                true -> params_status,
+                false -> skip_boundary_operational_dependency_axes(reader, bytes, remaining - 1u64)
+            }
+        }
     }
 }
 
@@ -4404,9 +4450,13 @@ machine encode_boundary_declaration(
                         true -> {
                             writer.offset = encoded.next_offset;
                             let arguments: u8 = |wire|::write_len(writer, buffer, 0);
-                            transition arguments == |codec|::CODEC_OK {
+                            let exec_status: u8 = match arguments == |codec|::CODEC_OK {
                                 true -> |execution|::write(writer, buffer, declaration.execution),
                                 false -> arguments
+                            };
+                            match exec_status == |codec|::CODEC_OK {
+                                true -> |wire|::write_bool(writer, buffer, false),
+                                false -> exec_status
                             }
                         }
                     }

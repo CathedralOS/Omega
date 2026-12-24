@@ -2111,9 +2111,13 @@ machine decode_closed_reach_application(
                 true -> decode_forwarded_calls_list(reader, bytes),
                 false -> calls_status
             };
+            let forwarded_boundary_status: u8 = match forwarded_status == |codec|::CODEC_OK {
+                true -> decode_forwarded_calls_list(reader, bytes),
+                false -> forwarded_status
+            };
             |wire|::ReadBoolResult {
-                status: forwarded_status,
-                value: forwarded_status == |codec|::CODEC_OK
+                status: forwarded_boundary_status,
+                value: forwarded_boundary_status == |codec|::CODEC_OK
             }
         }
     }

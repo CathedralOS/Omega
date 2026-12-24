@@ -255,6 +255,12 @@ pub struct CheckedBoundaryCallable {
     pub source: crate::CheckedMachineDeclaration,
     pub execution: CheckedBoundaryExecution,
     pub method_arguments: Vec<crate::ClosedReachArgument>, // Closed static arguments in parameter-ordinal order.
+    /// Explicit static-callback operational delegations authored on this boundary
+    /// (`[suspends, blocks, Trap, Abort, terminates_divergence]`). Each axis records
+    /// whether the boundary has a fixed independent contribution (`concrete`) and
+    /// sorted indices into `method_arguments` for delegated callbacks (`parameters`).
+    pub operational_dependencies:
+        Option<Box<[crate::effect_contracts::ContractDependency<bool, Vec<u32>>; 5]>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

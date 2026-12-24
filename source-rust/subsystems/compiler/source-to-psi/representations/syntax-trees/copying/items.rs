@@ -980,6 +980,12 @@ impl SyntaxCopy<'_> {
                             modality: *modality,
                         }
                     }
+                    CapabilityContractKind::CallbackDelegation { axis, mapped } => {
+                        CapabilityContractKind::CallbackDelegation {
+                            axis: *axis,
+                            mapped: *mapped,
+                        }
+                    }
                 },
                 keyword_source_span: contract.keyword_source_span,
                 binding: contract.binding.clone(),

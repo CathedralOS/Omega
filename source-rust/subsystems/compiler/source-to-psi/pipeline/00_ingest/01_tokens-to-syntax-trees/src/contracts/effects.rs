@@ -193,3 +193,270 @@ pub(crate) fn same_stack_demand<'tokens, 'source>(
     }
     Ok((bytes as u64, after_number.take_contextual("bytes")?))
 }
+
+/// Parses optional `from Binder` or `from A + B` static-callback delegation
+/// following a relaxed (`?`) `suspends?`, `blocks?`, or `terminates?` clause.
+pub(crate) fn parse_optional_callback_delegation<'tokens, 'source>(
+    input: crate::token_input::cursor::Input<'tokens, 'source>,
+    axis: syntax_trees::item::BoundaryDelegatedAxis,
+    modality: language_core::OperationalModality,
+    keyword_source_span: Option<source_text::SourceSpan>,
+    contracts: &mut Vec<syntax_trees::item::CapabilityContract>,
+) -> Result<crate::token_input::cursor::Input<'tokens, 'source>, ParseError> {
+    use syntax_trees::item::{CapabilityContract, CapabilityContractKind};
+    use tokens::PunctuationKind;
+
+    if !input.at_contextual("from") {
+        return Ok(input);
+    }
+    if modality != language_core::OperationalModality::May {
+        return Err(input.error_here_with_kind(
+            diagnostics::ParseRefusalKind::InvalidClause,
+            "`from <Callback>` delegation is permitted only on relaxed (`?`) operational clauses on bodyless boundary declarations",
+        ));
+    }
+    let mut rest = input.take_contextual("from")?;
+    loop {
+        let (binder, next) = rest.take_identifier()?;
+        contracts.push(CapabilityContract {
+            kind: CapabilityContractKind::CallbackDelegation {
+                axis,
+                mapped: false,
+            },
+            keyword_source_span,
+            binding: Some(binder),
+            facts: arena::HandleSpan::empty(),
+        });
+        if next.at_punctuation(PunctuationKind::Plus) {
+            rest = next.take_punctuation(PunctuationKind::Plus, "+")?;
+        } else {
+            return Ok(next);
+        }
+    }
+}
+
+/// Attempts to parse `from Binder` or `from Binder(arg1, ...)` immediately
+/// after `crashes? Cause`. Uses 1-token lookahead after `from` so a guard
+/// expression starting with a parameter named `from` (e.g. `from == 0u64`)
+/// still parses as an ordinary crash guard.
+pub(crate) fn try_parse_crash_callback_delegation<'tokens, 'source>(
+    syntax_trees: &mut syntax_trees::SyntaxTrees,
+    input: crate::token_input::cursor::Input<'tokens, 'source>,
+    cause: syntax_trees::item::CrashCause,
+    modality: language_core::OperationalModality,
+    keyword_source_span: Option<source_text::SourceSpan>,
+) -> Result<
+    Option<(
+        syntax_trees::item::CapabilityContract,
+        crate::token_input::cursor::Input<'tokens, 'source>,
+    )>,
+    ParseError,
+> {
+    use syntax_trees::item::{
+        BoundaryDelegatedAxis, CapabilityContract, CapabilityContractKind, ProofFact,
+    };
+    use tokens::PunctuationKind;
+
+    if !input.at_contextual("from") {
+        return Ok(None);
+    }
+    let after_from = input.take_contextual("from")?;
+    if !after_from.at_identifier() {
+        return Ok(None);
+    }
+    if modality != language_core::OperationalModality::May {
+        return Err(input.error_here_with_kind(
+            diagnostics::ParseRefusalKind::InvalidClause,
+            "`from <Callback>` delegation is permitted only on `crashes? <Cause>`, not bare `crashes <Cause>`",
+        ));
+    }
+    let (binder, mut rest) = after_from.take_identifier()?;
+    let (mapped, facts) = if rest.at_punctuation(PunctuationKind::LeftParen) {
+        let arg_start = rest;
+        let (args, after_args) = crate::expressions::parse::parse_expression_list(
+            syntax_trees,
+            rest,
+            crate::expressions::parse::ListKind::TypeApplication,
+        )?;
+        let span = arg_start.source_span_until(after_args);
+        let handles: Vec<_> = syntax_trees.expressions.expression_handles(args).to_vec();
+        let mut fact_span = arena::HandleSpan::empty();
+        for expr in handles {
+            let handle = syntax_trees
+                .items
+                .append_proof_fact(ProofFact::Expression(expr));
+            syntax_trees.items.set_proof_fact_source_span(handle, span);
+            fact_span.push_contiguous(handle);
+        }
+        rest = after_args;
+        (true, fact_span)
+    } else {
+        (false, arena::HandleSpan::empty())
+    };
+    Ok(Some((
+        CapabilityContract {
+            kind: CapabilityContractKind::CallbackDelegation {
+                axis: BoundaryDelegatedAxis::Crashes(cause),
+                mapped,
+            },
+            keyword_source_span,
+            binding: Some(binder),
+            facts,
+        },
+        rest,
+    )))
+}
+
+pub(crate) fn callback_delegation_span(
+    syntax_trees: &syntax_trees::SyntaxTrees,
+    contracts: arena::HandleSpan<syntax_trees::item::CapabilityContract>,
+) -> Option<source_text::SourceSpan> {
+    syntax_trees
+        .items
+        .capability_contracts(contracts)
+        .iter()
+        .find(|contract| {
+            matches!(
+                contract.kind,
+                syntax_trees::item::CapabilityContractKind::CallbackDelegation { .. }
+            )
+        })
+        .map(|contract| {
+            contract
+                .keyword_source_span
+                .or_else(|| contract.binding.as_ref().map(|id| id.source_span()))
+                .unwrap_or_default()
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use syntax_trees::item::{
+        BoundaryDelegatedAxis, CapabilityContractKind, CrashCause, Item, ProofFact,
+    };
+
+    #[test]
+    fn parses_boundary_callback_delegations_and_disambiguates_from_guard_parameter() {
+        let parsed = crate::tests::parse_source(
+            r#"
+            data Worker = machine(x: u64) -> u64 suspends? blocks? crashes? Trap crashes? Abort terminates?;
+
+            boundary machine run_both<const A: Worker, const B: Worker>(x: u64) -> u64
+                suspends? from A
+                blocks? from A + B
+                crashes? Trap
+                crashes? Abort from A(x)
+                crashes? Abort from B
+                terminates? from A + B;
+
+            boundary trait Runner {
+                machine step<const F: Worker>(from: u64, x: u64) -> u64
+                    reaches none
+                    blocks? from F
+                    crashes? Trap from == 0u64
+                    crashes? Abort from F(x + 1u64);
+            }
+            "#,
+        );
+
+        let mut delegations = Vec::new();
+        let mut trap_guard_seen = false;
+        for item in parsed.root_items() {
+            match item {
+                Item::Machine(machine) if machine.name.as_str(&parsed) == "run_both" => {
+                    assert!(machine.suspends);
+                    assert!(machine.blocks);
+                    assert!(!machine.terminates_guarantee);
+                    for contract in parsed.items.capability_contracts(machine.contracts) {
+                        if let CapabilityContractKind::CallbackDelegation { axis, mapped } =
+                            contract.kind
+                        {
+                            let binder = contract.binding.as_ref().unwrap().as_str(&parsed);
+                            let arg_count = parsed.items.proof_facts(contract.facts).len();
+                            delegations.push((axis, mapped, binder.to_owned(), arg_count));
+                        }
+                    }
+                }
+                Item::Trait(trait_def) if trait_def.name.as_str(&parsed) == "Runner" => {
+                    let sig = parsed
+                        .items
+                        .state_signature(parsed.items.state_signatures(trait_def.machines)[0]);
+                    for contract in parsed.items.capability_contracts(sig.contracts) {
+                        match contract.kind {
+                            CapabilityContractKind::Crashes {
+                                cause: CrashCause::Trap,
+                                ..
+                            } => {
+                                let facts = parsed.items.proof_facts(contract.facts);
+                                assert_eq!(facts.len(), 1);
+                                assert!(matches!(facts[0], ProofFact::Expression(_)));
+                                trap_guard_seen = true;
+                            }
+                            CapabilityContractKind::CallbackDelegation { axis, mapped } => {
+                                let binder = contract.binding.as_ref().unwrap().as_str(&parsed);
+                                let arg_count = parsed.items.proof_facts(contract.facts).len();
+                                delegations.push((axis, mapped, binder.to_owned(), arg_count));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        assert!(
+            trap_guard_seen,
+            "`crashes? Trap from == 0u64` must parse as an ordinary crash guard"
+        );
+        assert_eq!(
+            delegations,
+            vec![
+                (BoundaryDelegatedAxis::Suspends, false, "A".to_owned(), 0),
+                (BoundaryDelegatedAxis::Blocks, false, "A".to_owned(), 0),
+                (BoundaryDelegatedAxis::Blocks, false, "B".to_owned(), 0),
+                (
+                    BoundaryDelegatedAxis::Crashes(CrashCause::Abort),
+                    true,
+                    "A".to_owned(),
+                    1
+                ),
+                (
+                    BoundaryDelegatedAxis::Crashes(CrashCause::Abort),
+                    false,
+                    "B".to_owned(),
+                    0
+                ),
+                (BoundaryDelegatedAxis::Terminates, false, "A".to_owned(), 0),
+                (BoundaryDelegatedAxis::Terminates, false, "B".to_owned(), 0),
+                (BoundaryDelegatedAxis::Blocks, false, "F".to_owned(), 0),
+                (
+                    BoundaryDelegatedAxis::Crashes(CrashCause::Abort),
+                    true,
+                    "F".to_owned(),
+                    1
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_callback_delegation_on_must_clauses_and_non_boundary_declarations() {
+        for source in [
+            "boundary machine f<const A: W>() suspends from A;",
+            "boundary machine f<const A: W>() blocks from A;",
+            "boundary machine f<const A: W>() crashes Abort from A;",
+            "machine f<const A: W>() suspends? from A {}",
+            "machine f<const A: W>() crashes? Abort from A {}",
+            "trait Ordinary { machine f<const A: W>() blocks? from A; }",
+            "boundary machine f<const A: W>() satisfies T::f suspends? from A;",
+            "data Bad = machine() suspends? from B;",
+        ] {
+            let error = crate::tests::parse_error(source);
+            assert!(
+                error.message.contains("from <Callback>"),
+                "expected callback-delegation rejection for `{source}`, got: {error:?}"
+            );
+        }
+    }
+}

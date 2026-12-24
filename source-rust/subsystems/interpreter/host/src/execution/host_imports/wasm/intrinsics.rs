@@ -609,6 +609,7 @@ mod tests {
                 },
                 execution: terminal_psi::CheckedBoundaryExecution::Provider,
                 method_arguments: Vec::new(),
+                operational_dependencies: None,
             });
             module.identities = identities.build();
             module.interfaces.boundary_machines.push(user.clone());

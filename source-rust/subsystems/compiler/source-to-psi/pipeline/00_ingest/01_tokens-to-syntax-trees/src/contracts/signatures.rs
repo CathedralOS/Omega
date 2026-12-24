@@ -152,10 +152,18 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
                 if !suspends_keyword_source_spans.is_empty() {
                     return Err(input.error_here("duplicate `suspends` operational clause"));
                 }
+                let keyword_source_span = Some(input.current_source_span());
                 suspends_keyword_source_spans.push(input.current_source_span());
                 let after_keyword = input.take_contextual("suspends")?;
                 (suspend_modality, input) =
                     crate::contracts::effects::operational_modality(after_keyword)?;
+                input = crate::contracts::effects::parse_optional_callback_delegation(
+                    input,
+                    syntax_trees::item::BoundaryDelegatedAxis::Suspends,
+                    suspend_modality,
+                    keyword_source_span,
+                    &mut contracts,
+                )?;
                 suspends = suspend_modality.is_possible();
                 continue;
             }
@@ -163,10 +171,18 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
                 if !blocks_keyword_source_spans.is_empty() {
                     return Err(input.error_here("duplicate `blocks` operational clause"));
                 }
+                let keyword_source_span = Some(input.current_source_span());
                 blocks_keyword_source_spans.push(input.current_source_span());
                 let after_keyword = input.take_contextual("blocks")?;
                 (block_modality, input) =
                     crate::contracts::effects::operational_modality(after_keyword)?;
+                input = crate::contracts::effects::parse_optional_callback_delegation(
+                    input,
+                    syntax_trees::item::BoundaryDelegatedAxis::Blocks,
+                    block_modality,
+                    keyword_source_span,
+                    &mut contracts,
+                )?;
                 blocks = block_modality.is_possible();
                 continue;
             }
@@ -183,6 +199,20 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
                 }
                 let (cause, after_cause) = after_modality.take_identifier()?;
                 let cause = crate::contracts::effects::parse_crash_cause(&cause, after_cause)?;
+                if let Some((delegation, rest)) =
+                    crate::contracts::effects::try_parse_crash_callback_delegation(
+                        syntax_trees,
+                        after_cause,
+                        cause,
+                        modality,
+                        keyword_source_span,
+                    )?
+                {
+                    has_crash_routes = true;
+                    contracts.push(delegation);
+                    input = rest;
+                    continue;
+                }
                 let (facts, rest) =
                     parse_proof_facts_until(syntax_trees, after_cause, signature_clause_boundary)?;
                 has_crash_routes = true;
@@ -232,6 +262,7 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
                 continue;
             }
             Some("terminates") => {
+                let keyword_source_span = Some(input.current_source_span());
                 input = input.take_contextual("terminates")?;
                 if input.at_punctuation(PunctuationKind::Question) {
                     if terminates_question_declared {
@@ -241,6 +272,13 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
                         ));
                     }
                     input = input.take_punctuation(PunctuationKind::Question, "?")?;
+                    input = crate::contracts::effects::parse_optional_callback_delegation(
+                        input,
+                        syntax_trees::item::BoundaryDelegatedAxis::Terminates,
+                        language_core::OperationalModality::May,
+                        keyword_source_span,
+                        &mut contracts,
+                    )?;
                     terminates_guarantee = false;
                     terminates_question_declared = true;
                     continue;

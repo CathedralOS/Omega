@@ -75,6 +75,23 @@ impl CallbackDependencies {
         axes
     }
 
+    pub(in super::super) fn for_plan(
+        &self,
+        context: &SideTableContext<'_>,
+        plan: Option<super::LoweredMachinePlan>,
+    ) -> WaitingAxes {
+        let Some(plan) = plan else {
+            return WaitingAxes::default();
+        };
+        if plan.spec_id.is_some() {
+            return self.for_specialization(context.prepared, plan.spec_id);
+        }
+        if plan.synthetic_spec.is_some() {
+            return synthetic_plan_waiting_axes(context, plan);
+        }
+        WaitingAxes::default()
+    }
+
     pub(super) fn has_unmet_termination_premise(
         &self,
         context: &SideTableContext<'_>,
@@ -100,6 +117,23 @@ impl CallbackDependencies {
             })
     }
 
+    pub(super) fn has_unmet_termination_premise_for_plan(
+        &self,
+        context: &SideTableContext<'_>,
+        plan: Option<super::LoweredMachinePlan>,
+    ) -> bool {
+        let Some(plan) = plan else {
+            return false;
+        };
+        if plan.spec_id.is_some() {
+            return self.has_unmet_termination_premise(context, plan.spec_id);
+        }
+        if plan.synthetic_spec.is_some() {
+            return synthetic_plan_has_unmet_termination_premise(context, plan);
+        }
+        false
+    }
+
     pub(super) fn collect(context: &SideTableContext<'_>) -> Self {
         let prepared = context.prepared;
         if prepared.spec_type_args.is_empty() || prepared.closed_calls.is_empty() {
@@ -108,7 +142,9 @@ impl CallbackDependencies {
         let mut arguments = vec![WaitingAxes::default(); prepared.spec_type_args.len()];
         let mut forwarded = Vec::new();
         for edge in &prepared.closed_calls {
-            let Some((call, parameters, first)) = generic_call(context, edge) else {
+            let Some((call, parameters, first, call_slot, call_handle)) =
+                generic_call(context, edge)
+            else {
                 continue;
             };
             let callee = call
@@ -137,6 +173,26 @@ impl CallbackDependencies {
                     formal(name.as_str(context.syntax)).and_then(binding)
             {
                 arguments[index].include(allowed);
+            }
+
+            if matches!(
+                edge.target,
+                PreparedCallTarget::Boundary { .. }
+                    | PreparedCallTarget::Selection { .. }
+                    | PreparedCallTarget::Provider { .. }
+            ) {
+                record_delegated_boundary_call(
+                    context,
+                    call,
+                    callee,
+                    call_slot,
+                    call_handle,
+                    parameters,
+                    &formal,
+                    &binding,
+                    &mut arguments,
+                );
+                continue;
             }
 
             let PreparedCallTarget::Machine { spec_id } = edge.target else {
@@ -187,17 +243,252 @@ impl CallbackDependencies {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn record_delegated_boundary_call<'syntax>(
+    context: &SideTableContext<'syntax>,
+    call: &'syntax TableCallExpression,
+    callee: Option<&'syntax ExpressionNode>,
+    call_slot: u32,
+    call_handle: syntax_trees::expression::ExpressionHandle,
+    parameters: &'syntax [TypeParameter],
+    formal: &impl Fn(&str) -> Option<usize>,
+    binding: &impl Fn(usize) -> Option<(usize, WaitingAxes)>,
+    arguments: &mut [WaitingAxes],
+) {
+    use syntax_trees::item::{BoundaryDelegatedAxis, Item};
+
+    let target_sym = context
+        .typed
+        .call_target_for_expression(call_slot)
+        .and_then(symbol_resolved_trees::side_table::SymbolId::new)
+        .or_else(|| {
+            context
+                .resolved
+                .expression_symbol(context.dense_index, call_handle)
+        })
+        .or_else(|| {
+            call.callee
+                .is_valid()
+                .then(|| {
+                    context
+                        .resolved
+                        .expression_symbol(context.dense_index, call.callee)
+                })
+                .flatten()
+        });
+    let Some(target_sym) = target_sym else {
+        return;
+    };
+
+    let mut boundary_param_names: Vec<&str> = Vec::new();
+    let mut boundary_contracts: Vec<syntax_trees::item::CapabilityContract> = Vec::new();
+    if let Some((owner_trait, ordinal)) = context.resolved.trait_method(target_sym)
+        && let Some(trait_def) = context.trait_definition(owner_trait)
+        && let Some(&sig_handle) = context
+            .syntax
+            .items
+            .state_signatures(trait_def.machines)
+            .get(ordinal as usize)
+    {
+        boundary_param_names.extend(
+            context
+                .syntax
+                .items
+                .type_parameters(trait_def.type_parameters)
+                .iter()
+                .map(|p| p.name.as_str(context.syntax)),
+        );
+        let state_sig = context.syntax.items.state_signature(sig_handle);
+        boundary_param_names.extend(
+            context
+                .syntax
+                .items
+                .type_parameters(state_sig.type_parameters)
+                .iter()
+                .map(|p| p.name.as_str(context.syntax)),
+        );
+        boundary_contracts.extend(
+            context
+                .syntax
+                .items
+                .capability_contracts(state_sig.contracts)
+                .iter()
+                .cloned(),
+        );
+    } else if let Some(item_handle) = context.item_for_symbol(target_sym.raw())
+        && let Item::Machine(machine_decl) = context.syntax.items.item(item_handle)
+        && machine_decl.boundary
+    {
+        boundary_param_names.extend(
+            context
+                .syntax
+                .items
+                .type_parameters(machine_decl.type_parameters)
+                .iter()
+                .map(|p| p.name.as_str(context.syntax)),
+        );
+        boundary_contracts.extend(
+            context
+                .syntax
+                .items
+                .capability_contracts(machine_decl.contracts)
+                .iter()
+                .cloned(),
+        );
+        if let Some(&first_state) = context
+            .syntax
+            .items
+            .state_handles(machine_decl.states)
+            .first()
+        {
+            boundary_contracts.extend(
+                context
+                    .syntax
+                    .items
+                    .capability_contracts(context.syntax.items.state(first_state).contracts)
+                    .iter()
+                    .cloned(),
+            );
+        }
+    } else {
+        return;
+    }
+
+    if boundary_param_names.is_empty() {
+        return;
+    }
+
+    let mut delegated_by_param = vec![WaitingAxes::default(); boundary_param_names.len()];
+    let mut any_delegated = false;
+    for contract in &boundary_contracts {
+        let CapabilityContractKind::CallbackDelegation { axis, .. } = contract.kind else {
+            continue;
+        };
+        let Some(binder) = contract.binding.as_ref() else {
+            continue;
+        };
+        let Some(param_pos) = boundary_param_names
+            .iter()
+            .position(|&name| name == binder.as_str(context.syntax))
+        else {
+            continue;
+        };
+        any_delegated = true;
+        let slot = &mut delegated_by_param[param_pos];
+        match axis {
+            BoundaryDelegatedAxis::Suspends => slot.suspends = true,
+            BoundaryDelegatedAxis::Blocks => slot.blocks = true,
+            BoundaryDelegatedAxis::Crashes(CrashCause::Trap) => slot.crashes_trap = true,
+            BoundaryDelegatedAxis::Crashes(CrashCause::Abort) => slot.crashes_abort = true,
+            BoundaryDelegatedAxis::Terminates => slot.terminates_premise = true,
+        }
+    }
+    if !any_delegated {
+        return;
+    }
+
+    let mut supplied_names: Vec<Option<&str>> = Vec::new();
+    if call.target_is_static && call.receiver.is_valid() {
+        match context.syntax.expressions.expression(call.receiver) {
+            ExpressionNode::TypeExpression(reference) => {
+                if let syntax_trees::types::TypeReferenceNode::Generic {
+                    arguments: args, ..
+                } = context.syntax.type_references.type_reference(*reference)
+                {
+                    for &arg_ref in context.syntax.type_references.type_reference_handles(*args) {
+                        let bare = match context.syntax.type_references.type_reference(arg_ref) {
+                            syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                                Some(ident.as_str(context.syntax))
+                            }
+                            _ => None,
+                        };
+                        supplied_names.push(bare);
+                    }
+                }
+            }
+            ExpressionNode::Name {
+                application: Some(app),
+                ..
+            } => {
+                for arg in &app.arguments {
+                    let bare = if let [name] = &*arg.path
+                        && arg.application.is_none()
+                    {
+                        Some(name.as_str(context.syntax))
+                    } else {
+                        None
+                    };
+                    supplied_names.push(bare);
+                }
+            }
+            _ => {}
+        }
+    }
+    let method_supplied = match callee {
+        Some(ExpressionNode::Name {
+            application: Some(application),
+            ..
+        }) if call.machine_arguments.is_empty() => &application.arguments[..],
+        _ => &call.machine_arguments[..],
+    };
+    for arg in method_supplied {
+        let bare = if let [name] = &*arg.path
+            && arg.application.is_none()
+        {
+            Some(name.as_str(context.syntax))
+        } else {
+            None
+        };
+        supplied_names.push(bare);
+    }
+
+    let single_callback_formal = {
+        let mut found = None;
+        let mut count = 0usize;
+        for pos in 0..parameters.len() {
+            if binding(pos).is_some() {
+                found = Some(pos);
+                count += 1;
+            }
+        }
+        (count == 1).then_some(found).flatten()
+    };
+
+    for (param_pos, delegated_axes) in delegated_by_param.into_iter().enumerate() {
+        if delegated_axes == WaitingAxes::default() {
+            continue;
+        }
+        let caller_pos = if let Some(Some(name)) = supplied_names.get(param_pos) {
+            formal(name)
+        } else if supplied_names.is_empty() {
+            single_callback_formal
+        } else {
+            None
+        };
+        if let Some(pos) = caller_pos
+            && let Some((index, allowed)) = binding(pos)
+        {
+            arguments[index].include(delegated_axes.permitted(allowed));
+        }
+    }
+}
+
 pub(in super::super) fn state_signature_crash_causes(
     syntax: &syntax_trees::SyntaxTrees,
     signature: &StateSignature,
 ) -> [bool; 2] {
     let mut causes = [false, false];
     for contract in syntax.items.capability_contracts(signature.contracts) {
-        if let CapabilityContractKind::Crashes { cause, .. } = contract.kind {
-            match cause {
+        match contract.kind {
+            CapabilityContractKind::Crashes { cause, .. }
+            | CapabilityContractKind::CallbackDelegation {
+                axis: syntax_trees::item::BoundaryDelegatedAxis::Crashes(cause),
+                ..
+            } => match cause {
                 CrashCause::Trap => causes[0] = true,
                 CrashCause::Abort => causes[1] = true,
-            }
+            },
+            _ => {}
         }
     }
     causes
@@ -212,6 +503,8 @@ fn generic_call<'syntax>(
     &'syntax TableCallExpression,
     &'syntax [TypeParameter],
     usize,
+    u32,
+    syntax_trees::expression::ExpressionHandle,
 )> {
     let caller = context.prepared.specialization(edge.caller_spec)?;
     if caller.type_args.length == 0 {
@@ -237,7 +530,13 @@ fn generic_call<'syntax>(
     let ExpressionNode::Call(call) = context.syntax.expressions.expression(expression) else {
         return None;
     };
-    Some((call, parameters, slots.end - parameters.len()))
+    Some((
+        call,
+        parameters,
+        slots.end - parameters.len(),
+        slot,
+        expression,
+    ))
 }
 
 fn permissions(
@@ -301,4 +600,67 @@ fn propagate(arguments: &mut [WaitingAxes], edges: &mut [Forwarding]) {
             }
         }
     }
+}
+
+fn synthetic_plan_waiting_axes(
+    context: &SideTableContext<'_>,
+    plan: super::LoweredMachinePlan,
+) -> WaitingAxes {
+    let Some(machine) = context.machine_decl(plan.source) else {
+        return WaitingAxes::default();
+    };
+    let parameters = context
+        .syntax
+        .items
+        .type_parameters(context.effective_machine_type_parameters(Some(plan.source), machine));
+    let raw_args = context.plan_type_args(&plan);
+    if parameters.is_empty() || parameters.len() > raw_args.len() {
+        return WaitingAxes::default();
+    }
+    let offset = raw_args.len() - parameters.len();
+    let mut axes = WaitingAxes::default();
+    for (param, &raw_arg) in parameters.iter().zip(raw_args[offset..].iter()) {
+        if context.static_machine_source(raw_arg).is_none() {
+            continue;
+        }
+        let mut bound = permissions(context, param, Default::default());
+        if machine.terminates_guarantee {
+            bound.terminates_premise = false;
+        }
+        axes.include(bound);
+    }
+    axes
+}
+
+fn synthetic_plan_has_unmet_termination_premise(
+    context: &SideTableContext<'_>,
+    plan: super::LoweredMachinePlan,
+) -> bool {
+    let Some(machine) = context.machine_decl(plan.source) else {
+        return false;
+    };
+    if machine.terminates_guarantee {
+        return false;
+    }
+    let parameters = context
+        .syntax
+        .items
+        .type_parameters(context.effective_machine_type_parameters(Some(plan.source), machine));
+    let raw_args = context.plan_type_args(&plan);
+    if parameters.is_empty() || parameters.len() > raw_args.len() {
+        return false;
+    }
+    let offset = raw_args.len() - parameters.len();
+    parameters
+        .iter()
+        .zip(raw_args[offset..].iter())
+        .any(|(param, &raw_arg)| {
+            if context.static_machine_source(raw_arg).is_none() {
+                return false;
+            }
+            let bound = permissions(context, param, Default::default());
+            bound.terminates_premise
+                && super::super::contracts::static_callback(context, raw_arg)
+                    .is_some_and(|callback| !callback.terminates_guarantee)
+        })
 }

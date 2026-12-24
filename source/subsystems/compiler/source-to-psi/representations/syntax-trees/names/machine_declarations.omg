@@ -8,6 +8,12 @@ use declarations.omg as decl;
 use expressions/values.omg;
 use types/types.omg;
 
+public const DELEGATED_AXIS_SUSPENDS: u8 = 0u8;
+public const DELEGATED_AXIS_BLOCKS: u8 = 1u8;
+public const DELEGATED_AXIS_CRASH_TRAP: u8 = 2u8;
+public const DELEGATED_AXIS_CRASH_ABORT: u8 = 3u8;
+public const DELEGATED_AXIS_TERMINATES: u8 = 4u8;
+
 // Contract keyword sites share one source-ordered page per parsed file.
 public data ClauseKind [copy] {
     case Stack;
@@ -21,6 +27,7 @@ public data ClauseKind [copy] {
     case Requires;
     case Ensures;
     case Crashes(cause: u32, modality: u8);
+    case CallbackDelegation(axis: u8, mapped: bool8);
 }
 
 public data ProofFact [copy] {

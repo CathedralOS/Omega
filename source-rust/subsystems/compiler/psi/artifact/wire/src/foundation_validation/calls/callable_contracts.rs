@@ -538,7 +538,8 @@ pub(in crate::foundation_validation) fn validate_callable_contracts(
                 .declared_synchronous_entries
                 .as_ref()
                 .is_some_and(|row| row != &contract.published_synchronous_entries)
-            || !terminal_semantics::calls::operational_dependencies::declared_crash_routes_match(
+            || !terminal_semantics::calls::operational_dependencies::declared_crash_routes_match_in_module(
+                module,
                 contract,
                 application.and_then(|_| module.machine(owner?)),
             )

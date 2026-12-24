@@ -3012,6 +3012,7 @@ fn attach_provider_contracts(
                         service_declaration,
                         execution: terminal_psi::CheckedBoundaryExecution::Provider,
                         method_arguments: Vec::new(),
+                        operational_dependencies: None,
                         source,
                     }
                 });
@@ -4804,7 +4805,7 @@ fn lower_from_side_tables_internal(
                 .map(|plan| {
                     let axes = context
                         .callback_dependencies
-                        .for_specialization(context.prepared, plan.spec_id);
+                        .for_plan(&context, Some(*plan));
                     [axes.crashes_trap, axes.crashes_abort]
                 })
                 .unwrap_or([false, false]);
@@ -4926,6 +4927,7 @@ fn lower_from_side_tables_internal(
                 });
         }
     }
+    contracts::finalize_delegated_boundaries(&context, &mut elaboration.module);
     if !context.disambiguated_boundaries.is_empty() {
         use application_identity::conformance_identity::{
             MachineOperandSelectionIdentity, requirement_application_commitment,
@@ -12051,7 +12053,10 @@ fn prepare_callback_plans(
         .iter()
         .filter(|plan| plan.state_index == 0)
         .filter_map(|plan| {
-            let arguments = context.prepared.specialization_type_args(plan.spec_id?);
+            let arguments = context.plan_type_args(plan);
+            if arguments.is_empty() {
+                return None;
+            }
             let declaration = context.machine_decl(plan.source)?;
             let parameters = context.syntax.items.type_parameters(
                 context.effective_machine_type_parameters(Some(plan.source), declaration),
@@ -12416,7 +12421,15 @@ fn attach_side_table_closed_reach_applications(
             };
             let caller_slots = caller.type_args.as_usize_range();
             let target_slots = target.type_args.as_usize_range();
-            for &binder in &application.reach_dependency.parameters {
+            let mut callee_binders: Vec<u32> = application.reach_dependency.parameters.clone();
+            callee_binders.extend_from_slice(&application.suspension_dependency.parameters);
+            callee_binders.extend_from_slice(&application.blocking_dependency.parameters);
+            callee_binders.extend_from_slice(&application.crash_dependencies[0].parameters);
+            callee_binders.extend_from_slice(&application.crash_dependencies[1].parameters);
+            callee_binders.extend_from_slice(&application.termination_dependency.parameters);
+            callee_binders.sort_unstable();
+            callee_binders.dedup();
+            for binder in callee_binders {
                 let Some(ClosedReachParameter::Machine(selection)) = application.parameter(binder)
                 else {
                     continue;
@@ -12432,6 +12445,11 @@ fn attach_side_table_closed_reach_applications(
                 let Some(first) = caller_slots.end.checked_sub(parameters.len()) else {
                     continue;
                 };
+                let in_reach = application
+                    .reach_dependency
+                    .parameters
+                    .binary_search(&binder)
+                    .is_ok();
                 for (owner, selected) in parameters.iter().enumerate() {
                     if selected.is_some()
                         && *selected == selection.callee
@@ -12440,11 +12458,16 @@ fn attach_side_table_closed_reach_applications(
                             .forwarded_slot(first + owner, destination)
                     {
                         bindings.push((binder, owner as u32));
-                        called_binders.push(owner as u32);
+                        if in_reach {
+                            called_binders.push(owner as u32);
+                        }
+                        break;
                     }
                 }
             }
             if !bindings.is_empty() {
+                bindings.sort_unstable_by_key(|&(callee_binder, _)| callee_binder);
+                bindings.dedup_by_key(|&mut (callee_binder, _)| callee_binder);
                 let site = match invocation.site {
                     semantic_vocabulary::InvocationSite::Operation(id) => {
                         terminal_psi::CallSite::Operation(id)
@@ -12463,7 +12486,70 @@ fn attach_side_table_closed_reach_applications(
             }
         }
         forwarded_calls.sort_unstable_by_key(|call| call.site);
-        if calls.is_empty() && forwarded_calls.is_empty() && !allow_idle {
+
+        let mut forwarded_boundary_calls = Vec::new();
+        for invocation in module.machines[machine_index].boundary_invocations() {
+            let Some(boundary) = module.boundary_machine(invocation.boundary) else {
+                continue;
+            };
+            let Some(checked) = boundary.declaration.as_ref() else {
+                continue;
+            };
+            let Some(deps) = checked.operational_dependencies.as_deref() else {
+                continue;
+            };
+            let mut delegated_args: Vec<u32> = deps
+                .iter()
+                .flat_map(|dep| dep.parameters.iter().copied())
+                .collect();
+            delegated_args.sort_unstable();
+            delegated_args.dedup();
+            let mut bindings = Vec::new();
+            for boundary_arg in delegated_args {
+                let Some(terminal_psi::ClosedReachArgument::Machine {
+                    identity: target_identity,
+                    contract_commitment: target_commitment,
+                }) = checked.method_arguments.get(boundary_arg as usize)
+                else {
+                    continue;
+                };
+                if let Some((owner, _)) = parameters.iter().enumerate().find(|(_, selected)| {
+                    selected.is_some_and(|selected_id| {
+                        metas.iter().any(|meta| {
+                            meta.id == selected_id
+                                && meta.identity == *target_identity
+                                && meta.contract == *target_commitment
+                        })
+                    })
+                }) {
+                    bindings.push((boundary_arg, owner as u32));
+                }
+            }
+            if !bindings.is_empty() {
+                let site = match invocation.site {
+                    semantic_vocabulary::InvocationSite::Operation(id) => {
+                        terminal_psi::CallSite::Operation(id)
+                    }
+                    semantic_vocabulary::InvocationSite::ExternalCompletion(id)
+                    | semantic_vocabulary::InvocationSite::InvokeNoNormal(id)
+                    | semantic_vocabulary::InvocationSite::Cleanup { edge: id, .. } => {
+                        terminal_psi::CallSite::Edge(id)
+                    }
+                };
+                forwarded_boundary_calls.push(terminal_psi::ClosedForwardedBoundaryCall {
+                    site,
+                    boundary: invocation.boundary,
+                    bindings,
+                });
+            }
+        }
+        forwarded_boundary_calls.sort_unstable_by_key(|call| call.site);
+
+        if calls.is_empty()
+            && forwarded_calls.is_empty()
+            && forwarded_boundary_calls.is_empty()
+            && !allow_idle
+        {
             pending.push_back(callback);
             continue;
         }
@@ -12536,6 +12622,7 @@ fn attach_side_table_closed_reach_applications(
             module,
             machine,
             &forwarded_calls,
+            &forwarded_boundary_calls,
             |position| telescope.get(position as usize),
         )
         .map_err(invalid_dependency)?;
@@ -12624,6 +12711,7 @@ fn attach_side_table_closed_reach_applications(
             },
             calls,
             forwarded_calls,
+            forwarded_boundary_calls,
         });
         if !allow_idle {
             remaining = pending.len();
@@ -13389,6 +13477,7 @@ fn attach_boundary_slot_specialization_identities(
             },
             calls: Vec::new(),
             forwarded_calls: Vec::new(),
+            forwarded_boundary_calls: Vec::new(),
         });
     }
 }

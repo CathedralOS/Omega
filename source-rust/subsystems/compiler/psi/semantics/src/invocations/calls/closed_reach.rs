@@ -553,10 +553,18 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                 "closed callback write-frame substitution differs from its published write frame",
             );
         }
+        let has_parameterized_operational_dependency =
+            !application.suspension_dependency.parameters.is_empty()
+                || !application.blocking_dependency.parameters.is_empty()
+                || !application.crash_dependencies[0].parameters.is_empty()
+                || !application.crash_dependencies[1].parameters.is_empty()
+                || !application.termination_dependency.parameters.is_empty();
         if invocations
             .iter()
             .any(|call| call.static_reach_binding.is_some())
             || !application.forwarded_calls.is_empty()
+            || !application.forwarded_boundary_calls.is_empty()
+            || has_parameterized_operational_dependency
         {
             super::operational_dependencies::validate_body(module, machine, application)?;
             validate_write_frame_body(module, machine, application)?;
@@ -758,6 +766,76 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                         != caller_binding.selected_contract_commitment
                 {
                     return Err("closed forwarded call changed its selected callback contract");
+                }
+                occurrences.record(caller_binder);
+            }
+        }
+        if application
+            .forwarded_boundary_calls
+            .windows(2)
+            .any(|pair| pair[0].site >= pair[1].site)
+        {
+            return Err("closed forwarded boundary call occurrences are not strictly ordered");
+        }
+        for call in &application.forwarded_boundary_calls {
+            if call.bindings.is_empty()
+                || call.bindings.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+            {
+                return Err(
+                    "closed forwarded boundary call bindings are empty or not strictly ordered",
+                );
+            }
+            let valid_site = machine.boundary_invocations().any(|invocation| {
+                let invocation_site = match invocation.site {
+                    semantic_vocabulary::InvocationSite::Operation(id) => {
+                        terminal_psi::CallSite::Operation(id)
+                    }
+                    semantic_vocabulary::InvocationSite::ExternalCompletion(id)
+                    | semantic_vocabulary::InvocationSite::InvokeNoNormal(id)
+                    | semantic_vocabulary::InvocationSite::Cleanup { edge: id, .. } => {
+                        terminal_psi::CallSite::Edge(id)
+                    }
+                };
+                invocation_site == call.site && invocation.boundary == call.boundary
+            });
+            if !valid_site {
+                return Err("closed forwarded boundary call has no exact owner invocation");
+            }
+            let boundary = module
+                .boundary_machine(call.boundary)
+                .ok_or("closed forwarded boundary call target is absent")?;
+            let checked = boundary
+                .declaration
+                .as_ref()
+                .ok_or("closed forwarded boundary call target has no checked callable")?;
+            if checked.operational_dependencies.is_none() {
+                return Err(
+                    "closed forwarded boundary call target has no delegated operational dependencies",
+                );
+            }
+            for &(boundary_arg, caller_binder) in &call.bindings {
+                let Some(terminal_psi::ClosedReachArgument::Machine {
+                    identity: target_identity,
+                    contract_commitment: target_commitment,
+                }) = checked.method_arguments.get(boundary_arg as usize)
+                else {
+                    return Err(
+                        "closed forwarded boundary call binder is not a machine method argument",
+                    );
+                };
+                let Some(ClosedReachParameter::Machine(caller_binding)) =
+                    application.parameter(caller_binder)
+                else {
+                    return Err(
+                        "closed forwarded boundary call caller binder is outside its telescope",
+                    );
+                };
+                if identity(*target_identity)? != identity(caller_binding.selected_identity)?
+                    || *target_commitment != caller_binding.selected_contract_commitment
+                {
+                    return Err(
+                        "closed forwarded boundary call changed its selected callback contract",
+                    );
                 }
                 occurrences.record(caller_binder);
             }

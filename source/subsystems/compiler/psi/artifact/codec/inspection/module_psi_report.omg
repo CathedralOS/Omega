@@ -3964,8 +3964,12 @@ machine skip_closed_reach_application(
                 true -> skip_reach_calls_list(reader, bytes),
                 false -> s4
             };
-            match s5 != |codec|::CODEC_OK {
-                true -> s5,
+            let s6: u8 = match s5 == |codec|::CODEC_OK {
+                true -> skip_forwarded_calls_list(reader, bytes),
+                false -> s5
+            };
+            match s6 != |codec|::CODEC_OK {
+                true -> s6,
                 false -> skip_forwarded_calls_list(reader, bytes)
             }
         }

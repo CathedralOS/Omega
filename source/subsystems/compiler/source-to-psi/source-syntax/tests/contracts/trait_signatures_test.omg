@@ -338,3 +338,34 @@ public machine test_invalid_refinements_rewind_the_file()
     check(|syntax|::parse_text("trait A = B { machine f; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.signatures.used == 1 && file.roots.clauses.used == 0);
 }
+
+public machine test_boundary_callback_delegation_and_guard_disambiguation()
+    satisfies TraitTests::run
+    crashes? Trap {
+    mutable file: |syntax|::ParsedText;
+    let valid_machine: @[u8] = "boundary machine run<const A: W, const B: W>(x: u64) -> u64 suspends? from A blocks? from A + B crashes? Trap crashes? Abort from A(x) terminates? from A + B;";
+    check(|syntax|::parse_text(valid_machine, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.used == 7);
+    check(file.roots.clauses.items[0].kind in |declarations|::ClauseKind::CallbackDelegation);
+    check(file.roots.clauses.items[1].kind in |declarations|::ClauseKind::CallbackDelegation);
+    check(file.roots.clauses.items[2].kind in |declarations|::ClauseKind::CallbackDelegation);
+    check(file.roots.clauses.items[3].kind in |declarations|::ClauseKind::Crashes);
+    check(file.roots.clauses.items[4].kind in |declarations|::ClauseKind::CallbackDelegation);
+    check(file.roots.clauses.items[5].kind in |declarations|::ClauseKind::CallbackDelegation);
+    check(file.roots.clauses.items[6].kind in |declarations|::ClauseKind::CallbackDelegation);
+
+    let valid_trait: @[u8] = "boundary trait Runner { machine step<const F: W>(from: u64, x: u64) -> u64 reaches none blocks? from F crashes? Trap from == 0u64 crashes? Abort from F(x); }";
+    check(|syntax|::parse_text(valid_trait, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.signatures.used == 1 && file.roots.clauses.used == 4);
+    check(file.roots.clauses.items[1].kind in |declarations|::ClauseKind::CallbackDelegation);
+    check(file.roots.clauses.items[2].kind in |declarations|::ClauseKind::Crashes);
+    check(file.roots.clauses.items[3].kind in |declarations|::ClauseKind::CallbackDelegation);
+
+    // Negative twins: bare Must clauses, checked bodies, and ordinary traits must be refused.
+    check(|syntax|::parse_text("boundary machine f<const A: W>() suspends from A;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("boundary machine f<const A: W>() blocks from A;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("boundary machine f<const A: W>() crashes Abort from A;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f<const A: W>() suspends? from A {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait Ordinary { machine f<const A: W>() blocks? from A; }", @mutable file) in |syntax|::ParseResult::Parse);
+}
+

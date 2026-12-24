@@ -1088,6 +1088,101 @@ impl<'input> SideTableTyper<'input> {
         return_type: TypeId,
     ) {
         for contract in self.ast.items.capability_contracts(contracts) {
+            if let CapabilityContractKind::CallbackDelegation { mapped, .. } = contract.kind {
+                let Some(binding) = &contract.binding else {
+                    continue;
+                };
+                let binder_name = binding.as_str(self.ast);
+                let span = binding.source_span();
+                let found = self
+                    .active_generic_params
+                    .iter()
+                    .rev()
+                    .find(|param| param.param_name == binder_name)
+                    .cloned();
+                let Some(param) = found else {
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        span,
+                        None,
+                        None,
+                        format!(
+                            "`from {binder_name}` must name an in-scope static callback parameter on this boundary declaration"
+                        ),
+                    );
+                    continue;
+                };
+                let callback_type = param.const_type;
+                let machine_params: Option<Vec<u32>> = callback_type.and_then(|ty| {
+                    let row = self.typed.type_pool.row(ty)?;
+                    (row.kind == TypeKind::Machine).then(|| {
+                        self.typed
+                            .type_pool
+                            .arguments_slice(row.data_first, row.data_second)
+                            .to_vec()
+                    })
+                });
+                let is_machine_param = machine_params.is_some() || param.is_machine;
+                if !is_machine_param {
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        span,
+                        None,
+                        callback_type,
+                        format!(
+                            "`from {binder_name}` requires a static callback parameter, not a value or type parameter"
+                        ),
+                    );
+                    continue;
+                }
+                if mapped {
+                    let facts = self.ast.items.proof_facts(contract.facts);
+                    if let Some(expected_params) = &machine_params
+                        && expected_params.len() != facts.len()
+                    {
+                        self.record_diagnostic(
+                            TypeRefusalKind::ContractMismatch,
+                            span,
+                            None,
+                            None,
+                            format!(
+                                "`from {binder_name}(...)` supplies {} argument(s), but `{binder_name}` expects {}",
+                                facts.len(),
+                                expected_params.len()
+                            ),
+                        );
+                    }
+                    let saved_in_contract = self.in_contract;
+                    self.in_contract = true;
+                    for (index, fact) in facts.iter().enumerate() {
+                        if let ProofFact::Expression(expr) = fact
+                            && expr.is_valid()
+                        {
+                            let expected = machine_params
+                                .as_ref()
+                                .and_then(|params| params.get(index).copied())
+                                .and_then(TypeId::new);
+                            let actual = self.type_expression(*expr, expected);
+                            if let (Some(exp), Some(act)) = (expected, actual)
+                                && !self.typed.type_pool.types_compatible(exp, act)
+                            {
+                                self.record_diagnostic(
+                                    TypeRefusalKind::TypeMismatch,
+                                    self.ast.expressions.source_span(*expr),
+                                    Some(exp),
+                                    Some(act),
+                                    format!(
+                                        "mapped argument {} in `from {binder_name}(...)` does not match the callback parameter type",
+                                        index + 1
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    self.in_contract = saved_in_contract;
+                }
+                continue;
+            }
             let saved_locals = self.local_bindings.len();
             let is_ensures = matches!(
                 contract.kind,

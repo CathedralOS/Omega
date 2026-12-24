@@ -85,6 +85,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
         match input.current_word_spelling() {
             Some("registers" | "clobbers") if allow_assembly_body_clauses => break,
             Some("terminates") => {
+                let keyword_source_span = Some(input.current_source_span());
                 input = input.take_contextual("terminates")?;
                 if input.at_punctuation(PunctuationKind::Question) {
                     if terminates_question_declared {
@@ -100,6 +101,13 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                         ));
                     }
                     input = input.take_punctuation(PunctuationKind::Question, "?")?;
+                    input = crate::contracts::effects::parse_optional_callback_delegation(
+                        input,
+                        syntax_trees::item::BoundaryDelegatedAxis::Terminates,
+                        language_core::OperationalModality::May,
+                        keyword_source_span,
+                        &mut contracts,
+                    )?;
                     terminates_guarantee = false;
                     terminates_question_declared = true;
                     continue;
@@ -184,10 +192,18 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                         "duplicate `suspends` operational clause",
                     ));
                 }
+                let keyword_source_span = Some(input.current_source_span());
                 suspends_keyword_source_spans.push(input.current_source_span());
                 let after_keyword = input.take_contextual("suspends")?;
                 (suspend_modality, input) =
                     crate::contracts::effects::operational_modality(after_keyword)?;
+                input = crate::contracts::effects::parse_optional_callback_delegation(
+                    input,
+                    syntax_trees::item::BoundaryDelegatedAxis::Suspends,
+                    suspend_modality,
+                    keyword_source_span,
+                    &mut contracts,
+                )?;
                 suspends = suspend_modality.is_possible();
                 continue;
             }
@@ -198,10 +214,18 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                         "duplicate `blocks` operational clause",
                     ));
                 }
+                let keyword_source_span = Some(input.current_source_span());
                 blocks_keyword_source_spans.push(input.current_source_span());
                 let after_keyword = input.take_contextual("blocks")?;
                 (block_modality, input) =
                     crate::contracts::effects::operational_modality(after_keyword)?;
+                input = crate::contracts::effects::parse_optional_callback_delegation(
+                    input,
+                    syntax_trees::item::BoundaryDelegatedAxis::Blocks,
+                    block_modality,
+                    keyword_source_span,
+                    &mut contracts,
+                )?;
                 blocks = block_modality.is_possible();
                 continue;
             }
@@ -214,6 +238,19 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
             Some("crashes") => {
                 let keyword_source_span = Some(input.current_source_span());
                 let ((cause, modality), after_header) = parse_crash_header(input)?;
+                if let Some((delegation, rest)) =
+                    crate::contracts::effects::try_parse_crash_callback_delegation(
+                        syntax_trees,
+                        after_header,
+                        cause,
+                        modality,
+                        keyword_source_span,
+                    )?
+                {
+                    contracts.push(delegation);
+                    input = rest;
+                    continue;
+                }
                 let (facts, rest) =
                     crate::contracts::facts::parse_proof_facts_until_with_machine_semicolon(
                         syntax_trees,
@@ -394,7 +431,14 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
     }
 
     let declares_no_crash_route = !contracts.iter().any(|contract: &CapabilityContract| {
-        matches!(contract.kind, CapabilityContractKind::Crashes { .. })
+        matches!(
+            contract.kind,
+            CapabilityContractKind::Crashes { .. }
+                | CapabilityContractKind::CallbackDelegation {
+                    axis: syntax_trees::item::BoundaryDelegatedAxis::Crashes(_),
+                    ..
+                }
+        )
     });
     Ok((
         MachineClauses {

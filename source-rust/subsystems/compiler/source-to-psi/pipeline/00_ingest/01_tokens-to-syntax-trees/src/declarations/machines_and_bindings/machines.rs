@@ -136,6 +136,16 @@ pub(crate) fn parse_machine<'tokens, 'source>(
             span,
         ));
     }
+    if !bodyless
+        && let Some(span) =
+            crate::contracts::effects::callback_delegation_span(syntax_trees, clauses.contracts)
+    {
+        return Err(crate::errors::parse_error::ParseError::with_kind(
+            diagnostics::ParseRefusalKind::InvalidClause,
+            "`from <Callback>` operational delegation is permitted only on a bodyless `boundary machine` or `boundary trait` requirement",
+            span,
+        ));
+    }
     Ok((
         Machine {
             name,

@@ -2088,7 +2088,10 @@ fn normalize_boundary(
     take_identity(identities, &mut cloned.identity, &mut identity_texts);
     normalize_nominal_identity(identities, &mut cloned.owner, &mut identity_texts);
     if let Some(checked) = &mut cloned.declaration {
-        if !checked.method_arguments.is_empty() || checked.source.specialization.is_some() {
+        if !checked.method_arguments.is_empty()
+            || checked.operational_dependencies.is_some()
+            || checked.source.specialization.is_some()
+        {
             return None;
         }
         normalize_nominal_identity(identities, &mut checked.source.machine, &mut identity_texts);
@@ -2241,6 +2244,7 @@ impl NormalizedBoundaryMachine {
                 if sc.service_declaration != lc.service_declaration
                     || sc.execution != lc.execution
                     || !lc.method_arguments.is_empty()
+                    || lc.operational_dependencies.is_some()
                     || lc.source.specialization.is_some()
                     || sc.source.crypto_round != lc.source.crypto_round
                     || sc.source.contract != lc.source.contract

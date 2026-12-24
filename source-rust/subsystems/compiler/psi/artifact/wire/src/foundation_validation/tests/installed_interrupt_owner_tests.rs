@@ -64,6 +64,7 @@ fn installed_module() -> TerminalModule {
                 source: source.clone(),
                 execution: CheckedBoundaryExecution::StaticInterruptInstall,
                 method_arguments: Vec::new(),
+                operational_dependencies: None,
             }),
             numeric_intrinsic: None,
             role: BoundaryDeclarationRole::Callable,

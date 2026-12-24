@@ -81,6 +81,15 @@ pub(crate) fn parse_structural_machine_contract<'tokens, 'source>(
                 "`reaches <= Bound` is installation-selected and cannot appear on a structural machine parameter",
             ));
     }
+    if let Some(span) =
+        crate::contracts::effects::callback_delegation_span(syntax_trees, clauses.contracts)
+    {
+        return Err(crate::errors::parse_error::ParseError::with_kind(
+            diagnostics::ParseRefusalKind::InvalidClause,
+            "`from <Callback>` operational delegation is permitted only on a bodyless `boundary machine` or `boundary trait` requirement",
+            span,
+        ));
+    }
     let contract = syntax_trees::item::StateSignature {
         name,
         lifetime_parameters: nested_generic_parameters.lifetime_parameters,

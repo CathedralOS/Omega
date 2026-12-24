@@ -38,7 +38,7 @@ use terminal_check_tables::{Checked, Construct};
 use typed_trees::side_table::TypeId;
 
 use super::context::{LoweredMachinePlan, LoweredRecordMetadata, MachineSource, SideTableContext};
-use super::contracts::{lower_data_requires, lower_machine_contracts};
+use super::contracts::{lower_data_requires, lower_machine_contracts_with_signatures};
 use crate::body::{
     Borrowed, BorrowedReferent, Ceiling, CrashCeiling, OperationalCeilings, RecordType, Regions,
     Signature, StorageShape, Termination,
@@ -108,8 +108,10 @@ use self::providers_and_policies::*;
 pub(super) use self::reachability::preregister_builtin_atomic_in_type_ref;
 use self::reachability::*;
 pub(super) use self::signatures::data_references_any_symbol;
-pub(super) use self::signatures::lower_machine_signature;
 use self::signatures::*;
+pub(super) use self::signatures::{
+    lower_machine_signature, lower_machine_signature_with_type_args_and_signatures,
+};
 
 fn checked_numeric_body(
     sources: &source_symbol_table::source_inputs::SourceMap,
@@ -2200,6 +2202,7 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
         let before_synthetic = context.synthetic_conformance_specs.len();
         register_specialized_generic_boundary_methods(
             context,
+            &signatures,
             bootstrap_machine,
             &root_items,
             in_scope,
@@ -2222,6 +2225,7 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
     }
     register_specialized_generic_boundary_machines(
         context,
+        &signatures,
         bootstrap_machine,
         &root_items,
         &boundary_items,

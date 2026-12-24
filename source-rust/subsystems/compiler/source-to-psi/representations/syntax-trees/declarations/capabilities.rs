@@ -76,6 +76,40 @@ pub struct CapabilityContract {
 #[derive(
     Debug,
     Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    syntax_trees_derive::PlainSyntaxEquivalent,
+    syntax_trees_derive::SyntaxRelocate,
+    record_storage::Record,
+)]
+pub enum BoundaryDelegatedAxis {
+    Suspends,
+    Blocks,
+    Terminates,
+    Crashes(CrashCause),
+}
+
+impl BoundaryDelegatedAxis {
+    /// Canonical operational dependency axis index matching `ClosedReachApplication`:
+    /// `0 = suspends`, `1 = blocks`, `2 = Trap`, `3 = Abort`, `4 = terminates`.
+    pub const fn operational_index(self) -> usize {
+        match self {
+            Self::Suspends => 0,
+            Self::Blocks => 1,
+            Self::Crashes(CrashCause::Trap) => 2,
+            Self::Crashes(CrashCause::Abort) => 3,
+            Self::Terminates => 4,
+        }
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
     PartialEq,
     Eq,
     Default,
@@ -93,6 +127,15 @@ pub enum CapabilityContractKind {
     Crashes {
         cause: CrashCause,
         modality: language_core::OperationalModality,
+    },
+    /// Explicit static-callback operational delegation on a bodyless boundary
+    /// declaration (`suspends? from B`, `blocks? from B`, `terminates? from B`,
+    /// `crashes? Cause from B`, or `crashes? Cause from B(arg1, ...)`).
+    /// `CapabilityContract::binding` stores the callback binder identifier and
+    /// `CapabilityContract::facts` stores any mapped argument expressions.
+    CallbackDelegation {
+        axis: BoundaryDelegatedAxis,
+        mapped: bool,
     },
 }
 

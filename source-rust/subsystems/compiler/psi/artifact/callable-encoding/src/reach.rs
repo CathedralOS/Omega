@@ -3,10 +3,10 @@
 // graph of an applied machine.
 use semantic_vocabulary::{ServiceId, StructuralFieldId};
 use terminal_psi::{
-    CallSite, ClosedForwardedCall, ClosedReachApplication, ClosedReachArgument, ClosedReachCall,
-    ClosedReachCallApplication, ClosedReachCapture, ClosedReachMachineBinding,
-    ClosedReachParameter, ClosedReachSchema, ClosedWriteFrameDependency, ContractDependency,
-    PublishedWriteFrame, WriteFrameBinderMapping, WriteFrameTarget,
+    CallSite, ClosedForwardedBoundaryCall, ClosedForwardedCall, ClosedReachApplication,
+    ClosedReachArgument, ClosedReachCall, ClosedReachCallApplication, ClosedReachCapture,
+    ClosedReachMachineBinding, ClosedReachParameter, ClosedReachSchema, ClosedWriteFrameDependency,
+    ContractDependency, PublishedWriteFrame, WriteFrameBinderMapping, WriteFrameTarget,
 };
 
 use super::CodecError;
@@ -95,6 +95,20 @@ pub fn encode(
         writer.reserve(call.bindings.len().saturating_mul(8));
         for &(callee_binder, caller_binder) in &call.bindings {
             writer.u32(callee_binder);
+            writer.u32(caller_binder);
+        }
+    }
+    writer.len(
+        "forwarded boundary calls",
+        application.forwarded_boundary_calls.len(),
+    )?;
+    for call in &application.forwarded_boundary_calls {
+        encode_call_site(writer, call.site);
+        writer.id(call.boundary);
+        writer.len("forwarded boundary call bindings", call.bindings.len())?;
+        writer.reserve(call.bindings.len().saturating_mul(8));
+        for &(boundary_arg, caller_binder) in &call.bindings {
+            writer.u32(boundary_arg);
             writer.u32(caller_binder);
         }
     }
@@ -288,6 +302,13 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<Option<ClosedReachApplication>,
                 site: decode_call_site(reader)?,
                 callee: reader.id("MachineId")?,
                 bindings: decode_u32_pair_vec(reader, "forwarded call bindings")?,
+            })
+        })?,
+        forwarded_boundary_calls: decode_counted(reader, |reader| {
+            Ok(ClosedForwardedBoundaryCall {
+                site: decode_call_site(reader)?,
+                boundary: reader.id("BoundaryMachineId")?,
+                bindings: decode_u32_pair_vec(reader, "forwarded boundary call bindings")?,
             })
         })?,
     }))
@@ -596,6 +617,36 @@ fn decode_operational(reader: &mut Reader<'_>) -> Result<OperationalTerms, Codec
         decode_term(reader)?,
         decode_write_frame_dependency(reader)?,
     ))
+}
+
+pub fn encode_boundary_operational_dependencies(
+    writer: &mut Writer,
+    dependencies: Option<&[Dependency; 5]>,
+) -> Result<(), CodecError> {
+    let Some(dependencies) = dependencies else {
+        writer.boolean(false);
+        return Ok(());
+    };
+    writer.boolean(true);
+    for dependency in dependencies {
+        encode_term(writer, dependency)?;
+    }
+    Ok(())
+}
+
+pub fn decode_boundary_operational_dependencies(
+    reader: &mut Reader<'_>,
+) -> Result<Option<Box<[Dependency; 5]>>, CodecError> {
+    if !reader.boolean()? {
+        return Ok(None);
+    }
+    Ok(Some(Box::new([
+        decode_term(reader)?,
+        decode_term(reader)?,
+        decode_term(reader)?,
+        decode_term(reader)?,
+        decode_term(reader)?,
+    ])))
 }
 
 pub fn encode_argument(writer: &mut Writer, argument: &ClosedReachArgument) {

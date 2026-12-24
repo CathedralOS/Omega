@@ -244,6 +244,18 @@ fn parse_boundary_item<'tokens, 'source>(
                     "`reaches <= Bound` is legal only on a top-level bodyless `boundary machine` requirement, not on a checked body or realization",
                 ));
             }
+            if !item.satisfies.is_empty()
+                && let Some(span) = crate::contracts::effects::callback_delegation_span(
+                    syntax_trees,
+                    item.contracts,
+                )
+            {
+                return Err(crate::errors::parse_error::ParseError::with_kind(
+                    diagnostics::ParseRefusalKind::InvalidClause,
+                    "`from <Callback>` operational delegation is permitted only on a bodyless `boundary machine` requirement, not a realization",
+                    span,
+                ));
+            }
             Ok((ParsedDeclaration::Item(Item::Machine(item)), rest))
         }
         Some("operator") => Err(input.error_here_with_kind(
@@ -289,6 +301,16 @@ fn parse_declared_item<'tokens, 'source>(
                     return Err(rest.error_here_with_kind(
                         diagnostics::ParseRefusalKind::InvalidClause,
                         "`stack N bytes` is allowed only on a `boundary machine` or `boundary trait` requirement",
+                    ));
+                }
+                if let Some(span) = crate::contracts::effects::callback_delegation_span(
+                    syntax_trees,
+                    item.contracts,
+                ) {
+                    return Err(crate::errors::parse_error::ParseError::with_kind(
+                        diagnostics::ParseRefusalKind::InvalidClause,
+                        "`from <Callback>` operational delegation is permitted only on a bodyless `boundary machine` or `boundary trait` requirement",
+                        span,
                     ));
                 }
                 if item.bodyless && !item.satisfies.is_empty() {

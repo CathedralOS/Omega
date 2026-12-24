@@ -746,6 +746,7 @@ fn const_telescope_wire_round_trips_static_callable_records_and_refuses_bad_prof
         reach_dependency: Default::default(),
         calls: Vec::new(),
         forwarded_calls: Vec::new(),
+        forwarded_boundary_calls: Vec::new(),
     };
     application.template_commitment = terminal_psi::closed_reach_template_commitment(
         application.template_base_commitment,
@@ -898,6 +899,7 @@ fn routed_specialization_retains_its_callback_contract_and_exact_issuer() {
         reach_dependency: Default::default(),
         calls: Vec::new(),
         forwarded_calls: Vec::new(),
+        forwarded_boundary_calls: Vec::new(),
     });
     assert_eq!(
         decode_module(&encode_module(&module).unwrap()).unwrap(),
@@ -1173,4 +1175,326 @@ fn routed_specialization_retains_its_callback_contract_and_exact_issuer() {
         if reason.contains("origin authorized=false")),
         "{error:?}"
     );
+}
+
+#[test]
+fn boundary_operational_dependencies_and_forwarded_boundary_calls_roundtrip_and_reject_tampering() {
+    use semantic_vocabulary::{BoundaryMachineId, CrashCause, MachineId, OperationId, Termination};
+    use terminal_psi::{
+        BoundaryCompletion, BoundaryDeclarationRole, BoundaryMachineDeclaration,
+        BoundaryMachineResult, BoundaryRequirementKind, CallSite, CheckedBoundaryCallable,
+        CheckedBoundaryExecution, ClosedForwardedBoundaryCall, ClosedReachApplication,
+        ClosedReachArgument, ClosedReachParameter, ContractDependency, CrashRouteBucket,
+        CrashRouteGuard, NominalDeclarationIdentity, Operation, OperationKind, OperationResult,
+        TerminalBoundaryEnvelope, TerminalCallableEnvelope, TerminalCallableTermination,
+        TerminalIdentityTableBuilder, TerminalModule,
+    };
+
+    let mut module = TerminalModule::declarations();
+    let mut identities = TerminalIdentityTableBuilder::default();
+    let worker_identity = identities.intern("test::worker");
+    let worker_callable = identities.intern("worker");
+    let boundary_identity = identities.intern("test::Runner::run");
+    let boundary_owner = NominalDeclarationIdentity::new(identities.intern("test::Runner"));
+    let wrapper_identity = identities.intern("test::wrap");
+    let wrapper_callable = identities.intern("wrap");
+    let unit_identity = identities.intern("unit");
+    module.identities = identities.build();
+
+    let worker_id = MachineId::new(1).unwrap();
+    let wrapper_id = MachineId::new(2).unwrap();
+    let boundary_id = BoundaryMachineId::new(1).unwrap();
+    let call_op = OperationId::new(1).unwrap();
+
+    let mut worker = crate::semantic_module::entry_tests::unit_machine(worker_id);
+    worker.contract.termination = Termination::Terminates;
+    let worker_decl = worker.declaration.as_mut().unwrap();
+    worker_decl.semantic_declaration = worker_identity;
+    worker_decl.callable = worker_callable;
+    worker_decl.result_type = unit_identity;
+    worker_decl.contract = [3; 32];
+    worker_decl.published_may_suspend = false;
+    worker_decl.published_may_block = false;
+    let worker_contract = worker_decl.contract;
+
+    let mut boundary_source = worker_decl.clone();
+    boundary_source.semantic_declaration = boundary_identity;
+    boundary_source.callable = boundary_identity;
+    boundary_source.machine = boundary_owner.clone();
+    boundary_source.state = boundary_owner.clone();
+    boundary_source.contract = [4; 32];
+    boundary_source.specialization = Some(terminal_psi::CheckedMachineSpecialization {
+        capture: None,
+        template_entry: boundary_owner.clone(),
+        template: boundary_owner.clone(),
+        template_callable: boundary_identity,
+        template_semantic_declaration: boundary_identity,
+        commitment: [9; 32],
+    });
+
+    let deps: [ContractDependency<bool, Vec<u32>>; 5] = [
+        ContractDependency {
+            concrete: false,
+            parameters: Vec::new(),
+        },
+        ContractDependency {
+            concrete: false,
+            parameters: vec![0],
+        },
+        ContractDependency {
+            concrete: true,
+            parameters: Vec::new(),
+        },
+        ContractDependency {
+            concrete: false,
+            parameters: vec![0],
+        },
+        ContractDependency {
+            concrete: false,
+            parameters: Vec::new(),
+        },
+    ];
+
+    module
+        .interfaces
+        .boundary_machines
+        .push(BoundaryMachineDeclaration {
+            id: boundary_id,
+            declaration: Some(CheckedBoundaryCallable {
+                service_declaration: [5; 32],
+                source: boundary_source,
+                execution: CheckedBoundaryExecution::Provider,
+                method_arguments: vec![ClosedReachArgument::Machine {
+                    identity: worker_identity,
+                    contract_commitment: worker_contract,
+                }],
+                operational_dependencies: Some(Box::new(deps.clone())),
+            }),
+            numeric_intrinsic: None,
+            role: BoundaryDeclarationRole::Callable,
+            kind: BoundaryRequirementKind::Trait,
+            completion: BoundaryCompletion::NormalReturn,
+            unconditional_termination: true,
+            identity: boundary_identity,
+            owner: boundary_owner,
+            attachment: None,
+            parameter_order: Vec::new(),
+            scalar_parameters: Vec::new(),
+            crash_routes: vec![CrashRouteBucket {
+                cause: CrashCause::Trap,
+                alternatives: vec![CrashRouteGuard::Truth],
+            }],
+            structural_parameters: Vec::new(),
+            result: BoundaryMachineResult::Unit,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            requires: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            service_reach_is_installation_bound: false,
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        });
+    module
+        .execution
+        .callables
+        .boundary_envelopes
+        .push(Some(TerminalBoundaryEnvelope {
+            boundary: boundary_id,
+            envelope: TerminalCallableEnvelope {
+                service_reach: Vec::new(),
+                invocations: Vec::new(),
+                suspends: false,
+                blocks: false,
+                termination: TerminalCallableTermination::Terminates {
+                    premises: Vec::new(),
+                },
+            },
+        }));
+
+    let mut wrapper = crate::semantic_module::entry_tests::unit_machine(wrapper_id);
+    wrapper.contract.termination = Termination::Terminates;
+    wrapper.crash_routes = vec![CrashRouteBucket {
+        cause: CrashCause::Trap,
+        alternatives: vec![CrashRouteGuard::Truth],
+    }];
+    wrapper.blocks[0].operations.push(Operation::unsuspended(
+        call_op,
+        OperationResult::Unit,
+        OperationKind::BoundaryCall {
+            boundary: boundary_id,
+            arguments: Vec::new(),
+            structural_arguments: Vec::new(),
+            completion_receipts: Vec::new(),
+            requirement_obligations: Vec::new(),
+        },
+    ));
+    let wrapper_decl = wrapper.declaration.as_mut().unwrap();
+    wrapper_decl.semantic_declaration = wrapper_identity;
+    wrapper_decl.callable = wrapper_callable;
+    wrapper_decl.result_type = unit_identity;
+    wrapper_decl.contract = [6; 32];
+    wrapper_decl.published_may_suspend = false;
+    wrapper_decl.published_may_block = false;
+    let telescope = vec![ClosedReachParameter::Machine(
+        terminal_psi::ClosedReachMachineBinding {
+            nominal_requirement: None,
+            requirement_parameter_kinds: Vec::new(),
+            requirement_arguments: Vec::new(),
+            upper_bound: Some(Vec::new()),
+            upper_bound_may_suspend: false,
+            upper_bound_may_block: true,
+            upper_bound_crashes: [true, true],
+            upper_bound_terminates: true,
+            selected_may_suspend: false,
+            selected_may_block: false,
+            selected_crashes: [false, false],
+            selected_terminates: true,
+            selected_identity: worker_identity,
+            selected_contract_commitment: worker_contract,
+            selected_reach: Vec::new(),
+            selected_writes: None,
+            callee: Some(worker_id),
+            schema: None,
+        },
+    )];
+    let mut commitment_builder =
+        application_identity::conformance_identity::MachineApplicationCommitment::new(
+            module.identities.text(wrapper_callable).unwrap(),
+        )
+        .unwrap();
+    commitment_builder
+        .machine_argument(module.identities.text(worker_identity).unwrap())
+        .unwrap();
+    let spec_commitment = commitment_builder.finish();
+    wrapper_decl.specialization = Some(terminal_psi::CheckedMachineSpecialization {
+        capture: None,
+        template_entry: NominalDeclarationIdentity::new(wrapper_identity),
+        template: NominalDeclarationIdentity::new(wrapper_identity),
+        template_callable: wrapper_callable,
+        template_semantic_declaration: wrapper_identity,
+        commitment: spec_commitment,
+    });
+    let blocking_dep = ContractDependency {
+        concrete: false,
+        parameters: vec![0],
+    };
+    let trap_dep = ContractDependency {
+        concrete: true,
+        parameters: Vec::new(),
+    };
+    let abort_dep = ContractDependency {
+        concrete: false,
+        parameters: vec![0],
+    };
+    let template_commitment = terminal_psi::closed_reach_template_commitment(
+        [8; 32],
+        telescope.iter(),
+        &false.into(),
+        &blocking_dep,
+        &[trap_dep.clone(), abort_dep.clone()],
+        &false.into(),
+        &None,
+        |_| None,
+        |_, _| Err("unused"),
+    )
+    .unwrap();
+    wrapper.closed_reach_application = Some(ClosedReachApplication {
+        template_identity: wrapper_identity,
+        template_base_commitment: [8; 32],
+        template_commitment,
+        suspension_dependency: false.into(),
+        blocking_dependency: blocking_dep,
+        crash_dependencies: [trap_dep, abort_dep],
+        termination_dependency: false.into(),
+        write_frame_dependency: None,
+        specialization_commitment: spec_commitment,
+        parameter_kinds: vec![3],
+        telescope,
+        capture: None,
+        reach_dependency: Default::default(),
+        calls: Vec::new(),
+        forwarded_calls: Vec::new(),
+        forwarded_boundary_calls: vec![ClosedForwardedBoundaryCall {
+            site: CallSite::Operation(call_op),
+            boundary: boundary_id,
+            bindings: vec![(0, 0)],
+        }],
+    });
+    module.machines.push(worker);
+    module.machines.push(wrapper);
+
+    // Positive roundtrip with operational_dependencies and forwarded_boundary_calls.
+    let encoded = encode_module(&module).unwrap();
+    assert_eq!(decode_module(&encoded).unwrap(), module);
+
+    // Negative 1: concrete=true combined with non-empty parameters.
+    let mut both = module.clone();
+    both.interfaces.boundary_machines[0]
+        .declaration
+        .as_mut()
+        .unwrap()
+        .operational_dependencies
+        .as_mut()
+        .unwrap()[1] = ContractDependency {
+        concrete: true,
+        parameters: vec![0],
+    };
+    assert!(decode_module(&encode_raw(&both).unwrap()).is_err());
+
+    // Negative 2: duplicate / unsorted parameters.
+    let mut dup = module.clone();
+    dup.interfaces.boundary_machines[0]
+        .declaration
+        .as_mut()
+        .unwrap()
+        .operational_dependencies
+        .as_mut()
+        .unwrap()[1]
+        .parameters = vec![0, 0];
+    assert!(decode_module(&encode_raw(&dup).unwrap()).is_err());
+
+    // Negative 3: parameter index out of range of method_arguments.
+    let mut oob = module.clone();
+    oob.interfaces.boundary_machines[0]
+        .declaration
+        .as_mut()
+        .unwrap()
+        .operational_dependencies
+        .as_mut()
+        .unwrap()[1]
+        .parameters = vec![1];
+    assert!(decode_module(&encode_raw(&oob).unwrap()).is_err());
+
+    // Negative 4: concrete=true for blocking while boundary does not publish blocking.
+    let mut mismatch = module.clone();
+    mismatch.interfaces.boundary_machines[0]
+        .declaration
+        .as_mut()
+        .unwrap()
+        .operational_dependencies
+        .as_mut()
+        .unwrap()[1] = ContractDependency {
+        concrete: true,
+        parameters: Vec::new(),
+    };
+    assert!(decode_module(&encode_raw(&mismatch).unwrap()).is_err());
+
+    // Negative 5: forwarded_boundary_calls references a boundary without operational_dependencies.
+    let mut forged = module.clone();
+    forged.interfaces.boundary_machines[0]
+        .declaration
+        .as_mut()
+        .unwrap()
+        .operational_dependencies = None;
+    assert!(decode_module(&encode_raw(&forged).unwrap()).is_err());
 }

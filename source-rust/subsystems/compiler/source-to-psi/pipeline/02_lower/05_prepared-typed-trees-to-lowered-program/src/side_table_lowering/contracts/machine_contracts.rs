@@ -11,6 +11,29 @@ pub(crate) fn lower_machine_contracts(
     state: Option<&State>,
     signature: &mut Signature,
 ) -> Checked<()> {
+    lower_machine_contracts_with_signatures(
+        context,
+        None,
+        machine_id,
+        conformance,
+        spec_type_args,
+        machine_decl,
+        state,
+        signature,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lower_machine_contracts_with_signatures(
+    context: &mut SideTableContext<'_>,
+    signatures: Option<&arena::IdTable<MachineId, Signature>>,
+    machine_id: MachineId,
+    conformance: Option<syntax_trees::item::ItemHandle>,
+    spec_type_args: &[u32],
+    machine_decl: &Machine,
+    state: Option<&State>,
+    signature: &mut Signature,
+) -> Checked<()> {
     let enclosing_conf_type_params = enclosing_conformance_type_parameters(context, machine_decl);
     let has_type_params = super::super::declarations::needs_static_arguments(context, machine_decl)
         || enclosing_conf_type_params.is_some_and(|params| !params.is_empty());
@@ -480,7 +503,43 @@ pub(crate) fn lower_machine_contracts(
                     },
                 )?;
             }
+            CapabilityContractKind::CallbackDelegation { .. } => {}
         }
+    }
+
+    if machine_decl.boundary && !spec_type_args.is_empty() {
+        let mut all_contracts: Vec<CapabilityContract> = context
+            .syntax
+            .items
+            .capability_contracts(machine_decl.contracts)
+            .to_vec();
+        if let Some(state_node) = state {
+            all_contracts.extend(
+                context
+                    .syntax
+                    .items
+                    .capability_contracts(state_node.contracts)
+                    .iter()
+                    .cloned(),
+            );
+        }
+        let type_param_names: Vec<&str> = context
+            .syntax
+            .items
+            .type_parameters(machine_decl.type_parameters)
+            .iter()
+            .map(|param| param.name.as_str(context.syntax))
+            .collect();
+        context.last_boundary_delegation = apply_boundary_delegations(
+            context,
+            signatures,
+            &type_param_names,
+            spec_type_args,
+            &all_contracts,
+            &requires_scope,
+            signature,
+            &mut authored_crash_routes,
+        )?;
     }
 
     if !authored_crash_routes.is_empty() {
@@ -1111,6 +1170,29 @@ pub(crate) fn lower_state_signature_contracts(
     signature: &mut Signature,
     boundary_text: Option<&mut (Vec<String>, Vec<crate::ClauseText>)>,
 ) -> Checked<Vec<Option<usize>>> {
+    lower_state_signature_contracts_with_signatures(
+        context,
+        None,
+        &[],
+        machine_id,
+        spec_type_args,
+        state_sig_handle,
+        signature,
+        boundary_text,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lower_state_signature_contracts_with_signatures(
+    context: &mut SideTableContext<'_>,
+    signatures: Option<&arena::IdTable<MachineId, Signature>>,
+    type_param_names: &[&str],
+    machine_id: MachineId,
+    spec_type_args: &[u32],
+    state_sig_handle: StateSignatureHandle,
+    signature: &mut Signature,
+    boundary_text: Option<&mut (Vec<String>, Vec<crate::ClauseText>)>,
+) -> Checked<Vec<Option<usize>>> {
     let state_sig = context.syntax.items.state_signature(state_sig_handle);
     let contracts: Vec<CapabilityContract> = context
         .syntax
@@ -1258,7 +1340,31 @@ pub(crate) fn lower_state_signature_contracts(
                     &mut ensures_clauses,
                 )?;
             }
+            CapabilityContractKind::CallbackDelegation { .. } => {}
         }
+    }
+    if !spec_type_args.is_empty() && !type_param_names.is_empty() {
+        let all_contracts: Vec<CapabilityContract> = context
+            .syntax
+            .items
+            .capability_contracts(
+                context
+                    .syntax
+                    .items
+                    .state_signature(state_sig_handle)
+                    .contracts,
+            )
+            .to_vec();
+        context.last_boundary_delegation = apply_boundary_delegations(
+            context,
+            signatures,
+            type_param_names,
+            spec_type_args,
+            &all_contracts,
+            &requires_scope,
+            signature,
+            &mut authored_crash_routes,
+        )?;
     }
     if !authored_crash_routes.is_empty() {
         authored_crash_routes.sort_by_key(|bucket| bucket.cause);
