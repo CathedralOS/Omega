@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // 1:1 port of home_assignment/compute/research/solver.rs:
 // whole-lifetime home-assignment problem validation, exact assignment scoring,
 // Maximum Cardinality Search (MCS) chordality + treewidth bounds, and
@@ -70,12 +72,10 @@ public data ExactSolverWorkspace {
     order_domains: [u64; 32];
     domain_rank: [u64; 32];
     candidate_offsets: [u64; 33];
-    candidate_views: [u64; 2048];
     earlier_disjoint_mask: [u64; 32];
     earlier_overwrites_mask: [u64; 32];
     earlier_overwritten_by_mask: [u64; 32];
     copy_offsets: [u64; 33];
-    copy_peers: [u64; 128];
     // Iterative DFS stack state (depth 0..=32)
     best_homes: [u64; 32];
     assigned_homes: [u64; 32];
@@ -791,28 +791,30 @@ machine insert_candidate_view_loop(
     insert_view: u64,
     insert_saved_len: u64,
     cursor_index: u64,
-    workspace: @mutable ExactSolverWorkspace
+    workspace: @mutable ExactSolverWorkspace,
+    candidate_views: @mutable [u64]
 ) -> u64
     requires start_offset <= cursor_index && cursor_index < 2048u64
+        requires candidate_views.length == 2048u64
     terminates by cursor_index - start_offset {
     match cursor_index == start_offset {
         true -> {
-            workspace.candidate_views[start_offset] = insert_view;
+            candidate_views[start_offset] = insert_view;
             start_offset
         },
         false -> {
-            let prev_view: u64 = workspace.candidate_views[cursor_index - 1u64];
+            let prev_view: u64 = candidate_views[cursor_index - 1u64];
             let prev_saved_len: u64 = match prev_view < MAX_SOLVER_VIEWS {
                 true -> popcount_u64(problem.views[prev_view].saved_mask),
                 false -> 0u64
             };
             match prev_saved_len > insert_saved_len {
                 true -> {
-                    workspace.candidate_views[cursor_index] = prev_view;
-                    insert_candidate_view_loop(problem, start_offset, insert_view, insert_saved_len, cursor_index - 1u64, workspace)
+                    candidate_views[cursor_index] = prev_view;
+                    insert_candidate_view_loop(problem, start_offset, insert_view, insert_saved_len, cursor_index - 1u64, workspace, candidate_views)
                 },
                 false -> {
-                    workspace.candidate_views[cursor_index] = insert_view;
+                    candidate_views[cursor_index] = insert_view;
                     cursor_index
                 }
             }
@@ -828,9 +830,11 @@ machine collect_domain_candidates_loop(
     write_cursor: @mutable u64,
     common_saved: @mutable u64,
     has_first: @mutable bool8,
-    workspace: @mutable ExactSolverWorkspace
+    workspace: @mutable ExactSolverWorkspace,
+    candidate_views: @mutable [u64]
 ) -> u64
     requires view_index <= MAX_SOLVER_VIEWS
+        requires candidate_views.length == 2048u64
     terminates by MAX_SOLVER_VIEWS - view_index {
     match view_index < problem.view_count && view_index < MAX_SOLVER_VIEWS {
         false -> $write_cursor,
@@ -850,7 +854,7 @@ machine collect_domain_candidates_loop(
                     let cur: u64 = $write_cursor;
                     match start_offset <= cur && cur < 2048u64 {
                         true -> {
-                            _ = insert_candidate_view_loop(problem, start_offset, view_index, popcount_u64(saved_m), cur, workspace);
+                            _ = insert_candidate_view_loop(problem, start_offset, view_index, popcount_u64(saved_m), cur, workspace, candidate_views);
                             $write_cursor = cur + 1u64;
                         },
                         false -> {}
@@ -858,7 +862,7 @@ machine collect_domain_candidates_loop(
                 },
                 false -> {}
             };
-            collect_domain_candidates_loop(problem, domain_mask, start_offset, view_index + 1u64, write_cursor, common_saved, has_first, workspace)
+            collect_domain_candidates_loop(problem, domain_mask, start_offset, view_index + 1u64, write_cursor, common_saved, has_first, workspace, candidate_views)
         }
     }
 }
@@ -868,9 +872,11 @@ machine build_ranked_candidates_loop(
     pos_index: u64,
     write_cursor: @mutable u64,
     forced_saved_mask: @mutable u64,
-    workspace: @mutable ExactSolverWorkspace
+    workspace: @mutable ExactSolverWorkspace,
+    candidate_views: @mutable [u64]
 ) -> u64
     requires pos_index <= MAX_SOLVER_DOMAINS
+        requires candidate_views.length == 2048u64
     terminates by MAX_SOLVER_DOMAINS - pos_index {
     match pos_index < problem.domain_count && pos_index < MAX_SOLVER_DOMAINS {
         false -> {
@@ -894,7 +900,7 @@ machine build_ranked_candidates_loop(
                         write_cursor,
                         @mutable common_saved,
                         @mutable has_first,
-                        workspace
+                        workspace, candidate_views
                     );
                     match has_first {
                         true -> {
@@ -905,7 +911,7 @@ machine build_ranked_candidates_loop(
                 },
                 false -> {}
             };
-            build_ranked_candidates_loop(problem, pos_index + 1u64, write_cursor, forced_saved_mask, workspace)
+            build_ranked_candidates_loop(problem, pos_index + 1u64, write_cursor, forced_saved_mask, workspace, candidate_views)
         }
     }
 }
@@ -978,9 +984,11 @@ machine collect_copies_for_later_loop(
     target_later: u64,
     edge_index: u64,
     write_cursor: @mutable u64,
-    workspace: @mutable ExactSolverWorkspace
+    workspace: @mutable ExactSolverWorkspace,
+    copy_peers: @mutable [u64]
 ) -> u64
     requires edge_index <= MAX_SOLVER_EDGES
+        requires copy_peers.length == 128u64
     terminates by MAX_SOLVER_EDGES - edge_index {
     match edge_index < problem.copies_len && edge_index < MAX_SOLVER_EDGES {
         false -> $write_cursor,
@@ -999,13 +1007,16 @@ machine collect_copies_for_later_loop(
                         true -> right,
                         false -> left
                     };
-                    let shared_views: bool8 = (problem.domain_masks[earlier] & problem.domain_masks[later]) != 0u64;
+                    let shared_views: bool8 = match earlier < MAX_SOLVER_DOMAINS && later < MAX_SOLVER_DOMAINS {
+                        true -> (problem.domain_masks[earlier] & problem.domain_masks[later]) != 0u64,
+                        false -> false
+                    };
                     match later == target_later && earlier != later && shared_views {
                         true -> {
                             let cur: u64 = $write_cursor;
                             match cur < MAX_SOLVER_EDGES {
                                 true -> {
-                                    workspace.copy_peers[cur] = earlier;
+                                    copy_peers[cur] = earlier;
                                     $write_cursor = cur + 1u64;
                                 },
                                 false -> {}
@@ -1016,7 +1027,7 @@ machine collect_copies_for_later_loop(
                 },
                 false -> {}
             };
-            collect_copies_for_later_loop(problem, target_later, edge_index + 1u64, write_cursor, workspace)
+            collect_copies_for_later_loop(problem, target_later, edge_index + 1u64, write_cursor, workspace, copy_peers)
         }
     }
 }
@@ -1049,9 +1060,11 @@ machine build_copy_csr_loop(
     problem: @SolverProblem,
     domain_index: u64,
     write_cursor: @mutable u64,
-    workspace: @mutable ExactSolverWorkspace
+    workspace: @mutable ExactSolverWorkspace,
+    copy_peers: @mutable [u64]
 ) -> u64
     requires domain_index <= MAX_SOLVER_DOMAINS
+        requires copy_peers.length == 128u64
     terminates by MAX_SOLVER_DOMAINS - domain_index {
     match domain_index < problem.domain_count && domain_index < MAX_SOLVER_DOMAINS {
         false -> {
@@ -1060,8 +1073,8 @@ machine build_copy_csr_loop(
         },
         true -> {
             workspace.copy_offsets[domain_index] = $write_cursor;
-            _ = collect_copies_for_later_loop(problem, domain_index, 0u64, write_cursor, workspace);
-            build_copy_csr_loop(problem, domain_index + 1u64, write_cursor, workspace)
+            _ = collect_copies_for_later_loop(problem, domain_index, 0u64, write_cursor, workspace, copy_peers);
+            build_copy_csr_loop(problem, domain_index + 1u64, write_cursor, workspace, copy_peers)
         }
     }
 }
@@ -1126,17 +1139,19 @@ machine candidate_conflicts_with_earlier_loop(
 
 machine count_extra_broken_copies_loop(
     workspace: @ExactSolverWorkspace,
+    copy_peers: @[u64],
     candidate_view_id: u64,
     copy_cursor: u64,
     copy_end: u64,
     extra_broken: u64
 ) -> u64
     requires copy_cursor <= copy_end && copy_end <= MAX_SOLVER_EDGES && extra_broken <= copy_cursor
+        requires copy_peers.length == 128u64
     terminates by copy_end - copy_cursor {
     match copy_cursor < copy_end {
         false -> extra_broken,
         true -> {
-            let peer_dom: u64 = workspace.copy_peers[copy_cursor];
+            let peer_dom: u64 = copy_peers[copy_cursor];
             let next_broken: u64 = match peer_dom < MAX_SOLVER_DOMAINS {
                 true ->
                     match workspace.assigned_homes[peer_dom] != candidate_view_id {
@@ -1145,7 +1160,7 @@ machine count_extra_broken_copies_loop(
                     },
                 false -> extra_broken
             };
-            count_extra_broken_copies_loop(workspace, candidate_view_id, copy_cursor + 1u64, copy_end, next_broken)
+            count_extra_broken_copies_loop(workspace, copy_peers, candidate_view_id, copy_cursor + 1u64, copy_end, next_broken)
         }
     }
 }
@@ -1161,9 +1176,12 @@ machine branch_and_bound_loop(
     best_broken: @mutable u64,
     trials: @mutable u64,
     budget_hit: @mutable bool8,
-    workspace: @mutable ExactSolverWorkspace
+    workspace: @mutable ExactSolverWorkspace,
+    candidate_views: @[u64],
+    copy_peers: @[u64]
 ) -> u64
     requires depth <= problem.domain_count && problem.domain_count <= MAX_SOLVER_DOMAINS
+        requires candidate_views.length == 2048u64 && copy_peers.length == 128u64
     terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> {
@@ -1190,7 +1208,7 @@ machine branch_and_bound_loop(
                                 best_broken,
                                 trials,
                                 budget_hit,
-                                workspace
+                                workspace, candidate_views, copy_peers
                             )
                     },
                 false ->
@@ -1213,7 +1231,7 @@ machine branch_and_bound_loop(
                                         best_broken,
                                         trials,
                                         budget_hit,
-                                        workspace
+                                        workspace, candidate_views, copy_peers
                                     )
                             }
                         },
@@ -1235,7 +1253,7 @@ machine branch_and_bound_loop(
                                                 best_broken,
                                                 trials,
                                                 budget_hit,
-                                                workspace
+                                                workspace, candidate_views, copy_peers
                                             )
                                     },
                                 false ->
@@ -1248,7 +1266,7 @@ machine branch_and_bound_loop(
                                             $trials = $trials + 1u64;
                                             workspace.stack_next_cand[depth] = cand_idx + 1u64;
                                             let dom: u64 = workspace.order_domains[depth];
-                                            let cand_view_id: u64 = workspace.candidate_views[cand_idx];
+                                            let cand_view_id: u64 = candidate_views[cand_idx];
                                             let valid_ids: bool8 = dom < MAX_SOLVER_DOMAINS && cand_view_id < MAX_SOLVER_VIEWS;
                                             match !valid_ids {
                                                 true ->
@@ -1262,7 +1280,7 @@ machine branch_and_bound_loop(
                                                         best_broken,
                                                         trials,
                                                         budget_hit,
-                                                        workspace
+                                                        workspace, candidate_views, copy_peers
                                                     ),
                                                 false -> {
                                                     workspace.assigned_homes[dom] = cand_view_id;
@@ -1288,13 +1306,13 @@ machine branch_and_bound_loop(
                                                                 best_broken,
                                                                 trials,
                                                                 budget_hit,
-                                                                workspace
+                                                                workspace, candidate_views, copy_peers
                                                             ),
                                                         false -> {
                                                             let c_start: u64 = workspace.copy_offsets[dom];
                                                             let c_end: u64 = workspace.copy_offsets[dom + 1u64];
                                                             let extra: u64 = match c_start <= c_end && c_end <= MAX_SOLVER_EDGES {
-                                                                true -> count_extra_broken_copies_loop(workspace, cand_view_id, c_start, c_end, 0u64),
+                                                                true -> count_extra_broken_copies_loop(workspace, copy_peers, cand_view_id, c_start, c_end, 0u64),
                                                                 false -> 0u64
                                                             };
                                                             let next_depth: u64 = depth + 1u64;
@@ -1315,7 +1333,7 @@ machine branch_and_bound_loop(
                                                                 best_broken,
                                                                 trials,
                                                                 budget_hit,
-                                                                workspace
+                                                                workspace, candidate_views, copy_peers
                                                             )
                                                         }
                                                     }
@@ -1336,7 +1354,56 @@ public machine solve_exact_homes(
     problem: @SolverProblem,
     max_trials: u64,
     workspace: @mutable ExactSolverWorkspace
-) -> SolveResult {
+) -> SolveResult
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u64>(1u64) {
+        |dyn|::CreateOutcome::Failed -> SolveResult { status: SOLVER_STATUS_UNSUPPORTED, has_optimum: false, saved_count: 0u64, broken_copies: 0u64, trials: 0u64 },
+        |dyn|::CreateOutcome::Ok { buffer as cv_raw } ->
+            match |dyn|::resize_zeroed::<u64>(move cv_raw, 2048u64) {
+                |dyn|::GrowOutcome::Failed { buffer as cv_kept } -> {
+                    |dyn|::release::<u64>(move cv_kept);
+                    SolveResult { status: SOLVER_STATUS_UNSUPPORTED, has_optimum: false, saved_count: 0u64, broken_copies: 0u64, trials: 0u64 }
+                },
+                |dyn|::GrowOutcome::Ok { buffer as cv_ok } ->
+                    match |dyn|::allocate::<u64>(1u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u64>(move cv_ok);
+                            SolveResult { status: SOLVER_STATUS_UNSUPPORTED, has_optimum: false, saved_count: 0u64, broken_copies: 0u64, trials: 0u64 }
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as cp_raw } ->
+                            match |dyn|::resize_zeroed::<u64>(move cp_raw, 128u64) {
+                                |dyn|::GrowOutcome::Failed { buffer as cp_kept } -> {
+                                    |dyn|::release::<u64>(move cp_kept);
+                                    |dyn|::release::<u64>(move cv_ok);
+                                    SolveResult { status: SOLVER_STATUS_UNSUPPORTED, has_optimum: false, saved_count: 0u64, broken_copies: 0u64, trials: 0u64 }
+                                },
+                                |dyn|::GrowOutcome::Ok { buffer as cp_ok } -> {
+                                    mutable cv_buf: |dyn|::DynamicBuffer<u64> = move cv_ok;
+                                    mutable cp_buf: |dyn|::DynamicBuffer<u64> = move cp_ok;
+                                    let s_cv: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable cv_buf);
+                                    let s_cp: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable cp_buf);
+                                    let res: SolveResult = match s_cv.length == 2048u64 && s_cp.length == 128u64 {
+                                        false -> SolveResult { status: SOLVER_STATUS_UNSUPPORTED, has_optimum: false, saved_count: 0u64, broken_copies: 0u64, trials: 0u64 },
+                                        true -> solve_exact_homes_with_bufs(problem, max_trials, workspace, s_cv, s_cp)
+                                    };
+                                    |dyn|::release::<u64>(move cp_buf);
+                                    |dyn|::release::<u64>(move cv_buf);
+                                    res
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine solve_exact_homes_with_bufs(
+    problem: @SolverProblem,
+    max_trials: u64,
+    workspace: @mutable ExactSolverWorkspace,
+    candidate_views: @mutable [u64],
+    copy_peers: @mutable [u64]
+) -> SolveResult
+    requires candidate_views.length == 2048u64 && copy_peers.length == 128u64 {
     match problem.domain_count > MAX_SOLVER_DOMAINS || !problem_is_valid(problem) {
         true -> SolveResult {
                 status: SOLVER_STATUS_UNSUPPORTED,
@@ -1363,12 +1430,12 @@ public machine solve_exact_homes(
                     _ = sort_order_domains_loop(problem, 0u64, workspace);
                     mutable cand_cursor: u64 = 0u64;
                     mutable forced_saved_mask: u64 = 0u64;
-                    _ = build_ranked_candidates_loop(problem, 0u64, @mutable cand_cursor, @mutable forced_saved_mask, workspace);
+                    _ = build_ranked_candidates_loop(problem, 0u64, @mutable cand_cursor, @mutable forced_saved_mask, workspace, candidate_views);
                     _ = split_interference_loop(problem, 0u64, workspace);
                     _ = split_early_loop(problem, 0u64, workspace);
                     let unavoidable: u64 = count_unavoidable_copies_loop(problem, 0u64, 0u64);
                     mutable copy_cursor: u64 = 0u64;
-                    _ = build_copy_csr_loop(problem, 0u64, @mutable copy_cursor, workspace);
+                    _ = build_copy_csr_loop(problem, 0u64, @mutable copy_cursor, workspace, copy_peers);
 
                     workspace.stack_next_cand[0u64] = workspace.candidate_offsets[0u64];
                     workspace.stack_saved_mask[0u64] = forced_saved_mask;
@@ -1396,7 +1463,7 @@ public machine solve_exact_homes(
                         @mutable best_broken,
                         @mutable trials,
                         @mutable budget_hit,
-                        workspace
+                        workspace, candidate_views, copy_peers
                     );
                     match budget_hit {
                         true -> SolveResult {

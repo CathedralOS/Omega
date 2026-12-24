@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 
@@ -30,19 +32,6 @@ public machine branch_targets(
     result
 }
 
-// An unconditional transfer belongs at the end of the predecessor.
-// Conditional transfers execute only on their own continuation.
-public machine emit(
-    bindings: @|ir|::ScalarBindings,
-    original: |ir|::AbstractTerminatorEntry,
-    targets: |ir|::AbstractTerminatorEntry,
-    temp: u64,
-    defined: @[bool8],
-    program: @mutable |selected|::SelectedInstructionProgram
-) -> bool8 {
-    emit_slice(@bindings.rows[..], bindings.count, original, targets, temp, defined, program)
-}
-
 public machine emit_slice(
     binding_rows: @[|ir|::ScalarBinding],
     binding_count: u64,
@@ -51,7 +40,8 @@ public machine emit_slice(
     temp: u64,
     defined: @[bool8],
     program: @mutable |selected|::SelectedInstructionProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let edges: |ir|::ScalarSuccessors = original.scalar_edges;
     let end: u64 = program.block_count;
     transition {
@@ -75,7 +65,8 @@ machine transfer(
     temp: u64,
     defined: @[bool8],
     program: @mutable |selected|::SelectedInstructionProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let before: u64 = program.instruction_count;
     let slot: u64 = program.block_count;
     let end: u64 = binding_count;
@@ -116,11 +107,6 @@ machine transfer(
     }
 }
 
-data Snapshots {
-    last_read: [u64; |selected|::MAX_SELECTED_VREGS];
-    saved: [u64; |selected|::MAX_SELECTED_VREGS];
-}
-
 // Preserve the old value of a parameter only when a later assignment
 // reads it. Every use of that old value shares one snapshot.
 machine parallel_copy(
@@ -128,18 +114,55 @@ machine parallel_copy(
     temp: u64,
     defined: @[bool8],
     program: @mutable |selected|::SelectedInstructionProgram
-) -> bool8 {
-    mutable state: Snapshots = Snapshots { .. };
-    last_reads(pairs, 0, temp, defined, @mutable state) && copies(pairs, 0, temp, @mutable state, program)
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<u64>(1u64) {
+        |dyn|::CreateOutcome::Failed -> false,
+        |dyn|::CreateOutcome::Ok { buffer as lr_raw } ->
+            match |dyn|::resize_zeroed::<u64>(move lr_raw, |selected|::MAX_SELECTED_VREGS) {
+                |dyn|::GrowOutcome::Failed { buffer as lr_kept } -> {
+                    |dyn|::release::<u64>(move lr_kept);
+                    false
+                },
+                |dyn|::GrowOutcome::Ok { buffer as lr_ok } ->
+                    match |dyn|::allocate::<u64>(1u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u64>(move lr_ok);
+                            false
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as sv_raw } ->
+                            match |dyn|::resize_zeroed::<u64>(move sv_raw, |selected|::MAX_SELECTED_VREGS) {
+                                |dyn|::GrowOutcome::Failed { buffer as sv_kept } -> {
+                                    |dyn|::release::<u64>(move sv_kept);
+                                    |dyn|::release::<u64>(move lr_ok);
+                                    false
+                                },
+                                |dyn|::GrowOutcome::Ok { buffer as sv_ok } -> {
+                                    mutable lr_buf: |dyn|::DynamicBuffer<u64> = move lr_ok;
+                                    mutable sv_buf: |dyn|::DynamicBuffer<u64> = move sv_ok;
+                                    let lr_s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable lr_buf);
+                                    let sv_s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable sv_buf);
+                                    let ok: bool8 = match lr_s.length == |selected|::MAX_SELECTED_VREGS && sv_s.length == |selected|::MAX_SELECTED_VREGS {
+                                        false -> false,
+                                        true -> last_reads(pairs, 0, temp, defined, lr_s) && copies(pairs, 0, temp, lr_s, sv_s, program)
+                                    };
+                                    |dyn|::release::<u64>(move sv_buf);
+                                    |dyn|::release::<u64>(move lr_buf);
+                                    ok
+                                }
+                            }
+                    }
+            }
+    }
 
     machine last_reads(
         rows: @[|ir|::ScalarBinding],
         i: u64,
         limit: u64,
         available: @[bool8],
-        scratch: @mutable Snapshots
+        last_read: @mutable [u64]
     ) -> bool8
-        requires i <= rows.length
+        requires last_read.length == |selected|::MAX_SELECTED_VREGS && i <= rows.length
         terminates by rows.length - i {
         transition i < rows.length {
             false -> true,
@@ -150,8 +173,8 @@ machine parallel_copy(
                         && available[src] {
                     false -> false,
                     true -> {
-                        scratch.last_read[src] = i;
-                        last_reads(rows, i + 1, limit, available, scratch)
+                        last_read[src] = i;
+                        last_reads(rows, i + 1, limit, available, last_read)
                     }
                 }
             }
@@ -162,10 +185,11 @@ machine parallel_copy(
         rows: @[|ir|::ScalarBinding],
         i: u64,
         next: u64,
-        scratch: @mutable Snapshots,
+        last_read: @[u64],
+        saved_slots: @mutable [u64],
         out: @mutable |selected|::SelectedInstructionProgram
     ) -> bool8
-        requires i <= rows.length
+        requires last_read.length == |selected|::MAX_SELECTED_VREGS && saved_slots.length == |selected|::MAX_SELECTED_VREGS && i <= rows.length
         terminates by rows.length - i {
         transition i < rows.length {
             false -> true,
@@ -174,24 +198,24 @@ machine parallel_copy(
                 let dst: u64 = rows[i].parameter as u64;
                 transition {
                     src >= |selected|::MAX_SELECTED_VREGS || dst >= |selected|::MAX_SELECTED_VREGS -> false,
-                    src == dst -> copies(rows, i + 1, next, scratch, out),
+                    src == dst -> copies(rows, i + 1, next, last_read, saved_slots, out),
                     _ -> {
-                        let saved: u64 = scratch.saved[src];
+                        let saved: u64 = saved_slots[src];
                         let from: u64 = match saved == 0 {
                             true -> src,
                             false -> saved
                         };
                         transition {
-                            scratch.last_read[dst] <= i -> {
+                            last_read[dst] <= i -> {
                                 transition emit_copy(out, from, dst) {
                                     false -> false,
-                                    true -> copies(rows, i + 1, next, scratch, out)
+                                    true -> copies(rows, i + 1, next, last_read, saved_slots, out)
                                 }
                             },
                             next >= |selected|::MAX_SELECTED_VREGS || !emit_copy(out, dst, next) || !emit_copy(out, from, dst) -> false,
                             _ -> {
-                                scratch.saved[dst] = next;
-                                copies(rows, i + 1, next + 1, scratch, out)
+                                saved_slots[dst] = next;
+                                copies(rows, i + 1, next + 1, last_read, saved_slots, out)
                             }
                         }
                     }
