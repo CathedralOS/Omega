@@ -118,9 +118,18 @@ public machine call_preserves_field(
     protected_field: u64
 ) -> bool8 {
     let callee: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
-    transition call.op == |ir|::OP_CALL && callee > 0u64 && callee <= (program.machine_count as u64) && callee <= program.machines.length {
-        false -> false,
-        true -> {
+    transition {
+        call.op == |ir|::OP_BOUNDARY_CALL -> {
+            let arg_start: u64 = call.arg_b as u64;
+            let arg_count: u64 = call.imm_u64;
+            let live_args: u64 = program.arg_count as u64;
+            transition arg_start <= program.args.length && arg_count <= program.args.length - arg_start && live_args <= program.args.length && arg_start <= live_args
+                    && arg_count <= live_args - arg_start {
+                false -> false,
+                true -> check_boundary_args(program, facts, call, protected_local, protected_field, 0u64, arg_count)
+            }
+        },
+        call.op == |ir|::OP_CALL && callee > 0u64 && callee <= (program.machine_count as u64) && callee <= program.machines.length -> {
             let target: |ir|::LoweredMachine = program.machines[callee - 1u64];
             let start: u64 = target.param_start as u64;
             let count: u64 = target.param_count as u64;
@@ -129,6 +138,58 @@ public machine call_preserves_field(
                     && start <= live && count <= live - start && (count == 0 || (target.param_start == target.local_start && target.param_count <= target.local_count)) {
                 false -> false,
                 true -> check_params(program, facts, call, protected_local, protected_field, start, 0u64, count)
+            }
+        },
+        _ -> false
+    }
+
+    machine check_boundary_args(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        call: |ir|::LoweredInst,
+        protected_local: u32,
+        protected_field: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> true,
+            true -> {
+                let index: u64 = (call.arg_b as u64) +| offset;
+                transition index >= program.args.length || index >= (program.arg_count as u64) {
+                    true -> false,
+                    false -> {
+                        let arg_val: u32 = program.args[index];
+                        let aid: u64 = arg_val as u64;
+                        transition aid == 0u64 || aid >(program.inst_count as u64) || aid > program.insts.length {
+                            true -> false,
+                            false -> {
+                                let arg_ty: u32 = program.insts[aid - 1u64].type_id as u32;
+                                let kind: u8 = |types|::type_kind(@facts.pool, arg_ty);
+                                let shared_or_value: bool8 = match {
+                                    kind == |types|::TY_KIND_REFERENCE -> |types|::type_data_b(@facts.pool, arg_ty) == |types|::REF_ACCESS_SHARED,
+                                    kind == |types|::TY_KIND_UNIT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_NEVER || kind == |types|::TY_KIND_STR ->
+                                        true,
+                                    kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_FLOAT || kind == |types|::TY_KIND_POLICY_INTEGER || kind == |types|::TY_KIND_CONST_INTEGER ->
+                                        true,
+                                    kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_TUPLE || kind == |types|::TY_KIND_GENERIC_INSTANCE || kind == |types|::TY_KIND_MACHINE ->
+                                        true,
+                                    _ -> false
+                                };
+                                let separate: bool8 = !shared_or_value && protected_local != 0u32 && kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
+                                    @facts.pool,
+                                    arg_ty
+                                ) == |types|::REF_ACCESS_MUTABLE && separate_input(program, facts, call, offset, arg_ty, protected_local, protected_field);
+                                transition shared_or_value || separate {
+                                    false -> false,
+                                    true -> check_boundary_args(program, facts, call, protected_local, protected_field, offset + 1u64, count)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -313,7 +374,7 @@ machine effect_preserves_field(
             true,
         write.op == |ir|::OP_BORROW && (write.arg_b == |types|::REF_ACCESS_SHARED || disjoint_target) -> true,
         write.op == |ir|::OP_COLLECTION_WINDOW && (shared_window || disjoint_target) -> true,
-        write.op == |ir|::OP_CALL && call_preserves_field(program, facts, write, local, field) -> true,
+        (write.op == |ir|::OP_CALL || write.op == |ir|::OP_BOUNDARY_CALL) && call_preserves_field(program, facts, write, local, field) -> true,
         write.op == |ir|::OP_STORE_LOCAL && write.arg_a != local && write.arg_a > 0u32 && ((write.arg_a as u64) -| 1u64) < program.locals.length && program.locals[(write.arg_a as u64) -| 1u64].type_id == write.type_id ->
             true,
         (write.op == |ir|::OP_FIELD_WRITE || write.op == |ir|::OP_INDEX_WRITE) && disjoint_target -> true,
