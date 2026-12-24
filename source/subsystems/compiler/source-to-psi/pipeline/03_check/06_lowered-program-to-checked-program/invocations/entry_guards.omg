@@ -1093,8 +1093,19 @@ public machine admits(
                     negative
                 )) || (upper_prefix == 0 && guard.carrier == |types|::TYPE_U64 && lower.field != 0 && upper.field != 0 && !lower.is_length && !upper.is_length
                     && ((lower.local == upper.local && (call_result_record_peer_order_holds(program, facts, call, lower, upper, branches, positive, negative)
-                    || record_peer_order_holds(program, facts, history, verdict, caller_machine_idx, call, lower, upper, branches, positive, negative)))
-                    || cross_record_field_order_holds(program, caller_machine_idx, call, lower, upper))),
+                    || record_peer_order_holds(program, facts, history, verdict, caller_machine_idx, call, lower, upper, branches, positive, negative)
+                    || |result_field_limit|::argument_peer_bound(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    caller_machine_idx,
+                    block,
+                    block_local,
+                    actual(program, call, lower),
+                    lower.field,
+                    upper.field
+                ))) || cross_record_field_order_holds(program, caller_machine_idx, call, lower, upper))),
             |ir|::ScalarGuard::LengthBound { value, collection } if collection.field == 0 ->
                 guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && (|result_field_limit|::argument_bound(
                     program,
