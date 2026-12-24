@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use engine_test.omg as etest;
+use spec_compliance_test.omg as spec_tests;
 use installed_providers_test.omg as installed;
 use callable_dispatch_test.omg as computed;
 use record_requests_test.omg as request_tests;
@@ -32,6 +33,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/structural/element-views" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "host/native-worker" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/structural/scalar-array-init-loans" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "memory/memory-references" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "embedding/boundary-effects" }));
     _ = builder.tests.group::<|vtest|::ValueTests::run>();
     // Storage-only fixtures do not reach the numeric host operations used by
     // engine execution. Give them a separate test product and binding set.
@@ -45,6 +48,7 @@ machine build(
     let contents_tests: TestGroup = builder.tests.group::<|contents|::InitialContentsTests::run, |etest|::with_engine_bufs>();
     TestGroup::tag(contents_tests, "storage");
     _ = builder.tests.group::<|etest|::EngineTests::run, |etest|::with_engine_bufs>();
+    _ = builder.tests.group::<|spec_tests|::SpecComplianceTests::run, |etest|::with_engine_bufs>();
     _ = builder.tests.group::<|computed|::CallableDispatchTests::run, |etest|::with_engine_bufs>();
     _ = builder.tests.group::<|request_tests|::RecordRequestTests::run, |etest|::with_engine_bufs>();
     let dispatch_tests: TestGroup = builder.tests.group::<|etest|::EngineTests::dispatch, |etest|::with_engine_bufs>();

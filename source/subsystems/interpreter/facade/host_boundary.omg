@@ -28,6 +28,8 @@ public const MAX_QUANTUM_STEPS: u64 = 18446744073709551615u64;
 public const DELEGATION_UNPROVIDED: u8 = 0u8;
 public const DELEGATION_PROVIDED: u8 = 1u8;
 public const DELEGATION_DENIED: u8 = 2u8;
+public const FILESYSTEM_STANDARD_STREAMS_ONLY: u8 = 3u8;
+public const FILESYSTEM_MAPPED: u8 = 4u8;
 
 public const RUNTIME_ERR_OK: u8 = 0u8;
 public const RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED: u8 = 1u8;
@@ -60,6 +62,7 @@ public data TerminalRuntimeRequest [copy] {
     has_clock: bool8;
     guest_argument_count: u64;
     has_containment: bool8;
+    containment_artifact_identity: u64;
     timeout_ms: u64;
 }
 
@@ -119,6 +122,7 @@ public machine bare_runtime_request(
         has_clock: false,
         guest_argument_count: 0u64,
         has_containment: false,
+        containment_artifact_identity: 0u64,
         timeout_ms: 0u64
     }
 }
@@ -140,40 +144,91 @@ public machine empty_hosted_program(
     }
 }
 
-// Mirrors `HostedTerminalProgram::prepare`: borrows produced Terminal storage
-// directly via `terminal_program_borrow_produced` without re-decoding bytes.
+// Mirrors `execution.rs::require_containable`: enforces the strict boundary for
+// untrusted contained interpretation before admitting the artifact.
+public machine require_containable(
+    request: @TerminalRuntimeRequest
+) -> u8 {
+    let artifact_matches: bool8 = request.artifact.contained_admitted && request.artifact.artifact_identity != 0u64 && request.containment_artifact_identity == request.artifact.artifact_identity;
+    let no_native_access: bool8 = !request.has_native_provider && request.native_services == DELEGATION_UNPROVIDED && request.program_launch == DELEGATION_UNPROVIDED;
+    let confined_fs: bool8 = request.filesystem == DELEGATION_UNPROVIDED || request.filesystem == FILESYSTEM_STANDARD_STREAMS_ONLY || request.filesystem == FILESYSTEM_MAPPED;
+    let bounded_resources: bool8 = request.has_output_limits && request.output_limit_bytes > 0u64 && request.work_budget > 0u64;
+    match artifact_matches && no_native_access && confined_fs && bounded_resources {
+        true -> RUNTIME_ERR_OK,
+        false -> RUNTIME_ERR_CONTAINMENT_VIOLATED
+    }
+}
+
+// Mirrors `HostedTerminalProgram::prepare`: enforces the strict split between
+// contained interpretation (`has_containment == true`) and trusted producer
+// borrowing (`has_containment == false`).
 public machine hosted_terminal_program_prepare(
     request: @TerminalRuntimeRequest
 ) -> HostedTerminalProgram {
-    let borrowed: |interp|::TerminalProgramHandle = |interp|::terminal_program_borrow_produced(@request.artifact);
-    match borrowed.status != |interp|::ARTIFACT_ERR_OK {
-        true -> empty_hosted_program(RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED),
-        false ->
-            match request.timeout_ms > MAX_RUNTIME_PROGRAM_TIMEOUT_MS {
-                true -> empty_hosted_program(RUNTIME_ERR_CONTAINMENT_VIOLATED),
+    match request.timeout_ms > MAX_RUNTIME_PROGRAM_TIMEOUT_MS {
+        true -> empty_hosted_program(RUNTIME_ERR_CONTAINMENT_VIOLATED),
+        false -> {
+            let effective_timeout: u64 = match request.timeout_ms == 0u64 {
+                true -> DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS,
+                false -> request.timeout_ms
+            };
+            match request.has_containment {
+                true -> {
+                    let contain_status: u8 = require_containable(request);
+                    match contain_status != RUNTIME_ERR_OK {
+                        true -> empty_hosted_program(contain_status),
+                        false -> {
+                            let contained: |interp|::TerminalProgramHandle = |interp|::terminal_program_admit_contained(@request.artifact);
+                            match contained.status != |interp|::ARTIFACT_ERR_OK {
+                                true -> empty_hosted_program(RUNTIME_ERR_CONTAINMENT_VIOLATED),
+                                false -> {
+                                    let selected_entry: u64 = match request.has_entry {
+                                        true -> request.entry_machine_id,
+                                        false -> contained.entry_machine_id
+                                    };
+                                    HostedTerminalProgram {
+                                        error_code: RUNTIME_ERR_OK,
+                                        program: contained,
+                                        selected_entry_machine: selected_entry,
+                                        work_budget: request.work_budget,
+                                        effective_timeout_ms: effective_timeout,
+                                        has_containment: true,
+                                        native_services: request.native_services,
+                                        filesystem: request.filesystem,
+                                        domain_exit: request.domain_exit,
+                                        program_launch: request.program_launch
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
                 false -> {
-                    let effective_timeout: u64 = match request.timeout_ms == 0u64 {
-                        true -> DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS,
-                        false -> request.timeout_ms
-                    };
-                    let selected_entry: u64 = match request.has_entry {
-                        true -> request.entry_machine_id,
-                        false -> borrowed.entry_machine_id
-                    };
-                    HostedTerminalProgram {
-                        error_code: RUNTIME_ERR_OK,
-                        program: borrowed,
-                        selected_entry_machine: selected_entry,
-                        work_budget: request.work_budget,
-                        effective_timeout_ms: effective_timeout,
-                        has_containment: request.has_containment,
-                        native_services: request.native_services,
-                        filesystem: request.filesystem,
-                        domain_exit: request.domain_exit,
-                        program_launch: request.program_launch
+                    let borrowed: |interp|::TerminalProgramHandle = |interp|::terminal_program_borrow_produced(@request.artifact);
+                    match borrowed.status != |interp|::ARTIFACT_ERR_OK {
+                        true -> empty_hosted_program(RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED),
+                        false -> {
+                            let selected_entry: u64 = match request.has_entry {
+                                true -> request.entry_machine_id,
+                                false -> borrowed.entry_machine_id
+                            };
+                            HostedTerminalProgram {
+                                error_code: RUNTIME_ERR_OK,
+                                program: borrowed,
+                                selected_entry_machine: selected_entry,
+                                work_budget: request.work_budget,
+                                effective_timeout_ms: effective_timeout,
+                                has_containment: false,
+                                native_services: request.native_services,
+                                filesystem: request.filesystem,
+                                domain_exit: request.domain_exit,
+                                program_launch: request.program_launch
+                            }
+                        }
                     }
                 }
             }
+        }
     }
 }
 

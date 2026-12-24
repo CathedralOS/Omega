@@ -91,6 +91,34 @@ public machine artifact_identity_eq(
     }
 }
 
+public machine artifact_identity_is_zero(
+    identity: @TerminalArtifactIdentity
+) -> bool8 {
+    scan_zero(identity, 0u64)
+
+    machine scan_zero(
+        bytes: @[u8; 32],
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index {
+        transition byte_index < 32u64 {
+            true ->
+                match bytes[byte_index] == 0u8 {
+                    true -> scan_zero(bytes, byte_index + 1u64),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
+
+public machine host_trust_is_valid(
+    trust: @HostProducerTrust
+) -> bool8 {
+    trust.token != 0u64 && trust.desc_len > 0u64 && trust.desc_len <= TRUST_MAX_DESC
+}
+
 public machine trust_issuer_init(
     issuer: @mutable HostTrustIssuer
 ) {
@@ -103,7 +131,7 @@ public machine host_trust_accept(
     out: @mutable HostProducerTrust
 ) -> bool8 {
     let token: u64 = issuer.next_token;
-    match token != 0u64 && token < 18446744073709551615u64 && description.length <= TRUST_MAX_DESC {
+    match token != 0u64 && token < 18446744073709551615u64 && description.length > 0u64 && description.length <= TRUST_MAX_DESC {
         true -> {
             issuer.next_token = token + 1u64;
             out.token = token;
@@ -135,7 +163,7 @@ public machine host_trust_eq(
     a: @HostProducerTrust,
     b: @HostProducerTrust
 ) -> bool8 {
-    a.token != 0u64 && a.token == b.token
+    host_trust_is_valid(a) && host_trust_is_valid(b) && a.token == b.token
 }
 
 machine empty_authorized(
@@ -150,51 +178,65 @@ machine empty_contained(
     z
 }
 
+// Validates a prepared artifact handle's identity and preparation status without
+// relying on caller assertions. Decoding bytes alone grants no trust; execution
+// preparation runs in the codec/interpreter layer before authorization.
 public machine authorize_terminal_artifact(
     artifact: ReceivedArtifactHandle,
     has_producer: bool8,
     producer: @HostProducerTrust
 ) -> AuthorizeResult {
-    match !has_producer || producer.token == 0u64 {
+    match !has_producer || !host_trust_is_valid(producer) {
         true -> AuthorizeResult {
                 status: TRUST_ERR_PRODUCER_REQUIRED,
                 artifact: empty_authorized()
             },
-        false ->
-            match artifact.prep_status {
-                0u8 ->
-                    AuthorizeResult {
-                        status: TRUST_OK,
-                        artifact: AuthorizedTerminalArtifact {
-                            identity: artifact.identity,
-                            producer: HostProducerTrust {
-                                token: producer.token,
-                                desc_len: producer.desc_len,
-                                desc: producer.desc
+        false -> {
+            transition {
+                artifact.prep_status == PREP_OK ->
+                    match artifact_identity_is_zero(@artifact.identity) {
+                        true -> AuthorizeResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_authorized() },
+                        false ->
+                            AuthorizeResult {
+                                status: TRUST_OK,
+                                artifact: AuthorizedTerminalArtifact {
+                                    identity: artifact.identity,
+                                    producer: HostProducerTrust {
+                                        token: producer.token,
+                                        desc_len: producer.desc_len,
+                                        desc: producer.desc
+                                    }
+                                }
                             }
-                        }
                     },
-                2u8 -> AuthorizeResult {
+                artifact.prep_status == PREP_ERR_LOAD_WORK_EXHAUSTED -> AuthorizeResult {
                         status: TRUST_ERR_LOAD_WORK_EXHAUSTED,
                         artifact: empty_authorized()
                     },
+                artifact.prep_status == PREP_ERR_VALIDATION -> AuthorizeResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_authorized() },
                 _ -> AuthorizeResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_authorized() }
             }
+        }
     }
 }
 
 public machine admit_contained_interpretation(
     artifact: ReceivedArtifactHandle
 ) -> ContainedResult {
-    match artifact.prep_status {
-        0u8 -> ContainedResult {
-                status: TRUST_OK,
-                artifact: ContainedTerminalArtifact { identity: artifact.identity }
+    transition {
+        artifact.prep_status == PREP_OK ->
+            match artifact_identity_is_zero(@artifact.identity) {
+                true -> ContainedResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_contained() },
+                false -> ContainedResult {
+                        status: TRUST_OK,
+                        artifact: ContainedTerminalArtifact { identity: artifact.identity }
+                    }
             },
-        2u8 -> ContainedResult {
+        artifact.prep_status == PREP_ERR_LOAD_WORK_EXHAUSTED -> ContainedResult {
                 status: TRUST_ERR_LOAD_WORK_EXHAUSTED,
                 artifact: empty_contained()
             },
+        artifact.prep_status == PREP_ERR_VALIDATION -> ContainedResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_contained() },
         _ -> ContainedResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_contained() }
     }
 }
@@ -217,7 +259,7 @@ public machine authorized_require_artifact(
     auth: @AuthorizedTerminalArtifact,
     requested: @TerminalArtifactIdentity
 ) -> u8 {
-    match artifact_identity_eq(@auth.identity, requested) {
+    match !artifact_identity_is_zero(@auth.identity) && host_trust_is_valid(@auth.producer) && artifact_identity_eq(@auth.identity, requested) {
         true -> TRUST_OK,
         false -> TRUST_ERR_ARTIFACT_MISMATCH
     }
@@ -227,7 +269,7 @@ public machine contained_require_artifact(
     cont: @ContainedTerminalArtifact,
     requested: @TerminalArtifactIdentity
 ) -> u8 {
-    match artifact_identity_eq(@cont.identity, requested) {
+    match !artifact_identity_is_zero(@cont.identity) && artifact_identity_eq(@cont.identity, requested) {
         true -> TRUST_OK,
         false -> TRUST_ERR_ARTIFACT_MISMATCH
     }
@@ -267,7 +309,7 @@ public machine admitted_authorized(
 ) -> AuthorizeResult {
     match admitted {
         AdmittedTerminalArtifact::Authorized { artifact } ->
-            match artifact.producer.token != 0u64 {
+            match host_trust_is_valid(@artifact.producer) && !artifact_identity_is_zero(@artifact.identity) {
                 true -> AuthorizeResult { status: TRUST_OK, artifact: artifact },
                 false -> AuthorizeResult {
                         status: TRUST_ERR_PRODUCER_REQUIRED,

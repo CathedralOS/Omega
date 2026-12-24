@@ -1844,3 +1844,72 @@ public machine test_component_roster_sharing_cycles_and_duplicate_selections()
     let zero: |comp|::PrepareComponentOutcome = |comp|::prepare_component_binding(@rows[..], @children[..], 1, true, 99, 99, @mutable slots[..]);
     assert_true(zero.error_code == |hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION && zero.visited_component_count == 0);
 }
+
+public machine test_untrusted_artifact_requires_containable_grants()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap {
+    let produced: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(8888u64, 1u64, 0u64, 0u64, 10u64);
+    let received: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_reopened_from_bytes(produced);
+    let contained: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_admit_contained(received);
+
+    // Untrusted received or contained-admitted artifact cannot run on the trusted route.
+    let trusted_received: |hb|::TerminalRuntimeRequest = |hb|::bare_runtime_request(received);
+    assert_true(|hb|::hosted_terminal_program_prepare(@trusted_received).error_code == |hb|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED);
+    let trusted_contained: |hb|::TerminalRuntimeRequest = |hb|::bare_runtime_request(contained);
+    assert_true(|hb|::hosted_terminal_program_prepare(@trusted_contained).error_code == |hb|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED);
+
+    // Contained route requires containment admission matching the exact artifact.
+    mutable base_contained: |hb|::TerminalRuntimeRequest = |hb|::bare_runtime_request(contained);
+    base_contained.has_containment = true;
+    base_contained.containment_artifact_identity = contained.artifact_identity;
+    base_contained.has_output_limits = true;
+    base_contained.output_limit_bytes = 2048u64;
+    base_contained.work_budget = 1000u64;
+    let prepared_ok: |hb|::HostedTerminalProgram = |hb|::hosted_terminal_program_prepare(@base_contained);
+    assert_true(prepared_ok.error_code == |hb|::RUNTIME_ERR_OK && prepared_ok.has_containment && prepared_ok.program.is_contained);
+    let obs_ok: |hb|::TerminalRuntimeObservation = |hb|::execute(@base_contained);
+    assert_true(obs_ok.error_code == |hb|::RUNTIME_ERR_OK && obs_ok.execution_status == |interp|::STATUS_COMPLETED);
+
+    // Negative twins: mismatched containment artifact, un-admitted bytes, native provider/services,
+    // host-namespace filesystem, missing output limits, zero work budget, or program launch must fail closed.
+    mutable wrong_id: |hb|::TerminalRuntimeRequest = base_contained;
+    wrong_id.containment_artifact_identity = 9999u64;
+    assert_true(|hb|::hosted_terminal_program_prepare(@wrong_id).error_code == |hb|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+
+    mutable raw_received_contained: |hb|::TerminalRuntimeRequest = base_contained;
+    raw_received_contained.artifact = received;
+    assert_true(|hb|::hosted_terminal_program_prepare(@raw_received_contained).error_code == |hb|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+
+    mutable with_native_provider: |hb|::TerminalRuntimeRequest = base_contained;
+    with_native_provider.has_native_provider = true;
+    assert_true(|hb|::hosted_terminal_program_prepare(@with_native_provider).error_code == |hb|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+
+    mutable with_native_services: |hb|::TerminalRuntimeRequest = base_contained;
+    with_native_services.native_services = |hb|::DELEGATION_PROVIDED;
+    assert_true(|hb|::hosted_terminal_program_prepare(@with_native_services).error_code == |hb|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+
+    mutable with_host_fs: |hb|::TerminalRuntimeRequest = base_contained;
+    with_host_fs.filesystem = |hb|::DELEGATION_PROVIDED;
+    assert_true(|hb|::hosted_terminal_program_prepare(@with_host_fs).error_code == |hb|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+
+    mutable without_output_limits: |hb|::TerminalRuntimeRequest = base_contained;
+    without_output_limits.has_output_limits = false;
+    assert_true(|hb|::hosted_terminal_program_prepare(@without_output_limits).error_code == |hb|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+
+    mutable without_work_budget: |hb|::TerminalRuntimeRequest = base_contained;
+    without_work_budget.work_budget = 0u64;
+    assert_true(|hb|::hosted_terminal_program_prepare(@without_work_budget).error_code == |hb|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+
+    mutable with_launch: |hb|::TerminalRuntimeRequest = base_contained;
+    with_launch.program_launch = |hb|::DELEGATION_PROVIDED;
+    assert_true(|hb|::hosted_terminal_program_prepare(@with_launch).error_code == |hb|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+
+    // Positive twins: standard streams only and mapped directories are containable.
+    mutable stdio_fs: |hb|::TerminalRuntimeRequest = base_contained;
+    stdio_fs.filesystem = |hb|::FILESYSTEM_STANDARD_STREAMS_ONLY;
+    assert_true(|hb|::hosted_terminal_program_prepare(@stdio_fs).error_code == |hb|::RUNTIME_ERR_OK);
+
+    mutable mapped_fs: |hb|::TerminalRuntimeRequest = base_contained;
+    mapped_fs.filesystem = |hb|::FILESYSTEM_MAPPED;
+    assert_true(|hb|::hosted_terminal_program_prepare(@mapped_fs).error_code == |hb|::RUNTIME_ERR_OK);
+}

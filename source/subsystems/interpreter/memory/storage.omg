@@ -11,6 +11,7 @@ use {interpreter_byte_sequences}/predicates/predicate.omg as bs_pred;
 use {interpreter_byte_sequences}/access/storage.omg as bs_store;
 use {interpreter_byte_sequences}/access/write.omg as bs_write;
 use {interpreter_host_imports}/io/numerics_and_io.omg as host_io;
+use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
 use {interpreter_storage_access}/storage_access.omg as sa_check;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -36,7 +37,21 @@ public const MAX_CASE_CELLS: u64 = MAX_LEAF_CELLS;
 public const MAX_BYTE_FIELDS: u64 = 4096u64;
 public const MAX_BYTE_ARENA: u64 = 524288u64;
 public const MAX_OUT_BUF: u64 = 16384u64;
+public const MAX_STDIN_BUF: u64 = 4096u64;
+public const MAX_HOST_ADAPTERS: u64 = 64u64;
+public const MAX_CLEANUP_SPILL: u64 = 128u64;
+public const MAX_TRACKED_PATHS: u64 = 256u64;
 public const MAX_PATH_DEPTH: u64 = 8u64;
+
+public const CLEANUP_NONE: u8 = 0u8;
+public const CLEANUP_RETURN_UNIT: u8 = 1u8;
+public const CLEANUP_RETURN_SCALAR: u8 = 2u8;
+public const CLEANUP_RETURN_STRUCTURAL: u8 = 3u8;
+public const CLEANUP_SUCCESSOR: u8 = 4u8;
+
+public const HOST_ADAPTER_KIND_NONE: u8 = 0u8;
+public const HOST_ADAPTER_KIND_NUMERIC: u8 = 10u8;
+public const HOST_ADAPTER_KIND_C_NUMERIC: u8 = 11u8;
 public const MAX_TMP_ARGS: u64 = 64u64;
 public const MAX_FIELD_MAP: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_FIELDS;
 public const MAX_ARRAY_MAP: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_TYPES;
@@ -163,6 +178,10 @@ public data LeafCell [copy] {
 // participates in zero initialization of an ordinary sum or mixed record.
 public data ZeroShape [copy] {
     shared_bytes: bool8;
+    is_bounded_owned_bytes: bool8;
+    is_byte_view: bool8;
+    byte_carrier_access: u8;
+    bounded_byte_cap: u64;
     type_id: u64;
     fields_start: u64;
     fields_end: u64;
@@ -201,6 +220,19 @@ public data CallFrame [copy] {
     scalar_count: u64;
     place_base: u64;
     place_count: u64;
+    // Resumable ordered cleanup-action cursor for active terminator exit.
+    cleanup_mode: u8;
+    cleanup_offset: u64;
+    cleanup_remaining: u64;
+    cleanup_target_block: u64;
+    cleanup_scalar_base: u64;
+    cleanup_scalar_count: u64;
+    cleanup_place_base: u64;
+    cleanup_place_count: u64;
+    cleanup_return_scalar: |vals|::ScalarVal;
+    cleanup_return_place: PlaceBinding;
+    cleanup_return_place_id: u64;
+    cleanup_invoked_owned: bool8;
 }
 
 public data CpuFeatureObservations [copy] {
@@ -231,6 +263,22 @@ public data InterpreterState {
     // Supplied by the embedding for this VM, independent of execution scratch.
     // A zeroed VM has no observations. Replace them when changing targets.
     cpu_observations: CpuFeatureObservations;
+    // True when executing untrusted/unverified bytes under strict containment.
+    contained: bool8;
+
+    // Host-installed boundary adapter slots keyed by canonical BoundaryMachineId.
+    // Configured by the embedding before launch; never matched by name substring.
+    host_adapter_count: u64;
+    host_adapter_boundary_ids: [u64; MAX_HOST_ADAPTERS];
+    host_adapter_kinds: [u8; MAX_HOST_ADAPTERS];
+    host_adapter_numeric: [|num_imp|::NumericRealization; MAX_HOST_ADAPTERS];
+    host_adapter_c_kind: [u8; MAX_HOST_ADAPTERS];
+    host_adapter_contained_ok: [bool8; MAX_HOST_ADAPTERS];
+
+    // Host-supplied stdin stream for Console::read_line.
+    stdin_buf: [u8; MAX_STDIN_BUF];
+    stdin_len: u64;
+    stdin_pos: u64;
 
     // Only the prefix installed for this launch may redirect boundary calls.
     provider_count: u64;
@@ -279,6 +327,10 @@ public data InterpreterState {
 
     place_ids: [u64; MAX_PLACE_SLOTS];
     place_bindings: [PlaceBinding; MAX_PLACE_SLOTS];
+    place_qual_start: [u64; MAX_PLACE_SLOTS];
+    place_qual_end: [u64; MAX_PLACE_SLOTS];
+    place_proj_qual_start: [u64; MAX_PLACE_SLOTS];
+    place_proj_qual_end: [u64; MAX_PLACE_SLOTS];
     place_top: u64;
 
     cells: [LeafCell; MAX_LEAF_CELLS];
@@ -309,10 +361,39 @@ public data InterpreterState {
 
     tmp_scalars: [|vals|::ScalarVal; MAX_TMP_ARGS];
     tmp_places: [PlaceBinding; MAX_TMP_ARGS];
+    tmp_place_qual_start: [u64; MAX_TMP_ARGS];
+    tmp_place_qual_end: [u64; MAX_TMP_ARGS];
+    tmp_place_proj_qual_start: [u64; MAX_TMP_ARGS];
+    tmp_place_proj_qual_end: [u64; MAX_TMP_ARGS];
     tmp_ids: [u64; MAX_TMP_ARGS];
+
+    // Spilled arguments preserved across suspended InvokeOwned cleanup calls.
+    cleanup_scalars: [|vals|::ScalarVal; MAX_CLEANUP_SPILL];
+    cleanup_scalar_top: u64;
+    cleanup_places: [PlaceBinding; MAX_CLEANUP_SPILL];
+    cleanup_place_qual_start: [u64; MAX_CLEANUP_SPILL];
+    cleanup_place_qual_end: [u64; MAX_CLEANUP_SPILL];
+    cleanup_place_proj_qual_start: [u64; MAX_CLEANUP_SPILL];
+    cleanup_place_proj_qual_end: [u64; MAX_CLEANUP_SPILL];
+    cleanup_place_top: u64;
+
+    // Projected ReleaseReference (108) and DecomposeStructuralValue (140) tracking.
+    released_roots: [u64; MAX_TRACKED_PATHS];
+    released_paths: [PathKey; MAX_TRACKED_PATHS];
+    released_count: u64;
+    decomposed_roots: [u64; MAX_TRACKED_PATHS];
+    decomposed_paths: [PathKey; MAX_TRACKED_PATHS];
+    decomposed_count: u64;
 
     work: |meter|::WorkMeter;
     next_root_id: u64;
+}
+
+public data PlaceQualificationSpans [copy] {
+    qual_start: u64;
+    qual_end: u64;
+    proj_qual_start: u64;
+    proj_qual_end: u64;
 }
 
 public data ScalarLookupResult [copy] {
@@ -788,8 +869,16 @@ public machine frame_release_place(
                             let last: u64 = end - 1;
                             vm.place_ids[slot.index] = vm.place_ids[last];
                             vm.place_bindings[slot.index] = vm.place_bindings[last];
+                            vm.place_qual_start[slot.index] = vm.place_qual_start[last];
+                            vm.place_qual_end[slot.index] = vm.place_qual_end[last];
+                            vm.place_proj_qual_start[slot.index] = vm.place_proj_qual_start[last];
+                            vm.place_proj_qual_end[slot.index] = vm.place_proj_qual_end[last];
                             vm.place_ids[last] = 0;
                             vm.place_bindings[last] = empty_place();
+                            vm.place_qual_start[last] = 0u64;
+                            vm.place_qual_end[last] = 0u64;
+                            vm.place_proj_qual_start[last] = 0u64;
+                            vm.place_proj_qual_end[last] = 0u64;
                             vm.place_top = last;
                             vm.frames[depth - 1].place_count = last - frame.place_base;
                             true
@@ -827,6 +916,10 @@ public machine frame_set_place(
                             transition {
                                 found.found && found.index < MAX_PLACE_SLOTS -> {
                                     vm.place_bindings[found.index] = binding;
+                                    vm.place_qual_start[found.index] = 0u64;
+                                    vm.place_qual_end[found.index] = 0u64;
+                                    vm.place_proj_qual_start[found.index] = 0u64;
+                                    vm.place_proj_qual_end[found.index] = 0u64;
                                     true
                                 },
                                 end < MAX_PLACE_SLOTS && cnt < MAX_PLACE_SLOTS -> {
@@ -834,6 +927,10 @@ public machine frame_set_place(
                                     let next_end: u64 = end + 1u64;
                                     vm.place_ids[end] = place_id;
                                     vm.place_bindings[end] = binding;
+                                    vm.place_qual_start[end] = 0u64;
+                                    vm.place_qual_end[end] = 0u64;
+                                    vm.place_proj_qual_start[end] = 0u64;
+                                    vm.place_proj_qual_end[end] = 0u64;
                                     vm.frames[fidx].place_count = next_cnt;
                                     vm.place_top = next_end;
                                     true
@@ -3939,7 +4036,9 @@ public machine write_place_le_scalar(
     let is_unsigned: bool8 = scalar_value.tag == |vals|::VAL_INT && scalar_value.sign == |places|::INT_WIRE_UNSIGNED;
     let is_address: bool8 = scalar_value.sign == |places|::INT_WIRE_ADDRESS;
     let write_width: u64 = |bs_write|::write_width_for_bits(is_unsigned, is_address, scalar_value.width_bits as u64);
-    transition claimed_length != binding.len || !|bs_write|::byte_access_in_bounds(write_width, byte_index, claimed_length) {
+    let writable_binding: bool8 = binding.kind == PLACE_BYTES_ARENA && binding.access != |tags|::ACCESS_SHARED_BORROW && (binding.access == |tags|::ACCESS_OWNED
+        || binding.access == |tags|::ACCESS_MUTABLE_BORROW || binding.access == |tags|::ACCESS_WRITE_ONLY_BORROW);
+    transition !writable_binding || claimed_length != binding.len || !|bs_write|::byte_access_in_bounds(write_width, byte_index, claimed_length) {
         true -> false,
         false -> store_le_bytes(vm, binding, byte_index, write_width, scalar_value.lo)
     }
@@ -3965,13 +4064,35 @@ machine store_le_bytes(
     }
 }
 
-// Canonical byte-sequence subslice via `{interpreter_byte_sequences}/byte_sequences.omg`.
-public machine subslice_byte_place(
+// Access covering rule for byte-sequence subslices:
+// - `SharedBorrow` permits only `SharedBorrow`.
+// - `MutableBorrow` or `Owned` permits `SharedBorrow` or `MutableBorrow`.
+// - `WriteOnlyBorrow` permits no subslice.
+// - Immutable `PLACE_BYTES_SEMANTIC` literals never permit a `MutableBorrow` subslice.
+public machine permits_byte_subslice_access(
+    source_kind: u8,
+    source_access: u8,
+    requested_access: u8
+) -> bool8 {
+    transition {
+        requested_access == |tags|::ACCESS_SHARED_BORROW ->
+            source_access == |tags|::ACCESS_SHARED_BORROW || source_access == |tags|::ACCESS_MUTABLE_BORROW || source_access == |tags|::ACCESS_OWNED,
+        requested_access == |tags|::ACCESS_MUTABLE_BORROW ->
+            source_kind != PLACE_BYTES_SEMANTIC && (source_access == |tags|::ACCESS_MUTABLE_BORROW || source_access == |tags|::ACCESS_OWNED),
+        _ -> false
+    }
+}
+
+// Canonical byte-sequence subslice with explicit source-access vs requested-access
+// enforcement (`byte_views.md`, `subslice.rs`).
+public machine subslice_byte_place_checked(
     binding: PlaceBinding,
     start: u64,
-    end: u64
+    end: u64,
+    requested_access: u8,
+    result_type_id: u64
 ) -> PlaceLookupResult {
-    transition binding.offset > |bs_store|::U64_MAX_VALUE - binding.len {
+    transition !permits_byte_subslice_access(binding.kind, binding.access, requested_access) || binding.offset > |bs_store|::U64_MAX_VALUE - binding.len {
         true -> PlaceLookupResult { found: false, binding: empty_place() },
         false -> {
             let view_meta: |bs_view|::ByteSequenceViewMeta = |bs_view|::ByteSequenceViewMeta {
@@ -3994,7 +4115,14 @@ public machine subslice_byte_place(
                 false -> PlaceLookupResult { found: false, binding: empty_place() },
                 true -> {
                     let next_len: u64 = |bs_view|::view_len(sliced.view);
+                    let is_mutable: bool8 = requested_access == |tags|::ACCESS_MUTABLE_BORROW;
                     mutable updated: PlaceBinding = binding;
+                    updated.access = requested_access;
+                    updated.type_id = match result_type_id != 0u64 {
+                        true -> result_type_id,
+                        false -> binding.type_id
+                    };
+                    updated.layout.writable = updated.layout.writable && is_mutable;
                     updated.offset = sliced.view.window_start;
                     updated.len = next_len;
                     updated.cap = next_len;
@@ -4003,6 +4131,23 @@ public machine subslice_byte_place(
             }
         }
     }
+}
+
+// Canonical byte-sequence subslice via `{interpreter_byte_sequences}/byte_sequences.omg`.
+public machine subslice_byte_place(
+    binding: PlaceBinding,
+    start: u64,
+    end: u64
+) -> PlaceLookupResult {
+    let default_access: u8 = match binding.access == |tags|::ACCESS_OWNED || binding.access == |tags|::ACCESS_MUTABLE_BORROW {
+        true ->
+            match binding.kind == PLACE_BYTES_SEMANTIC {
+                true -> |tags|::ACCESS_SHARED_BORROW,
+                false -> |tags|::ACCESS_MUTABLE_BORROW
+            },
+        false -> binding.access
+    };
+    subslice_byte_place_checked(binding, start, end, default_access, binding.type_id)
 }
 
 // Structural byte-sequence field table (`StructuralByteSequenceField*` and `StructuralByteViewFieldStore`).
@@ -4308,6 +4453,413 @@ public machine record_stream_output(
                 }
             };
             true
+        }
+    }
+}
+
+// ============================================================================
+// Carried structural qualification spans (SoA parallel to place_bindings)
+// ============================================================================
+
+public machine frame_set_place_quals(
+    vm: @mutable InterpreterState,
+    place_id: u64,
+    spans: PlaceQualificationSpans
+) -> bool8 {
+    transition vm.frame_depth > 0u64 && vm.frame_depth <= MAX_CALL_DEPTH {
+        false -> false,
+        true -> {
+            let fidx: u64 = vm.frame_depth - 1u64;
+            let base: u64 = vm.frames[fidx].place_base;
+            let cnt: u64 = vm.frames[fidx].place_count;
+            transition base <= MAX_PLACE_SLOTS && cnt <= MAX_PLACE_SLOTS && cnt <= MAX_PLACE_SLOTS - base {
+                false -> false,
+                true -> {
+                    let end: u64 = base + cnt;
+                    transition base <= end && end <= MAX_PLACE_SLOTS {
+                        false -> false,
+                        true -> {
+                            let slot: IndexLookupResult = frame_find_place_slot(vm, place_id, base, end);
+                            transition slot.found && slot.index < MAX_PLACE_SLOTS {
+                                false -> false,
+                                true -> {
+                                    vm.place_qual_start[slot.index] = spans.qual_start;
+                                    vm.place_qual_end[slot.index] = spans.qual_end;
+                                    vm.place_proj_qual_start[slot.index] = spans.proj_qual_start;
+                                    vm.place_proj_qual_end[slot.index] = spans.proj_qual_end;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine frame_get_place_quals(
+    vm: @InterpreterState,
+    place_id: u64
+) -> PlaceQualificationSpans {
+    let empty_spans: PlaceQualificationSpans = PlaceQualificationSpans {
+        qual_start: 0u64,
+        qual_end: 0u64,
+        proj_qual_start: 0u64,
+        proj_qual_end: 0u64
+    };
+    transition vm.frame_depth > 0u64 && vm.frame_depth <= MAX_CALL_DEPTH {
+        false -> empty_spans,
+        true -> {
+            let fidx: u64 = vm.frame_depth - 1u64;
+            let base: u64 = vm.frames[fidx].place_base;
+            let cnt: u64 = vm.frames[fidx].place_count;
+            transition base <= MAX_PLACE_SLOTS && cnt <= MAX_PLACE_SLOTS && cnt <= MAX_PLACE_SLOTS - base {
+                false -> empty_spans,
+                true -> {
+                    let end: u64 = base + cnt;
+                    transition base <= end && end <= MAX_PLACE_SLOTS {
+                        false -> empty_spans,
+                        true -> {
+                            let slot: IndexLookupResult = frame_find_place_slot(vm, place_id, base, end);
+                            transition slot.found && slot.index < MAX_PLACE_SLOTS {
+                                false -> empty_spans,
+                                true ->
+                                    PlaceQualificationSpans {
+                                        qual_start: vm.place_qual_start[slot.index],
+                                        qual_end: vm.place_qual_end[slot.index],
+                                        proj_qual_start: vm.place_proj_qual_start[slot.index],
+                                        proj_qual_end: vm.place_proj_qual_end[slot.index]
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Projected ReleaseReference (108) and DecomposeStructuralValue (140) tracking
+// ============================================================================
+
+machine find_tracked_path_loop(
+    roots: @[u64],
+    paths: @[PathKey],
+    root_id: u64,
+    path: PathKey,
+    cursor: u64,
+    count: u64
+) -> bool8
+    requires count <= roots.length && count <= paths.length && cursor <= count
+    terminates by count - cursor {
+    transition cursor >= count {
+        true -> false,
+        false ->
+            match roots[cursor] == root_id && path_equal(paths[cursor], path) {
+                true -> true,
+                false -> find_tracked_path_loop(roots, paths, root_id, path, cursor + 1u64, count)
+            }
+    }
+}
+
+public machine is_projected_released(
+    vm: @InterpreterState,
+    root_id: u64,
+    path: PathKey
+) -> bool8 {
+    let count: u64 = vm.released_count;
+    transition count <= MAX_TRACKED_PATHS {
+        false -> true,
+        true -> find_tracked_path_loop(@vm.released_roots[..], @vm.released_paths[..], root_id, path, 0u64, count)
+    }
+}
+
+public machine mark_projected_released(
+    vm: @mutable InterpreterState,
+    root_id: u64,
+    path: PathKey
+) -> bool8 {
+    let count: u64 = vm.released_count;
+    transition count >= MAX_TRACKED_PATHS || is_projected_released(vm, root_id, path) {
+        true -> false,
+        false -> {
+            vm.released_roots[count] = root_id;
+            vm.released_paths[count] = path;
+            vm.released_count = count + 1u64;
+            true
+        }
+    }
+}
+
+public machine is_decomposed(
+    vm: @InterpreterState,
+    root_id: u64,
+    path: PathKey
+) -> bool8 {
+    let count: u64 = vm.decomposed_count;
+    transition count <= MAX_TRACKED_PATHS {
+        false -> true,
+        true -> find_tracked_path_loop(@vm.decomposed_roots[..], @vm.decomposed_paths[..], root_id, path, 0u64, count)
+    }
+}
+
+public machine mark_decomposed(
+    vm: @mutable InterpreterState,
+    root_id: u64,
+    path: PathKey
+) -> bool8 {
+    let count: u64 = vm.decomposed_count;
+    transition count >= MAX_TRACKED_PATHS || is_decomposed(vm, root_id, path) {
+        true -> false,
+        false -> {
+            vm.decomposed_roots[count] = root_id;
+            vm.decomposed_paths[count] = path;
+            vm.decomposed_count = count + 1u64;
+            true
+        }
+    }
+}
+
+public machine byte_field_remove(
+    vm: @mutable InterpreterState,
+    root_id: u64,
+    path: PathKey
+) -> bool8 {
+    let count: u64 = vm.byte_field_count;
+    transition count == 0u64 || count > MAX_BYTE_FIELDS {
+        true -> false,
+        false -> {
+            let found: IndexLookupResult = byte_field_lookup_fast(vm, root_id, path, count);
+            transition found.found && found.index < count {
+                false -> false,
+                true -> {
+                    let last: u64 = count - 1u64;
+                    vm.byte_fields[found.index] = vm.byte_fields[last];
+                    vm.byte_fields[last] = ByteFieldCell { root_id: 0u64, path: empty_path(), binding: empty_place() };
+                    vm.byte_field_count = last;
+                    vm.byte_field_index_dirty = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Exact host-installed boundary adapter slots & stdin buffer (AUD3-02)
+// ============================================================================
+
+public machine clear_host_boundary_slots(
+    vm: @mutable InterpreterState
+) {
+    vm.host_adapter_count = 0u64;
+}
+
+machine find_host_boundary_slot_loop(
+    vm: @InterpreterState,
+    boundary_id: u64,
+    cursor: u64,
+    count: u64
+) -> IndexLookupResult
+    requires count <= MAX_HOST_ADAPTERS && cursor <= count
+    terminates by count - cursor {
+    transition cursor >= count {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false ->
+            match vm.host_adapter_boundary_ids[cursor] == boundary_id {
+                true -> IndexLookupResult { found: true, index: cursor },
+                false -> find_host_boundary_slot_loop(vm, boundary_id, cursor + 1u64, count)
+            }
+    }
+}
+
+public machine find_host_boundary_slot(
+    vm: @InterpreterState,
+    boundary_id: u64
+) -> IndexLookupResult {
+    let count: u64 = vm.host_adapter_count;
+    transition boundary_id == 0u64 || count > MAX_HOST_ADAPTERS {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false -> find_host_boundary_slot_loop(vm, boundary_id, 0u64, count)
+    }
+}
+
+public machine install_host_boundary_slot(
+    vm: @mutable InterpreterState,
+    boundary_id: u64,
+    adapter_kind: u8,
+    contained_ok: bool8
+) -> bool8 {
+    let count: u64 = vm.host_adapter_count;
+    transition boundary_id == 0u64 || adapter_kind == HOST_ADAPTER_KIND_NONE || count >= MAX_HOST_ADAPTERS || find_host_boundary_slot(vm, boundary_id).found {
+        true -> false,
+        false -> {
+            vm.host_adapter_boundary_ids[count] = boundary_id;
+            vm.host_adapter_kinds[count] = adapter_kind;
+            vm.host_adapter_c_kind[count] = 0u8;
+            vm.host_adapter_contained_ok[count] = contained_ok;
+            vm.host_adapter_count = count + 1u64;
+            true
+        }
+    }
+}
+
+public machine install_host_numeric_slot(
+    vm: @mutable InterpreterState,
+    boundary_id: u64,
+    realization: |num_imp|::NumericRealization,
+    contained_ok: bool8
+) -> bool8 {
+    let count: u64 = vm.host_adapter_count;
+    transition boundary_id == 0u64 || count >= MAX_HOST_ADAPTERS || find_host_boundary_slot(vm, boundary_id).found {
+        true -> false,
+        false -> {
+            vm.host_adapter_boundary_ids[count] = boundary_id;
+            vm.host_adapter_kinds[count] = HOST_ADAPTER_KIND_NUMERIC;
+            vm.host_adapter_numeric[count] = realization;
+            vm.host_adapter_c_kind[count] = 0u8;
+            vm.host_adapter_contained_ok[count] = contained_ok;
+            vm.host_adapter_count = count + 1u64;
+            true
+        }
+    }
+}
+
+public machine install_host_c_numeric_slot(
+    vm: @mutable InterpreterState,
+    boundary_id: u64,
+    c_numeric_kind: u8,
+    contained_ok: bool8
+) -> bool8 {
+    let count: u64 = vm.host_adapter_count;
+    transition boundary_id == 0u64 || c_numeric_kind == 0u8 || count >= MAX_HOST_ADAPTERS || find_host_boundary_slot(vm, boundary_id).found {
+        true -> false,
+        false -> {
+            vm.host_adapter_boundary_ids[count] = boundary_id;
+            vm.host_adapter_kinds[count] = HOST_ADAPTER_KIND_C_NUMERIC;
+            vm.host_adapter_c_kind[count] = c_numeric_kind;
+            vm.host_adapter_contained_ok[count] = contained_ok;
+            vm.host_adapter_count = count + 1u64;
+            true
+        }
+    }
+}
+
+machine copy_stdin_bytes_loop(
+    vm: @mutable InterpreterState,
+    input: @[u8],
+    cursor: u64
+)
+    requires input.length <= MAX_STDIN_BUF && cursor <= input.length
+    terminates by input.length - cursor {
+    transition cursor >= input.length {
+        true -> {},
+        false -> {
+            vm.stdin_buf[cursor] = input[cursor];
+            copy_stdin_bytes_loop(vm, input, cursor + 1u64)
+        }
+    }
+}
+
+public machine set_stdin_bytes(
+    vm: @mutable InterpreterState,
+    input: @[u8]
+) -> bool8 {
+    transition input.length > MAX_STDIN_BUF {
+        true -> false,
+        false -> {
+            copy_stdin_bytes_loop(vm, input, 0u64);
+            vm.stdin_len = input.length;
+            vm.stdin_pos = 0u64;
+            true
+        }
+    }
+}
+
+machine scan_stdin_line_end_loop(
+    vm: @InterpreterState,
+    cursor: u64,
+    limit: u64
+) -> u64
+    requires limit <= MAX_STDIN_BUF && cursor <= limit
+    ensures result >= cursor && result <= limit
+    terminates by limit - cursor {
+    transition cursor >= limit {
+        true -> cursor,
+        false ->
+            match vm.stdin_buf[cursor] == 10u8 {
+                true -> cursor + 1u64,
+                false -> scan_stdin_line_end_loop(vm, cursor + 1u64, limit)
+            }
+    }
+}
+
+machine copy_stdin_to_arena_loop(
+    vm: @mutable InterpreterState,
+    src_offset: u64,
+    dst_offset: u64,
+    copied: u64,
+    total: u64
+)
+    requires copied <= total
+    requires src_offset <= MAX_STDIN_BUF && total <= MAX_STDIN_BUF - src_offset
+    requires dst_offset <= MAX_BYTE_ARENA && total <= MAX_BYTE_ARENA - dst_offset
+    terminates by total - copied {
+    transition copied >= total {
+        true -> {},
+        false -> {
+            vm.byte_arena[dst_offset + copied] = vm.stdin_buf[src_offset + copied];
+            copy_stdin_to_arena_loop(vm, src_offset, dst_offset, copied + 1u64, total)
+        }
+    }
+}
+
+public data StdinReadResult [copy] {
+    ok: bool8;
+    bytes_read: u64;
+    updated_binding: PlaceBinding;
+}
+
+// Reads one line (up to and including '\n', or up to destination capacity / EOF)
+// from host-supplied `vm.stdin_buf` into a writable byte buffer binding.
+public machine read_stdin_line_into_place(
+    vm: @mutable InterpreterState,
+    destination: PlaceBinding
+) -> StdinReadResult {
+    let invalid: StdinReadResult = StdinReadResult { ok: false, bytes_read: 0u64, updated_binding: empty_place() };
+    let writable: bool8 = destination.access != |tags|::ACCESS_SHARED_BORROW && destination.kind != PLACE_BYTES_SEMANTIC;
+    let start_pos: u64 = vm.stdin_pos;
+    let total_len: u64 = vm.stdin_len;
+    transition !writable || total_len > MAX_STDIN_BUF || start_pos > total_len {
+        true -> invalid,
+        false -> {
+            let line_end: u64 = scan_stdin_line_end_loop(vm, start_pos, total_len);
+            let available_line: u64 = line_end - start_pos;
+            let capacity: u64 = match destination.cap > 0u64 {
+                true -> destination.cap,
+                false -> destination.len
+            };
+            let to_copy: u64 = match available_line <= capacity {
+                true -> available_line,
+                false -> capacity
+            };
+            let arena_pos: u64 = vm.byte_arena_used;
+            transition start_pos > MAX_STDIN_BUF || to_copy > MAX_STDIN_BUF - start_pos || arena_pos > MAX_BYTE_ARENA || to_copy > MAX_BYTE_ARENA - arena_pos {
+                true -> invalid,
+                false -> {
+                    copy_stdin_to_arena_loop(vm, start_pos, arena_pos, 0u64, to_copy);
+                    vm.byte_arena_used = arena_pos + to_copy;
+                    vm.stdin_pos = start_pos + to_copy;
+                    mutable updated: PlaceBinding = destination;
+                    updated.kind = PLACE_BYTES_ARENA;
+                    updated.offset = arena_pos;
+                    updated.len = to_copy;
+                    updated.cap = capacity;
+                    StdinReadResult { ok: true, bytes_read: to_copy, updated_binding: updated }
+                }
+            }
         }
     }
 }
