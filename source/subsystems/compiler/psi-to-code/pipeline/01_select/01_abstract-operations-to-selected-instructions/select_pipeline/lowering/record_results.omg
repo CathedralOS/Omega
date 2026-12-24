@@ -104,8 +104,7 @@ machine shift(
         value >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
         offset == 0 -> value,
         amount >= 64 || scratch >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
-        !|word|::append(out, |selected|::SelectedInstructionEntry { opcode: opcode, register_class: |selected|::SEL_REG_CLASS_GPR64, destination_vreg: (scratch) as u16, source_left_vreg: (value) as u16, immediate_value: amount, shift_amount: amount as u8,.. }) ->
-            |selected|::MAX_SELECTED_VREGS,
+        !append_shift(out, opcode, scratch, value, amount) -> |selected|::MAX_SELECTED_VREGS,
         _ -> {
             $next = scratch + 1;
             scratch
@@ -169,7 +168,7 @@ public machine pack_word(
         transition {
             first || lane >= |selected|::MAX_SELECTED_VREGS -> lane,
             scratch >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
-            scratch >= |selected|::MAX_SELECTED_VREGS || previous >= |selected|::MAX_SELECTED_VREGS || lane >= |selected|::MAX_SELECTED_VREGS || !|word|::append(out, |selected|::SelectedInstructionEntry { opcode: |selected|::SEL_OP_OR_RR, register_class: |selected|::SEL_REG_CLASS_GPR64, destination_vreg: scratch as u16, source_left_vreg: previous as u16, source_right_vreg: lane as u16,.. }) ->
+            scratch >= |selected|::MAX_SELECTED_VREGS || previous >= |selected|::MAX_SELECTED_VREGS || lane >= |selected|::MAX_SELECTED_VREGS || !append_or(out, scratch, previous, lane) ->
                 |selected|::MAX_SELECTED_VREGS,
             _ -> {
                 $next = scratch + 1;
@@ -213,9 +212,12 @@ public machine unpack(
                     false -> raw + 1
                 };
                 let field: u64 = shift(out, |selected|::SEL_OP_SHR_U_RI, source, (plan.offsets[index] & 7u16) as u8, @mutable next);
-                transition field < |selected|::MAX_SELECTED_VREGS && |word|::append(
+                transition field < |selected|::MAX_SELECTED_VREGS && |word|::append_transfer(
                         out,
-                        |word|::transfer(field, destination, plan.types[index], |selected|::SEL_REG_CLASS_GPR64)
+                        field,
+                        destination,
+                        plan.types[index],
+                        |selected|::SEL_REG_CLASS_GPR64
                     ) {
                     true -> project(plan, out, raw, destination + 1, index + 1, remaining - 1),
                     false -> false
@@ -223,4 +225,42 @@ public machine unpack(
             }
         }
     }
+}
+
+machine append_shift(
+    out: @mutable |selected|::SelectedInstructionProgram,
+    opcode: u8,
+    scratch: u64,
+    value: u64,
+    amount: u64
+) -> bool8
+    requires scratch < |selected|::MAX_SELECTED_VREGS && value < |selected|::MAX_SELECTED_VREGS && amount <= 255u64 {
+    let inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
+        opcode: opcode,
+        register_class: |selected|::SEL_REG_CLASS_GPR64,
+        destination_vreg: (scratch) as u16,
+        source_left_vreg: (value) as u16,
+        immediate_value: amount,
+        shift_amount: amount as u8,
+        ..
+    };
+    |word|::append(out, @inst)
+}
+
+machine append_or(
+    out: @mutable |selected|::SelectedInstructionProgram,
+    scratch: u64,
+    previous: u64,
+    lane: u64
+) -> bool8
+    requires scratch < |selected|::MAX_SELECTED_VREGS && previous < |selected|::MAX_SELECTED_VREGS && lane < |selected|::MAX_SELECTED_VREGS {
+    let inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
+        opcode: |selected|::SEL_OP_OR_RR,
+        register_class: |selected|::SEL_REG_CLASS_GPR64,
+        destination_vreg: scratch as u16,
+        source_left_vreg: previous as u16,
+        source_right_vreg: lane as u16,
+        ..
+    };
+    |word|::append(out, @inst)
 }
