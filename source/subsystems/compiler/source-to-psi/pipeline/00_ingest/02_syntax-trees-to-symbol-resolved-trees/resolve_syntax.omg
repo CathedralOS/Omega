@@ -1050,16 +1050,7 @@ machine drain_worklist(
                     true -> {
                         let item: WorkItem = stack.items[top_index];
                         match item.remaining > 0 {
-                            true ->
-                                |enqueue|::enqueue_expressions(
-                                    @tables.expressions,
-                                    item.handle.generation,
-                                    item.next,
-                                    item.remaining,
-                                    item.scope_symbol,
-                                    stack,
-                                    resolved
-                                ),
+                            true -> continue_work_span(tables, item, stack, resolved),
                             false -> {}
                         };
                         match item.kind == |primitives|::WORK_EXPR {
@@ -1970,7 +1961,7 @@ machine drain_worklist(
                                     value.statements.count == 0u32 -> push_expr_fast(source, tables, value.tail, block_scope, stack, resolved),
                                     _ -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, value.tail, block_scope, resolved)
                                 };
-                                |enqueue|::enqueue_handle_slice(
+                                |enqueue|::enqueue_statement_span(
                                     @tables.statements.block_statements[..],
                                     value.statements,
                                     |primitives|::WORK_BLOCK_STMT,
@@ -2913,7 +2904,7 @@ machine resolve_single_machine_body_with_stack(
     };
     // Preconditions can name parameters but cannot see locals introduced in the body.
     resolve_preconditions(source, tables, signatures, parameters, clauses, declaration.clauses, machine_sym, 0, stack, resolved);
-    |enqueue|::enqueue_handle_slice(@tables.statements.handles[..], declaration.statements, |primitives|::WORK_STMT, machine_sym, stack, resolved);
+    |enqueue|::enqueue_statement_span(@tables.statements.handles[..], declaration.statements, |primitives|::WORK_STMT, machine_sym, stack, resolved);
     drain_worklist(source, tables, signatures, parameters, stack, resolved);
 }
 
@@ -3107,5 +3098,22 @@ machine resolve_body_after_header_with_stack(
                 };
             }
         }
+    }
+}
+
+machine continue_work_span(
+    tables: @|trees|::SyntaxTreeTables,
+    item: WorkItem,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    match {
+        item.kind == |primitives|::WORK_EXPR ->
+            |enqueue|::enqueue_expressions(@tables.expressions, item.handle.generation, item.next, item.remaining, item.scope_symbol, stack, resolved),
+        item.kind == |primitives|::WORK_STMT ->
+            |enqueue|::enqueue_statements(@tables.statements.handles[..], item.next, item.remaining, item.kind, item.scope_symbol, stack, resolved),
+        item.kind == |primitives|::WORK_BLOCK_STMT ->
+            |enqueue|::enqueue_statements(@tables.statements.block_statements[..], item.next, item.remaining, item.kind, item.scope_symbol, stack, resolved),
+        _ -> {}
     }
 }

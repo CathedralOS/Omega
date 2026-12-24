@@ -136,6 +136,61 @@ public machine enqueue_expressions(
     }
 }
 
+// A wide machine or block body needs only one pending statement cursor at each depth.
+// Schedule statements in source order without consuming one stack slot per statement.
+public machine enqueue_statements(
+    handles: @[|rel|::PageHandle],
+    first: u32,
+    count: u32,
+    work_kind: u8,
+    scope: u32,
+    stack: @mutable |primitives|::WorkStack,
+    resolved: @mutable |primitives|::ResolvedSyntaxSideTable
+)
+    terminates by count {
+    let index: u64 = first as u64;
+    let slot: u64 = stack.len;
+    transition {
+        count == 0u32 || !|primitives|::is_ok(resolved) -> {},
+        index == 0u64 || index > handles.length || ((count - 1u32) as u64) > handles.length - index ->
+            |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, scope, 0u32),
+        _ -> {
+            let handle: |rel|::PageHandle = handles[index - 1u64];
+            transition handle.arena_index == 0u32 {
+                true ->
+                    match count > 1u32 && first < 4294967295u32 {
+                        true -> enqueue_statements(handles, first + 1u32, count - 1u32, work_kind, scope, stack, resolved),
+                        false -> {}
+                    },
+                false -> {
+                    |primitives|::push_work(stack, work_kind, handle, scope, resolved);
+                    match count > 1u32 && slot < |primitives|::WORKLIST_CAP && first < 4294967295u32 {
+                        true -> {
+                            stack.items[slot].next = first + 1u32;
+                            stack.items[slot].remaining = count - 1u32;
+                        },
+                        false -> {}
+                    };
+                }
+            }
+        }
+    }
+}
+
+public machine enqueue_statement_span(
+    handles: @[|rel|::PageHandle],
+    span: |rel|::PageHandleSpan,
+    work_kind: u8,
+    scope: u32,
+    stack: @mutable |primitives|::WorkStack,
+    resolved: @mutable |primitives|::ResolvedSyntaxSideTable
+) {
+    transition span.count > 0u32 && span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
+        true -> enqueue_statements(handles, span.start.arena_index, span.count, work_kind, scope, stack, resolved),
+        false -> {}
+    }
+}
+
 public machine enqueue_handle_slice(
     handles: @[|rel|::PageHandle],
     span: |rel|::PageHandleSpan,
