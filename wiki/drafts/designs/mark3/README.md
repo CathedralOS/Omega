@@ -11,8 +11,8 @@ layout and bootstrap construction are open under
 [compiler_pipeline_architecture.md](../compiler_pipeline_architecture.md): keep
 numbered `NN_x-to-y` / `NN_x-to-x` pipeline stages with additive zero-copy
 side-tables, port 1:1 against `source-rust/` as the differential oracle, and
-backport measured wins to `source-rust/` when they pay back (owner-gated for
-large Rust-side structural rewrites). Any idea drawn from this directory (flat
+transfer measured silicon-native wins directly across both trees (including
+structural data-layout rewrites that preserve stage boundaries and soundness). Any idea drawn from this directory (flat
 arenas, ZII handles, per-machine scratch reuse, avoiding per-node heap churn)
 must fit inside that pipeline rather than growing a separate monolith
 architecture.
