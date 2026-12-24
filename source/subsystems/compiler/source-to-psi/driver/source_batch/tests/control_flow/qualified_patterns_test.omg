@@ -117,19 +117,19 @@ public machine test_qualified_pattern_selected()
     crashes? Trap {
     fixture(
         "use a.omg as src; machine inspect(x: |src|::Mode) -> bool8 { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Ready(ok: bool8); case Idle; }",
-        176,
+        177,
         true,
         true
     );
     fixture(
         "use a.omg as src; data Mode { case Ready(ok: bool8); case Idle; } machine inspect(x: |src|::Mode) -> bool8 { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Ready(ok: bool8); case Idle; }",
-        223,
+        225,
         true,
         true
     );
     fixture(
         "use a.omg as src; machine inspect(x: |src|::Mode) -> bool8 { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}data Mode { case Ready(ok: bool8); case Idle; }",
-        176,
+        177,
         true,
         true
     );
@@ -140,31 +140,31 @@ public machine test_qualified_pattern_refused()
     crashes? Trap {
     fixture(
         "use a.omg as src; data Mode { case Ready(ok: bool8); case Idle; } machine inspect(x: |src|::Mode) -> bool8 { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Pending(ok: bool8); case Idle; }",
-        223,
+        225,
         true,
         false
     );
     fixture(
         "use a.omg as src; data Mode { case Ready(ok: bool8); case Idle; } machine inspect(x: |src|::Mode) -> bool8 { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Ready(ok: bool8); case Away; }",
-        223,
+        225,
         true,
         false
     );
     fixture(
         "use a.omg as src; data Mode { case Ready(ok: bool8); case Idle; } machine inspect(x: Mode) -> bool8 { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Other { case Ready(ok: bool8); case Idle; }",
-        216,
+        218,
         true,
         false
     );
     fixture(
         "use a.omg as src; machine inspect(x: |src|::Mode) -> bool8 { transition x { | who | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Ready(ok: bool8); case Idle; }",
-        176,
+        177,
         true,
         false
     );
     fixture(
         "use a.omg as src; data Mode { case Ready(ok: bool8); case Idle; } machine inspect(x: Mode) -> bool8 { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Ready(ok: bool8); case Idle; }",
-        216,
+        218,
         false,
         false
     );
