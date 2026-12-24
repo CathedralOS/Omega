@@ -797,10 +797,7 @@ impl UnitLivenessTable {
             BlockEffect::Transparent => (
                 successors.get(block).is_none_or(|successors| {
                     successors.iter().any(|&successor| {
-                        self.live_in
-                            .get(successor as usize)
-                            .copied()
-                            .unwrap_or(true)
+                        matches!(self.live_in.get(successor as usize), None | Some(true))
                     })
                 }),
                 scanned,

@@ -1728,10 +1728,13 @@ pub(crate) fn apply_runtime_spill(
                                         let named = use_reloads
                                             .get(*load)
                                             .ok_or(RuntimeSpillError::SourceMismatch)?;
-                                        match found {
-                                            None => Ok(Some(named)),
-                                            Some(existing) if existing == named => Ok(found),
-                                            _ => Err(RuntimeSpillError::SourceMismatch),
+                                        let Some(existing) = found else {
+                                            return Ok(Some(named));
+                                        };
+                                        if existing == named {
+                                            Ok(Some(existing))
+                                        } else {
+                                            Err(RuntimeSpillError::SourceMismatch)
                                         }
                                     })?
                                     .ok_or(RuntimeSpillError::SourceMismatch)?
