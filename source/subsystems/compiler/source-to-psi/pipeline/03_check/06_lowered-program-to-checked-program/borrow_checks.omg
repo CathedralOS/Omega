@@ -571,7 +571,7 @@ machine already_inherited(
         _ -> {
             let place: Projection = origin(workspace, value - 1);
             let root: u64 = place.root as u64;
-            match root > 0 && root <= workspace.local_loan_head.length {
+            match root > 0 && |check_workspace|::loan_head_in_window(workspace, root - 1) {
                 true ->
                     active_match(
                         program,
@@ -581,7 +581,7 @@ machine already_inherited(
                         0u32,
                         0u32,
                         0u32,
-                        workspace.local_loan_head[root - 1] as u64
+                        |check_workspace|::loan_head_at(workspace, root - 1) as u64
                     ),
                 false -> false
             }
@@ -618,10 +618,10 @@ machine check_access_against_active_loans(
     let root: u64 = root_local as u64;
     transition {
         root_local == |lpir|::LOCAL_NONE || workspace.loan_count == 0 -> {},
-        root == 0 || root > workspace.local_loan_head.length ->
+        root == 0 || root > |lpir|::MAX_LOWERED_LOCALS || !|check_workspace|::loan_head_in_window(workspace, root - 1) ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, root_local),
         _ -> {
-            match active_match(program, workspace, place, query, machine_idx, block_idx, inst_id, workspace.local_loan_head[root - 1] as u64) {
+            match active_match(program, workspace, place, query, machine_idx, block_idx, inst_id, |check_workspace|::loan_head_at(workspace, root - 1) as u64) {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, root_local),
                 false -> {}
             }
@@ -655,11 +655,11 @@ machine register_and_check_borrow(
                 place.root == |lpir|::LOCAL_NONE && !exclusive -> {},
                 place.root == |lpir|::LOCAL_NONE ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE, machine_idx, block_idx, inst_id, place.root),
-                root == 0 || root > workspace.local_loan_head.length ->
+                root == 0 || root > |lpir|::MAX_LOWERED_LOCALS || !|check_workspace|::loan_head_in_window(workspace, root - 1) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, place.root),
                 exclusive && !program.locals[root - 1].is_mutable && !|check_workspace|::val_projection_writable_at(workspace, target -1) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE, machine_idx, block_idx, inst_id, place.root),
-                active_match(program, workspace, place, LoanQuery::Borrow { incoming: access }, machine_idx, block_idx, inst_id, workspace.local_loan_head[root - 1] as u64) ->
+                active_match(program, workspace, place, LoanQuery::Borrow { incoming: access }, machine_idx, block_idx, inst_id, |check_workspace|::loan_head_at(workspace, root - 1) as u64) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, place.root),
                 count >= workspace.loans.length ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, place.root),
@@ -668,9 +668,9 @@ machine register_and_check_borrow(
                         instruction: inst_id,
                         target: target_val,
                         access: raw_access,
-                        previous: workspace.local_loan_head[root - 1]
+                        previous: |check_workspace|::loan_head_at(workspace, root - 1)
                     };
-                    workspace.local_loan_head[root - 1] = (count + 1) as u32;
+                    |check_workspace|::set_loan_head(workspace, root - 1, (count + 1) as u32);
                     workspace.loan_count = count + 1;
                 }
             }
@@ -940,10 +940,8 @@ machine forget_scalar(
     root: u64
 )
     requires root < |lpir|::MAX_LOWERED_LOCALS {
-    states.ranges[root] = |cverdict|::Interval { .. };
-    states.kb_mask[root] = 0;
-    states.kb_value[root] = 0;
-    states.kb_width[root] = 64;
+    |check_workspace|::set_state_range(states, root, |cverdict|::Interval { .. });
+    |check_workspace|::set_state_kb(states, root, 0u64, 0u64, 64u32);
 }
 
 data TemporaryLoansResult {
@@ -1140,9 +1138,9 @@ machine retire_peeled_locals(
         remaining == 0 || remaining > peeled_locals.length -> {},
         _ -> {
             let local_id: u64 = peeled_locals[remaining - 1] as u64;
-            match local_id > 0 && local_id <= states.initialized.length {
+            match local_id > 0 && |check_workspace|::state_slot_in_window(states, local_id - 1) {
                 true -> {
-                    states.initialized[local_id - 1] = false;
+                    |check_workspace|::set_state_init(states, local_id - 1, false);
                 },
                 false -> {}
             };
@@ -1700,13 +1698,13 @@ machine retire_temporary_loans(
                 _ -> {
                     let root: u64 = |check_workspace|::val_origin_local_at(workspace, target -1) as u64;
                     transition {
-                        root == 0 || root > workspace.local_loan_head.length || workspace.local_loan_head[root - 1] as u64 != count -> {},
+                        root == 0 || root > |lpir|::MAX_LOWERED_LOCALS || !|check_workspace|::loan_head_in_window(workspace, root - 1) || |check_workspace|::loan_head_at(workspace, root - 1) as u64 != count -> {},
                         _ -> {
                             match may_write && loan.access == |lowered_types|::REF_ACCESS_MUTABLE {
                                 true -> forget_scalar(states, root - 1),
                                 false -> {}
                             };
-                            workspace.local_loan_head[root - 1] = loan.previous;
+                            |check_workspace|::set_loan_head(workspace, root - 1, loan.previous);
                             |check_workspace|::set_val_def_block(workspace, id - 1, 0u32);
                             workspace.loan_count = count - 1;
                             retire_temporary_loans(workspace, states, may_write, remaining - 1)

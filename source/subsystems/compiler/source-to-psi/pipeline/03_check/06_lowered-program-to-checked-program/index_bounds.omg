@@ -68,10 +68,13 @@ machine tighten_collection_length(
                 let is_eq: bool8 = pair.relation in |lpir|::ParameterRelation::Equal;
                 let is_lt: bool8 = pair.relation in |lpir|::ParameterRelation::Less;
                 let s_slot: u64 = scalar_local as u64;
-                let next_acc: |cverdict|::Interval = match s_slot > 0u64 && s_slot <= states.ranges.length && states.ranges[s_slot - 1u64].known {
+                let next_acc: |cverdict|::Interval = match s_slot > 0u64 && |check_workspace|::state_slot_in_window(states, s_slot - 1u64) && |check_workspace|::state_range_at(
+                        states,
+                        s_slot - 1u64
+                    ).known {
                     false -> acc,
                     true -> {
-                        let sr: |cverdict|::Interval = states.ranges[s_slot - 1u64];
+                        let sr: |cverdict|::Interval = |check_workspace|::state_range_at(states, s_slot - 1u64);
                         let sr_min: i128 = match {
                             sr.minimum < 0i128 -> 0i128,
                             is_lt && sr.minimum < 18446744073709551615i128 -> sr.minimum +% 1i128,

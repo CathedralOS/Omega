@@ -1134,7 +1134,8 @@ public machine refine(
     history: @|projections|::History,
     verdict: @|checks|::CheckedProgramVerdict,
     branches: @[|bounds|::Branch],
-    ranges: @[|checks|::Interval; |ir|::MAX_LOWERED_LOCALS],
+    ranges: @[|checks|::Interval; |flow|::MAX_MACHINE_LOCALS],
+    local_base: u64,
     negative: @|bounds|::BlockSet,
     owner: u32,
     value: u32,
@@ -1149,6 +1150,7 @@ public machine refine(
                 verdict,
                 branches,
                 ranges,
+                local_base,
                 negative,
                 owner,
                 value,
@@ -1156,7 +1158,7 @@ public machine refine(
                 |ir|::first_guard_for_machine(program, owner),
                 program.guard_count
             ),
-        false -> scan_linear(program, history, verdict, branches, ranges, negative, owner, value, prior, remaining)
+        false -> scan_linear(program, history, verdict, branches, ranges, local_base, negative, owner, value, prior, remaining)
     }
 
     machine apply_guard(
@@ -1164,7 +1166,8 @@ public machine refine(
         history: @|projections|::History,
         verdict: @|checks|::CheckedProgramVerdict,
         branches: @[|bounds|::Branch],
-        ranges: @[|checks|::Interval; |ir|::MAX_LOWERED_LOCALS],
+        ranges: @[|checks|::Interval; |flow|::MAX_MACHINE_LOCALS],
+        local_base: u64,
         negative: @|bounds|::BlockSet,
         owner: u32,
         value: u32,
@@ -1181,9 +1184,9 @@ public machine refine(
                         let other: u64 = addend.local as u64;
                         let limit: i128 = endpoint as i128;
                         // Only a stable addend still describes its entry value. An unsigned entry always has zero as a lower bound.
-                        let lower: i128 = match other > 0 && other <= program.locals.length && !program.locals[other - 1].is_mutable && other <= ranges.length
-                                && ranges[other - 1].known && ranges[other - 1].minimum > 0 {
-                            true -> ranges[other - 1].minimum,
+                        let lower: i128 = match other > 0 && other <= program.locals.length && !program.locals[other - 1].is_mutable && other > local_base
+                                && (other - 1u64 - local_base) < ranges.length && ranges[other - 1u64 - local_base].known && ranges[other - 1u64 - local_base].minimum > 0 {
+                            true -> ranges[other - 1u64 - local_base].minimum,
                             false -> 0
                         };
                         let high: i128 = match {
@@ -1239,7 +1242,8 @@ public machine refine(
         history: @|projections|::History,
         verdict: @|checks|::CheckedProgramVerdict,
         branches: @[|bounds|::Branch],
-        ranges: @[|checks|::Interval; |ir|::MAX_LOWERED_LOCALS],
+        ranges: @[|checks|::Interval; |flow|::MAX_MACHINE_LOCALS],
+        local_base: u64,
         negative: @|bounds|::BlockSet,
         owner: u32,
         value: u32,
@@ -1257,6 +1261,7 @@ public machine refine(
                     verdict,
                     branches,
                     ranges,
+                    local_base,
                     negative,
                     owner,
                     value,
@@ -1269,6 +1274,7 @@ public machine refine(
                     verdict,
                     branches,
                     ranges,
+                    local_base,
                     negative,
                     owner,
                     value,
@@ -1285,7 +1291,8 @@ public machine refine(
         history: @|projections|::History,
         verdict: @|checks|::CheckedProgramVerdict,
         branches: @[|bounds|::Branch],
-        ranges: @[|checks|::Interval; |ir|::MAX_LOWERED_LOCALS],
+        ranges: @[|checks|::Interval; |flow|::MAX_MACHINE_LOCALS],
+        local_base: u64,
         negative: @|bounds|::BlockSet,
         owner: u32,
         value: u32,
@@ -1302,13 +1309,14 @@ public machine refine(
                     verdict,
                     branches,
                     ranges,
+                    local_base,
                     negative,
                     owner,
                     value,
                     prior,
                     program.guards[remaining - 1]
                 );
-                scan_linear(program, history, verdict, branches, ranges, negative, owner, value, next, remaining - 1)
+                scan_linear(program, history, verdict, branches, ranges, local_base, negative, owner, value, next, remaining - 1)
             }
         }
     }

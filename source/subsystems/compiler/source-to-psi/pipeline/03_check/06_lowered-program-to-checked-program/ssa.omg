@@ -535,10 +535,14 @@ machine narrow_local_by_branch(
     states: @mutable |check_workspace|::LocalStateTable
 ) {
     let slot: u64 = (local_id as u64) -| 1u64;
-    match local_id != 0u32 && slot >= local_start && slot < local_end && slot < program.locals.length && slot < states.initialized.length && states.initialized[slot]
-            && !program.locals[slot].is_mutable {
+    match local_id != 0u32 && slot >= local_start && slot < local_end && slot < program.locals.length && |check_workspace|::state_slot_in_window(states, slot)
+            && |check_workspace|::state_init_at(states, slot) && !program.locals[slot].is_mutable {
         true -> {
-            states.ranges[slot] = |branch_bounds|::narrow(branch, target, local_id as u64, states.ranges[slot]);
+            |check_workspace|::set_state_range(
+                states,
+                slot,
+                |branch_bounds|::narrow(branch, target, local_id as u64, |check_workspace|::state_range_at(states, slot))
+            );
         },
         false -> {}
     };
