@@ -1,7 +1,7 @@
 {
   "target": "macos_arm64",
   "machine_id": "apple-m4-pro-14c-48g",
-  "host": "Apple M4 Pro · 14 CPUs · 48 GiB",
+  "host": "Apple M4 Pro \u00b7 14 CPUs \u00b7 48 GiB",
   "os": "macOS 27.0.1 (arm64)",
   "revision": "e7d0e83c799",
   "date": "2026-12-23",
@@ -9,7 +9,7 @@
   "profiles": [
     {
       "id": "omega-in-rust",
-      "name": "Ω in Rust",
+      "name": "\u03a9 in Rust",
       "build_wall_s": 146.0,
       "compile": {
         "passed": 9,
@@ -1836,6 +1836,225 @@
               "rust_ms": 16.89,
               "matches": 1024,
               "verify": "BIT-EXACT"
+            }
+          ]
+        },
+        {
+          "id": "omega_prism",
+          "name": "Omega-Prism",
+          "kind": "runtime",
+          "revision": "7f0fcfc1",
+          "comparator": "FFmpeg 8.1.2 / libdav1d / libopus",
+          "summary": "Pure-Omega media codec suite (58/62 full-suite wins < 1.00x, minflt=0/0; Omega 640019e07b8)",
+          "verify": "58/62 WINS \u00b7 100% EXACT",
+          "build": {
+            "omega_wall_s": null,
+            "rust_wall_s": null,
+            "omega_bin_kib": null,
+            "rust_bin_kib": null,
+            "omega_rss_mib": null,
+            "rust_rss_mib": null
+          },
+          "workloads": [
+            {
+              "name": "h264_dec_1080p",
+              "label": "H.264 1080p Decode (12f)",
+              "verify": "EXACT",
+              "unit": "fps",
+              "omega_rate": 251.7,
+              "rust_rate": 247.3,
+              "omega_ms": 47.67,
+              "rust_ms": 48.53
+            },
+            {
+              "name": "av1_dec_720p",
+              "label": "AV1 720p Decode (vs libdav1d)",
+              "verify": "EXACT",
+              "unit": "fps",
+              "omega_rate": 96.0,
+              "rust_rate": 88.6,
+              "omega_ms": 41.65,
+              "rust_ms": 45.14
+            },
+            {
+              "name": "hevc_dec_720p",
+              "label": "HEVC 720p Decode",
+              "verify": "EXACT",
+              "unit": "fps",
+              "omega_rate": 106.2,
+              "rust_rate": 84.8,
+              "omega_ms": 37.66,
+              "rust_ms": 47.2
+            },
+            {
+              "name": "vp9_dec_720p",
+              "label": "VP9 720p Decode",
+              "verify": "EXACT",
+              "unit": "fps",
+              "omega_rate": 132.5,
+              "rust_rate": 104.7,
+              "omega_ms": 7.55,
+              "rust_ms": 9.55
+            },
+            {
+              "name": "prores_dec_1080p",
+              "label": "ProRes 1080p Decode",
+              "verify": "EXACT",
+              "unit": "fps",
+              "omega_rate": 141.4,
+              "rust_rate": 97.3,
+              "omega_ms": 28.29,
+              "rust_ms": 41.1
+            },
+            {
+              "name": "mpeg2_dec_1080p",
+              "label": "MPEG-2 1080p Decode",
+              "verify": "EXACT",
+              "unit": "fps",
+              "omega_rate": 225.2,
+              "rust_rate": 156.7,
+              "omega_ms": 17.76,
+              "rust_ms": 25.53
+            },
+            {
+              "name": "mpeg4_dec_1080p",
+              "label": "MPEG-4 1080p Decode",
+              "verify": "EXACT",
+              "unit": "fps",
+              "omega_rate": 213.0,
+              "rust_rate": 164.8,
+              "omega_ms": 18.78,
+              "rust_ms": 24.27
+            },
+            {
+              "name": "dnxhd_dec_1080p",
+              "label": "DNxHD 1080p Decode",
+              "verify": "EXACT",
+              "unit": "fps",
+              "omega_rate": 188.2,
+              "rust_rate": 156.0,
+              "omega_ms": 21.25,
+              "rust_ms": 25.63
+            },
+            {
+              "name": "webp_vp8_1080p",
+              "label": "WebP VP8 1080p Decode",
+              "verify": "BIT-EXACT",
+              "unit": "MiB/s",
+              "omega_rate": 3011.6,
+              "rust_rate": 2052.8,
+              "omega_ms": 0.98,
+              "rust_ms": 1.45
+            },
+            {
+              "name": "webp_vp8l_1080p",
+              "label": "WebP VP8L 1080p Decode",
+              "verify": "BIT-EXACT",
+              "unit": "MiB/s",
+              "omega_rate": 3748.9,
+              "rust_rate": 955.4,
+              "omega_ms": 2.11,
+              "rust_ms": 8.28
+            },
+            {
+              "name": "jpeg_enc_1080p",
+              "label": "JPEG 1080p Encode",
+              "verify": "EXACT",
+              "unit": "MiB/s",
+              "omega_rate": 1308.2,
+              "rust_rate": 690.2,
+              "omega_ms": 4.54,
+              "rust_ms": 8.6
+            },
+            {
+              "name": "jpeg_dec_1080p",
+              "label": "JPEG 1080p Decode",
+              "verify": "EXACT",
+              "unit": "MiB/s",
+              "omega_rate": 1187.5,
+              "rust_rate": 1147.5,
+              "omega_ms": 5.0,
+              "rust_ms": 5.17
+            },
+            {
+              "name": "png_enc_1080p",
+              "label": "PNG 1080p Encode",
+              "verify": "BIT-EXACT",
+              "unit": "MiB/s",
+              "omega_rate": 2154.2,
+              "rust_rate": 25.1,
+              "omega_ms": 3.67,
+              "rust_ms": 314.6
+            },
+            {
+              "name": "png_dec_1080p",
+              "label": "PNG 1080p Decode",
+              "verify": "BIT-EXACT",
+              "unit": "MiB/s",
+              "omega_rate": 560.4,
+              "rust_rate": 611.0,
+              "omega_ms": 14.12,
+              "rust_ms": 12.95
+            },
+            {
+              "name": "opus_dec_48k",
+              "label": "Opus 48 kHz Stereo Decode",
+              "verify": "SPEC-EXACT",
+              "unit": "MSps",
+              "omega_rate": 46.2,
+              "rust_rate": 38.9,
+              "omega_ms": 2.08,
+              "rust_ms": 2.47
+            },
+            {
+              "name": "opus_enc_48k",
+              "label": "Opus 48 kHz Stereo Encode",
+              "verify": "SPEC-EXACT",
+              "unit": "MSps",
+              "omega_rate": 15.3,
+              "rust_rate": 8.1,
+              "omega_ms": 6.28,
+              "rust_ms": 11.79
+            },
+            {
+              "name": "mp3_dec_48k",
+              "label": "MP3 48 kHz Stereo Decode",
+              "verify": "SPEC-EXACT",
+              "unit": "MSps",
+              "omega_rate": 159.4,
+              "rust_rate": 114.4,
+              "omega_ms": 0.61,
+              "rust_ms": 0.85
+            },
+            {
+              "name": "flac_dec_48k",
+              "label": "FLAC 48 kHz Stereo Decode",
+              "verify": "BIT-EXACT",
+              "unit": "MiB/s",
+              "omega_rate": 325.8,
+              "rust_rate": 257.4,
+              "omega_ms": 1.12,
+              "rust_ms": 1.42
+            },
+            {
+              "name": "av1_dec_720p_mt",
+              "label": "AV1 720p Decode (MT Pool, 14f)",
+              "verify": "EXACT",
+              "unit": "fps",
+              "omega_rate": 652.1,
+              "rust_rate": 366.5,
+              "omega_ms": 21.47,
+              "rust_ms": 38.2
+            },
+            {
+              "name": "h264_dec_1080p_mt",
+              "label": "H.264 1080p Decode (MT, 168f)",
+              "verify": "EXACT",
+              "unit": "fps",
+              "omega_rate": 2224.9,
+              "rust_rate": 2057.8,
+              "omega_ms": 75.51,
+              "rust_ms": 81.64
             }
           ]
         },
@@ -37044,6 +37263,137 @@
             ]
           },
           "revision": "ecc4a442239"
+        },
+        "omega_prism": {
+          "build_wall_s": null,
+          "rust_wall_s": null,
+          "bin_kib": null,
+          "rust_bin_kib": null,
+          "rss_mib": null,
+          "rust_rss_mib": null,
+          "workloads": {
+            "h264_dec_1080p": [
+              251.7,
+              247.3,
+              47.67,
+              48.53
+            ],
+            "av1_dec_720p": [
+              96.0,
+              88.6,
+              41.65,
+              45.14
+            ],
+            "hevc_dec_720p": [
+              106.2,
+              84.8,
+              37.66,
+              47.2
+            ],
+            "vp9_dec_720p": [
+              132.5,
+              104.7,
+              7.55,
+              9.55
+            ],
+            "prores_dec_1080p": [
+              141.4,
+              97.3,
+              28.29,
+              41.1
+            ],
+            "mpeg2_dec_1080p": [
+              225.2,
+              156.7,
+              17.76,
+              25.53
+            ],
+            "mpeg4_dec_1080p": [
+              213.0,
+              164.8,
+              18.78,
+              24.27
+            ],
+            "dnxhd_dec_1080p": [
+              188.2,
+              156.0,
+              21.25,
+              25.63
+            ],
+            "webp_vp8_1080p": [
+              3011.6,
+              2052.8,
+              0.98,
+              1.45
+            ],
+            "webp_vp8l_1080p": [
+              3748.9,
+              955.4,
+              2.11,
+              8.28
+            ],
+            "jpeg_enc_1080p": [
+              1308.2,
+              690.2,
+              4.54,
+              8.6
+            ],
+            "jpeg_dec_1080p": [
+              1187.5,
+              1147.5,
+              5.0,
+              5.17
+            ],
+            "png_enc_1080p": [
+              2154.2,
+              25.1,
+              3.67,
+              314.6
+            ],
+            "png_dec_1080p": [
+              560.4,
+              611.0,
+              14.12,
+              12.95
+            ],
+            "opus_dec_48k": [
+              46.2,
+              38.9,
+              2.08,
+              2.47
+            ],
+            "opus_enc_48k": [
+              15.3,
+              8.1,
+              6.28,
+              11.79
+            ],
+            "mp3_dec_48k": [
+              159.4,
+              114.4,
+              0.61,
+              0.85
+            ],
+            "flac_dec_48k": [
+              325.8,
+              257.4,
+              1.12,
+              1.42
+            ],
+            "av1_dec_720p_mt": [
+              652.1,
+              366.5,
+              21.47,
+              38.2
+            ],
+            "h264_dec_1080p_mt": [
+              2224.9,
+              2057.8,
+              75.51,
+              81.64
+            ]
+          },
+          "revision": "7f0fcfc1"
         }
       },
       "omega_sha256": "341b32c80356a840ebb3160e83345db6f21bab48596c4f4d4adcaa633a510ad8",
@@ -37051,7 +37401,8 @@
       "app_revisions": {
         "omega_self_host": "e7d0e83c799",
         "squalr": "080f99667fa",
-        "omega_proofs": "ecc4a442239"
+        "omega_proofs": "ecc4a442239",
+        "omega_prism": "7f0fcfc1"
       }
     }
   ],
