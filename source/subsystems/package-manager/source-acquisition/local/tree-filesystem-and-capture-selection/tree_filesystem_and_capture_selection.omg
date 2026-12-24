@@ -128,20 +128,6 @@ public machine validate_absolute_nofollow_components_slice(
     scan_open_components_slice_loop(kinds, 0u64, false, false, 0u64)
 }
 
-public machine validate_absolute_nofollow_components(
-    kinds: @[u64; 8],
-    raw_count: u64
-) -> PathOpenPlan {
-    transition (raw_count > 8u64) {
-        true -> PathOpenPlan {
-                status: OPEN_PLAN_ERR_NOT_ABSOLUTE,
-                normal_count: 0u64,
-                used_unix_root_fast_path: false
-            },
-        false -> validate_absolute_nofollow_components_slice(@kinds[0u64..raw_count])
-    }
-}
-
 public machine check_unchanged_entry(
     same_type: bool8,
     same_identity: bool8,
@@ -246,16 +232,6 @@ public machine native_capture_path_is_canonical_unix_slice(
     transition (bytes.length == 0u64) {
         true -> false,
         false -> check_canonical_unix_slice_loop(bytes, 0u64, 0u64, 0u64)
-    }
-}
-
-public machine native_capture_path_is_canonical_unix(
-    bytes: @[u8; 32],
-    raw_len: u64
-) -> bool8 {
-    transition (raw_len == 0u64 || raw_len > 32u64) {
-        true -> false,
-        false -> native_capture_path_is_canonical_unix_slice(@bytes[0u64..raw_len])
     }
 }
 
@@ -501,7 +477,6 @@ public machine relative_path_is_excluded(
 // tracks seen partial ancestors and explicitly declared paths by borrowed byte
 // slices with an O(1) ascending-tail fast path and binary search fallback.
 
-public const SCOPED_MAX_ENTRIES: u64 = 16u64;
 public const SCOPED_CMP_LESS: u8 = 0u8;
 public const SCOPED_CMP_EQUAL: u8 = 1u8;
 public const SCOPED_CMP_GREATER: u8 = 2u8;
@@ -653,16 +628,6 @@ public machine lookup_scoped_path_slice(
     }
 }
 
-public machine lookup_scoped_path(
-    arena: @[u8],
-    entries: @[ScopedPathSlice; 16],
-    count: u64,
-    target: @[u8]
-) -> ScopedPathLookup
-    requires count <= SCOPED_MAX_ENTRIES {
-    lookup_scoped_path_slice(arena, @entries[..], count, target)
-}
-
 machine shift_scoped_entries_right_slice_loop(
     entries: @mutable [ScopedPathSlice],
     insert_at: u64,
@@ -720,18 +685,4 @@ public machine insert_scoped_path_if_absent_slice(
                 }
             }
     }
-}
-
-public machine insert_scoped_path_if_absent(
-    arena: @[u8],
-    entries: @mutable [ScopedPathSlice; 16],
-    count: u64,
-    offset: u64,
-    length: u64,
-    is_partial_ancestor: bool8
-) -> ScopedInsertResult
-    requires count <= SCOPED_MAX_ENTRIES
-    requires offset <= arena.length && length <= arena.length - offset
-    ensures result.new_count <= SCOPED_MAX_ENTRIES {
-    insert_scoped_path_if_absent_slice(arena, @mutable entries[..], count, offset, length, is_partial_ancestor)
 }

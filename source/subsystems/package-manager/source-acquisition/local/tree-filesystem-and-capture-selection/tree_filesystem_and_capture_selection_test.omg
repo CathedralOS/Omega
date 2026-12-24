@@ -34,73 +34,41 @@ public machine test_open_nofollow_components_and_unchanged_entry()
     satisfies TreeFilesystemAndCaptureSelectionTests::run
     crashes? Trap {
     // Unix absolute path uses "/" fast path without PathBuf anchor
-    let unix_path: [u64; 8] = [
+    let unix_path: [u64; 5] = [
         |tfcs|::COMP_ROOT_DIR,
         |tfcs|::COMP_NORMAL,
         |tfcs|::COMP_NORMAL,
         |tfcs|::COMP_CUR_DIR,
-        |tfcs|::COMP_NORMAL,
-        0u64,
-        0u64,
-        0u64
+        |tfcs|::COMP_NORMAL
     ];
-    let p_unix: |tfcs|::PathOpenPlan = |tfcs|::validate_absolute_nofollow_components(@unix_path, 5u64);
+    let p_unix: |tfcs|::PathOpenPlan = |tfcs|::validate_absolute_nofollow_components_slice(@unix_path[..]);
     assert_eq_u64(p_unix.status, |tfcs|::OPEN_PLAN_OK);
     assert_eq_u64(p_unix.normal_count, 3u64);
     assert_true(p_unix.used_unix_root_fast_path);
 
     // Windows prefix + root dir does not use Unix "/" fast path
-    let win_path: [u64; 8] = [
+    let win_path: [u64; 3] = [
         |tfcs|::COMP_PREFIX,
         |tfcs|::COMP_ROOT_DIR,
-        |tfcs|::COMP_NORMAL,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        |tfcs|::COMP_NORMAL
     ];
-    let p_win: |tfcs|::PathOpenPlan = |tfcs|::validate_absolute_nofollow_components(@win_path, 3u64);
+    let p_win: |tfcs|::PathOpenPlan = |tfcs|::validate_absolute_nofollow_components_slice(@win_path[..]);
     assert_eq_u64(p_win.status, |tfcs|::OPEN_PLAN_OK);
     assert_eq_u64(p_win.normal_count, 1u64);
     assert_true(!p_win.used_unix_root_fast_path);
 
     // Parent component and relative path rejected
-    let bad_parent: [u64; 8] = [
+    let bad_parent: [u64; 3] = [
         |tfcs|::COMP_ROOT_DIR,
         |tfcs|::COMP_NORMAL,
-        |tfcs|::COMP_PARENT_DIR,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        |tfcs|::COMP_PARENT_DIR
     ];
-    assert_eq_u64(|tfcs|::validate_absolute_nofollow_components(@bad_parent, 3u64).status, |tfcs|::OPEN_PLAN_ERR_PARENT_DIR);
-    assert_eq_u64(|tfcs|::validate_absolute_nofollow_components(@unix_path, 9u64).status, |tfcs|::OPEN_PLAN_ERR_NOT_ABSOLUTE);
-    let bad_kind_path: [u64; 8] = [
-        |tfcs|::COMP_ROOT_DIR,
-        99u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    assert_eq_u64(|tfcs|::validate_absolute_nofollow_components(@bad_kind_path, 2u64).status, |tfcs|::OPEN_PLAN_ERR_NOT_ABSOLUTE);
+    assert_eq_u64(|tfcs|::validate_absolute_nofollow_components_slice(@bad_parent[..]).status, |tfcs|::OPEN_PLAN_ERR_PARENT_DIR);
+    let bad_kind_path: [u64; 2] = [|tfcs|::COMP_ROOT_DIR, 99u64];
+    assert_eq_u64(|tfcs|::validate_absolute_nofollow_components_slice(@bad_kind_path[..]).status, |tfcs|::OPEN_PLAN_ERR_NOT_ABSOLUTE);
 
-    let rel_path: [u64; 8] = [
-        |tfcs|::COMP_NORMAL,
-        |tfcs|::COMP_NORMAL,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    assert_eq_u64(|tfcs|::validate_absolute_nofollow_components(@rel_path, 2u64).status, |tfcs|::OPEN_PLAN_ERR_NOT_ABSOLUTE);
+    let rel_path: [u64; 2] = [|tfcs|::COMP_NORMAL, |tfcs|::COMP_NORMAL];
+    assert_eq_u64(|tfcs|::validate_absolute_nofollow_components_slice(@rel_path[..]).status, |tfcs|::OPEN_PLAN_ERR_NOT_ABSOLUTE);
 
     // Unchanged entry checks scalar len/ctime before mtime
     let ctime_drift: |tfcs|::UnchangedResult = |tfcs|::check_unchanged_entry(true, true, true, 100u64, 100u64, 10u64, 11u64, 20u64, 20u64, true);
@@ -126,228 +94,29 @@ public machine test_single_pass_canonical_unix_path_validation()
     satisfies TreeFilesystemAndCaptureSelectionTests::run
     crashes? Trap {
     // "a/b.omg" -> valid
-    let valid: [u8; 32] = [
-        97u8,
-        47u8,
-        98u8,
-        46u8,
-        111u8,
-        109u8,
-        103u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_true(|tfcs|::native_capture_path_is_canonical_unix(@valid, 7u64));
-    assert_true(!|tfcs|::native_capture_path_is_canonical_unix(@valid, 0u64));
-    assert_true(!|tfcs|::native_capture_path_is_canonical_unix(@valid, 33u64));
+    let valid: [u8; 7] = "a/b.omg";
+    assert_true(|tfcs|::native_capture_path_is_canonical_unix_slice(@valid[..]));
+    assert_true(!|tfcs|::native_capture_path_is_canonical_unix_slice(@valid[0u64..0u64]));
 
     // "/a" -> leading slash rejected
-    let leading: [u8; 32] = [
-        47u8,
-        97u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_true(!|tfcs|::native_capture_path_is_canonical_unix(@leading, 2u64));
+    let leading: [u8; 2] = "/a";
+    assert_true(!|tfcs|::native_capture_path_is_canonical_unix_slice(@leading[..]));
 
     // "a//b" -> double slash rejected
-    let dbl: [u8; 32] = [
-        97u8,
-        47u8,
-        47u8,
-        98u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_true(!|tfcs|::native_capture_path_is_canonical_unix(@dbl, 4u64));
+    let dbl: [u8; 4] = "a//b";
+    assert_true(!|tfcs|::native_capture_path_is_canonical_unix_slice(@dbl[..]));
 
     // "a/../b" -> parent component rejected
-    let dotdot: [u8; 32] = [
-        97u8,
-        47u8,
-        46u8,
-        46u8,
-        47u8,
-        98u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_true(!|tfcs|::native_capture_path_is_canonical_unix(@dotdot, 6u64));
+    let dotdot: [u8; 6] = "a/../b";
+    assert_true(!|tfcs|::native_capture_path_is_canonical_unix_slice(@dotdot[..]));
 
     // "a/..." -> three dots is a normal filename, accepted
-    let three_dots: [u8; 32] = [
-        97u8,
-        47u8,
-        46u8,
-        46u8,
-        46u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_true(|tfcs|::native_capture_path_is_canonical_unix(@three_dots, 5u64));
+    let three_dots: [u8; 5] = "a/...";
+    assert_true(|tfcs|::native_capture_path_is_canonical_unix_slice(@three_dots[..]));
 
     // Interior NUL rejected
-    let with_nul: [u8; 32] = [
-        97u8,
-        0u8,
-        98u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_true(!|tfcs|::native_capture_path_is_canonical_unix(@with_nul, 3u64));
+    let with_nul: [u8; 3] = [97u8, 0u8, 98u8];
+    assert_true(!|tfcs|::native_capture_path_is_canonical_unix_slice(@with_nul[..]));
 }
 
 public machine test_shared_budget_and_worker_batching()
@@ -432,55 +201,55 @@ public machine test_scoped_path_table_tail_fast_path_and_binary_search()
     mutable count: u64 = 0u64;
 
     // Ascending insertions hit O(1) tail fast path.
-    let r0: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent(@arena[..], @mutable entries, count, 0u64, 1u64, true);
+    let r0: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 0u64, 1u64, true);
     assert_true(r0.status == |tfcs|::SCOPED_INSERT_OK);
     assert_eq_u64(r0.slot_index, 0u64);
     count = r0.new_count;
 
-    let r1: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent(@arena[..], @mutable entries, count, 1u64, 3u64, true);
+    let r1: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 1u64, 3u64, true);
     assert_true(r1.status == |tfcs|::SCOPED_INSERT_OK);
     assert_eq_u64(r1.slot_index, 1u64);
     count = r1.new_count;
 
-    let r2: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent(@arena[..], @mutable entries, count, 4u64, 12u64, false);
+    let r2: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 4u64, 12u64, false);
     assert_true(r2.status == |tfcs|::SCOPED_INSERT_OK);
     assert_eq_u64(r2.slot_index, 2u64);
     count = r2.new_count;
 
-    let r3: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent(@arena[..], @mutable entries, count, 16u64, 9u64, false);
+    let r3: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 16u64, 9u64, false);
     assert_true(r3.status == |tfcs|::SCOPED_INSERT_OK);
     assert_eq_u64(r3.slot_index, 3u64);
     count = r3.new_count;
 
     // Out-of-order insertion "a/a" lands at slot 1 between "a" and "a/b".
-    let r4: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent(@arena[..], @mutable entries, count, 25u64, 3u64, true);
+    let r4: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 25u64, 3u64, true);
     assert_true(r4.status == |tfcs|::SCOPED_INSERT_OK);
     assert_eq_u64(r4.slot_index, 1u64);
     count = r4.new_count;
     assert_eq_u64(count, 5u64);
 
     // Duplicate rejects without mutating existing flag.
-    let dup_mid: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent(@arena[..], @mutable entries, count, 1u64, 3u64, false);
+    let dup_mid: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 1u64, 3u64, false);
     assert_true(dup_mid.status == |tfcs|::SCOPED_INSERT_DUPLICATE);
     assert_eq_u64(dup_mid.slot_index, 2u64);
 
-    let dup_tail: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent(@arena[..], @mutable entries, count, 16u64, 9u64, true);
+    let dup_tail: |tfcs|::ScopedInsertResult = |tfcs|::insert_scoped_path_if_absent_slice(@arena[..], @mutable entries[..], count, 16u64, 9u64, true);
     assert_true(dup_tail.status == |tfcs|::SCOPED_INSERT_DUPLICATE);
     assert_eq_u64(dup_tail.slot_index, 4u64);
 
     // Lookups distinguish partial ancestor vs declared leaf vs missing.
     let p_ab: [u8; 3] = "a/b";
-    let l_ab: |tfcs|::ScopedPathLookup = |tfcs|::lookup_scoped_path(@arena[..], @entries, count, @p_ab[..]);
+    let l_ab: |tfcs|::ScopedPathLookup = |tfcs|::lookup_scoped_path_slice(@arena[..], @entries[..], count, @p_ab[..]);
     assert_true(l_ab.status == |tfcs|::SCOPED_PATH_PARTIAL_ANCESTOR);
     assert_eq_u64(l_ab.slot_index, 2u64);
 
     let p_mod: [u8; 9] = "b/mod.omg";
-    let l_mod: |tfcs|::ScopedPathLookup = |tfcs|::lookup_scoped_path(@arena[..], @entries, count, @p_mod[..]);
+    let l_mod: |tfcs|::ScopedPathLookup = |tfcs|::lookup_scoped_path_slice(@arena[..], @entries[..], count, @p_mod[..]);
     assert_true(l_mod.status == |tfcs|::SCOPED_PATH_DECLARED);
     assert_eq_u64(l_mod.slot_index, 4u64);
 
     let p_miss: [u8; 7] = "missing";
-    let l_miss: |tfcs|::ScopedPathLookup = |tfcs|::lookup_scoped_path(@arena[..], @entries, count, @p_miss[..]);
+    let l_miss: |tfcs|::ScopedPathLookup = |tfcs|::lookup_scoped_path_slice(@arena[..], @entries[..], count, @p_miss[..]);
     assert_true(l_miss.status == |tfcs|::SCOPED_PATH_NOT_FOUND);
     assert_eq_u64(l_miss.slot_index, 5u64);
 }
