@@ -390,7 +390,7 @@ pub(crate) fn discharge(
     law_instances: &[MachineId],
     identities: Option<&IdentityTables>,
     auto_licenses: Option<usize>,
-    entry: &mut dyn crate::Bindings<Error = crate::Unbound>,
+    entry: &mut (impl crate::Bindings<Error = crate::Unbound> + ?Sized),
 ) -> Checked<Judgment> {
     let known = hypotheses(graph, tables, machine.id, obligation, point)?;
     let unavailable = |why: &str| {

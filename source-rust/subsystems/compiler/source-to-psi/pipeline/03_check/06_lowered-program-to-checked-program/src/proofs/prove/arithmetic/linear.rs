@@ -2173,9 +2173,9 @@ impl Prover<'_> {
 
     /// Every mathematical equation among the facts, and every fixed integer
     /// equality read as one, after substituting the value equalities.
-    fn linear_equations(
+    fn linear_equations<F: Fn(&PropositionContext, &Proposition) -> Option<Proposition>>(
         &self,
-        denoted: &dyn Fn(&PropositionContext, &Proposition) -> Option<Proposition>,
+        denoted: &F,
     ) -> Vec<Equation> {
         self.facts
             .iter()

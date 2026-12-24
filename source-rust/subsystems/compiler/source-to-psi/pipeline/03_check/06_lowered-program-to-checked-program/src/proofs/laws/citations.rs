@@ -162,7 +162,7 @@ pub(super) fn licenses(
 }
 
 /// What a case of a law may cite, as kernel terms of that case's context.
-pub(super) struct Cited<'c> {
+pub(super) struct Cited<'c, H: Fn(u32) -> Option<TermHandle>> {
     pub(super) arena: &'c mut TermArena,
     pub(super) context: &'c Context,
     pub(super) definitions: &'c Definitions,
@@ -176,13 +176,13 @@ pub(super) struct Cited<'c> {
     /// enclosing cases cited.
     pub(super) held: Vec<TermHandle>,
     /// The induction hypothesis for a field, when the case has one.
-    pub(super) hypothesis: &'c dyn Fn(u32) -> Option<TermHandle>,
+    pub(super) hypothesis: &'c H,
     /// The machine whose law each field's hypothesis is, when it is not
     /// `law` (`Frame::companions`).
     pub(super) companions: &'c [Option<symbols::SymbolHandle>],
 }
 
-impl Cited<'_> {
+impl<H: Fn(u32) -> Option<TermHandle>> Cited<'_, H> {
     /// The equalities the case has: the law's premises as its hypotheses,
     /// then each citation. A cited law's premises are proved here, at the
     /// cited arguments, from the case's other evidence, in whatever order

@@ -343,13 +343,60 @@ pub(super) struct FiniteSum {
     pub(super) terms: finite_sum::Sum,
 }
 
-pub(super) struct Declarations<'a> {
+pub(super) enum NoBindings {}
+
+impl crate::Bindings for NoBindings {
+    type Error = crate::Unbound;
+    fn value(
+        &mut self,
+        _: semantic_vocabulary::ValueId,
+        _: ScalarType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        match *self {}
+    }
+    fn field(
+        &mut self,
+        _: semantic_vocabulary::ContentPlaceVersion,
+        _: PlaceId,
+        _: &[CanonicalStructuralPathSegment],
+        _: ScalarType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        match *self {}
+    }
+    fn extent(
+        &mut self,
+        _: PlaceId,
+        _: &[CanonicalStructuralPathSegment],
+        _: IntegerType,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        match *self {}
+    }
+    fn byte_predicate(
+        &mut self,
+        _: semantic_vocabulary::ByteSequencePredicate,
+        _: PlaceId,
+        _: &[CanonicalStructuralPathSegment],
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        match *self {}
+    }
+    fn case(
+        &mut self,
+        _: PlaceId,
+        _: &[CanonicalStructuralPathSegment],
+        _: semantic_vocabulary::StructuralCaseId,
+    ) -> Result<crate::CaseAnswer, crate::Unbound> {
+        match *self {}
+    }
+}
+
+pub(super) struct Declarations<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized = NoBindings>
+{
     pub(super) module: &'a TerminalModule,
     pub(super) type_index:
         std::cell::OnceCell<terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>>,
     pub(super) machine: &'a TerminalMachine,
     /// Field values of inputs at the goal point (`None` for a machine's Identity table).
-    pub(super) entry: Option<&'a mut dyn crate::Bindings<Error = crate::Unbound>>,
+    pub(super) entry: Option<&'a mut B>,
     /// Observed input field values at the goal point; equalities over them can rebuild inputs.
     pub(super) contents: Vec<ScalarTerm>,
     /// Builtin same-type integer comparisons appearing in terms, for the identity bridge.
@@ -413,7 +460,7 @@ pub(crate) fn check_identity_table(
         .machines
         .first()
         .ok_or("an Identity table for a module with no machine")?;
-    let mut declarations = Declarations::new(module, machine, None);
+    let mut declarations = Declarations::<NoBindings>::new(module, machine, None);
     let read = (|| {
         for &carrier in &table.carriers {
             declarations.carrier(carrier)?;
@@ -635,11 +682,11 @@ pub(crate) fn check_identity_table(
     })
 }
 
-impl<'a> Declarations<'a> {
+impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B> {
     pub(super) fn new(
         module: &'a TerminalModule,
         machine: &'a TerminalMachine,
-        entry: Option<&'a mut dyn crate::Bindings<Error = crate::Unbound>>,
+        entry: Option<&'a mut B>,
     ) -> Self {
         Self {
             module,
@@ -667,7 +714,7 @@ impl<'a> Declarations<'a> {
         module: &'a TerminalModule,
         machine: &'a TerminalMachine,
         table: &CheckedIdentityTable,
-        entry: &'a mut dyn crate::Bindings<Error = crate::Unbound>,
+        entry: &'a mut B,
     ) -> Self {
         Self {
             module,

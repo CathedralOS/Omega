@@ -277,13 +277,19 @@ pub(super) enum Cited {
 /// destination's own goal and hypotheses. A value with no counterpart, or a
 /// term or rule form this does not list, makes the whole move fail: a
 /// partial rename would leave the proof evidence naming the source's values.
-pub(super) struct Transport<'a> {
-    pub(super) scalar_type: &'a dyn Fn(ScalarType) -> Option<ScalarType>, // Maps source scalar types; returning `None` aborts the whole transport.
-    pub(super) value: &'a dyn Fn(ValueId, ScalarType) -> Option<Moved>, // Maps each source value to a destination value or bound integer literal.
+pub(super) struct Transport<
+    'a,
+    FSt: Fn(ScalarType) -> Option<ScalarType>,
+    FV: Fn(ValueId, ScalarType) -> Option<Moved>,
+    FA: Fn(usize, &Proposition) -> Checked<Cited>,
+    FX: Fn(usize) -> Checked<usize>,
+> {
+    pub(super) scalar_type: &'a FSt, // Maps source scalar types; returning `None` aborts the whole transport.
+    pub(super) value: &'a FV, // Maps each source value to a destination value or bound integer literal.
     /// A cited assumption's position at the source, with what it concludes
     /// once moved.
-    pub(super) assumption: &'a dyn Fn(usize, &Proposition) -> Checked<Cited>, // Re-indexes or splices a subproof for each cited source assumption.
-    pub(super) axiom: &'a dyn Fn(usize) -> Checked<usize>, // Re-indexes each cited semantic axiom in the destination's axiom table.
+    pub(super) assumption: &'a FA, // Re-indexes or splices a subproof for each cited source assumption.
+    pub(super) axiom: &'a FX, // Re-indexes each cited semantic axiom in the destination's axiom table.
 }
 
 const EMPTY_TRANSPORT_BUCKET: u32 = u32::MAX;
@@ -364,7 +370,29 @@ impl TransportedProofIndex {
     }
 }
 
-impl Transport<'_> {
+impl<'a, FSt, FV, FA, FX> Transport<'a, FSt, FV, FA, FX>
+where
+    FSt: Fn(ScalarType) -> Option<ScalarType>,
+    FV: Fn(ValueId, ScalarType) -> Option<Moved>,
+    FA: Fn(usize, &Proposition) -> Checked<Cited>,
+    FX: Fn(usize) -> Checked<usize>,
+{
+    #[cfg(test)]
+    pub(super) fn with_scalar_type<'b, FSt2: Fn(ScalarType) -> Option<ScalarType>>(
+        &self,
+        scalar_type: &'b FSt2,
+    ) -> Transport<'b, FSt2, FV, FA, FX>
+    where
+        'a: 'b,
+    {
+        Transport {
+            scalar_type,
+            value: self.value,
+            assumption: self.assumption,
+            axiom: self.axiom,
+        }
+    }
+
     /// The moved proof evidence, or the refusal of a hypothesis it cites;
     /// `None` when a value, term or rule form has no counterpart.
     pub(super) fn proof_evidence(&self, node: &ProofNode) -> Result<ProofNode, Option<Refusal>> {

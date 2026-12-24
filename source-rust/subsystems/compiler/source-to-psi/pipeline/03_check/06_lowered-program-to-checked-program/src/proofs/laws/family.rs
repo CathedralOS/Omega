@@ -503,14 +503,14 @@ pub(super) struct Extras<'s> {
 /// and hypotheses. The subject, at `place`, is `value`, which is told how
 /// many of the variables bound again are beneath it; each of those is its
 /// own new binder; a variable kept is itself, further out.
-pub(super) fn rename(
+pub(super) fn rename<F: Fn(&mut TermArena, u32) -> TermHandle>(
     arena: &mut TermArena,
     others: &[usize],
     count: usize,
     place: usize,
     upto: usize,
     between: usize,
-    value: &dyn Fn(&mut TermArena, u32) -> TermHandle,
+    value: &F,
 ) -> Vec<TermHandle> {
     let inner = others.iter().filter(|&&other| other < upto).count();
     (0..upto)

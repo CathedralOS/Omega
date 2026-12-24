@@ -707,19 +707,11 @@ impl Proving<'_> {
         }
         let kept = if induction { 0 } else { place };
         let others: Vec<usize> = (kept..count).filter(|&entry| entry != place).collect();
-        // The variables of the frame as the new binders name them (`rename`).
-        let renamed = |arena: &mut TermArena,
-                       upto: usize,
-                       between: usize,
-                       value: &dyn Fn(&mut TermArena, u32) -> TermHandle|
-         -> Vec<TermHandle> {
-            rename(arena, &others, count, place, upto, between, value)
-        };
         let bound = |arena: &mut TermArena, inner: u32| variable(arena, inner as usize);
-        let actuals = renamed(self.arena, count, 1, &bound);
+        let actuals = rename(self.arena, &others, count, place, count, 1, &bound);
         let mut landing = instantiate(self.arena, frame.goal, &actuals);
         for &other in others.iter().rev() {
-            let actuals = renamed(self.arena, other, 1, &bound);
+            let actuals = rename(self.arena, &others, count, place, other, 1, &bound);
             let domain = instantiate(self.arena, frame.telescope[other], &actuals);
             landing = self.arena.insert(Term::Pi {
                 domain,
@@ -749,10 +741,10 @@ impl Proving<'_> {
             telescope.extend(binders);
             let fields = telescope.len();
             for &other in &others {
-                let actuals = renamed(self.arena, other, between, &value);
+                let actuals = rename(self.arena, &others, count, place, other, between, &value);
                 telescope.push(instantiate(self.arena, frame.telescope[other], &actuals));
             }
-            let actuals = renamed(self.arena, count, between, &value);
+            let actuals = rename(self.arena, &others, count, place, count, between, &value);
             let mut names: Vec<_> = frame
                 .names
                 .iter()
