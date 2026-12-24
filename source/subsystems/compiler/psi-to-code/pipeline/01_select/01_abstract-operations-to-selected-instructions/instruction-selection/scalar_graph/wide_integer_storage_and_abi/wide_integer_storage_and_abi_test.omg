@@ -1,4 +1,6 @@
 use wide_integer_lowering.omg as wl;
+use wide_lowering/storage_and_abi.omg as wl_abi;
+use wide_lowering/arithmetic_and_div.omg as wl_arith;
 use wide_integer_storage_and_abi.omg as w;
 
 public trait WideIntegerStorageAndAbiTests {
@@ -288,7 +290,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
     let s120: u64 = |wl|::ensure_wide_scalar_slot(@mutable st, @mutable slots[..], 1u64, 120u64);
     assert_true(s120 == 1u64);
     let load_start: u64 = st.inst_len;
-    assert_true(|wl|::emit_load_wide_from_memory(@mutable st, @mutable insts[..], @mutable slots[..], @mutable regs[..], s120, 120u64, true, 50u64, 16u64));
+    assert_true(|wl_abi|::emit_load_wide_from_memory(@mutable st, @mutable insts[..], @mutable slots[..], @mutable regs[..], s120, 120u64, true, 50u64, 16u64));
     let load_end: u64 = st.inst_len;
     assert_true(load_end <= insts.length && load_start <= load_end);
     // 1 full limb load + 3 tail loads (4/2/1) + 1 canonicalize top-limb load = 5 Load insts.
@@ -297,7 +299,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
     assert_true(count_tag(@insts[..], load_start, load_end, 19u64) == 1u64);
 
     let store_start: u64 = st.inst_len;
-    assert_true(|wl|::emit_store_wide_to_memory(@mutable st, @mutable insts[..], @mutable slots[..], @mutable regs[..], s120, 120u64, 50u64, 0u64));
+    assert_true(|wl_abi|::emit_store_wide_to_memory(@mutable st, @mutable insts[..], @mutable slots[..], @mutable regs[..], s120, 120u64, 50u64, 0u64));
     let store_end: u64 = st.inst_len;
     assert_true(store_end <= insts.length && store_start <= store_end);
     // 1 full limb store + 3 tail stores (4/2/1) = 4 Store insts, 0 sign canonicalize.
@@ -342,7 +344,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         is_required: true,
         fixed_view_base: 500u64
     };
-    assert_true(|wl|::emit_wide_entry_parameter(
+    assert_true(|wl_abi|::emit_wide_entry_parameter(
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
@@ -389,7 +391,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
         selector_value_id: 77u64,
         target_id: 900u64
     };
-    let call_out: |wl|::WideCallEmitResult = |wl|::emit_wide_call_into(
+    let call_out: |wl|::WideCallEmitResult = |wl_abi|::emit_wide_call_into(
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
@@ -407,7 +409,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
 
     // Indirect return emits ReturnUnit (tag 26); edge copy copies limbs.
     let ret_start: u64 = st.inst_len;
-    let ret_count: u64 = |wl|::emit_wide_return(
+    let ret_count: u64 = |wl_abi|::emit_wide_return(
         @mutable st,
         @mutable insts[..],
         @mutable regs[..],
@@ -566,7 +568,7 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
         bit_width: 193u64,
         signed: true
     };
-    assert_true(|wl|::emit_wide_constant(
+    assert_true(|wl_arith|::emit_wide_constant(
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
@@ -578,7 +580,7 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
         false,
         r193_a
     ));
-    assert_true(|wl|::emit_wide_constant(
+    assert_true(|wl_arith|::emit_wide_constant(
         @mutable st,
         @mutable insts[..],
         @mutable slots[..],
@@ -827,7 +829,7 @@ public machine test_unbounded_wide_call_res_regs_into()
     mutable call_ops80: [u64; 80];
     mutable res_regs72: [u64; 72];
 
-    let r_ok: |wl|::WideCallEmitResult = |wl|::emit_wide_call_into(
+    let r_ok: |wl|::WideCallEmitResult = |wl_abi|::emit_wide_call_into(
         @mutable st_ok,
         @mutable insts96[..],
         @mutable slots4[..],
@@ -844,7 +846,7 @@ public machine test_unbounded_wide_call_res_regs_into()
 
     // Negative twin: undersized 64-entry res_regs_scratch fails closed.
     mutable st_short: |wl|::WideState = |wl|::init_wide_state(|wl|::WideArch::X86_64, 1u64, 100u64, false, 0u64);
-    let r_short: |wl|::WideCallEmitResult = |wl|::emit_wide_call_into(
+    let r_short: |wl|::WideCallEmitResult = |wl_abi|::emit_wide_call_into(
         @mutable st_short,
         @mutable insts96[..],
         @mutable slots4[..],

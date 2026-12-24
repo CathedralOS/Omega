@@ -1,0 +1,1068 @@
+// Wide-integer limb storage transfers, entry parameter unpacking, calls, returns, and edge copies.
+// Mirrors Rust `scalar_graph/wide_integer/{storage,abi}.rs`.
+use wide_integer_lowering.omg as wl_core;
+use wide_integer_storage_and_abi.omg as wide_abi;
+
+machine emit_canonicalize_top_limb(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    dst_ptr: u64,
+    bit_width: u64,
+    signed: bool8
+) {
+    match !|wide_abi|::is_wide_integer(true, bit_width) {
+        true -> {},
+        false -> {
+            let top_bit_count: u64 = bit_width % 64u64;
+            match top_bit_count == 0u64 {
+                true -> {},
+                false -> {
+                    let limb_count: u64 = |wide_abi|::wide_limbs(bit_width);
+                    match limb_count == 0u64 {
+                        true -> {},
+                        false -> {
+                            let top_offset: u64 = (limb_count - 1u64) * 8u64;
+                            let top_limb: u64 = |wl_core|::emit_load_u64(state, insts, regs, dst_ptr, top_offset);
+                            let normalized: u64 = match !signed {
+                                true -> {
+                                    let mask: u64 = |wl_core|::emit_const_u64(state, insts, regs, |wl_core|::mask_low_bits(top_bit_count));
+                                    |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseAndI64, top_limb, mask)
+                                },
+                                false -> {
+                                    let shift: u64 = |wl_core|::emit_const_u64(state, insts, regs, 64u64 - top_bit_count);
+                                    let shifted_left: u64 = |wl_core|::emit_binary_i64(
+                                        state,
+                                        insts,
+                                        regs,
+                                        |wl_core|::WideInstKind::WrappingShiftLeftI64,
+                                        top_limb,
+                                        shift
+                                    );
+                                    |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingShiftRightI64, shifted_left, shift)
+                                }
+                            };
+                            |wl_core|::emit_store_u64(state, insts, dst_ptr, top_offset, normalized);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_sign_extension_word(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    src_ptr: u64,
+    bit_width: u64,
+    signed: bool8
+) -> u64 {
+    match !signed {
+        true -> |wl_core|::emit_const_u64(state, insts, regs, 0u64),
+        false -> {
+            let limb_count: u64 = |wide_abi|::wide_limbs(bit_width);
+            match limb_count == 0u64 {
+                true -> |wl_core|::emit_const_u64(state, insts, regs, 0u64),
+                false -> {
+                    let top_offset: u64 = (limb_count - 1u64) * 8u64;
+                    let top_limb: u64 = |wl_core|::emit_load_u64(state, insts, regs, src_ptr, top_offset);
+                    let shift_63_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 63u64);
+                    |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingShiftRightI64, top_limb, shift_63_reg)
+                }
+            }
+        }
+    }
+}
+
+machine emit_sign_bit(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    src_ptr: u64,
+    bit_width: u64,
+    signed: bool8
+) -> u64 {
+    match !signed {
+        true -> |wl_core|::emit_const_u64(state, insts, regs, 0u64),
+        false -> {
+            let limb_count: u64 = |wide_abi|::wide_limbs(bit_width);
+            match limb_count == 0u64 {
+                true -> |wl_core|::emit_const_u64(state, insts, regs, 0u64),
+                false -> {
+                    let top_offset: u64 = (limb_count - 1u64) * 8u64;
+                    let top_limb: u64 = |wl_core|::emit_load_u64(state, insts, regs, src_ptr, top_offset);
+                    let shift_63_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 63u64);
+                    |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingShiftRightU64, top_limb, shift_63_reg)
+                }
+            }
+        }
+    }
+}
+
+machine copy_words_straight_line_loop(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    src_ptr: u64,
+    dst_ptr: u64,
+    limb_index: u64,
+    count: u64
+)
+    requires limb_index <= count
+    requires count <= 64u64
+    terminates by count - limb_index {
+    match limb_index >= count {
+        true -> {},
+        false -> {
+            let byte_offset: u64 = limb_index * 8u64;
+            let limb_value: u64 = |wl_core|::emit_load_u64(state, insts, regs, src_ptr, byte_offset);
+            |wl_core|::emit_store_u64(state, insts, dst_ptr, byte_offset, limb_value);
+            copy_words_straight_line_loop(state, insts, regs, src_ptr, dst_ptr, limb_index + 1u64, count)
+        }
+    }
+}
+
+machine emit_copy_limbs(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    slots: @mutable [|wl_core|::WideFrameSlot],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    src_ptr: u64,
+    dst_ptr: u64,
+    count: u64
+) {
+    match count <= 2u64 {
+        true -> {
+            copy_words_straight_line_loop(state, insts, regs, src_ptr, dst_ptr, 0u64, count);
+        },
+        false -> {
+            let index_slot_ptr: u64 = |wl_core|::alloc_scratch_slot_and_addr(state, insts, slots, regs, 8u64);
+            let zero_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+            |wl_core|::emit_store_u64(state, insts, index_slot_ptr, 0u64, zero_reg);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+            let loop_index_cond: u64 = |wl_core|::emit_load_u64(state, insts, regs, index_slot_ptr, 0u64);
+            let count_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, count);
+            let loop_cond: u64 = |wl_core|::emit_unsigned_less_than(state, insts, regs, loop_index_cond, count_reg);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBody, loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
+            let loop_index: u64 = |wl_core|::emit_load_u64(state, insts, regs, index_slot_ptr, 0u64);
+            let limb_value: u64 = |wl_core|::emit_load_limb(state, insts, regs, src_ptr, loop_index);
+            |wl_core|::emit_store_limb(state, insts, regs, dst_ptr, loop_index, limb_value);
+            let one_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 1u64);
+            let next_index: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, loop_index, one_reg);
+            |wl_core|::emit_store_u64(state, insts, index_slot_ptr, 0u64, next_index);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+        }
+    }
+}
+
+machine fill_limbs_straight_loop(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    dst_ptr: u64,
+    limb_index: u64,
+    end_limb: u64,
+    fill_value: u64
+)
+    requires limb_index <= end_limb
+    requires end_limb <= 128u64
+    terminates by end_limb - limb_index {
+    match limb_index >= end_limb {
+        true -> {},
+        false -> {
+            |wl_core|::emit_store_u64(state, insts, dst_ptr, limb_index * 8u64, fill_value);
+            fill_limbs_straight_loop(state, insts, dst_ptr, limb_index + 1u64, end_limb, fill_value)
+        }
+    }
+}
+
+machine emit_fill_limbs(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    slots: @mutable [|wl_core|::WideFrameSlot],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    dst_ptr: u64,
+    start_limb: u64,
+    end_limb: u64,
+    fill_value: u64
+) {
+    match start_limb >= end_limb || end_limb > 128u64 {
+        true -> {},
+        false ->
+            match end_limb - start_limb <= 2u64 {
+                true -> {
+                    fill_limbs_straight_loop(state, insts, dst_ptr, start_limb, end_limb, fill_value);
+                },
+                false -> {
+                    let index_slot_ptr: u64 = |wl_core|::alloc_scratch_slot_and_addr(state, insts, slots, regs, 8u64);
+                    let start_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, start_limb);
+                    |wl_core|::emit_store_u64(state, insts, index_slot_ptr, 0u64, start_reg);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    let loop_index_cond: u64 = |wl_core|::emit_load_u64(state, insts, regs, index_slot_ptr, 0u64);
+                    let end_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, end_limb);
+                    let loop_cond: u64 = |wl_core|::emit_unsigned_less_than(state, insts, regs, loop_index_cond, end_reg);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBody, loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    let loop_index: u64 = |wl_core|::emit_load_u64(state, insts, regs, index_slot_ptr, 0u64);
+                    |wl_core|::emit_store_limb(state, insts, regs, dst_ptr, loop_index, fill_value);
+                    let one_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 1u64);
+                    let next_index: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, loop_index, one_reg);
+                    |wl_core|::emit_store_u64(state, insts, index_slot_ptr, 0u64, next_index);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+                }
+            }
+    }
+}
+
+machine emit_write_min(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    slots: @mutable [|wl_core|::WideFrameSlot],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    dst_ptr: u64,
+    bit_width: u64,
+    signed: bool8
+) {
+    let limb_count: u64 = |wide_abi|::wide_limbs(bit_width);
+    match limb_count == 0u64 {
+        true -> {},
+        false -> {
+            let zero_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+            emit_fill_limbs(state, insts, slots, regs, dst_ptr, 0u64, limb_count, zero_reg);
+            match signed {
+                false -> {},
+                true -> {
+                    let top_bits: u64 = |wl_core|::signed_min_top_word(bit_width % 64u64);
+                    let top_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, top_bits);
+                    |wl_core|::emit_store_u64(state, insts, dst_ptr, (limb_count - 1u64) * 8u64, top_reg);
+                }
+            }
+        }
+    }
+}
+
+machine emit_write_max(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    slots: @mutable [|wl_core|::WideFrameSlot],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    dst_ptr: u64,
+    bit_width: u64,
+    signed: bool8
+) {
+    let limb_count: u64 = |wide_abi|::wide_limbs(bit_width);
+    match limb_count == 0u64 {
+        true -> {},
+        false -> {
+            let all_ones_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, |wl_core|::U64_MAX);
+            emit_fill_limbs(state, insts, slots, regs, dst_ptr, 0u64, limb_count - 1u64, all_ones_reg);
+            let top_bit_count: u64 = bit_width % 64u64;
+            let top_bits: u64 = match !signed {
+                true ->
+                    match top_bit_count == 0u64 {
+                        true -> |wl_core|::U64_MAX,
+                        false -> |wl_core|::mask_low_bits(top_bit_count)
+                    },
+                false -> |wl_core|::signed_max_top_word(top_bit_count)
+            };
+            let top_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, top_bits);
+            |wl_core|::emit_store_u64(state, insts, dst_ptr, (limb_count - 1u64) * 8u64, top_reg);
+        }
+    }
+}
+
+machine emit_trap_if_nonzero(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    condition_is_bad: u64
+) {
+    let zero_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+    let ok_flag: u64 = |wl_core|::emit_equal_i64(state, insts, regs, condition_is_bad, zero_reg);
+    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlRequireNonzero, ok_flag, 0u64, 0u64, 0u64, 0u64, 0u64);
+}
+
+// =========================================================================
+// Memory loads and stores (storage.rs)
+// =========================================================================
+
+machine emit_load_tail_chunks_loop(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    src_ptr: u64,
+    chunks: @[|wide_abi|::WideTailChunk],
+    chunk_count: u64,
+    chunk_index: u64,
+    has_accumulated: bool8,
+    accumulated: u64
+) -> u64
+    requires chunk_count <= chunks.length
+    requires chunk_index <= chunk_count
+    terminates by chunk_count - chunk_index {
+    match chunk_index >= chunk_count {
+        true -> accumulated,
+        false -> {
+            let chunk: |wide_abi|::WideTailChunk = chunks[chunk_index];
+            let loaded: u64 = |wl_core|::emit_load_width(state, insts, regs, src_ptr, chunk.byte_offset, chunk.width_bytes);
+            let shifted: u64 = match chunk.shift_bits == 0u64 {
+                true -> loaded,
+                false -> {
+                    let shift_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, chunk.shift_bits);
+                    |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingShiftLeftI64, loaded, shift_reg)
+                }
+            };
+            let next_accumulated: u64 = match !has_accumulated {
+                true -> shifted,
+                false -> |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseOrI64, accumulated, shifted)
+            };
+            emit_load_tail_chunks_loop(state, insts, regs, src_ptr, chunks, chunk_count, chunk_index + 1u64, true, next_accumulated)
+        }
+    }
+}
+
+public machine emit_load_wide_from_memory(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    slots: @mutable [|wl_core|::WideFrameSlot],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    dst_slot: u64,
+    bit_width: u64,
+    signed: bool8,
+    mem_ptr: u64,
+    base_byte_offset: u64
+) -> bool8 {
+    let empty_chunk: |wide_abi|::WideTailChunk = |wide_abi|::WideTailChunk { byte_offset: 0u64, shift_bits: 0u64, width_bytes: 0u64 };
+    mutable chunks: [|wide_abi|::WideTailChunk; 4] = [empty_chunk, empty_chunk, empty_chunk, empty_chunk];
+    let plan: |wide_abi|::WideMemoryTransferPlan = |wide_abi|::plan_wide_memory_transfer(bit_width, base_byte_offset, false, @mutable chunks[..]);
+    match !plan.valid || plan.tail_chunk_count > 4u64 || plan.full_limbs > 64u64 {
+        true -> {
+            |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
+            false
+        },
+        false -> {
+            let dst_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, dst_slot);
+            let src_ptr: u64 = match base_byte_offset == 0u64 {
+                true -> mem_ptr,
+                false -> {
+                    let offset_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, base_byte_offset);
+                    |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, mem_ptr, offset_reg)
+                }
+            };
+            match plan.full_limbs > 0u64 {
+                true -> {
+                    emit_copy_limbs(state, insts, slots, regs, src_ptr, dst_ptr, plan.full_limbs);
+                },
+                false -> {}
+            };
+            match plan.tail_chunk_count > 0u64 {
+                true -> {
+                    let tail_base: u64 = plan.full_limbs * 8u64;
+                    let tail_word: u64 = emit_load_tail_chunks_loop(state, insts, regs, src_ptr, @chunks[..], plan.tail_chunk_count, 0u64, false, 0u64);
+                    |wl_core|::emit_store_u64(state, insts, dst_ptr, tail_base, tail_word);
+                },
+                false -> {}
+            };
+            emit_canonicalize_top_limb(state, insts, regs, dst_ptr, bit_width, signed);
+            state.ok
+        }
+    }
+}
+
+machine emit_store_tail_chunks_loop(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    dst_ptr: u64,
+    top_limb: u64,
+    chunks: @[|wide_abi|::WideTailChunk],
+    chunk_count: u64,
+    chunk_index: u64
+)
+    requires chunk_count <= chunks.length
+    requires chunk_index <= chunk_count
+    terminates by chunk_count - chunk_index {
+    match chunk_index >= chunk_count {
+        true -> {},
+        false -> {
+            let chunk: |wide_abi|::WideTailChunk = chunks[chunk_index];
+            let shifted: u64 = match chunk.shift_bits == 0u64 {
+                true -> top_limb,
+                false -> {
+                    let shift_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, chunk.shift_bits);
+                    |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingShiftRightU64, top_limb, shift_reg)
+                }
+            };
+            |wl_core|::emit_store_width(state, insts, dst_ptr, chunk.byte_offset, chunk.width_bytes, shifted);
+            emit_store_tail_chunks_loop(state, insts, regs, dst_ptr, top_limb, chunks, chunk_count, chunk_index + 1u64)
+        }
+    }
+}
+
+public machine emit_store_wide_to_memory(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    slots: @mutable [|wl_core|::WideFrameSlot],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    src_slot: u64,
+    bit_width: u64,
+    mem_ptr: u64,
+    base_byte_offset: u64
+) -> bool8 {
+    let empty_chunk: |wide_abi|::WideTailChunk = |wide_abi|::WideTailChunk { byte_offset: 0u64, shift_bits: 0u64, width_bytes: 0u64 };
+    mutable chunks: [|wide_abi|::WideTailChunk; 4] = [empty_chunk, empty_chunk, empty_chunk, empty_chunk];
+    let plan: |wide_abi|::WideMemoryTransferPlan = |wide_abi|::plan_wide_memory_transfer(bit_width, base_byte_offset, true, @mutable chunks[..]);
+    match !plan.valid || plan.tail_chunk_count > 4u64 || plan.full_limbs > 64u64 {
+        true -> {
+            |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
+            false
+        },
+        false -> {
+            let src_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, src_slot);
+            let dst_ptr: u64 = match base_byte_offset == 0u64 {
+                true -> mem_ptr,
+                false -> {
+                    let offset_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, base_byte_offset);
+                    |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, mem_ptr, offset_reg)
+                }
+            };
+            match plan.full_limbs > 0u64 {
+                true -> {
+                    emit_copy_limbs(state, insts, slots, regs, src_ptr, dst_ptr, plan.full_limbs);
+                },
+                false -> {}
+            };
+            match plan.tail_chunk_count > 0u64 {
+                true -> {
+                    let tail_base: u64 = plan.full_limbs * 8u64;
+                    let top_limb: u64 = |wl_core|::emit_load_u64(state, insts, regs, src_ptr, tail_base);
+                    emit_store_tail_chunks_loop(state, insts, regs, dst_ptr, top_limb, @chunks[..], plan.tail_chunk_count, 0u64);
+                },
+                false -> {}
+            };
+            state.ok
+        }
+    }
+}
+
+// =========================================================================
+// Calling convention transport (abi.rs)
+// =========================================================================
+
+machine emit_split_entry_regs_loop(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    locations: @[|wide_abi|::WideLocationSpec],
+    location_index: u64,
+    fixed_view_base: u64,
+    dst_ptr: u64
+)
+    requires location_index <= locations.length
+    terminates by locations.length - location_index {
+    match location_index >= locations.length {
+        true -> {},
+        false -> {
+            let location: |wide_abi|::WideLocationSpec = locations[location_index];
+            match location.kind == |wide_abi|::LOC_KIND_REGISTER {
+                true -> {
+                    let fixed_view_index: u64 = match fixed_view_base <= 1000000000u64 && location_index <= 1000000000u64 {
+                        true -> fixed_view_base + location_index,
+                        false -> 0u64
+                    };
+                    let entry_reg: u64 = |wl_core|::alloc_reg_kind(
+                        state,
+                        regs,
+                        |wl_core|::WideRegKind::EntryFixed,
+                        fixed_view_index,
+                        location.value_byte_offset
+                    );
+                    let retained: u64 = |wl_core|::alloc_u64_reg(state, regs);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::CopyI64, entry_reg, retained, 0u64, 0u64, 0u64, 8u64);
+                    |wl_core|::emit_store_u64(state, insts, dst_ptr, location.value_byte_offset, retained);
+                },
+                false -> {}
+            };
+            emit_split_entry_regs_loop(state, insts, regs, locations, location_index + 1u64, fixed_view_base, dst_ptr)
+        }
+    }
+}
+
+machine emit_chunk_copy_loop(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    src_ptr: u64,
+    src_base: u64,
+    dst_ptr: u64,
+    dst_base: u64,
+    limb_index: u64,
+    limb_count: u64
+)
+    requires limb_index <= limb_count
+    requires limb_count <= 64u64
+    requires src_base <= 1000000000u64
+    requires dst_base <= 1000000000u64
+    terminates by limb_count - limb_index {
+    match limb_index >= limb_count {
+        true -> {},
+        false -> {
+            let limb_value: u64 = |wl_core|::emit_load_u64(state, insts, regs, src_ptr, src_base + limb_index * 8u64);
+            |wl_core|::emit_store_u64(state, insts, dst_ptr, dst_base + limb_index * 8u64, limb_value);
+            emit_chunk_copy_loop(state, insts, regs, src_ptr, src_base, dst_ptr, dst_base, limb_index + 1u64, limb_count)
+        }
+    }
+}
+
+machine emit_split_entry_stacks_loop(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    locations: @[|wide_abi|::WideLocationSpec],
+    location_index: u64,
+    param_index: u64,
+    dst_ptr: u64
+)
+    requires location_index <= locations.length
+    terminates by locations.length - location_index {
+    match location_index >= locations.length {
+        true -> {},
+        false -> {
+            let location: |wide_abi|::WideLocationSpec = locations[location_index];
+            match location.kind == |wide_abi|::LOC_KIND_STACK {
+                true -> {
+                    let src_ptr: u64 = |wl_core|::alloc_u64_reg(state, regs);
+                    |wl_core|::push_inst(
+                        state,
+                        insts,
+                        |wl_core|::WideInstKind::FrameAddrIncoming,
+                        param_index,
+                        src_ptr,
+                        0u64,
+                        0u64,
+                        location.stack_byte_offset,
+                        location.byte_size
+                    );
+                    let chunk_limbs: u64 = location.byte_size / 8u64;
+                    match chunk_limbs <= 64u64 && location.value_byte_offset <= 1000000000u64 {
+                        true -> {
+                            emit_chunk_copy_loop(state, insts, regs, src_ptr, 0u64, dst_ptr, location.value_byte_offset, 0u64, chunk_limbs);
+                        },
+                        false -> {
+                            |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
+                        }
+                    }
+                },
+                false -> {}
+            };
+            emit_split_entry_stacks_loop(state, insts, regs, locations, location_index + 1u64, param_index, dst_ptr)
+        }
+    }
+}
+
+public machine emit_wide_entry_parameter(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    slots: @mutable [|wl_core|::WideFrameSlot],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    wide_defs: @mutable [|wl_core|::WideDef],
+    param: |wl_core|::WideEntryParamInput,
+    locations: @[|wide_abi|::WideLocationSpec]
+) -> bool8 {
+    match !|wide_abi|::is_wide_integer(true, param.bit_width) || !param.is_required {
+        true -> true,
+        false -> {
+            let plan: |wide_abi|::WideEntryParamPlan = |wide_abi|::plan_wide_entry_parameter(param.bit_width, param.shape_byte_size, locations);
+            match plan.mode == |wide_abi|::ENTRY_MODE_INVALID || locations.length == 0u64 {
+                true -> {
+                    |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
+                    false
+                },
+                false -> {
+                    let slot: u64 = |wl_core|::ensure_wide_scalar_slot(state, slots, param.value_id, param.bit_width);
+                    let dst_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, slot);
+                    let limb_count: u64 = |wide_abi|::wide_limbs(param.bit_width);
+                    let first_location: |wide_abi|::WideLocationSpec = locations[0u64];
+                    match plan.mode == |wide_abi|::ENTRY_MODE_STACK_COPY {
+                        true -> {
+                            let src_ptr: u64 = |wl_core|::alloc_u64_reg(state, regs);
+                            |wl_core|::push_inst(
+                                state,
+                                insts,
+                                |wl_core|::WideInstKind::FrameAddrIncoming,
+                                param.parameter_index,
+                                src_ptr,
+                                0u64,
+                                0u64,
+                                first_location.stack_byte_offset,
+                                first_location.byte_size
+                            );
+                            copy_words_straight_line_loop(state, insts, regs, src_ptr, dst_ptr, 0u64, limb_count);
+                        },
+                        false ->
+                            match plan.mode == |wide_abi|::ENTRY_MODE_INDIRECT_REG {
+                                true -> {
+                                    let entry_reg: u64 = |wl_core|::alloc_reg_kind(state, regs, |wl_core|::WideRegKind::EntryFixed, param.fixed_view_base, 0u64);
+                                    let retained: u64 = |wl_core|::alloc_u64_reg(state, regs);
+                                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::CopyI64, entry_reg, retained, 0u64, 0u64, 0u64, 8u64);
+                                    copy_words_straight_line_loop(state, insts, regs, retained, dst_ptr, 0u64, limb_count);
+                                },
+                                false ->
+                                    match plan.mode == |wide_abi|::ENTRY_MODE_INDIRECT_STACK {
+                                        true -> {
+                                            let slot_addr: u64 = |wl_core|::alloc_u64_reg(state, regs);
+                                            |wl_core|::push_inst(
+                                                state,
+                                                insts,
+                                                |wl_core|::WideInstKind::FrameAddrIncoming,
+                                                param.parameter_index,
+                                                slot_addr,
+                                                0u64,
+                                                0u64,
+                                                first_location.stack_byte_offset,
+                                                8u64
+                                            );
+                                            let indirect_ptr: u64 = |wl_core|::emit_load_u64(state, insts, regs, slot_addr, 0u64);
+                                            copy_words_straight_line_loop(state, insts, regs, indirect_ptr, dst_ptr, 0u64, limb_count);
+                                        },
+                                        false -> {
+                                            emit_split_entry_regs_loop(state, insts, regs, locations, 0u64, param.fixed_view_base, dst_ptr);
+                                            emit_split_entry_stacks_loop(state, insts, regs, locations, 0u64, param.parameter_index, dst_ptr);
+                                        }
+                                    }
+                            }
+                    };
+                    |wl_core|::push_wide_def(state, wide_defs, param.value_id, slot, param.bit_width, param.signed);
+                    state.ok
+                }
+            }
+        }
+    }
+}
+
+machine marshal_split_regs_loop(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    locations: @[|wide_abi|::WideLocationSpec],
+    location_index: u64,
+    src_ptr: u64,
+    out_regs: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires location_index <= locations.length
+    requires out_len <= out_regs.length
+    terminates by locations.length - location_index {
+    match location_index >= locations.length {
+        true -> out_len,
+        false -> {
+            let location: |wide_abi|::WideLocationSpec = locations[location_index];
+            match location.kind == |wide_abi|::LOC_KIND_REGISTER {
+                true -> {
+                    let loaded_reg: u64 = |wl_core|::emit_load_u64(state, insts, regs, src_ptr, location.value_byte_offset);
+                    match out_len < out_regs.length {
+                        true -> {
+                            out_regs[out_len] = loaded_reg;
+                            marshal_split_regs_loop(state, insts, regs, locations, location_index + 1u64, src_ptr, out_regs, out_len + 1u64)
+                        },
+                        false -> {
+                            |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CAPACITY);
+                            out_len
+                        }
+                    }
+                },
+                false -> marshal_split_regs_loop(state, insts, regs, locations, location_index + 1u64, src_ptr, out_regs, out_len)
+            }
+        }
+    }
+}
+
+machine marshal_split_stacks_loop(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    locations: @[|wide_abi|::WideLocationSpec],
+    location_index: u64,
+    src_ptr: u64,
+    dst_ptr: u64,
+    base_stack: u64
+)
+    requires location_index <= locations.length
+    terminates by locations.length - location_index {
+    match location_index >= locations.length {
+        true -> {},
+        false -> {
+            let location: |wide_abi|::WideLocationSpec = locations[location_index];
+            match location.kind == |wide_abi|::LOC_KIND_STACK {
+                true ->
+                    match location.stack_byte_offset >= base_stack {
+                        false -> {
+                            |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
+                        },
+                        true -> {
+                            let relative_stack_offset: u64 = location.stack_byte_offset - base_stack;
+                            let chunk_limbs: u64 = location.byte_size / 8u64;
+                            match chunk_limbs <= 64u64 && location.value_byte_offset <= 1000000000u64 && relative_stack_offset <= 1000000000u64 {
+                                true -> {
+                                    emit_chunk_copy_loop(
+                                        state,
+                                        insts,
+                                        regs,
+                                        src_ptr,
+                                        location.value_byte_offset,
+                                        dst_ptr,
+                                        relative_stack_offset,
+                                        0u64,
+                                        chunk_limbs
+                                    );
+                                },
+                                false -> {
+                                    |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
+                                }
+                            }
+                        }
+                    },
+                false -> {}
+            };
+            marshal_split_stacks_loop(state, insts, regs, locations, location_index + 1u64, src_ptr, dst_ptr, base_stack)
+        }
+    }
+}
+
+machine copy_u64_slice_loop(
+    src: @[u64],
+    dst: @mutable [u64],
+    elem_index: u64,
+    count: u64
+)
+    requires count <= src.length
+    requires count <= dst.length
+    requires elem_index <= count
+    terminates by count - elem_index {
+    match elem_index >= count {
+        true -> {},
+        false -> {
+            dst[elem_index] = src[elem_index];
+            copy_u64_slice_loop(src, dst, elem_index + 1u64, count)
+        }
+    }
+}
+
+machine shift_u64_right_one_loop(
+    buffer: @mutable [u64],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor
+    requires cursor < buffer.length
+    terminates by cursor - insert_at {
+    match cursor <= insert_at {
+        true -> {},
+        false -> {
+            let prev_index: u64 = cursor - 1u64;
+            buffer[cursor] = buffer[prev_index];
+            shift_u64_right_one_loop(buffer, insert_at, prev_index)
+        }
+    }
+}
+
+machine alloc_call_result_regs_loop(
+    state: @mutable |wl_core|::WideState,
+    regs: @mutable [|wl_core|::WideRegRecord],
+    locations: @[|wide_abi|::WideLocationSpec],
+    location_index: u64,
+    operands_out: @mutable [u64],
+    operand_count: u64,
+    result_regs_out: @mutable [u64]
+) -> u64
+    requires location_index <= locations.length
+    requires operand_count <= operands_out.length
+    requires locations.length <= result_regs_out.length
+    terminates by locations.length - location_index {
+    match location_index >= locations.length {
+        true -> operand_count,
+        false -> {
+            let result_reg: u64 = |wl_core|::alloc_u64_reg(state, regs);
+            result_regs_out[location_index] = result_reg;
+            match operand_count < operands_out.length {
+                true -> {
+                    operands_out[operand_count] = result_reg;
+                    alloc_call_result_regs_loop(state, regs, locations, location_index + 1u64, operands_out, operand_count + 1u64, result_regs_out)
+                },
+                false -> {
+                    |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CAPACITY);
+                    operand_count
+                }
+            }
+        }
+    }
+}
+
+machine store_call_result_regs_loop(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    locations: @[|wide_abi|::WideLocationSpec],
+    result_regs: @[u64],
+    dst_ptr: u64,
+    location_index: u64
+)
+    requires location_index <= locations.length
+    requires locations.length <= result_regs.length
+    terminates by locations.length - location_index {
+    match location_index >= locations.length {
+        true -> {},
+        false -> {
+            let location: |wide_abi|::WideLocationSpec = locations[location_index];
+            |wl_core|::emit_store_u64(state, insts, dst_ptr, location.value_byte_offset, result_regs[location_index]);
+            store_call_result_regs_loop(state, insts, locations, result_regs, dst_ptr, location_index + 1u64)
+        }
+    }
+}
+
+public machine emit_wide_call_into(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    slots: @mutable [|wl_core|::WideFrameSlot],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    wide_defs: @mutable [|wl_core|::WideDef],
+    narrow_defs: @[|wl_core|::NarrowDef],
+    spec: |wl_core|::WideCallSpec,
+    arg_operands: @[u64],
+    result_locations: @[|wide_abi|::WideLocationSpec],
+    call_operands_out: @mutable [u64],
+    result_regs_scratch: @mutable [u64]
+) -> |wl_core|::WideCallEmitResult {
+    let failed: |wl_core|::WideCallEmitResult = |wl_core|::WideCallEmitResult {
+        handled: false,
+        operand_count: 0u64,
+        selector_insert_index: 0u64,
+        result_reg_count: 0u64
+    };
+    match !|wide_abi|::is_wide_integer(true, spec.bit_width) {
+        true -> failed,
+        false -> {
+            let plan: |wide_abi|::WideCallResultPlan = |wide_abi|::plan_wide_call_result(
+                spec.shape_matches,
+                spec.has_structural_result,
+                spec.is_indirect,
+                result_locations,
+                spec.has_selector,
+                arg_operands.length
+            );
+            match !plan.valid || plan.total_operands > call_operands_out.length || arg_operands.length > call_operands_out.length {
+                true -> {
+                    |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_UNSUPPORTED_SHAPE);
+                    failed
+                },
+                false -> {
+                    copy_u64_slice_loop(arg_operands, call_operands_out, 0u64, arg_operands.length);
+                    mutable operand_count: u64 = arg_operands.length;
+                    let dst_slot: u64 = |wl_core|::ensure_wide_scalar_slot(state, slots, spec.result_value_id, spec.bit_width);
+                    match plan.is_indirect {
+                        true -> {
+                            let dst_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, dst_slot);
+                            match operand_count < call_operands_out.length {
+                                true -> {
+                                    call_operands_out[operand_count] = dst_ptr;
+                                    operand_count = operand_count + 1u64;
+                                },
+                                false -> {
+                                    |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CAPACITY);
+                                }
+                            }
+                        },
+                        false ->
+                            match result_locations.length <= result_regs_scratch.length {
+                                true -> {
+                                    operand_count = alloc_call_result_regs_loop(
+                                        state,
+                                        regs,
+                                        result_locations,
+                                        0u64,
+                                        call_operands_out,
+                                        operand_count,
+                                        result_regs_scratch
+                                    );
+                                },
+                                false -> {
+                                    |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CAPACITY);
+                                }
+                            }
+                    };
+                    match spec.has_selector {
+                        true -> {
+                            let selector_def: |wl_core|::NarrowDefLookup = |wl_core|::resolve_narrow_def(state, narrow_defs, spec.selector_value_id);
+                            match !selector_def.found {
+                                true -> {
+                                    |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_UNSUPPORTED_SHAPE);
+                                },
+                                false -> {
+                                    let dispatch_reg: u64 = |wl_core|::alloc_u64_reg(state, regs);
+                                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::CopyI64, selector_def.reg, dispatch_reg, 0u64, 0u64, 0u64, 8u64);
+                                    match plan.selector_insert_index <= operand_count && operand_count < call_operands_out.length {
+                                        true -> {
+                                            shift_u64_right_one_loop(call_operands_out, plan.selector_insert_index, operand_count);
+                                            call_operands_out[plan.selector_insert_index] = dispatch_reg;
+                                            operand_count = operand_count + 1u64;
+                                        },
+                                        false -> {
+                                            |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CAPACITY);
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {}
+                    };
+                    |wl_core|::push_inst(
+                        state,
+                        insts,
+                        |wl_core|::WideInstKind::CallAggregate,
+                        spec.target_id,
+                        operand_count,
+                        plan.result_reg_count,
+                        dst_slot,
+                        0u64,
+                        0u64
+                    );
+                    match state.ok && plan.needs_post_call_stores && result_locations.length <= result_regs_scratch.length {
+                        true -> {
+                            let dst_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, dst_slot);
+                            store_call_result_regs_loop(state, insts, result_locations, @result_regs_scratch[..], dst_ptr, 0u64);
+                        },
+                        false -> {}
+                    };
+                    |wl_core|::push_wide_def(state, wide_defs, spec.result_value_id, dst_slot, spec.bit_width, spec.signed);
+                    |wl_core|::WideCallEmitResult {
+                        handled: state.ok,
+                        operand_count: operand_count,
+                        selector_insert_index: plan.selector_insert_index,
+                        result_reg_count: plan.result_reg_count
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine load_return_regs_loop(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    locations: @[|wide_abi|::WideLocationSpec],
+    src_ptr: u64,
+    location_index: u64,
+    out_regs: @mutable [u64]
+)
+    requires location_index <= locations.length
+    requires locations.length <= out_regs.length
+    terminates by locations.length - location_index {
+    match location_index >= locations.length {
+        true -> {},
+        false -> {
+            let location: |wide_abi|::WideLocationSpec = locations[location_index];
+            let return_reg: u64 = |wl_core|::emit_load_u64(state, insts, regs, src_ptr, location.value_byte_offset);
+            out_regs[location_index] = return_reg;
+            load_return_regs_loop(state, insts, regs, locations, src_ptr, location_index + 1u64, out_regs)
+        }
+    }
+}
+
+public machine emit_wide_return(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    wide_defs: @[|wl_core|::WideDef],
+    value_id: u64,
+    expected_bits: u64,
+    shape_matches: bool8,
+    is_indirect: bool8,
+    locations: @[|wide_abi|::WideLocationSpec],
+    out_regs: @mutable [u64]
+) -> u64 {
+    let found: |wl_core|::WideDefLookup = |wl_core|::resolve_wide_def(state, wide_defs, value_id);
+    match !found.found {
+        true -> {
+            |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_UNSUPPORTED_SHAPE);
+            0u64
+        },
+        false -> {
+            let plan: |wide_abi|::WideReturnPlan = |wide_abi|::plan_wide_return(found.bit_width, expected_bits, shape_matches, is_indirect, locations);
+            match plan.mode == |wide_abi|::WIDE_RET_INVALID {
+                true -> {
+                    |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_UNSUPPORTED_SHAPE);
+                    0u64
+                },
+                false -> {
+                    let src_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, found.slot_id);
+                    match plan.mode == |wide_abi|::WIDE_RET_INDIRECT_UNIT {
+                        true ->
+                            match !state.has_result_pointer {
+                                true -> {
+                                    |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_UNSUPPORTED_SHAPE);
+                                    0u64
+                                },
+                                false -> {
+                                    let dst_ptr: u64 = state.result_pointer_reg;
+                                    let limb_count: u64 = |wide_abi|::wide_limbs(expected_bits);
+                                    copy_words_straight_line_loop(state, insts, regs, src_ptr, dst_ptr, 0u64, limb_count);
+                                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ReturnUnit, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+                                    0u64
+                                }
+                            },
+                        false ->
+                            match locations.length <= out_regs.length {
+                                false -> {
+                                    |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CAPACITY);
+                                    0u64
+                                },
+                                true -> {
+                                    load_return_regs_loop(state, insts, regs, locations, src_ptr, 0u64, out_regs);
+                                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ReturnAggregate, locations.length, 0u64, 0u64, 0u64, 0u64, 0u64);
+                                    locations.length
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_wide_edge_copy(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    wide_defs: @[|wl_core|::WideDef],
+    argument_value_id: u64,
+    parameter_value_id: u64
+) -> bool8 {
+    let source_def: |wl_core|::WideDefLookup = |wl_core|::resolve_wide_def(state, wide_defs, argument_value_id);
+    let dest_def: |wl_core|::WideDefLookup = |wl_core|::resolve_wide_def(state, wide_defs, parameter_value_id);
+    match !source_def.found || !dest_def.found || source_def.signed != dest_def.signed {
+        true -> {
+            |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
+            false
+        },
+        false -> {
+            let plan: |wide_abi|::WideEdgeCopyPlan = |wide_abi|::plan_wide_edge_copy(source_def.bit_width, dest_def.bit_width);
+            match !plan.valid {
+                true -> {
+                    |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
+                    false
+                },
+                false -> {
+                    let src_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, source_def.slot_id);
+                    let dst_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, dest_def.slot_id);
+                    let limb_count: u64 = |wide_abi|::wide_limbs(source_def.bit_width);
+                    copy_words_straight_line_loop(state, insts, regs, src_ptr, dst_ptr, 0u64, limb_count);
+                    state.ok
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Constants, bitwise ops, negation, add/sub, multiply, div/rem (arithmetic.rs)
+// =========================================================================
