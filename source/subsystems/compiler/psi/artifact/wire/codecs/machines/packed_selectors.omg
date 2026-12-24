@@ -61,13 +61,21 @@ machine read_binary_immediate(
             let lanes: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
             transition {
                 lanes.status != |codec|::CODEC_OK -> lanes.status,
-                (lanes.value & 0xf0f0f0f0f0f0f0f0u64) != 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                _ -> |codec|::CODEC_OK
+                _ -> {
+                    transition (lanes.value & 0xf0f0f0f0f0f0f0f0u64) != 0 {
+                        true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        false -> |codec|::CODEC_OK
+                    }
+                }
             }
         },
         selector == 67 || selector == 148 -> read_bounded_count(reader, bytes, 15),
-        selector == 149 -> |wire|::read_u8(reader, bytes).status,
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition selector == 149 {
+                true -> |wire|::read_u8(reader, bytes).status,
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }
 
@@ -83,8 +91,12 @@ machine read_unary_immediate(
             read_bounded_count(reader, bytes, 31),
         selector == 25 || selector == 26 -> read_bounded_count(reader, bytes, 63),
         selector == 36 || selector == 41 -> read_bounded_count(reader, bytes, 8),
-        selector == 31 -> |wire|::read_u8(reader, bytes).status,
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition selector == 31 {
+                true -> |wire|::read_u8(reader, bytes).status,
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }
 
@@ -96,7 +108,11 @@ machine read_bounded_count(
     let count: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         count.status != |codec|::CODEC_OK -> count.status,
-        count.value > maximum -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition count.value > maximum {
+                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }

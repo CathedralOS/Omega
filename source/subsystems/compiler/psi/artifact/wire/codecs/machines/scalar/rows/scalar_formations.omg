@@ -214,7 +214,7 @@ public machine validate_tails(
     ) -> u64 {
         transition source < |scalar|::MAX_BLOCKS {
             false -> |scalar|::MAX_BLOCKS,
-            _ ->
+            true ->
                 match table.rows[source].exit {
                     |scalar|::ScalarExit::Jump { successor } -> |scalar|::block_index(table, body, successor.target, body.block_count),
                     _ -> |scalar|::MAX_BLOCKS

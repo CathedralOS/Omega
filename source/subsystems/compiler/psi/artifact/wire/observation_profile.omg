@@ -80,43 +80,8 @@ public data ObservationHeaderDecode [copy] {
 public machine obs_domain_bytes(
 ) -> [u8; 37] {
     [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        116u8,
-        101u8,
-        114u8,
-        109u8,
-        105u8,
-        110u8,
-        97u8,
-        108u8,
-        46u8,
-        111u8,
-        98u8,
-        115u8,
-        101u8,
-        114u8,
-        118u8,
-        97u8,
-        116u8,
-        105u8,
-        111u8,
-        110u8,
-        45u8,
-        112u8,
-        114u8,
-        111u8,
-        102u8,
-        105u8,
-        108u8,
-        101u8,
-        46u8,
-        118u8,
-        50u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 116u8, 101u8, 114u8, 109u8, 105u8, 110u8, 97u8, 108u8, 46u8, 111u8, 98u8, 115u8, 101u8, 114u8, 118u8, 97u8,
+        116u8, 105u8, 111u8, 110u8, 45u8, 112u8, 114u8, 111u8, 102u8, 105u8, 108u8, 101u8, 46u8, 118u8, 50u8
     ]
 }
 
@@ -135,9 +100,9 @@ machine bytes32_is_zero(
             true ->
                 match bytes[byte_index] != 0u8 {
                     true -> false,
-                    _ -> scan(bytes, byte_index + 1u64)
+                    false -> scan(bytes, byte_index + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -160,9 +125,9 @@ machine domain_matches(
             true ->
                 match buf[byte_index] != expected[byte_index] {
                     true -> false,
-                    _ -> cmp(buf, expected, byte_index + 1u64)
+                    false -> cmp(buf, expected, byte_index + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -179,7 +144,7 @@ machine copy_domain(
             dst[byte_index] = src[byte_index];
             copy_domain(dst, src, byte_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -195,7 +160,7 @@ machine copy_fp_out(
             dst[byte_index] = src[byte_index];
             copy_fp_out(dst, src, byte_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -211,7 +176,7 @@ machine copy_fp_in(
             dst[byte_index] = src[byte_index];
             copy_fp_in(dst, src, byte_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -223,10 +188,10 @@ public machine obs_encode_header(
     requires dst.length >= OBS_HEADER_LEN {
     match identity.vocabulary_marker != OBS_VOCABULARY_MARKER_CURRENT {
         true -> OBS_ERR_INVALID_VOCABULARY,
-        _ ->
+        false ->
             match bytes32_is_zero(@identity.program_fingerprint) {
                 true -> OBS_ERR_ZERO_COMMITMENT,
-                _ -> {
+                false -> {
                     let dom: [u8; 37] = obs_domain_bytes();
                     copy_domain(@mutable dst[0u64..37u64], @dom[..], 0u64);
                     dst[37] = (OBS_SCHEMA_VERSION & 255u16) as u8;
@@ -254,28 +219,28 @@ public machine obs_decode_header(
                 schema_version: 0u16,
                 identity: zero_id
             },
-        _ ->
+        false ->
             match bytes.length < OBS_DOMAIN_LEN {
                 true -> ObservationHeaderDecode {
                         status: OBS_ERR_INVALID_DOMAIN,
                         schema_version: 0u16,
                         identity: zero_id
                     },
-                _ ->
+                false ->
                     match !domain_matches(bytes) {
                         true -> ObservationHeaderDecode {
                                 status: OBS_ERR_INVALID_DOMAIN,
                                 schema_version: 0u16,
                                 identity: zero_id
                             },
-                        _ ->
+                        false ->
                             match bytes.length < OBS_HEADER_LEN {
                                 true -> ObservationHeaderDecode {
                                         status: OBS_ERR_INVALID_DOMAIN,
                                         schema_version: 0u16,
                                         identity: zero_id
                                     },
-                                _ -> {
+                                false -> {
                                     let ver: u16 = (bytes[37] as u16) | ((bytes[38] as u16) << 8u16);
                                     match ver != OBS_SCHEMA_VERSION {
                                         true -> ObservationHeaderDecode {
@@ -283,7 +248,7 @@ public machine obs_decode_header(
                                                 schema_version: ver,
                                                 identity: zero_id
                                             },
-                                        _ -> {
+                                        false -> {
                                             let vocab: u16 = (bytes[39] as u16) | ((bytes[40] as u16) << 8u16);
                                             match vocab != OBS_VOCABULARY_MARKER_CURRENT {
                                                 true -> ObservationHeaderDecode {
@@ -291,7 +256,7 @@ public machine obs_decode_header(
                                                         schema_version: ver,
                                                         identity: zero_id
                                                     },
-                                                _ -> {
+                                                false -> {
                                                     mutable fp: [u8; 32] = |wire|::bytes32_zero();
                                                     copy_fp_in(@mutable fp, @bytes[41u64..73u64], 0u64);
                                                     match bytes32_is_zero(@fp) {
@@ -301,7 +266,7 @@ public machine obs_decode_header(
                                                                 schema_version: ver,
                                                                 identity: zero_id
                                                             },
-                                                        _ ->
+                                                        false ->
                                                             ObservationHeaderDecode {
                                                                 status: OBS_OK,
                                                                 schema_version: ver,
@@ -326,10 +291,10 @@ public machine obs_check_expected_commitment(
 ) -> u8 {
     match !has_expected {
         true -> OBS_OK,
-        _ ->
+        false ->
             match |wire|::bytes32_eq(actual.program_fingerprint, expected) {
                 true -> OBS_OK,
-                _ -> OBS_ERR_COMMITMENT_MISMATCH
+                false -> OBS_ERR_COMMITMENT_MISMATCH
             }
     }
 }
@@ -340,10 +305,10 @@ public machine obs_compare_identities(
 ) -> u8 {
     match decoded.vocabulary_marker != derived.vocabulary_marker {
         true -> OBS_ERR_VOCABULARY_MISMATCH,
-        _ ->
+        false ->
             match |wire|::bytes32_eq(decoded.program_fingerprint, derived.program_fingerprint) {
                 true -> OBS_OK,
-                _ -> OBS_ERR_COMMITMENT_MISMATCH
+                false -> OBS_ERR_COMMITMENT_MISMATCH
             }
     }
 }
@@ -354,10 +319,10 @@ public machine obs_validate_scalar_schema(
 ) -> u8 {
     match scalar_kind == OBS_SCALAR_BOOL || scalar_kind == OBS_SCALAR_FLOAT {
         true -> OBS_OK,
-        _ ->
+        false ->
             match (scalar_kind == OBS_SCALAR_FIXED_SIGNED || scalar_kind == OBS_SCALAR_FIXED_UNSIGNED) && bits > 0u16 && bits <= OBS_MAX_FIXED_INTEGER_BITS {
                 true -> OBS_OK,
-                _ -> OBS_ERR_INVALID_SCALAR_SCHEMA
+                false -> OBS_ERR_INVALID_SCALAR_SCHEMA
             }
     }
 }
@@ -368,7 +333,7 @@ public machine obs_is_port_write_arguments(
 ) -> bool8 {
     match args.length != 2u64 {
         true -> false,
-        _ ->
+        false ->
             args[0].is_scalar && args[0].scalar_kind == OBS_SCALAR_FIXED_UNSIGNED && args[0].bits == 16u16 && args[1].is_scalar && args[1].scalar_kind == OBS_SCALAR_FIXED_UNSIGNED
                 && args[1].bits == 8u16
     }
@@ -400,7 +365,7 @@ public machine crash_sites_strictly_increasing(
 ) -> bool8 {
     match sites.length <= 1u64 {
         true -> true,
-        _ -> check(sites, 1u64)
+        false -> check(sites, 1u64)
     }
 
     machine check(
@@ -413,9 +378,9 @@ public machine crash_sites_strictly_increasing(
             true ->
                 match edge_site_lt(sites[site_index - 1u64].site, sites[site_index].site) {
                     true -> check(sites, site_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -425,7 +390,7 @@ public machine boundary_crash_keys_strictly_increasing(
 ) -> bool8 {
     match keys.length <= 1u64 {
         true -> true,
-        _ -> check(keys, 1u64)
+        false -> check(keys, 1u64)
     }
 
     machine check(
@@ -441,10 +406,10 @@ public machine boundary_crash_keys_strictly_increasing(
                 let ordered: bool8 = op_site_lt(prev.site, cur.site) || (op_site_eq(prev.site, cur.site) && prev.cause < cur.cause);
                 match ordered {
                     true -> check(keys, key_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

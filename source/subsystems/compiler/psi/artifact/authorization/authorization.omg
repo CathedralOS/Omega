@@ -83,10 +83,10 @@ public machine artifact_identity_eq(
                 let right_byte: u8 = right[byte_index];
                 match left_byte == right_byte {
                     true -> scan(left, right, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -111,7 +111,7 @@ public machine host_trust_accept(
             copy_desc(out, description, 0u64);
             true
         },
-        _ -> false
+        false -> false
     }
 
     machine copy_desc(
@@ -126,7 +126,7 @@ public machine host_trust_accept(
                 out.desc[byte_index] = source[byte_index];
                 copy_desc(out, source, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -160,7 +160,7 @@ public machine authorize_terminal_artifact(
                 status: TRUST_ERR_PRODUCER_REQUIRED,
                 artifact: empty_authorized()
             },
-        _ ->
+        false ->
             match artifact.prep_status {
                 0u8 ->
                     AuthorizeResult {
@@ -219,7 +219,7 @@ public machine authorized_require_artifact(
 ) -> u8 {
     match artifact_identity_eq(@auth.identity, requested) {
         true -> TRUST_OK,
-        _ -> TRUST_ERR_ARTIFACT_MISMATCH
+        false -> TRUST_ERR_ARTIFACT_MISMATCH
     }
 }
 
@@ -229,7 +229,7 @@ public machine contained_require_artifact(
 ) -> u8 {
     match artifact_identity_eq(@cont.identity, requested) {
         true -> TRUST_OK,
-        _ -> TRUST_ERR_ARTIFACT_MISMATCH
+        false -> TRUST_ERR_ARTIFACT_MISMATCH
     }
 }
 

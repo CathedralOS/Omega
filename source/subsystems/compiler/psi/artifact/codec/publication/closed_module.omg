@@ -297,12 +297,16 @@ public machine closed_same_program(
                     true -> bytes_eq_range(x, y, i + 8u64),
                     false -> false
                 },
-            i < x.length ->
-                match x[i] == y[i] {
-                    true -> bytes_eq_range(x, y, i + 1u64),
-                    false -> false
-                },
-            _ -> true
+            _ -> {
+                transition i < x.length {
+                    true ->
+                        match x[i] == y[i] {
+                            true -> bytes_eq_range(x, y, i + 1u64),
+                            false -> false
+                        },
+                    false -> true
+                }
+            }
         }
     }
 }
@@ -816,8 +820,12 @@ public machine review_build_waits_for_module(
     transition {
         closed_requires_host_trust(m) -> CLOSED_ERR_PREP_FAILED,
         !m.invocation.has_scope || !valid_scope(m.invocation) -> CLOSED_ERR_REQUIRES_INVOCATION,
-        !has_entry || wait_count == 0u64 || !entry_may_suspend || !direct_graph_ok || !non_121_obligations_clear -> CLOSED_ERR_PREP_FAILED,
-        _ -> CLOSED_OK
+        _ -> {
+            transition !has_entry || wait_count == 0u64 || !entry_may_suspend || !direct_graph_ok || !non_121_obligations_clear {
+                true -> CLOSED_ERR_PREP_FAILED,
+                false -> CLOSED_OK
+            }
+        }
     }
 }
 

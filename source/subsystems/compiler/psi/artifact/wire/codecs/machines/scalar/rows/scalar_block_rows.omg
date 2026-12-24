@@ -51,7 +51,7 @@ machine target_arguments(
     let count: u64 = length.value as u64;
     transition target != 0 && length.ok && start <= arguments.length && count <= arguments.length - start && read_arguments(bytes, pos, arguments, start, count) {
         true -> DecodedTarget { id: target, count: count },
-        _ -> DecodedTarget { id: 0, count: 0 }
+        false -> DecodedTarget { id: 0, count: 0 }
     }
 }
 
@@ -120,7 +120,7 @@ machine read_successor(
                 argument_count: target.count
             }
         },
-        _ -> |scalar|::ScalarSuccessor { edge: 0, target: 0, argument_start: 0, argument_count: 0 }
+        false -> |scalar|::ScalarSuccessor { edge: 0, target: 0, argument_start: 0, argument_count: 0 }
     }
 }
 
@@ -323,7 +323,7 @@ public machine read_blocks(
                         let end: u64 = start +% row.op_count;
                         transition count.ok && end >= start && end <= ops.length {
                             false -> false,
-                            _ -> {
+                            true -> {
                                 let ok: bool8 = |operation_rows|::read_operations(
                                     qualifications,
                                     locals,
@@ -380,7 +380,7 @@ public machine read_blocks(
                                         body.operation_count = start +| row.op_count;
                                         walk(qualifications, locals, bytes, pos, ops, sites, arguments, table, body, remaining - 1)
                                     },
-                                    _ -> false
+                                    false -> false
                                 }
                             }
                         }
@@ -408,7 +408,7 @@ public machine read_blocks(
                 table.param_count = index + 1;
                 transition param.id != 0 {
                     true -> formals(qualifications, bytes, pos, table, remaining - 1),
-                    _ -> false
+                    false -> false
                 }
             }
         }
@@ -471,16 +471,21 @@ machine read_crash_exit(
             false -> true,
             true -> {
                 let claim: |scalar|::BooleanGuard = read_boolean_guard(bytes, pos);
-                match index {
-                    0 -> {
+                let stored: bool8 = match index == 0 {
+                    true -> {
                         guards.first = claim;
+                        true
                     },
-                    1 -> {
-                        guards.second = claim;
-                    },
-                    _ -> {}
+                    false ->
+                        match index == 1 {
+                            true -> {
+                                guards.second = claim;
+                                true
+                            },
+                            false -> false
+                        }
                 };
-                transition claim.value != 0 {
+                transition stored && claim.value != 0 {
                     true -> read_guards(bytes, pos, guards, index + 1),
                     false -> false
                 }

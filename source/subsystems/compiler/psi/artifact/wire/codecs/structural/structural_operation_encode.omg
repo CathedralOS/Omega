@@ -1644,8 +1644,11 @@ public machine constructor_layout(
     let status: u8 = match {
         tag == OP_ESTABLISH_RECORD -> |codec|::CODEC_OK,
         tag != OP_ESTABLISH_SCALAR_CASE && tag != OP_ESTABLISH_STRUCTURAL_CASE -> |codec|::CODEC_ERR_INVALID_TAG,
-        variant == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
-        _ -> |codec|::CODEC_OK
+        _ ->
+            match variant == 0 {
+                true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+                false -> |codec|::CODEC_OK
+            }
     };
     let size: u64 = match tag == OP_ESTABLISH_RECORD {
         true -> 5,

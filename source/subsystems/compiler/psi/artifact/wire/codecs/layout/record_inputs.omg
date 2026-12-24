@@ -169,10 +169,13 @@ public machine record_use(
                 writable(access) -> {
                     uses.exclusive = |sets|::set(uses.exclusive, place, true);
                 },
-                access == |tags|::ACCESS_SHARED_BORROW -> {
-                    uses.shared = |sets|::set(uses.shared, place, true);
-                },
-                _ -> {}
+                _ ->
+                    match access == |tags|::ACCESS_SHARED_BORROW {
+                        true -> {
+                            uses.shared = |sets|::set(uses.shared, place, true);
+                        },
+                        false -> {}
+                    }
             };
             true
         }

@@ -113,7 +113,7 @@ machine is_u64_sorted(
     requires count <= items.length {
     match count <= 1 {
         true -> true,
-        _ -> check_u64_ordered(items, count, 1)
+        false -> check_u64_ordered(items, count, 1)
     }
 
     machine check_u64_ordered(
@@ -127,9 +127,9 @@ machine is_u64_sorted(
             true ->
                 match items[item_index - 1] <= items[item_index] {
                     true -> check_u64_ordered(items, count, item_index + 1),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -145,7 +145,7 @@ public machine sort_u64_guarded(
             build_heap(items, count, count / 2);
             extract_heap(items, count);
         },
-        _ -> {}
+        false -> {}
     }
 
     machine sift_down(
@@ -197,7 +197,7 @@ public machine sort_u64_guarded(
                 sift_down(items, heap_count, root_index);
                 build_heap(items, heap_count, root_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -216,7 +216,7 @@ public machine sort_u64_guarded(
                 sift_down(items, last_index, 0);
                 extract_heap(items, last_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -229,7 +229,7 @@ public machine dedup_sorted_u64(
     ensures result <= count {
     match count <= 1 {
         true -> count,
-        _ -> compact_unique_u64(items, count, 1, 1)
+        false -> compact_unique_u64(items, count, 1, 1)
     }
 
     machine compact_unique_u64(
@@ -249,10 +249,10 @@ public machine dedup_sorted_u64(
                         items[write_index] = value;
                         compact_unique_u64(items, count, read_index + 1, write_index + 1)
                     },
-                    _ -> compact_unique_u64(items, count, read_index + 1, write_index)
+                    false -> compact_unique_u64(items, count, read_index + 1, write_index)
                 }
             },
-            _ -> write_index
+            false -> write_index
         }
     }
 }
@@ -292,12 +292,12 @@ public machine partition_point_u64(
                     true ->
                         match items[mid_index] < target {
                             true -> partition_u64_range(items, mid_index + 1, high, target),
-                            _ -> partition_u64_range(items, low, mid_index, target)
+                            false -> partition_u64_range(items, low, mid_index, target)
                         },
-                    _ -> low
+                    false -> low
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -315,26 +315,26 @@ public machine weighted_seal_ranges_slice(
     ensures result <= seal_count {
     transition seal_count == 0 {
         true -> 0,
-        _ -> {
+        false -> {
             let eff_workers: u64 = match workers == 0 {
                 true -> 1,
-                _ -> workers
+                false -> workers
             };
             let target_chunks: u64 = match eff_workers >= seal_count || eff_workers > 1073741824 {
                 true -> seal_count,
-                _ ->
+                false ->
                     match eff_workers * 4 > seal_count {
                         true -> seal_count,
-                        _ -> eff_workers * 4
+                        false -> eff_workers * 4
                     }
             };
             let total_weight: u64 = sum_weights(seals, seal_count, 0, 0);
             let target_weight: u64 = match total_weight == 0 || target_chunks == 0 {
                 true -> 1,
-                _ ->
+                false ->
                     match target_chunks <= 1000000000 {
                         true -> (total_weight + target_chunks - 1) / target_chunks,
-                        _ -> 1
+                        false -> 1
                     }
             };
             build_ranges(seals, seal_count, target_weight, 0, 0, out_ranges)
@@ -347,11 +347,11 @@ public machine weighted_seal_ranges_slice(
         ensures result >= 1, result <= 2000001 {
         let payload_weight: u64 = match seal.assumptions_count > 1000000 {
             true -> 1000000,
-            _ -> seal.assumptions_count
+            false -> seal.assumptions_count
         };
         let extra_weight: u64 = match seal.axioms_count > 1000000 {
             true -> 1000000,
-            _ -> seal.axioms_count
+            false -> seal.axioms_count
         };
         1 + payload_weight + extra_weight
     }
@@ -370,11 +370,11 @@ public machine weighted_seal_ranges_slice(
                 let current_weight: u64 = seal_weight(seals[seal_index]);
                 let next_acc: u64 = match weight_acc <= 1000000000 - current_weight {
                     true -> weight_acc + current_weight,
-                    _ -> 1000000000
+                    false -> 1000000000
                 };
                 sum_weights(seals, seal_count, seal_index + 1, next_acc)
             },
-            _ -> weight_acc
+            false -> weight_acc
         }
     }
 
@@ -394,20 +394,20 @@ public machine weighted_seal_ranges_slice(
                 let current_weight: u64 = seal_weight(seals[end]);
                 match weight <= 1000000000 - current_weight && weight + current_weight > target_weight {
                     true -> end,
-                    _ -> {
+                    false -> {
                         let next_weight: u64 = match weight <= 1000000000 - current_weight {
                             true -> weight + current_weight,
-                            _ -> 1000000000
+                            false -> 1000000000
                         };
                         let next_end: u64 = end + 1;
                         match next_weight >= target_weight {
                             true -> next_end,
-                            _ -> advance_chunk(seals, seal_count, target_weight, start, next_end, next_weight)
+                            false -> advance_chunk(seals, seal_count, target_weight, start, next_end, next_weight)
                         }
                     }
                 }
             },
-            _ -> end
+            false -> end
         }
     }
 
@@ -430,10 +430,10 @@ public machine weighted_seal_ranges_slice(
                 let next_out: u64 = out_count + 1;
                 match end > start && end <= seal_count && next_out <= end && seal_count - end < seal_count - start {
                     true -> build_ranges(seals, seal_count, target_weight, end, next_out, out_ranges),
-                    _ -> next_out
+                    false -> next_out
                 }
             },
-            _ -> out_count
+            false -> out_count
         }
     }
 }
@@ -448,7 +448,7 @@ public machine normalize_sites_slice(
             build_heap(sites, count, count / 2);
             extract_heap(sites, count);
         },
-        _ -> {}
+        false -> {}
     }
 
     machine sites_sorted(
@@ -458,7 +458,7 @@ public machine normalize_sites_slice(
         requires count <= sites.length {
         match count <= 1 {
             true -> true,
-            _ -> check_sites_ordered(sites, count, 1)
+            false -> check_sites_ordered(sites, count, 1)
         }
 
         machine check_sites_ordered(
@@ -472,9 +472,9 @@ public machine normalize_sites_slice(
                 true ->
                     match !site_lt(sites[site_index], sites[site_index - 1]) {
                         true -> check_sites_ordered(sites, count, site_index + 1),
-                        _ -> false
+                        false -> false
                     },
-                _ -> true
+                false -> true
             }
         }
     }
@@ -528,7 +528,7 @@ public machine normalize_sites_slice(
                 sift_down(items, heap_count, root_index);
                 build_heap(items, heap_count, root_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -547,7 +547,7 @@ public machine normalize_sites_slice(
                 sift_down(items, last_index, 0);
                 extract_heap(items, last_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -563,7 +563,7 @@ public machine normalize_goals_slice(
             build_heap(goals, count, count / 2);
             extract_heap(goals, count);
         },
-        _ -> {}
+        false -> {}
     }
 
     machine goals_sorted(
@@ -573,7 +573,7 @@ public machine normalize_goals_slice(
         requires count <= goals.length {
         match count <= 1 {
             true -> true,
-            _ -> check_goals_ordered(goals, count, 1)
+            false -> check_goals_ordered(goals, count, 1)
         }
 
         machine check_goals_ordered(
@@ -589,10 +589,10 @@ public machine normalize_goals_slice(
                     let curr_goal: ExecutionEvidenceGoal = goals[goal_index];
                     match prev_goal.obligation_id <= curr_goal.obligation_id {
                         true -> check_goals_ordered(goals, count, goal_index + 1),
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> true
+                false -> true
             }
         }
     }
@@ -646,7 +646,7 @@ public machine normalize_goals_slice(
                 sift_down(items, heap_count, root_index);
                 build_heap(items, heap_count, root_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -665,7 +665,7 @@ public machine normalize_goals_slice(
                 sift_down(items, last_index, 0);
                 extract_heap(items, last_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -679,7 +679,7 @@ public machine names_one_site_slice(
     let found_pos: u64 = partition_sites(sites, 0, site_count, site);
     match found_pos < site_count && site_eq(sites[found_pos], site) {
         true -> found_pos + 1 >= site_count || !site_eq(sites[found_pos + 1], site),
-        _ -> false
+        false -> false
     }
 
     machine partition_sites(
@@ -698,12 +698,12 @@ public machine names_one_site_slice(
                     true ->
                         match site_lt(rows[mid_index], target) {
                             true -> partition_sites(rows, mid_index + 1, high, target),
-                            _ -> partition_sites(rows, low, mid_index, target)
+                            false -> partition_sites(rows, low, mid_index, target)
                         },
-                    _ -> low
+                    false -> low
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -721,9 +721,9 @@ public machine unique_goal_index_slice(
         true ->
             match found_pos + 1 >= goal_count || goals[found_pos + 1].obligation_id != obligation_id {
                 true -> found_pos,
-                _ -> goal_count
+                false -> goal_count
             },
-        _ -> goal_count
+        false -> goal_count
     }
 
     machine partition_goals(
@@ -742,12 +742,12 @@ public machine unique_goal_index_slice(
                     true ->
                         match rows[mid_index].obligation_id < target {
                             true -> partition_goals(rows, mid_index + 1, high, target),
-                            _ -> partition_goals(rows, low, mid_index, target)
+                            false -> partition_goals(rows, low, mid_index, target)
                         },
-                    _ -> low
+                    false -> low
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -781,7 +781,7 @@ machine build_sorted_machine_order_slice(
             build_heap(machines, order, machine_count, machine_count / 2);
             extract_heap(machines, order, machine_count);
         },
-        _ -> {}
+        false -> {}
     }
 
     machine init_machine_order(
@@ -796,7 +796,7 @@ machine build_sorted_machine_order_slice(
                 order[machine_index] = machine_index;
                 init_machine_order(order, machine_count, machine_index + 1)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -808,7 +808,7 @@ machine build_sorted_machine_order_slice(
         requires machine_count <= machines.length, machine_count <= order.length {
         match machine_count <= 1 {
             true -> true,
-            _ -> check_machine_order_sorted(machines, order, machine_count, 1)
+            false -> check_machine_order_sorted(machines, order, machine_count, 1)
         }
 
         machine check_machine_order_sorted(
@@ -825,10 +825,10 @@ machine build_sorted_machine_order_slice(
                     let curr: u64 = order[order_index];
                     match prev < machines.length && curr < machines.length && machines[prev].machine_id <= machines[curr].machine_id {
                         true -> check_machine_order_sorted(machines, order, machine_count, order_index + 1),
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> true
+                false -> true
             }
         }
     }
@@ -896,7 +896,7 @@ machine build_sorted_machine_order_slice(
                 sift_down(machines, order, heap_count, root_index);
                 build_heap(machines, order, heap_count, root_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -916,7 +916,7 @@ machine build_sorted_machine_order_slice(
                 sift_down(machines, order, last_index, 0);
                 extract_heap(machines, order, last_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -937,20 +937,20 @@ machine unique_machine_slot_slice(
                 true -> {
                     let next_diff: bool8 = match found_pos + 1 >= machine_count {
                         true -> true,
-                        _ -> {
+                        false -> {
                             let next_slot: u64 = order[found_pos + 1];
                             next_slot < machine_count && machines[next_slot].machine_id != machine_id
                         }
                     };
                     match next_diff {
                         true -> slot,
-                        _ -> machine_count
+                        false -> machine_count
                     }
                 },
-                _ -> machine_count
+                false -> machine_count
             }
         },
-        _ -> machine_count
+        false -> machine_count
     }
 
     machine partition_machine_order(
@@ -971,13 +971,13 @@ machine unique_machine_slot_slice(
                         let slot: u64 = order[mid_index];
                         match slot < machines.length && machines[slot].machine_id < target {
                             true -> partition_machine_order(machines, order, mid_index + 1, high, target),
-                            _ -> partition_machine_order(machines, order, low, mid_index, target)
+                            false -> partition_machine_order(machines, order, low, mid_index, target)
                         }
                     },
-                    _ -> low
+                    false -> low
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -994,7 +994,7 @@ machine build_sorted_seal_order_slice(
             build_heap(seals, order, seal_count, seal_count / 2);
             extract_heap(seals, order, seal_count);
         },
-        _ -> {}
+        false -> {}
     }
 
     machine init_seal_order(
@@ -1009,7 +1009,7 @@ machine build_sorted_seal_order_slice(
                 order[seal_index] = seal_index;
                 init_seal_order(order, seal_count, seal_index + 1)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1021,7 +1021,7 @@ machine build_sorted_seal_order_slice(
         requires seal_count <= seals.length, seal_count <= order.length {
         match seal_count <= 1 {
             true -> true,
-            _ -> check_seal_order_sorted(seals, order, seal_count, 1)
+            false -> check_seal_order_sorted(seals, order, seal_count, 1)
         }
 
         machine check_seal_order_sorted(
@@ -1038,10 +1038,10 @@ machine build_sorted_seal_order_slice(
                     let curr: u64 = order[order_index];
                     match prev < seals.length && curr < seals.length && !seal_coord_lt(seals[curr], curr, seals[prev], prev) {
                         true -> check_seal_order_sorted(seals, order, seal_count, order_index + 1),
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> true
+                false -> true
             }
         }
     }
@@ -1109,7 +1109,7 @@ machine build_sorted_seal_order_slice(
                 sift_down(seals, order, heap_count, root_index);
                 build_heap(seals, order, heap_count, root_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1129,7 +1129,7 @@ machine build_sorted_seal_order_slice(
                 sift_down(seals, order, last_index, 0);
                 extract_heap(seals, order, last_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1149,7 +1149,7 @@ machine check_machine_spans_slice(
                 && span.goal_count <= goals_len - span.goal_start;
             match valid {
                 true -> check_machine_spans_slice(machines, sites_len, goals_len, machine_index + 1),
-                _ ->
+                false ->
                     ValidationOutcome {
                         status: VALIDATE_CAPACITY_EXCEEDED,
                         machine_id: span.machine_id,
@@ -1158,7 +1158,7 @@ machine check_machine_spans_slice(
                     }
             }
         },
-        _ -> ok_outcome()
+        false -> ok_outcome()
     }
 }
 
@@ -1181,22 +1181,22 @@ public machine validate_all_seals_slice(
                 obligation_id: 0,
                 site: ExecutionSite { kind: 0, id: 0 }
             },
-        _ -> {
+        false -> {
             let span_check: ValidationOutcome = check_machine_spans_slice(machines, sites.length, goals.length, 0);
             transition span_check.status != VALIDATE_OK {
                 true -> span_check,
-                _ -> {
+                false -> {
                     transition seals.length == 0 {
                         true -> ok_outcome(),
-                        _ -> {
+                        false -> {
                             build_sorted_seal_order_slice(seals, seal_order_scratch);
                             let duplicate_outcome: ValidationOutcome = match seals.length <= 1 {
                                 true -> ok_outcome(),
-                                _ -> check_duplicates(seals, @seal_order_scratch[..], 1)
+                                false -> check_duplicates(seals, @seal_order_scratch[..], 1)
                             };
                             match duplicate_outcome.status != VALIDATE_OK {
                                 true -> duplicate_outcome,
-                                _ -> {
+                                false -> {
                                     build_sorted_machine_order_slice(machines, machine_order_scratch);
                                     check_seals(machines, sites, goals, @machine_order_scratch[..], seals, already_intact, 0)
                                 }
@@ -1227,10 +1227,10 @@ public machine validate_all_seals_slice(
                             obligation_id: seals[prev_pos].obligation_id,
                             site: ExecutionSite { kind: 0, id: 0 }
                         },
-                    _ -> check_duplicates(seals, order, order_index + 1)
+                    false -> check_duplicates(seals, order, order_index + 1)
                 }
             },
-            _ -> ok_outcome()
+            false -> ok_outcome()
         }
     }
 
@@ -1257,7 +1257,7 @@ public machine validate_all_seals_slice(
                             obligation_id: seal.obligation_id,
                             site: ExecutionSite { kind: 0, id: 0 }
                         },
-                    _ -> {
+                    false -> {
                         let span: MachineEvidenceSpan = machines[slot];
                         let site_start: u64 = span.site_start;
                         let site_count: u64 = span.site_count;
@@ -1285,14 +1285,14 @@ public machine validate_all_seals_slice(
                                             obligation_id: seal.obligation_id,
                                             site: ExecutionSite { kind: 0, id: 0 }
                                         },
-                                    _ -> {
+                                    false -> {
                                         let goal: ExecutionEvidenceGoal = machine_goals[goal_index];
                                         let intact: bool8 = already_intact || seal_intact(seal);
                                         let valid: bool8 = names_one_site_slice(machine_sites, machine_sites.length, goal.site) && goal.has_proposition
                                             && goal.proposition_digest == seal.goal_digest && intact;
                                         match valid {
                                             true -> check_seals(machines, sites, goals, machine_order, seals, already_intact, seal_index + 1),
-                                            _ ->
+                                            false ->
                                                 ValidationOutcome {
                                                     status: VALIDATE_SEAL_MISMATCH,
                                                     machine_id: seal.machine_id,
@@ -1307,7 +1307,7 @@ public machine validate_all_seals_slice(
                     }
                 }
             },
-            _ -> ok_outcome()
+            false -> ok_outcome()
         }
     }
 }
@@ -1332,7 +1332,7 @@ public machine lookup_fingerprint_slice(
                 position: 0,
                 fingerprint: 0
             },
-        _ -> {
+        false -> {
             build_sorted_seal_order_slice(seals, seal_order_scratch);
             let seal_count: u64 = seals.length;
             let ordered: u64 = partition_seal_order(seals, @seal_order_scratch[..], 0, seal_count, machine_id, obligation_id);
@@ -1343,7 +1343,7 @@ public machine lookup_fingerprint_slice(
                         position: 0,
                         fingerprint: 0
                     },
-                _ -> {
+                false -> {
                     let found_pos: u64 = seal_order_scratch[ordered];
                     match found_pos < seal_count && seals[found_pos].machine_id == machine_id && seals[found_pos].obligation_id == obligation_id {
                         true -> {
@@ -1352,7 +1352,7 @@ public machine lookup_fingerprint_slice(
                                     let next_pos: u64 = seal_order_scratch[ordered + 1];
                                     next_pos < seal_count && seals[next_pos].machine_id == machine_id && seals[next_pos].obligation_id == obligation_id
                                 },
-                                _ -> false
+                                false -> false
                             };
                             match has_duplicate {
                                 true -> FingerprintLookup {
@@ -1361,7 +1361,7 @@ public machine lookup_fingerprint_slice(
                                         position: found_pos,
                                         fingerprint: 0
                                     },
-                                _ -> {
+                                false -> {
                                     let seal: ObligationEvidenceSeal = seals[found_pos];
                                     build_sorted_machine_order_slice(machines, machine_order_scratch);
                                     let slot: u64 = unique_machine_slot_slice(machines, @machine_order_scratch[..], machine_id);
@@ -1372,7 +1372,7 @@ public machine lookup_fingerprint_slice(
                                                 position: found_pos,
                                                 fingerprint: 0
                                             },
-                                        _ -> {
+                                        false -> {
                                             let span: MachineEvidenceSpan = machines[slot];
                                             let site_start: u64 = span.site_start;
                                             let site_count: u64 = span.site_count;
@@ -1401,7 +1401,7 @@ public machine lookup_fingerprint_slice(
                                                                 position: found_pos,
                                                                 fingerprint: 0
                                                             },
-                                                        _ -> {
+                                                        false -> {
                                                             let goal: ExecutionEvidenceGoal = machine_goals[goal_index];
                                                             let ok: bool8 = site_eq(goal.site, site) && names_one_site_slice(
                                                                 machine_sites,
@@ -1416,7 +1416,7 @@ public machine lookup_fingerprint_slice(
                                                                         position: found_pos,
                                                                         fingerprint: seal.fingerprint
                                                                     },
-                                                                _ ->
+                                                                false ->
                                                                     FingerprintLookup {
                                                                         status: VALIDATE_SEAL_MISMATCH,
                                                                         found: true,
@@ -1433,7 +1433,7 @@ public machine lookup_fingerprint_slice(
                                 }
                             }
                         },
-                        _ -> FingerprintLookup {
+                        false -> FingerprintLookup {
                                 status: VALIDATE_OK,
                                 found: false,
                                 position: 0,
@@ -1466,13 +1466,13 @@ public machine lookup_fingerprint_slice(
                             && seals[seal_index].obligation_id < obligation_id));
                         match is_less {
                             true -> partition_seal_order(seals, order, mid_index + 1, high, machine_id, obligation_id),
-                            _ -> partition_seal_order(seals, order, low, mid_index, machine_id, obligation_id)
+                            false -> partition_seal_order(seals, order, low, mid_index, machine_id, obligation_id)
                         }
                     },
-                    _ -> low
+                    false -> low
                 }
             },
-            _ -> low
+            false -> low
         }
     }
 }
@@ -1506,7 +1506,7 @@ public machine project_for_machines_slice(
                 reused_all: false,
                 projected_count: 0
             },
-        _ -> {
+        false -> {
             transition available_scratch.length < machines.length || selected_scratch.length < selected.length || out_projected_indices.length < seals.length {
                 true ->
                     ProjectionHeader {
@@ -1519,7 +1519,7 @@ public machine project_for_machines_slice(
                         reused_all: false,
                         projected_count: 0
                     },
-                _ -> {
+                false -> {
                     let validation_outcome: ValidationOutcome = validate_all_seals_slice(
                         machines,
                         sites,
@@ -1535,14 +1535,14 @@ public machine project_for_machines_slice(
                                 reused_all: false,
                                 projected_count: 0
                             },
-                        _ ->
+                        false ->
                             match selected.length == 0 {
                                 true -> ProjectionHeader {
                                         validation: ok_outcome(),
                                         reused_all: seals.length == 0,
                                         projected_count: 0
                                     },
-                                _ -> {
+                                false -> {
                                     fill_available(machines, available_scratch, 0);
                                     sort_u64_guarded(available_scratch, machines.length);
                                     let check: UnknownMachineCheck = find_unknown(@available_scratch[..], machines.length, selected, 0);
@@ -1558,7 +1558,7 @@ public machine project_for_machines_slice(
                                                 reused_all: false,
                                                 projected_count: 0
                                             },
-                                        _ -> {
+                                        false -> {
                                             copy_selected(selected, selected_scratch, 0);
                                             sort_u64_guarded(selected_scratch, selected.length);
                                             let unique_selected_count: u64 = dedup_sorted_u64(selected_scratch, selected.length);
@@ -1590,7 +1590,7 @@ public machine project_for_machines_slice(
                 available[machine_index] = machines[machine_index].machine_id;
                 fill_available(machines, available, machine_index + 1)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1607,10 +1607,10 @@ public machine project_for_machines_slice(
                 let machine_id: u64 = selected[selected_index];
                 match binary_search_u64(available, machine_count, machine_id) {
                     true -> find_unknown(available, machine_count, selected, selected_index + 1),
-                    _ -> UnknownMachineCheck { found_unknown: true, machine_id: machine_id }
+                    false -> UnknownMachineCheck { found_unknown: true, machine_id: machine_id }
                 }
             },
-            _ -> UnknownMachineCheck { found_unknown: false, machine_id: 0 }
+            false -> UnknownMachineCheck { found_unknown: false, machine_id: 0 }
         }
     }
 
@@ -1626,7 +1626,7 @@ public machine project_for_machines_slice(
                 dest_selected[item_index] = selected[item_index];
                 copy_selected(selected, dest_selected, item_index + 1)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1649,10 +1649,10 @@ public machine project_for_machines_slice(
                         out_indices[out_count] = seal_index;
                         collect_retained(seals, sorted_selected, selected_count, seal_index + 1, out_count + 1, out_indices)
                     },
-                    _ -> collect_retained(seals, sorted_selected, selected_count, seal_index + 1, out_count, out_indices)
+                    false -> collect_retained(seals, sorted_selected, selected_count, seal_index + 1, out_count, out_indices)
                 }
             },
-            _ -> out_count
+            false -> out_count
         }
     }
 }

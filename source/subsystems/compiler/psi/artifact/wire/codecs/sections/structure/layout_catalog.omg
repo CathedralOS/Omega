@@ -549,8 +549,12 @@ machine skip_schema_field(
                                                     let layout_source: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                                                     transition {
                                                         layout_source.status != |codec|::CODEC_OK -> layout_source.status,
-                                                        layout_source.value > FIELD_LAYOUT_SOURCE_EXPLICIT -> |codec|::CODEC_ERR_INVALID_TAG,
-                                                        _ -> |codec|::CODEC_OK
+                                                        _ -> {
+                                                            transition layout_source.value > FIELD_LAYOUT_SOURCE_EXPLICIT {
+                                                                true -> |codec|::CODEC_ERR_INVALID_TAG,
+                                                                false -> |codec|::CODEC_OK
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1394,7 +1398,7 @@ public machine encode_natural_native_layout_record(
         terminates by fields.length - index {
         transition index == fields.length {
             true -> |codec|::CODEC_OK,
-            _ -> {
+            false -> {
                 let f: NativeNominalField = fields[index];
                 let w0: u8 = |wire|::write_id(writer, bytes, f.field_id);
                 let w1: u8 = match w0 == |codec|::CODEC_OK {

@@ -1332,8 +1332,12 @@ machine decode_float_semantic_operation(
                     let width_result: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
                     transition {
                         width_result.status != |codec|::CODEC_OK -> width_result.status,
-                        width_result.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        _ -> |codec|::CODEC_OK
+                        _ -> {
+                            transition width_result.value == 0u64 {
+                                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                false -> |codec|::CODEC_OK
+                            }
+                        }
                     }
                 }
             }
@@ -2621,8 +2625,12 @@ machine closed_conformance_order_compatible(
 ) -> bool8 {
     transition {
         current_owner < previous_owner -> false,
-        current_owner == previous_owner && current_declaration == previous_declaration -> (current_fingerprint > previous_fingerprint),
-        _ -> true
+        _ -> {
+            transition current_owner == previous_owner && current_declaration == previous_declaration {
+                true -> (current_fingerprint > previous_fingerprint),
+                false -> true
+            }
+        }
     }
 }
 

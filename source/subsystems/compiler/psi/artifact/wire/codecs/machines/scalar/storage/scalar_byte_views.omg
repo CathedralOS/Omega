@@ -37,11 +37,15 @@ public machine mark_address(
                 }
             }
         },
-        entry -> {
-            locals.addressed = |sets|::set(locals.addressed, place, true);
-            true
-        },
-        _ -> true
+        _ -> {
+            transition entry {
+                true -> {
+                    locals.addressed = |sets|::set(locals.addressed, place, true);
+                    true
+                },
+                false -> true
+            }
+        }
     }
 }
 

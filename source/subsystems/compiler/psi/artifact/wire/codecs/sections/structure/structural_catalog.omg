@@ -555,8 +555,12 @@ machine valid_custody(
         header.has_erased_lifetimes ->
             |types|::is_record_storage_tag(tag) || tag == |types|::TAG_MIXED || tag == |types|::TAG_SUM || tag == |types|::TAG_SUM_WITH_REQUIRES
                 || tag == |types|::TAG_TARGET_SUM || tag == |types|::TAG_TARGET_SUM_WITH_REQUIRES,
-        tag == |types|::TAG_BORROWING_OPAQUE -> (header.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && !header.no_code_affine_cleanup),
-        _ -> true
+        _ -> {
+            transition tag == |types|::TAG_BORROWING_OPAQUE {
+                true -> (header.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && !header.no_code_affine_cleanup),
+                false -> true
+            }
+        }
     }
 }
 
@@ -620,8 +624,12 @@ machine payload(
             let lifetimes: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
             transition {
                 lifetimes.status != |codec|::CODEC_OK -> lifetimes.status,
-                lifetimes.value == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                _ -> |codec|::CODEC_OK
+                _ -> {
+                    transition lifetimes.value == 0 {
+                        true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        false -> |codec|::CODEC_OK
+                    }
+                }
             }
         },
         _ -> |codec|::CODEC_ERR_INVALID_TAG

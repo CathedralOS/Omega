@@ -132,7 +132,7 @@ machine ps_zero_u8_slice(
             arr[i] = 0u8;
             ps_zero_u8_slice(arr, i + 1u64, limit)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -149,7 +149,7 @@ machine ps_zero_u32_slice(
             arr[i] = 0u32;
             ps_zero_u32_slice(arr, i + 1u64, limit)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -169,7 +169,7 @@ machine ps_decl_slot_slice(
     reaches none {
     transition id > 0u32 && ((id as u64) <= decls_len) {
         true -> (id as u64) - 1u64,
-        _ -> decls_len
+        false -> decls_len
     }
 }
 
@@ -180,7 +180,7 @@ machine ps_text_valid_slice(
     reaches none {
     transition id > 0u32 && ((id as u64) <= identity_nonempty.length) {
         true -> identity_nonempty[(id as u64) - 1u64],
-        _ -> false
+        false -> false
     }
 }
 
@@ -197,19 +197,19 @@ machine ps_check_decls_slice(
             let row: ProofScopeDeclSpec = decls[i];
             let ok: bool8 = match row.kind == PS_DECL_MISSING {
                 true -> false,
-                _ -> {
+                false -> {
                     match row.kind == PS_DECL_UNAVAILABLE {
                         true -> row.has_nonempty_text,
-                        _ -> {
+                        false -> {
                             match row.kind == PS_DECL_NOMINAL {
                                 true -> ps_text_valid_slice(identity_nonempty, row.identity_index),
-                                _ -> {
+                                false -> {
                                     match row.kind == PS_DECL_OPERATOR {
                                         true -> ps_text_valid_slice(identity_nonempty, row.identity_index) && row.has_nonempty_text,
-                                        _ -> {
+                                        false -> {
                                             match row.kind == PS_DECL_CALLABLE {
                                                 true -> ps_text_valid_slice(identity_nonempty, row.callable_identity),
-                                                _ -> false
+                                                false -> false
                                             }
                                         }
                                     }
@@ -221,10 +221,10 @@ machine ps_check_decls_slice(
             };
             transition ok {
                 true -> ps_check_decls_slice(decls, identity_nonempty, i + 1u64),
-                _ -> PS_ERR_DECL_ENTRY
+                false -> PS_ERR_DECL_ENTRY
             }
         },
-        _ -> PS_OK
+        false -> PS_OK
     }
 }
 
@@ -242,14 +242,14 @@ machine ps_check_sync_targets_slice(
             let t: ProofSyncTargetSpec = sync_targets[i];
             let app_ok: bool8 = match t.has_application {
                 true -> ps_text_valid_slice(identity_nonempty, t.application_identity),
-                _ -> true
+                false -> true
             };
             transition ps_text_valid_slice(identity_nonempty, t.declaration_identity) && app_ok {
                 true -> ps_check_sync_targets_slice(sync_targets, identity_nonempty, i + 1u64, end),
-                _ -> PS_ERR_HEADER_BODY
+                false -> PS_ERR_HEADER_BODY
             }
         },
-        _ -> PS_OK
+        false -> PS_OK
     }
 }
 
@@ -280,7 +280,7 @@ machine ps_check_headers_slice(
             let h: ProofCallableHeaderSpec = headers[i];
             transition has_prev && h.declaration <= prev_decl {
                 true -> PS_ERR_HEADER_ORDER,
-                _ -> {
+                false -> {
                     let decl_slot: u64 = ps_decl_slot_slice(decls.length, h.declaration);
                     transition decl_slot < decls.length {
                         true -> {
@@ -288,15 +288,15 @@ machine ps_check_headers_slice(
                                 true -> {
                                     let custody_ok: bool8 = match h.eval_has_package_custody {
                                         true -> h.has_package && h.package_id == h.eval_custody_package,
-                                        _ -> true
+                                        false -> true
                                     };
                                     let sel_ok: bool8 = match h.eval_selections_ok {
                                         true -> true,
-                                        _ -> h.eval_selections_nonempty_reason
+                                        false -> h.eval_selections_nonempty_reason
                                     };
                                     h.eval_nonempty_name && custody_ok && sel_ok
                                 },
-                                _ -> h.eval_nonempty_reason
+                                false -> h.eval_nonempty_reason
                             };
                             let decl_row: ProofScopeDeclSpec = decls[decl_slot];
                             let callable_valid: bool8 = match h.callable_ok {
@@ -307,7 +307,7 @@ machine ps_check_headers_slice(
                                         h.callable_identity
                                     )
                                 },
-                                _ -> h.callable_nonempty_reason
+                                false -> h.callable_nonempty_reason
                             };
                             transition eval_valid && callable_valid {
                                 true -> {
@@ -320,7 +320,7 @@ machine ps_check_headers_slice(
                                                     let st: u8 = ps_check_sync_targets_slice(sync_targets, identity_nonempty, s_start, s_end);
                                                     transition st != PS_OK {
                                                         true -> st,
-                                                        _ ->
+                                                        false ->
                                                             ps_check_headers_slice(
                                                                 decls,
                                                                 identity_nonempty,
@@ -332,26 +332,26 @@ machine ps_check_headers_slice(
                                                             )
                                                     }
                                                 },
-                                                _ -> PS_ERR_SPAN
+                                                false -> PS_ERR_SPAN
                                             }
                                         },
-                                        _ -> {
+                                        false -> {
                                             transition h.sync_nonempty_reason {
                                                 true -> ps_check_headers_slice(decls, identity_nonempty, headers, sync_targets, i + 1u64, true, h.declaration),
-                                                _ -> PS_ERR_HEADER_BODY
+                                                false -> PS_ERR_HEADER_BODY
                                             }
                                         }
                                     }
                                 },
-                                _ -> PS_ERR_HEADER_BODY
+                                false -> PS_ERR_HEADER_BODY
                             }
                         },
-                        _ -> PS_ERR_ABSENT_DECL
+                        false -> PS_ERR_ABSENT_DECL
                     }
                 }
             }
         },
-        _ -> PS_OK
+        false -> PS_OK
     }
 }
 
@@ -368,10 +368,10 @@ machine ps_check_pending_eval_slice(
             let owner: u32 = pending_eval_owners[i];
             transition owner != 0u32 && !ps_decl_valid_slice(decls_len, owner) {
                 true -> PS_ERR_ABSENT_DECL,
-                _ -> ps_check_pending_eval_slice(decls_len, pending_eval_owners, i + 1u64)
+                false -> ps_check_pending_eval_slice(decls_len, pending_eval_owners, i + 1u64)
             }
         },
-        _ -> PS_OK
+        false -> PS_OK
     }
 }
 
@@ -388,10 +388,10 @@ machine ps_slice_contains_u32(
         true -> {
             transition arr[i] == target {
                 true -> true,
-                _ -> ps_slice_contains_u32(arr, i + 1u64, end, target)
+                false -> ps_slice_contains_u32(arr, i + 1u64, end, target)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -408,10 +408,10 @@ machine ps_slice_all_distinct_inner(
         true -> {
             transition arr[i] == arr[j] {
                 true -> false,
-                _ -> ps_slice_all_distinct_inner(arr, i, j + 1u64, end)
+                false -> ps_slice_all_distinct_inner(arr, i, j + 1u64, end)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -427,10 +427,10 @@ machine ps_slice_all_distinct_u32(
         true -> {
             transition ps_slice_all_distinct_inner(arr, i, i + 1u64, end) {
                 true -> ps_slice_all_distinct_u32(arr, i + 1u64, end),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -447,10 +447,10 @@ machine ps_find_call_summary_slice(
         true -> {
             transition graph_machines[i].machine == target_machine {
                 true -> i,
-                _ -> ps_find_call_summary_slice(graph_machines, i + 1u64, target_machine)
+                false -> ps_find_call_summary_slice(graph_machines, i + 1u64, target_machine)
             }
         },
-        _ -> graph_machines.length
+        false -> graph_machines.length
     }
 }
 
@@ -470,14 +470,14 @@ machine ps_resolve_callee_machine_slice(
             let s_end: u64 = s_start + (row.states_len as u64);
             let in_states: bool8 = match s_start <= s_end && s_end <= plan_symbols.length {
                 true -> ps_slice_contains_u32(plan_symbols, s_start, s_end, edge_callee),
-                _ -> false
+                false -> false
             };
             transition row.machine == edge_callee || in_states {
                 true -> row.machine,
-                _ -> ps_resolve_callee_machine_slice(plan_machines, plan_symbols, i + 1u64, edge_callee)
+                false -> ps_resolve_callee_machine_slice(plan_machines, plan_symbols, i + 1u64, edge_callee)
             }
         },
-        _ -> 0u32
+        false -> 0u32
     }
 }
 
@@ -500,16 +500,16 @@ machine ps_mark_rec_members_slice(
                     let flags: u8 = decl_flags[slot];
                     transition (flags & PS_FLAG_RECURSIVE) != 0u8 {
                         true -> PS_ERR_RECURSIVE,
-                        _ -> {
+                        false -> {
                             decl_flags[slot] = flags | PS_FLAG_RECURSIVE;
                             ps_mark_rec_members_slice(decls_len, rec_members, decl_flags, i + 1u64, end)
                         }
                     }
                 },
-                _ -> PS_ERR_ABSENT_DECL
+                false -> PS_ERR_ABSENT_DECL
             }
         },
-        _ -> PS_OK
+        false -> PS_OK
     }
 }
 
@@ -533,7 +533,7 @@ machine ps_check_rec_calls_slice(
             let call: ProofRecursiveCallSpec = rec_calls[i];
             transition !ps_slice_contains_u32(rec_members, m_start, m_end, call.caller) || !ps_slice_contains_u32(rec_members, m_start, m_end, call.callee) {
                 true -> PS_ERR_RECURSIVE,
-                _ -> {
+                false -> {
                     let gm_idx: u64 = ps_find_call_summary_slice(graph_machines, 0u64, call.caller);
                     transition gm_idx < graph_machines.length {
                         true -> {
@@ -550,7 +550,7 @@ machine ps_check_rec_calls_slice(
                                             let resolved: u32 = ps_resolve_callee_machine_slice(plan_machines, plan_symbols, 0u64, edge.callee);
                                             transition resolved != call.callee {
                                                 true -> PS_ERR_RECURSIVE,
-                                                _ ->
+                                                false ->
                                                     ps_check_rec_calls_slice(
                                                         rec_members,
                                                         rec_calls,
@@ -565,18 +565,18 @@ machine ps_check_rec_calls_slice(
                                                     )
                                             }
                                         },
-                                        _ -> PS_ERR_RECURSIVE
+                                        false -> PS_ERR_RECURSIVE
                                     }
                                 },
-                                _ -> PS_ERR_RECURSIVE
+                                false -> PS_ERR_RECURSIVE
                             }
                         },
-                        _ -> PS_ERR_RECURSIVE
+                        false -> PS_ERR_RECURSIVE
                     }
                 }
             }
         },
-        _ -> PS_OK
+        false -> PS_OK
     }
 }
 
@@ -606,11 +606,11 @@ machine ps_check_rec_components_slice(
                 true -> {
                     transition m_start == m_end {
                         true -> PS_ERR_RECURSIVE,
-                        _ -> {
+                        false -> {
                             let st_m: u8 = ps_mark_rec_members_slice(decls_len, rec_members, decl_flags, m_start, m_end);
                             transition st_m != PS_OK {
                                 true -> st_m,
-                                _ -> {
+                                false -> {
                                     let st_c: u8 = ps_check_rec_calls_slice(
                                         rec_members,
                                         rec_calls,
@@ -625,7 +625,7 @@ machine ps_check_rec_components_slice(
                                     );
                                     transition st_c != PS_OK {
                                         true -> st_c,
-                                        _ ->
+                                        false ->
                                             ps_check_rec_components_slice(
                                                 decls_len,
                                                 rec_components,
@@ -644,10 +644,10 @@ machine ps_check_rec_components_slice(
                         }
                     }
                 },
-                _ -> PS_ERR_SPAN
+                false -> PS_ERR_SPAN
             }
         },
-        _ -> PS_OK
+        false -> PS_OK
     }
 }
 
@@ -671,16 +671,16 @@ machine ps_u64_lb(
                             let rem: u64 = span - half;
                             transition rem > 0u64 && mid + 1u64 <= arr.length && rem - 1u64 <= arr.length - (mid + 1u64) {
                                 true -> ps_u64_lb(arr, mid + 1u64, rem - 1u64, key),
-                                _ -> lo
+                                false -> lo
                             }
                         },
-                        _ -> ps_u64_lb(arr, lo, half, key)
+                        false -> ps_u64_lb(arr, lo, half, key)
                     }
                 },
-                _ -> lo
+                false -> lo
             }
         },
-        _ -> lo
+        false -> lo
     }
 }
 
@@ -697,7 +697,7 @@ machine ps_u64_shift(
             arr[idx] = arr[idx - 1u64];
             ps_u64_shift(arr, pos, idx - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -717,14 +717,14 @@ machine ps_check_callables_slice(
             let row: ProofCallableAssocSpec = callables[i];
             transition !row.present {
                 true -> PS_ERR_CALLABLE_ASSOC,
-                _ -> {
+                false -> {
                     let slot: u64 = ps_decl_slot_slice(decls_len, row.declaration);
                     transition slot < decls_len {
                         true -> {
                             let flags: u8 = decl_flags[slot];
                             transition (flags & PS_FLAG_BOUND) != 0u8 {
                                 true -> PS_ERR_CALLABLE_ASSOC,
-                                _ -> {
+                                false -> {
                                     decl_flags[slot] = flags | PS_FLAG_BOUND;
                                     transition clen < emitted_callables.length {
                                         true -> {
@@ -733,13 +733,13 @@ machine ps_check_callables_slice(
                                                     emitted_callables[clen] = row.callable_key;
                                                     ps_check_callables_slice(decls_len, callables, decl_flags, emitted_callables, clen + 1u64, i + 1u64)
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     let pos: u64 = ps_u64_lb(emitted_callables, 0u64, clen, row.callable_key);
                                                     transition pos < clen {
                                                         true -> {
                                                             transition emitted_callables[pos] == row.callable_key {
                                                                 true -> PS_ERR_CALLABLE_ASSOC,
-                                                                _ -> {
+                                                                false -> {
                                                                     ps_u64_shift(emitted_callables, pos, clen);
                                                                     emitted_callables[pos] = row.callable_key;
                                                                     ps_check_callables_slice(
@@ -753,7 +753,7 @@ machine ps_check_callables_slice(
                                                                 }
                                                             }
                                                         },
-                                                        _ -> {
+                                                        false -> {
                                                             transition pos <= clen {
                                                                 true -> {
                                                                     ps_u64_shift(emitted_callables, pos, clen);
@@ -767,24 +767,24 @@ machine ps_check_callables_slice(
                                                                         i + 1u64
                                                                     )
                                                                 },
-                                                                _ -> PS_ERR_SPAN
+                                                                false -> PS_ERR_SPAN
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
                                         },
-                                        _ -> PS_ERR_SPAN
+                                        false -> PS_ERR_SPAN
                                     }
                                 }
                             }
                         },
-                        _ -> PS_ERR_ABSENT_DECL
+                        false -> PS_ERR_ABSENT_DECL
                     }
                 }
             }
         },
-        _ -> PS_OK
+        false -> PS_OK
     }
 }
 
@@ -801,10 +801,10 @@ machine ps_check_decl_list_slice(
         true -> {
             transition ps_decl_valid_slice(decls_len, arr[i]) {
                 true -> ps_check_decl_list_slice(decls_len, arr, i + 1u64, n),
-                _ -> PS_ERR_ABSENT_DECL
+                false -> PS_ERR_ABSENT_DECL
             }
         },
-        _ -> PS_OK
+        false -> PS_OK
     }
 }
 
@@ -828,11 +828,11 @@ machine ps_seed_machine_owners_slice(
                 true -> {
                     state_owners[slot] = mach;
                 },
-                _ -> {}
+                false -> {}
             };
             ps_seed_machine_owners_slice(decls_len, plan_machines, state_owners, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -856,16 +856,16 @@ machine ps_claim_machine_states_slice(
                     let existing: u32 = state_owners[slot];
                     transition existing != 0u32 && existing != owner {
                         true -> PS_ERR_STATE_OWNER,
-                        _ -> {
+                        false -> {
                             state_owners[slot] = owner;
                             ps_claim_machine_states_slice(decls_len, plan_symbols, state_owners, owner, i + 1u64, end)
                         }
                     }
                 },
-                _ -> PS_ERR_ABSENT_DECL
+                false -> PS_ERR_ABSENT_DECL
             }
         },
-        _ -> PS_OK
+        false -> PS_OK
     }
 }
 
@@ -889,7 +889,7 @@ machine ps_check_plan_machines_slice(
                     let flags: u8 = decl_flags[slot];
                     transition (flags & PS_FLAG_MACHINE) != 0u8 {
                         true -> PS_ERR_MACHINE_DUP,
-                        _ -> {
+                        false -> {
                             decl_flags[slot] = flags | PS_FLAG_MACHINE;
                             let s_start: u64 = row.states_start as u64;
                             let s_end: u64 = s_start + (row.states_len as u64);
@@ -902,7 +902,7 @@ machine ps_check_plan_machines_slice(
                                             let st_own: u8 = ps_claim_machine_states_slice(decls_len, plan_symbols, state_owners, row.machine, s_start, s_end);
                                             transition st_own != PS_OK {
                                                 true -> st_own,
-                                                _ -> {
+                                                false -> {
                                                     transition ps_slice_all_distinct_u32(plan_symbols, b_start, b_end) {
                                                         true ->
                                                             ps_check_plan_machines_slice(
@@ -913,23 +913,23 @@ machine ps_check_plan_machines_slice(
                                                                 state_owners,
                                                                 i + 1u64
                                                             ),
-                                                        _ -> PS_ERR_BINDER_DUP
+                                                        false -> PS_ERR_BINDER_DUP
                                                     }
                                                 }
                                             }
                                         },
-                                        _ -> PS_ERR_STATE_OWNER
+                                        false -> PS_ERR_STATE_OWNER
                                     }
                                 },
-                                _ -> PS_ERR_SPAN
+                                false -> PS_ERR_SPAN
                             }
                         }
                     }
                 },
-                _ -> PS_ERR_ABSENT_DECL
+                false -> PS_ERR_ABSENT_DECL
             }
         },
-        _ -> PS_OK
+        false -> PS_OK
     }
 }
 
@@ -946,10 +946,10 @@ machine ps_check_providers_slice(
             let p: ProofProviderCandidateSpec = plan_providers[i];
             transition ps_decl_valid_slice(decls_len, p.requirement) && ps_decl_valid_slice(decls_len, p.realization) {
                 true -> ps_check_providers_slice(decls_len, plan_providers, i + 1u64),
-                _ -> PS_ERR_ABSENT_DECL
+                false -> PS_ERR_ABSENT_DECL
             }
         },
-        _ -> PS_OK
+        false -> PS_OK
     }
 }
 
@@ -974,16 +974,16 @@ machine ps_check_summaries_slice(
                     let flags: u8 = decl_flags[slot];
                     transition (flags & PS_FLAG_MACHINE) == 0u8 || (flags & PS_FLAG_SUMMARY) != 0u8 {
                         true -> PS_ERR_SUMMARY,
-                        _ -> {
+                        false -> {
                             decl_flags[slot] = flags | PS_FLAG_SUMMARY;
                             ps_check_summaries_slice(decls_len, graph_machines, decl_flags, i + 1u64)
                         }
                     }
                 },
-                _ -> PS_ERR_SUMMARY
+                false -> PS_ERR_SUMMARY
             }
         },
-        _ -> PS_OK
+        false -> PS_OK
     }
 }
 
@@ -1000,10 +1000,10 @@ machine ps_binding_params_distinct_inner_slice(
         true -> {
             transition graph_bindings[i].parameter == graph_bindings[j].parameter {
                 true -> false,
-                _ -> ps_binding_params_distinct_inner_slice(graph_bindings, i, j + 1u64, end)
+                false -> ps_binding_params_distinct_inner_slice(graph_bindings, i, j + 1u64, end)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1019,10 +1019,10 @@ machine ps_binding_params_distinct_slice(
         true -> {
             transition ps_binding_params_distinct_inner_slice(graph_bindings, i, i + 1u64, end) {
                 true -> ps_binding_params_distinct_slice(graph_bindings, i + 1u64, end),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1050,16 +1050,16 @@ machine ps_check_graph_calls_slice(
                         true -> {
                             transition ps_binding_params_distinct_slice(graph_bindings, a_start, a_end) {
                                 true -> ps_check_graph_calls_slice(decls_len, graph_calls, graph_bindings, i + 1u64),
-                                _ -> PS_ERR_PARAM_DUP
+                                false -> PS_ERR_PARAM_DUP
                             }
                         },
-                        _ -> PS_ERR_SPAN
+                        false -> PS_ERR_SPAN
                     }
                 },
-                _ -> PS_ERR_ABSENT_DECL
+                false -> PS_ERR_ABSENT_DECL
             }
         },
-        _ -> PS_OK
+        false -> PS_OK
     }
 }
 
@@ -1082,16 +1082,16 @@ machine ps_check_graph_bindings_slice(
                         true -> {
                             transition ps_decl_valid_slice(decls_len, b.parameter) && ps_decl_valid_slice(decls_len, b.selected) {
                                 true -> ps_check_graph_bindings_slice(decls_len, graph_bindings, i + 1u64),
-                                _ -> PS_ERR_ABSENT_DECL
+                                false -> PS_ERR_ABSENT_DECL
                             }
                         },
-                        _ -> PS_ERR_PARAM_DUP
+                        false -> PS_ERR_PARAM_DUP
                     }
                 },
-                _ -> PS_ERR_SPAN
+                false -> PS_ERR_SPAN
             }
         },
-        _ -> PS_OK
+        false -> PS_OK
     }
 }
 
@@ -1120,21 +1120,21 @@ public machine ps_validate_scope_slice(
     reaches none {
     transition decl_flags.length < decls.length || state_owners.length < decls.length {
         true -> PS_ERR_SPAN,
-        _ -> {
+        false -> {
             ps_zero_u8_slice(decl_flags, 0u64, decls.length);
             ps_zero_u32_slice(state_owners, 0u64, decls.length);
             let st1: u8 = ps_check_decls_slice(decls, identity_nonempty, 0u64);
             transition st1 != PS_OK {
                 true -> st1,
-                _ -> {
+                false -> {
                     let st2: u8 = ps_check_headers_slice(decls, identity_nonempty, headers, sync_targets, 0u64, false, 0u32);
                     transition st2 != PS_OK {
                         true -> st2,
-                        _ -> {
+                        false -> {
                             let st3: u8 = ps_check_pending_eval_slice(decls.length, pending_eval_owners, 0u64);
                             transition st3 != PS_OK {
                                 true -> st3,
-                                _ -> {
+                                false -> {
                                     let st4: u8 = ps_check_rec_components_slice(
                                         decls.length,
                                         rec_components,
@@ -1149,15 +1149,15 @@ public machine ps_validate_scope_slice(
                                     );
                                     transition st4 != PS_OK {
                                         true -> st4,
-                                        _ -> {
+                                        false -> {
                                             let st5: u8 = ps_check_callables_slice(decls.length, callables, decl_flags, emitted_callables, 0u64, 0u64);
                                             transition st5 != PS_OK {
                                                 true -> st5,
-                                                _ -> {
+                                                false -> {
                                                     let st6: u8 = ps_check_decl_list_slice(decls.length, plan_symbols, 0u64, plan_symbols.length);
                                                     transition st6 != PS_OK {
                                                         true -> st6,
-                                                        _ -> {
+                                                        false -> {
                                                             ps_seed_machine_owners_slice(decls.length, plan_machines, state_owners, 0u64);
                                                             let st7: u8 = ps_check_plan_machines_slice(
                                                                 decls.length,
@@ -1169,15 +1169,15 @@ public machine ps_validate_scope_slice(
                                                             );
                                                             transition st7 != PS_OK {
                                                                 true -> st7,
-                                                                _ -> {
+                                                                false -> {
                                                                     let st8: u8 = ps_check_decl_list_slice(decls.length, plan_deps, 0u64, plan_deps.length);
                                                                     transition st8 != PS_OK {
                                                                         true -> st8,
-                                                                        _ -> {
+                                                                        false -> {
                                                                             let st9: u8 = ps_check_providers_slice(decls.length, plan_providers, 0u64);
                                                                             transition st9 != PS_OK {
                                                                                 true -> st9,
-                                                                                _ -> {
+                                                                                false -> {
                                                                                     let st10: u8 = ps_check_summaries_slice(
                                                                                         decls.length,
                                                                                         graph_machines,
@@ -1186,7 +1186,7 @@ public machine ps_validate_scope_slice(
                                                                                     );
                                                                                     transition st10 != PS_OK {
                                                                                         true -> st10,
-                                                                                        _ -> {
+                                                                                        false -> {
                                                                                             let st11: u8 = ps_check_graph_calls_slice(
                                                                                                 decls.length,
                                                                                                 graph_calls,
@@ -1195,7 +1195,7 @@ public machine ps_validate_scope_slice(
                                                                                             );
                                                                                             transition st11 != PS_OK {
                                                                                                 true -> st11,
-                                                                                                _ -> {
+                                                                                                false -> {
                                                                                                     let st12: u8 = ps_check_graph_bindings_slice(
                                                                                                         decls.length,
                                                                                                         graph_bindings,
@@ -1203,7 +1203,7 @@ public machine ps_validate_scope_slice(
                                                                                                     );
                                                                                                     transition st12 != PS_OK {
                                                                                                         true -> st12,
-                                                                                                        _ ->
+                                                                                                        false ->
                                                                                                             ps_check_decl_list_slice(
                                                                                                                 decls.length,
                                                                                                                 graph_cleanup,

@@ -108,7 +108,7 @@ public machine write_bool(
 ) -> u8 {
     let b: u8 = match value {
         true -> 1u8,
-        _ -> 0u8
+        false -> 0u8
     };
     write_u8(w, buf, b)
 }
@@ -190,7 +190,7 @@ public machine write_id(
 ) -> u8 {
     match id == 0u64 {
         true -> |err|::CODEC_ERR_ZERO_IDENTITY,
-        _ -> write_u64(w, buf, id)
+        false -> write_u64(w, buf, id)
     }
 }
 
@@ -206,7 +206,7 @@ public machine write_optional_id(
             let s1: u8 = write_u8(w, buf, 1u8);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
-                _ -> write_id(w, buf, id)
+                false -> write_id(w, buf, id)
             }
         }
     }
@@ -219,7 +219,7 @@ public machine write_len(
 ) -> u8 {
     match len > U32_MAX_U64 {
         true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
-        _ -> write_u32(w, buf, len as u32)
+        false -> write_u32(w, buf, len as u32)
     }
 }
 
@@ -277,14 +277,14 @@ public machine write_string(
 ) -> u8 {
     match text.length > MAX_CONTENT_IDENTITY_BYTES {
         true -> |err|::CODEC_ERR_STRING_TOO_LONG,
-        _ ->
+        false ->
             match !is_valid_utf8_slice(text) {
                 true -> |err|::CODEC_ERR_INVALID_UTF8,
-                _ -> {
+                false -> {
                     let s1: u8 = write_len(w, buf, text.length);
                     match s1 != |err|::CODEC_OK {
                         true -> s1,
-                        _ -> write_bytes(w, buf, text)
+                        false -> write_bytes(w, buf, text)
                     }
                 }
             }
@@ -299,7 +299,7 @@ public machine write_ids(
     let s1: u8 = write_len(w, buf, ids.length);
     match s1 != |err|::CODEC_OK {
         true -> s1,
-        _ -> loop_ids(w, buf, ids, 0u64)
+        false -> loop_ids(w, buf, ids, 0u64)
     }
 
     machine loop_ids(
@@ -315,10 +315,10 @@ public machine write_ids(
                 let st: u8 = write_id(w, buf, ids[id_index]);
                 match st != |err|::CODEC_OK {
                     true -> st,
-                    _ -> loop_ids(w, buf, ids, id_index + 1u64)
+                    false -> loop_ids(w, buf, ids, id_index + 1u64)
                 }
             },
-            _ -> |err|::CODEC_OK
+            false -> |err|::CODEC_OK
         }
     }
 }
@@ -336,7 +336,7 @@ public machine reader_remaining(
         true -> {
             bytes.length - r.offset
         },
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -393,13 +393,13 @@ public machine read_bool(
     let b: ReadU8Result = read_u8(r, bytes);
     match b.status != |err|::CODEC_OK {
         true -> ReadBoolResult { status: b.status, value: false },
-        _ ->
+        false ->
             match b.value == 0u8 {
                 true -> ReadBoolResult { status: |err|::CODEC_OK, value: false },
-                _ ->
+                false ->
                     match b.value == 1u8 {
                         true -> ReadBoolResult { status: |err|::CODEC_OK, value: true },
-                        _ -> ReadBoolResult { status: |err|::CODEC_ERR_INVALID_BOOLEAN, value: false }
+                        false -> ReadBoolResult { status: |err|::CODEC_ERR_INVALID_BOOLEAN, value: false }
                     }
             }
     }
@@ -464,10 +464,10 @@ public machine read_id(
     let res: ReadU64Result = read_u64(r, bytes);
     match res.status != |err|::CODEC_OK {
         true -> res,
-        _ ->
+        false ->
             match res.value == 0u64 {
                 true -> ReadU64Result { status: |err|::CODEC_ERR_ZERO_IDENTITY, value: 0u64 },
-                _ -> res
+                false -> res
             }
     }
 }
@@ -479,10 +479,10 @@ public machine read_optional_id(
     let tag: ReadU8Result = read_u8(r, bytes);
     match tag.status != |err|::CODEC_OK {
         true -> ReadOptIdResult { status: tag.status, present: false, value: 0u64 },
-        _ ->
+        false ->
             match tag.value == 0u8 {
                 true -> ReadOptIdResult { status: |err|::CODEC_OK, present: false, value: 0u64 },
-                _ ->
+                false ->
                     match tag.value == 1u8 {
                         false -> ReadOptIdResult {
                                 status: |err|::CODEC_ERR_INVALID_TAG,
@@ -511,12 +511,12 @@ public machine read_bounded_count(
     let raw: ReadU32Result = read_u32(r, bytes);
     match raw.status != |err|::CODEC_OK {
         true -> ReadU64Result { status: raw.status, value: 0u64 },
-        _ -> {
+        false -> {
             let count: u64 = raw.value as u64;
             let rem: u64 = reader_remaining(r, bytes);
             match count > rem / min_element_bytes {
                 true -> ReadU64Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u64 },
-                _ -> ReadU64Result { status: |err|::CODEC_OK, value: count }
+                false -> ReadU64Result { status: |err|::CODEC_OK, value: count }
             }
         }
     }
@@ -559,7 +559,7 @@ public machine is_valid_utf8_slice(
                 let b0: u8 = bytes[byte_index];
                 match b0 < 128u8 {
                     true -> scan(bytes, byte_index + 1u64),
-                    _ ->
+                    false ->
                         match b0 >= 194u8 && b0 <= 223u8 {
                             true -> {
                                 let second_index: u64 = byte_index + 1u64;
@@ -567,12 +567,12 @@ public machine is_valid_utf8_slice(
                                     true ->
                                         match (bytes[second_index] & 192u8) == 128u8 {
                                             true -> scan(bytes, second_index + 1u64),
-                                            _ -> false
+                                            false -> false
                                         },
-                                    _ -> false
+                                    false -> false
                                 }
                             },
-                            _ ->
+                            false ->
                                 match b0 >= 224u8 && b0 <= 239u8 {
                                     true -> {
                                         let second_index: u64 = byte_index + 1u64;
@@ -587,16 +587,16 @@ public machine is_valid_utf8_slice(
                                                             && !(b0 == 237u8 && b1 >= 160u8);
                                                         match ok3 {
                                                             true -> scan(bytes, third_index + 1u64),
-                                                            _ -> false
+                                                            false -> false
                                                         }
                                                     },
-                                                    _ -> false
+                                                    false -> false
                                                 }
                                             },
-                                            _ -> false
+                                            false -> false
                                         }
                                     },
-                                    _ ->
+                                    false ->
                                         match b0 >= 240u8 && b0 <= 244u8 {
                                             true -> {
                                                 let second_index: u64 = byte_index + 1u64;
@@ -615,25 +615,25 @@ public machine is_valid_utf8_slice(
                                                                             && !(b0 == 240u8 && b1 < 144u8) && !(b0 == 244u8 && b1 >= 144u8);
                                                                         match ok4 {
                                                                             true -> scan(bytes, fourth_index + 1u64),
-                                                                            _ -> false
+                                                                            false -> false
                                                                         }
                                                                     },
-                                                                    _ -> false
+                                                                    false -> false
                                                                 }
                                                             },
-                                                            _ -> false
+                                                            false -> false
                                                         }
                                                     },
-                                                    _ -> false
+                                                    false -> false
                                                 }
                                             },
-                                            _ -> false
+                                            false -> false
                                         }
                                 }
                         }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -645,7 +645,7 @@ public machine read_bytes_span(
     let cnt: ReadU64Result = read_bounded_count(r, bytes, 1u64);
     match cnt.status != |err|::CODEC_OK {
         true -> ReadSpanResult { status: cnt.status, start: 0u64, len: 0u64 },
-        _ -> {
+        false -> {
             let start: u64 = r.offset;
             match start <= bytes.length && cnt.value <= bytes.length - start {
                 false -> ReadSpanResult {
@@ -669,7 +669,7 @@ public machine read_string_span(
     let raw: ReadU32Result = read_u32(r, bytes);
     match raw.status != |err|::CODEC_OK {
         true -> ReadSpanResult { status: raw.status, start: 0u64, len: 0u64 },
-        _ -> {
+        false -> {
             let len: u64 = raw.value as u64;
             match len > MAX_CONTENT_IDENTITY_BYTES {
                 true -> ReadSpanResult {
@@ -677,7 +677,7 @@ public machine read_string_span(
                         start: 0u64,
                         len: 0u64
                     },
-                _ -> {
+                false -> {
                     let start: u64 = r.offset;
                     match start <= bytes.length && len <= bytes.length - start && start <= 18446744073709551615u64 - len {
                         false -> ReadSpanResult {
@@ -714,10 +714,10 @@ public machine read_ids(
     let cnt: ReadU64Result = read_bounded_count(r, bytes, 8u64);
     match cnt.status != |err|::CODEC_OK {
         true -> ReadIdsResult { status: cnt.status, count: 0u64 },
-        _ ->
+        false ->
             match cnt.value > out_ids.length {
                 true -> ReadIdsResult { status: |err|::CODEC_ERR_COLLECTION_TOO_LONG, count: 0u64 },
-                _ -> loop_read(r, bytes, out_ids, cnt.value, 0u64)
+                false -> loop_read(r, bytes, out_ids, cnt.value, 0u64)
             }
     }
 
@@ -736,13 +736,13 @@ public machine read_ids(
                 let id: ReadU64Result = read_id(r, bytes);
                 match id.status != |err|::CODEC_OK {
                     true -> ReadIdsResult { status: id.status, count: id_index },
-                    _ -> {
+                    false -> {
                         out_ids[id_index] = id.value;
                         loop_read(r, bytes, out_ids, count, id_index + 1u64)
                     }
                 }
             },
-            _ -> ReadIdsResult { status: |err|::CODEC_OK, count: count }
+            false -> ReadIdsResult { status: |err|::CODEC_OK, count: count }
         }
     }
 }
@@ -752,7 +752,7 @@ public machine strictly_increasing_u64(
 ) -> bool8 {
     match values.length <= 1u64 {
         true -> true,
-        _ -> scan(values, values.length - 1u64, 0u64)
+        false -> scan(values, values.length - 1u64, 0u64)
     }
 
     machine scan(
@@ -767,9 +767,9 @@ public machine strictly_increasing_u64(
             true ->
                 match values[value_index] < values[value_index + 1u64] {
                     true -> scan(values, limit, value_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -779,6 +779,6 @@ public machine require_increasing_u64(
 ) -> u8 {
     match strictly_increasing_u64(values) {
         true -> |err|::CODEC_OK,
-        _ -> |err|::CODEC_ERR_NON_CANONICAL_ORDER
+        false -> |err|::CODEC_ERR_NON_CANONICAL_ORDER
     }
 }

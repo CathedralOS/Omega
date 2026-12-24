@@ -347,7 +347,13 @@ machine validate_block_exts_slice(
                     mutable sargs: [|spwire|::StructuralArgument; 16];
                     let not_crash: bool8 = match row.exit {
                         |scalar|::ScalarExit::Crash { edge as _, cause as _ } -> false,
-                        _ -> true
+                        |scalar|::ScalarExit::Return { .. } -> true,
+                        |scalar|::ScalarExit::ReturnUnit { .. } -> true,
+                        |scalar|::ScalarExit::ReturnStructural { .. } -> true,
+                        |scalar|::ScalarExit::Jump { .. } -> true,
+                        |scalar|::ScalarExit::Conditional { .. } -> true,
+                        |scalar|::ScalarExit::StructuralCase { .. } -> true,
+                        |scalar|::ScalarExit::ExternalCompletion { .. } -> true
                     };
                     let term_ok: bool8 = match {
                         ext.term_kind == 0u8 ->
@@ -442,7 +448,12 @@ machine validate_blocks_structural(
                         |scalar|::ScalarExit::Return { edge as _, value as _ } -> false,
                         |scalar|::ScalarExit::ReturnUnit { edge as _ } ->
                             |machine_graph|::find_external_exit_for_slot(input, bslot, 0u64) < input.external_exit_count,
-                        _ -> true
+                        |scalar|::ScalarExit::ReturnStructural { .. } -> true,
+                        |scalar|::ScalarExit::Jump { .. } -> true,
+                        |scalar|::ScalarExit::Conditional { .. } -> true,
+                        |scalar|::ScalarExit::StructuralCase { .. } -> true,
+                        |scalar|::ScalarExit::Crash { .. } -> true,
+                        |scalar|::ScalarExit::ExternalCompletion { .. } -> true
                     }
             };
             let fop: u64 = row.first_op;

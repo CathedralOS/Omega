@@ -1785,8 +1785,11 @@ machine decode_reach_machine_binding(
     let has_nominal_requirement: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     let nominal_status: u8 = match {
         has_nominal_requirement.status != |codec|::CODEC_OK -> has_nominal_requirement.status,
-        has_nominal_requirement.value -> |wire|::read_string_span(reader, bytes).status,
-        _ -> |codec|::CODEC_OK
+        _ ->
+            match has_nominal_requirement.value {
+                true -> |wire|::read_string_span(reader, bytes).status,
+                false -> |codec|::CODEC_OK
+            }
     };
     let kinds_status: u8 = match nominal_status == |codec|::CODEC_OK {
         true -> decode_reach_kinds(reader, bytes),
@@ -1826,8 +1829,12 @@ machine decode_reach_machine_binding(
             let has_schema: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
             transition {
                 has_schema.status != |codec|::CODEC_OK -> has_schema.status,
-                has_schema.value -> |wire|::skip_fixed_bytes(reader, bytes, 36u64),
-                _ -> |codec|::CODEC_OK
+                _ -> {
+                    transition has_schema.value {
+                        true -> |wire|::skip_fixed_bytes(reader, bytes, 36u64),
+                        false -> |codec|::CODEC_OK
+                    }
+                }
             }
         }
     }
@@ -1845,8 +1852,12 @@ machine decode_reach_telescope_parameter(
             let atom_result: |wire|::ReadSpanResult = |wire|::read_string_span(reader, bytes);
             transition {
                 atom_result.status != |codec|::CODEC_OK -> atom_result.status,
-                atom_result.len == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                _ -> |codec|::CODEC_OK
+                _ -> {
+                    transition atom_result.len == 0u64 {
+                        true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        false -> |codec|::CODEC_OK
+                    }
+                }
             }
         },
         parameter_tag.value == 3u8 || parameter_tag.value == 4u8 -> decode_reach_machine_binding(reader, bytes, parameter_tag.value == 3u8),
@@ -1943,8 +1954,12 @@ machine decode_invocation_site(
             transition {
                 site_identity.status != |codec|::CODEC_OK -> site_identity.status,
                 site_tag.value > 3u8 || site_identity.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                site_tag.value == 3u8 -> |wire|::read_u32(reader, bytes).status,
-                _ -> |codec|::CODEC_OK
+                _ -> {
+                    transition site_tag.value == 3u8 {
+                        true -> |wire|::read_u32(reader, bytes).status,
+                        false -> |codec|::CODEC_OK
+                    }
+                }
             }
         }
     }
@@ -2054,8 +2069,12 @@ machine decode_optional_reach_template_header(
     let has_capture: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     transition {
         has_capture.status != |codec|::CODEC_OK -> has_capture.status,
-        has_capture.value -> decode_reach_template_header(reader, bytes),
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition has_capture.value {
+                true -> decode_reach_template_header(reader, bytes),
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }
 
@@ -2594,8 +2613,12 @@ machine decode_argument_substitution(
             let has_path: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
             transition {
                 has_path.status != |codec|::CODEC_OK -> has_path.status,
-                has_path.value -> decode_structural_path_stream(reader, bytes, PATH_MODE_OPERAND),
-                _ -> |codec|::CODEC_OK
+                _ -> {
+                    transition has_path.value {
+                        true -> decode_structural_path_stream(reader, bytes, PATH_MODE_OPERAND),
+                        false -> |codec|::CODEC_OK
+                    }
+                }
             }
         }
     }
@@ -2741,8 +2764,11 @@ machine decode_machine_contract_head(
             let has_declaration: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
             let declaration_status: u8 = match {
                 has_declaration.status != |codec|::CODEC_OK -> has_declaration.status,
-                has_declaration.value -> decode_checked_machine_declaration_into(reader, bytes, out_contract),
-                _ -> |codec|::CODEC_OK
+                _ ->
+                    match has_declaration.value {
+                        true -> decode_checked_machine_declaration_into(reader, bytes, out_contract),
+                        false -> |codec|::CODEC_OK
+                    }
             };
             match declaration_status != |codec|::CODEC_OK {
                 true -> declaration_status,
@@ -3616,8 +3642,12 @@ machine decode_evidence_application(
             let has_interface: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
             transition {
                 has_interface.status != |codec|::CODEC_OK -> has_interface.status,
-                has_interface.value -> decode_evidence_interface(reader, bytes),
-                _ -> |codec|::CODEC_OK
+                _ -> {
+                    transition has_interface.value {
+                        true -> decode_evidence_interface(reader, bytes),
+                        false -> |codec|::CODEC_OK
+                    }
+                }
             }
         }
     }

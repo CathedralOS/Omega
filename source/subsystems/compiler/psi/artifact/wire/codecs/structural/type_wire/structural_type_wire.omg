@@ -233,8 +233,12 @@ public machine validate_encodable_shape(
             transition {
                 array_extent_kind == EXTENT_PARAMETER -> ERR_ARRAY_EXTENT_RIGID_PARAM,
                 validate_array_extent_tag(array_extent_kind) != OK -> ERR_INVALID_EXTENT_TAG,
-                has_requires -> ERR_REQUIRES_NON_RECORD_SUM,
-                _ -> OK
+                _ -> {
+                    transition has_requires {
+                        true -> ERR_REQUIRES_NON_RECORD_SUM,
+                        false -> OK
+                    }
+                }
             }
         },
         shape_tag == TAG_TARGET_SUM ->
@@ -538,8 +542,12 @@ public machine encode_authored_field_storage(
         },
         |wire|::write_u64(writer, buf, byte_offset) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         tag == FIELD_STORAGE_REPEATED -> |wire|::write_u64(writer, buf, element_stride),
-        tag == FIELD_STORAGE_SCALAR_STORED -> |places|::encode_scalar_type_wire(writer, buf, stored_scalar),
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition tag == FIELD_STORAGE_SCALAR_STORED {
+                true -> |places|::encode_scalar_type_wire(writer, buf, stored_scalar),
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }
 
@@ -620,12 +628,16 @@ machine read_offset_storage(
             out.stored_scalar = scalar.value;
             scalar.status
         },
-        tag == FIELD_STORAGE_REPEATED -> {
-            let stride: |wire|::ReadU64Result = |wire|::read_u64(reader, buf);
-            out.element_stride = stride.value;
-            stride.status
-        },
-        _ -> |codec|::CODEC_OK
+        _ -> {
+            transition tag == FIELD_STORAGE_REPEATED {
+                true -> {
+                    let stride: |wire|::ReadU64Result = |wire|::read_u64(reader, buf);
+                    out.element_stride = stride.value;
+                    stride.status
+                },
+                false -> |codec|::CODEC_OK
+            }
+        }
     }
 }
 

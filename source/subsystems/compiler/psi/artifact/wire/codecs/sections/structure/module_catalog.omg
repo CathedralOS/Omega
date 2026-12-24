@@ -1586,7 +1586,8 @@ public machine valid_portable_entry(
     };
     let present: bool8 = match entry {
         |prefix|::CallableEntry::None -> false,
-        _ -> true
+        |prefix|::CallableEntry::Machine { id as _ } -> true,
+        |prefix|::CallableEntry::Boundary { id as _ } -> true
     };
     |foundation|::validate_portable_entry(present, retained, empty_reach) == |foundation|::ERR_OK
 }

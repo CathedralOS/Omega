@@ -135,7 +135,7 @@ machine hash_prefix_signature(
     terminates by prefix - idx {
     transition idx < prefix {
         true -> hash_prefix_signature(sig, prefix, idx + 1u64, acc ^ sig[idx].decl_hash),
-        _ -> acc
+        false -> acc
     }
 }
 
@@ -228,9 +228,9 @@ machine find_carrier_key(
         true ->
             match carriers[idx].type_identity == type_id {
                 true -> carriers[idx].carrier_key,
-                _ -> find_carrier_key(carriers, count, type_id, idx + 1u64)
+                false -> find_carrier_key(carriers, count, type_id, idx + 1u64)
             },
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -250,11 +250,11 @@ machine scope_matches_scalar(
                 true ->
                     match params[idx].scalar_type != scalar_type {
                         true -> false,
-                        _ -> scope_matches_scalar(params, count, value_id, scalar_type, idx + 1u64, true)
+                        false -> scope_matches_scalar(params, count, value_id, scalar_type, idx + 1u64, true)
                     },
-                _ -> scope_matches_scalar(params, count, value_id, scalar_type, idx + 1u64, found)
+                false -> scope_matches_scalar(params, count, value_id, scalar_type, idx + 1u64, found)
             },
-        _ -> found
+        false -> found
     }
 }
 
@@ -273,23 +273,23 @@ machine resolve_arg_carrier_key_slice(
         true ->
             match arg.formal_position >= caller.length || arg.formal_position >= trusted_caller.length {
                 true -> 0u64,
-                _ -> {
+                false -> {
                     let src_id: u64 = caller[arg.formal_position].type_identity;
                     let exp_id: u64 = trusted_caller[arg.formal_position].type_identity;
                     match exp_id == 0u64 || src_id != exp_id {
                         true -> 0u64,
-                        _ -> {
+                        false -> {
                             let exp_key: u64 = find_carrier_key_fast(expected_carriers, expected_sorted, exp_id);
                             let act_key: u64 = find_carrier_key_fast(actual_carriers, actual_sorted, src_id);
                             match exp_key == 0u64 || act_key != exp_key {
                                 true -> 0u64,
-                                _ -> exp_key
+                                false -> exp_key
                             }
                         }
                     }
                 }
             },
-        _ ->
+        false ->
             match arg.kind == ARG_SCALAR {
                 true ->
                     match !scope_matches_scalar(slot_params, slot_params.length, arg.scalar_value_id, arg.scalar_type, 0u64, false) || !scope_matches_scalar(
@@ -301,16 +301,16 @@ machine resolve_arg_carrier_key_slice(
                             false
                         ) {
                         true -> 0u64,
-                        _ -> {
+                        false -> {
                             let exp_key: u64 = find_carrier_key_fast(expected_carriers, expected_sorted, arg.scalar_type_identity);
                             let act_key: u64 = find_carrier_key_fast(actual_carriers, actual_sorted, arg.scalar_type_identity);
                             match exp_key == 0u64 || act_key != exp_key {
                                 true -> 0u64,
-                                _ -> exp_key
+                                false -> exp_key
                             }
                         }
                     },
-                _ -> 0u64
+                false -> 0u64
             }
     }
 }
@@ -348,21 +348,21 @@ machine prepare_args_loop_slice(
             );
             match carrier_key == 0u64 {
                 true -> ERR_APP_KERNEL_CARRIER_MISMATCH,
-                _ ->
+                false ->
                     match result_term >= terms.length {
                         true -> ERR_APP_KERNEL_CARRIER_MISMATCH,
-                        _ -> {
+                        false -> {
                             let fn_node: TermNode = terms[result_term];
                             match fn_node.kind != TERM_PI || fn_node.domain_term >= terms.length {
                                 true -> ERR_APP_KERNEL_CARRIER_MISMATCH,
-                                _ -> {
+                                false -> {
                                     let dom_node: TermNode = terms[fn_node.domain_term];
                                     match dom_node.sort_valid == 0u64 {
                                         true -> ERR_APP_KERNEL_SORT_FAILED,
-                                        _ ->
+                                        false ->
                                             match dom_node.carrier_key != carrier_key {
                                                 true -> ERR_APP_KERNEL_CARRIER_MISMATCH,
-                                                _ ->
+                                                false ->
                                                     prepare_args_loop_slice(
                                                         expected_result_key,
                                                         args,
@@ -386,17 +386,17 @@ machine prepare_args_loop_slice(
                     }
             }
         },
-        _ ->
+        false ->
             match result_term >= terms.length {
                 true -> ERR_APP_KERNEL_CARRIER_MISMATCH,
-                _ -> {
+                false -> {
                     let res_node: TermNode = terms[result_term];
                     match res_node.sort_valid == 0u64 {
                         true -> ERR_APP_KERNEL_SORT_FAILED,
-                        _ ->
+                        false ->
                             match res_node.carrier_key != expected_result_key {
                                 true -> ERR_APP_KERNEL_CARRIER_MISMATCH,
-                                _ -> APP_OK
+                                false -> APP_OK
                             }
                     }
                 }
@@ -417,10 +417,10 @@ public machine prepare_mathematical_application_slice(
 ) -> u64 {
     match args.length == 0u64 {
         true -> ERR_APP_SOURCE_CARRIER_MISMATCH,
-        _ ->
+        false ->
             match header.level_arity != 0u64 || header.context_len != 0u64 {
                 true -> ERR_APP_OPEN_CONTEXT,
-                _ -> {
+                false -> {
                     let actual_sorted: bool8 = carriers_are_sorted(actual_carriers);
                     let expected_sorted: bool8 = carriers_are_sorted(expected_carriers);
                     prepare_args_loop_slice(

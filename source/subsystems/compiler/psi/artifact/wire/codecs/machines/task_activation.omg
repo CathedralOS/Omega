@@ -808,7 +808,7 @@ machine ta_validate_demands_slice(
                     transition d.report_fingerprint == 0u64 || d.entry_report_fingerprint == 0u64 || d.contract_report_fingerprint == 0u64 || d.specialization_report_fingerprint == 0u64
                             || !d.commitment_nonzero {
                         true -> TA_ERR_ABSENT_COMMITMENT,
-                        _ -> {
+                        false -> {
                             let f_start: u64 = d.frames_start as u64;
                             let f_end: u64 = f_start + (d.frames_len as u64);
                             let cr_start: u64 = d.crossings_start as u64;
@@ -826,7 +826,7 @@ machine ta_validate_demands_slice(
                                                     transition root.machine_callable_identity != d.machine_callable_identity || root.entry != d.entry
                                                             || root.may_suspend != d.may_suspend {
                                                         true -> TA_ERR_ROOT_FRAME,
-                                                        _ -> {
+                                                        false -> {
                                                             let st_frames: u8 = ta_check_frames_slice(
                                                                 frames,
                                                                 states,

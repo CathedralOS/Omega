@@ -55,7 +55,7 @@ machine valid_schemas(
                 _ -> valid_schemas(bytes, names, schemas, i + 1)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -168,7 +168,7 @@ machine valid_entries(
                 _ -> valid_entries(bytes, schemas, entries, machines, i + 1)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 

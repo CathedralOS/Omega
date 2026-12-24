@@ -172,17 +172,17 @@ machine int_lower_bound(
     reaches none {
     match entry_count == 0u64 {
         true -> 0u64,
-        _ -> {
+        false -> {
             match int_key_pack(entries[0u64].key) >= packed {
                 true -> 0u64,
-                _ -> {
+                false -> {
                     let last_index: u64 = entry_count - 1u64;
                     match last_index == 0u64 || int_key_pack(entries[last_index].key) < packed {
                         true -> entry_count,
-                        _ ->
+                        false ->
                             match last_index == 1u64 {
                                 true -> 1u64,
-                                _ -> binary_search(entries, entry_count, packed, 1u64, last_index - 1u64)
+                                false -> binary_search(entries, entry_count, packed, 1u64, last_index - 1u64)
                             }
                     }
                 }
@@ -210,13 +210,13 @@ machine int_lower_bound(
                         let middle_index: u64 = low_index + half_span;
                         match int_key_pack(entries[middle_index].key) < packed {
                             true -> binary_search(entries, entry_count, packed, middle_index + 1u64, tail_span - 1u64),
-                            _ -> binary_search(entries, entry_count, packed, low_index, half_span)
+                            false -> binary_search(entries, entry_count, packed, low_index, half_span)
                         }
                     },
-                    _ -> low_index
+                    false -> low_index
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 }
@@ -234,7 +234,7 @@ machine int_shift(
             tbl.entries[slot_index] = tbl.entries[slot_index - 1u64];
             int_shift(tbl, insert_index, slot_index - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -249,7 +249,7 @@ machine insert_closed_entry(
     let closed_res: IntegerLookupResult = int_close(integer);
     transition closed_res.status != |err|::CODEC_OK {
         true -> closed_res.status,
-        _ -> {
+        false -> {
             transition entry_count < INT_MAX_TYPES {
                 true -> {
                     int_shift(tbl, insert_index, entry_count);
@@ -258,7 +258,7 @@ machine insert_closed_entry(
                     mark_fixed_bit(tbl, integer);
                     |err|::CODEC_OK
                 },
-                _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
+                false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
             }
         }
     }
@@ -300,14 +300,14 @@ machine record_existing_or_insert(
             let insert_index: u64 = int_lower_bound(@tbl.entries[..], entry_count, packed);
             let exists: bool8 = match insert_index < entry_count {
                 true -> int_key_pack(tbl.entries[insert_index].key) == packed,
-                _ -> false
+                false -> false
             };
             transition exists {
                 true -> {
                     mark_fixed_bit(tbl, integer);
                     |err|::CODEC_OK
                 },
-                _ -> insert_closed_entry(tbl, integer, entry_count, insert_index)
+                false -> insert_closed_entry(tbl, integer, entry_count, insert_index)
             }
         }
     }
@@ -324,7 +324,7 @@ public machine encoded_integer_types_record(
                 true -> |err|::CODEC_OK,
                 false -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE
             },
-        _ ->
+        false ->
             // O(1) exact bitset fast path for already-recorded fixed widths 1..=128.
             match contains_fixed_bit(tbl, integer) {
                 true -> |err|::CODEC_OK,
@@ -348,7 +348,7 @@ machine copy_integer_entries(
             dst.entries[dst_start + entry_index] = src[entry_index];
             copy_integer_entries(dst, src, dst_start, entry_count, entry_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -388,13 +388,13 @@ machine merge_sorted_entries(
                                     merged[merged_count] = left_entry;
                                     merge_sorted_entries(left, left_count, left_rem - 1u64, right, right_count, right_rem, merged, merged_count + 1u64)
                                 },
-                                _ ->
+                                false ->
                                     match left_key > right_key {
                                         true -> {
                                             merged[merged_count] = right_entry;
                                             merge_sorted_entries(left, left_count, left_rem, right, right_count, right_rem - 1u64, merged, merged_count + 1u64)
                                         },
-                                        _ -> {
+                                        false -> {
                                             merged[merged_count] = right_entry;
                                             merge_sorted_entries(
                                                 left,
@@ -410,12 +410,12 @@ machine merge_sorted_entries(
                                     }
                             }
                         },
-                        _ -> MergeEntriesResult {
+                        false -> MergeEntriesResult {
                                 status: |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                                 merged_count: merged_count
                             }
                     },
-                _ ->
+                false ->
                     match left_rem > 0u64 {
                         true ->
                             match merged_count < merged.length {
@@ -423,25 +423,25 @@ machine merge_sorted_entries(
                                     merged[merged_count] = left.entries[left_index];
                                     merge_sorted_entries(left, left_count, left_rem - 1u64, right, right_count, right_rem, merged, merged_count + 1u64)
                                 },
-                                _ -> MergeEntriesResult {
+                                false -> MergeEntriesResult {
                                         status: |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                                         merged_count: merged_count
                                     }
                             },
-                        _ ->
+                        false ->
                             match merged_count < merged.length {
                                 true -> {
                                     merged[merged_count] = right.entries[right_index];
                                     merge_sorted_entries(left, left_count, left_rem, right, right_count, right_rem - 1u64, merged, merged_count + 1u64)
                                 },
-                                _ -> MergeEntriesResult {
+                                false -> MergeEntriesResult {
                                         status: |err|::CODEC_ERR_COLLECTION_TOO_LONG,
                                         merged_count: merged_count
                                     }
                             }
                     }
             },
-        _ -> MergeEntriesResult { status: |err|::CODEC_OK, merged_count: merged_count }
+        false -> MergeEntriesResult { status: |err|::CODEC_OK, merged_count: merged_count }
     }
 }
 
@@ -466,10 +466,10 @@ machine merge_nonempty_tables(
     reaches none {
     match src_count == 1u64 && contains_fixed_bit(dst, src.entries[0u64].key) {
         true -> |err|::CODEC_OK,
-        _ ->
+        false ->
             match int_key_pack(dst.entries[dst_count - 1u64].key) < int_key_pack(src.entries[0u64].key) {
                 true -> append_sorted_entries(dst, src, dst_count, src_count),
-                _ -> merge_overlapping_entries(dst, src, dst_count, src_count)
+                false -> merge_overlapping_entries(dst, src, dst_count, src_count)
             }
     }
 }
@@ -489,7 +489,7 @@ machine append_sorted_entries(
             merge_fixed_bits(dst, src);
             |err|::CODEC_OK
         },
-        _ -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
+        false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
     }
 }
 
@@ -505,7 +505,7 @@ machine merge_overlapping_entries(
     let merge_result: MergeEntriesResult = merge_sorted_entries(dst, dst_count, dst_count, src, src_count, src_count, @mutable merged[..], 0u64);
     match merge_result.status != |err|::CODEC_OK {
         true -> merge_result.status,
-        _ -> {
+        false -> {
             copy_integer_entries(dst, @merged[..], 0u64, merge_result.merged_count, 0u64);
             dst.len = merge_result.merged_count;
             merge_fixed_bits(dst, src);
@@ -526,7 +526,7 @@ public machine encoded_integer_types_merge(
         true ->
             match src_count == 0u64 {
                 true -> |err|::CODEC_OK,
-                _ ->
+                false ->
                     match dst_count == 0u64 {
                         true -> {
                             copy_integer_entries(dst, @src.entries[..], 0u64, src_count, 0u64);
@@ -537,7 +537,7 @@ public machine encoded_integer_types_merge(
                             dst.fixed_unsigned_hi = src.fixed_unsigned_hi;
                             |err|::CODEC_OK
                         },
-                        _ -> merge_nonempty_tables(dst, src, dst_count, src_count)
+                        false -> merge_nonempty_tables(dst, src, dst_count, src_count)
                     }
             }
     }
@@ -563,7 +563,7 @@ machine lookup_table_entry(
                         status: |err|::CODEC_OK,
                         closed: tbl.entries[entry_index].closed
                     },
-                _ -> missing
+                false -> missing
             }
         }
     }
@@ -580,7 +580,7 @@ public machine encoded_integer_types_lookup(
                 status: |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
                 closed: ClosedIntegerSpec { sign: integer.sign, bits: 0u16, is_address: false }
             },
-        _ ->
+        false ->
             match contains_fixed_bit(tbl, integer) {
                 true -> IntegerLookupResult {
                         status: |err|::CODEC_OK,

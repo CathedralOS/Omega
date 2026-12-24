@@ -209,11 +209,14 @@ machine bind_external_boundaries(
                             bodies[i].boundary = row.boundary_id;
                             bodies[i].is_process_exit = true;
                         },
-                        ext_index < external_boundaries.length -> {
-                            bodies[i].boundary = row.boundary_id;
-                            bodies[i].external = |scalar|::ExternalCall::Import { index: ext_index };
-                        },
-                        _ -> {}
+                        _ ->
+                            match ext_index < external_boundaries.length {
+                                true -> {
+                                    bodies[i].boundary = row.boundary_id;
+                                    bodies[i].external = |scalar|::ExternalCall::Import { index: ext_index };
+                                },
+                                false -> {}
+                            }
                     };
                 },
                 false -> {}
