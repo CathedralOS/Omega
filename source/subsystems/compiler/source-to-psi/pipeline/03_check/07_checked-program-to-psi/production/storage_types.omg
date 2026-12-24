@@ -1249,6 +1249,7 @@ machine visit(
                     let result: Declaration = aggregate(
                         resolved,
                         typed,
+                        program,
                         frame.ty,
                         owner,
                         row,
@@ -1286,6 +1287,7 @@ data StoredApplication {
 machine aggregate(
     resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
     receiver: u32,
     owner: u32,
     row: Layout,
@@ -1364,9 +1366,171 @@ machine aggregate(
                         application.owner != 0 && !application.witnessed && application.nested_application -> Declaration::Unsupported,
                         _ -> {
                             spec.has_erased_lifetimes = application.owner != 0 && !application.witnessed;
-                            input.structural_types[slot] = spec;
-                            input.structural_type_count = slot + 1;
-                            result
+                            let req_status: Declaration = match row.shape_tag == |type_wire|::TAG_SUM {
+                                true -> publish_sum_requirements(program, owner, cases, input, @spec),
+                                false -> result
+                            };
+                            transition !(req_status in Declaration::Ready) {
+                                true -> req_status,
+                                false -> {
+                                    input.structural_types[slot] = spec;
+                                    input.structural_type_count = slot + 1;
+                                    result
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Emit a sum declaration's complete retained `field_bounds` case disjunction
+// into `canonical_publish::push_structural_requirements`. Fail closed without
+// emitting anything if any row for `owner` falls outside this scalar fragment.
+machine publish_sum_requirements(
+    program: @|lowered_ir|::LoweredProgram,
+    owner: u32,
+    cases: @[|lowered_ir|::SourceCase],
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    spec: @|canonical_publish|::PublishedStructuralTypeSpec
+) -> Declaration {
+    mutable group_start: u64 = 0u64;
+    mutable group_len: u64 = 0u64;
+    mutable total_owner_rows: u64 = 0u64;
+    scan_owner_rows(program, owner, 0u64, @mutable group_start, @mutable group_len, @mutable total_owner_rows);
+    transition {
+        total_owner_rows == 0u64 -> Declaration::Ready { id: spec.id },
+        group_len == 0u64 || group_len != total_owner_rows || group_len > 64u64 -> Declaration::Ready { id: spec.id },
+        _ -> {
+            mutable translated: [|canonical_publish|::StructuralFieldBoundSpec; 64];
+            let all_ok: bool8 = translate_group(program, owner, cases, input, spec, group_start, 0u64, group_len, @mutable translated[..]);
+            transition !all_ok {
+                true -> Declaration::Ready { id: spec.id },
+                false -> {
+                    mutable full: bool8 = false;
+                    let pushed: bool8 = |canonical_publish|::publish_sum_field_bounds(input, spec.id, @translated[..group_len], @mutable full);
+                    transition {
+                        pushed -> Declaration::Ready { id: spec.id },
+                        full -> Declaration::Full,
+                        _ -> Declaration::Ready { id: spec.id }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_owner_rows(
+        program: @|lowered_ir|::LoweredProgram,
+        owner: u32,
+        index: u64,
+        group_start: @mutable u64,
+        group_len: @mutable u64,
+        total_owner_rows: @mutable u64
+    )
+        requires index <= program.field_bound_count
+        terminates by program.field_bound_count - index {
+        transition index >= program.field_bound_count || index >= program.field_bounds.length {
+            true -> {},
+            false -> {
+                let row: |lowered_ir|::FieldBound = program.field_bounds[index];
+                match row.owner == owner {
+                    true -> {
+                        $total_owner_rows = $total_owner_rows +| 1u64;
+                        match $group_len == 0u64 && row.case_group_count > 0u64 {
+                            true -> {
+                                $group_start = index;
+                                $group_len = row.case_group_count;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scan_owner_rows(program, owner, index + 1u64, group_start, group_len, total_owner_rows)
+            }
+        }
+    }
+
+    machine find_case_offset(
+        cases: @[|lowered_ir|::SourceCase],
+        variant_symbol: u32,
+        offset: u64
+    ) -> u64
+        requires offset <= cases.length
+        terminates by cases.length - offset {
+        transition {
+            offset >= cases.length -> cases.length,
+            cases[offset].symbol == variant_symbol -> offset,
+            _ -> find_case_offset(cases, variant_symbol, offset + 1u64)
+        }
+    }
+
+    machine translate_group(
+        program: @|lowered_ir|::LoweredProgram,
+        owner: u32,
+        cases: @[|lowered_ir|::SourceCase],
+        input: @|canonical_publish|::CanonicalPublishInput,
+        spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+        base: u64,
+        offset: u64,
+        count: u64,
+        out: @mutable [|canonical_publish|::StructuralFieldBoundSpec]
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset {
+        transition offset >= count {
+            true -> true,
+            false -> {
+                let slot: u64 = base +| offset;
+                transition slot >= program.field_bound_count || slot >= program.field_bounds.length || offset >= out.length {
+                    true -> false,
+                    false -> {
+                        let row: |lowered_ir|::FieldBound = program.field_bounds[slot];
+                        transition row.owner != owner || row.sufficient_case == 0u32 || row.alternative != 0u32 || row.multiple != 0u64 || row.equal_field != 0u64
+                                || row.ordered_field != 0u64 {
+                            true -> false,
+                            false -> {
+                                let case_offset: u64 = find_case_offset(cases, row.sufficient_case, 0u64);
+                                let case_slot: u64 = spec.first_case +| case_offset;
+                                transition case_offset >= cases.length || case_slot >= input.structural_case_count || case_slot >= input.structural_cases.length {
+                                    true -> false,
+                                    false -> {
+                                        let published_case: |canonical_publish|::PublishedStructuralCase = input.structural_cases[case_slot];
+                                        transition row.depth == 0u64 {
+                                            true -> {
+                                                out[offset] = |canonical_publish|::StructuralFieldBoundSpec { case_id: published_case.id, bare_case: true, .. };
+                                                translate_group(program, owner, cases, input, spec, base, offset + 1u64, count, out)
+                                            },
+                                            false -> {
+                                                let field_offset: u64 = row.offsets[0] as u64;
+                                                let field_slot: u64 = published_case.first_field +| field_offset;
+                                                transition row.depth != 1u64 || (!row.lower && !row.upper) || field_offset >= published_case.field_count
+                                                        || field_slot >= input.structural_field_count || field_slot >= input.structural_fields.length {
+                                                    true -> false,
+                                                    false -> {
+                                                        let published_field: |canonical_publish|::PublishedStructuralField = input.structural_fields[field_slot];
+                                                        match |canonical_publish|::fixed_integer_bound_from_field(
+                                                                published_case.id,
+                                                                published_field.id,
+                                                                published_field.field_type,
+                                                                row.lower,
+                                                                row.upper,
+                                                                row.strict,
+                                                                row.endpoint,
+                                                                @mutable out[offset]
+                                                            ) {
+                                                            true -> translate_group(program, owner, cases, input, spec, base, offset + 1u64, count, out),
+                                                            false -> false
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

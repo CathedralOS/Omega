@@ -251,7 +251,7 @@ machine block_requirements(
                 true -> {
                     let row: |canon|::PublishedStructOp = input.struct_ops[op.constant];
                     let tag: u8 = row.op_tag;
-                    measured_access(tag) || ((tag == |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED)
+                    measured_access(tag) || structural_data_obligation(input, row) || ((tag == |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED)
                         && indexed(input, row.first_a as u64, row.count_a as u64)) || (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0
                         || (tag != |sop_enc|::OP_CALL_SCALAR && has_loan(input, row.first_a as u64, row.count_a as u64)))) || (tag == |sop_enc|::OP_BOUNDARY_CALL
                         && (row.count_b != 0 || has_loan(input, row.first_a as u64, row.count_a as u64))) || tag == |sop_enc|::OP_TRAPPING_INTEGER
@@ -269,6 +269,36 @@ machine block_requirements(
 
     // The obligation is an explicit operand on a measured access.
     // Fixed-array projections carry it in the runtime path segment.
+    machine has_data_requirement(
+        input: @|canon|::CanonicalPublishInput,
+        owner_type: u64,
+        index: u64
+    ) -> bool8
+        requires index <= input.requirement_list_count
+        terminates by input.requirement_list_count - index {
+        transition {
+            owner_type == 0u64 || index == input.requirement_list_count || index >= input.requirement_lists.length -> false,
+            input.requirement_lists[index].owner == owner_type -> true,
+            _ -> has_data_requirement(input, owner_type, index + 1u64)
+        }
+    }
+
+    machine structural_data_obligation(
+        input: @|canon|::CanonicalPublishInput,
+        row: |canon|::PublishedStructOp
+    ) -> bool8 {
+        let tag: u8 = row.op_tag;
+        let is_establish: bool8 = tag == |sop_enc|::OP_ESTABLISH_RECORD || tag == |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL || tag == |sop_enc|::OP_ESTABLISH_SCALAR_CASE
+            || tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_CASE;
+        let res_slot: u64 = row.result_idx as u64;
+        transition {
+            input.requirement_list_count == 0u64 -> false,
+            is_establish && res_slot < input.struct_op_result_count && res_slot < input.struct_op_results.length ->
+                has_data_requirement(input, input.struct_op_results[res_slot].structural_type, 0u64),
+            _ -> false
+        }
+    }
+
     machine measured_access(
         tag: u8
     ) -> bool8 {
