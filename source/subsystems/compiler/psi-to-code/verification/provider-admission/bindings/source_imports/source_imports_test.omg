@@ -1,3 +1,4 @@
+use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as seb;
 use source_imports.omg as si;
 
 public trait SourceImportsTests {
@@ -47,7 +48,7 @@ data TestSourceImportsInput [copy] {
     external_count: u64;
     externals: [|si|::ExternalRow; 16];
     native_binding_count: u64;
-    native_bindings: [|si|::NativeBindingRow; 16];
+    native_bindings: [u32; 16];
     installed_calling_count: u64;
     installed_calling: [|si|::InstalledCallingRow; 16];
     callback_count: u64;
@@ -99,6 +100,47 @@ machine test_derive_source_evaluated_mechanisms(
     out.mechanism_count = header.mechanism_count;
     out.darwin_clock_count = header.darwin_clock_count;
     out
+}
+
+machine selected(
+    requirement: u64,
+    identity: u64,
+    syscall: bool8
+) -> |seb|::PlanRow
+    requires requirement <= 4294967295 && identity <= 4294967295 {
+    mutable commitment: [u8; 32];
+    commitment[0] = 1u8;
+    mutable digest: [u8; 32];
+    digest[0] = (identity % 256) as u8;
+    digest[1] = ((identity / 256) % 256) as u8;
+    let binding: |seb|::Binding = match syscall {
+        true -> |seb|::Binding::SystemCall { number: identity as u32 },
+        false -> |seb|::Binding::Import { locator_digest: digest, stack_bytes: 4096 }
+    };
+    |seb|::PlanRow {
+        requirement: requirement as u32,
+        commitment: commitment,
+        binding: binding
+    }
+}
+
+machine foreign(
+    row: |si|::AdmittedMechanismRow,
+    expected: u64
+) -> bool8 {
+    match row.mechanism {
+        |si|::Mechanism::Foreign { boundary_entry_plan_id } -> boundary_entry_plan_id == expected,
+        |si|::Mechanism::SystemCall -> false
+    }
+}
+
+machine syscall(
+    row: |si|::AdmittedMechanismRow
+) -> bool8 {
+    match row.mechanism {
+        |si|::Mechanism::Foreign { boundary_entry_plan_id } -> false,
+        |si|::Mechanism::SystemCall -> true
+    }
 }
 
 machine make_valid_source_imports_input(
@@ -178,13 +220,11 @@ machine make_valid_source_imports_input(
     // Plan rows: row 0 = syscall (fp 55), row 1 = import (fp 77), row 2 = ignored mismatched-fp row for 2000
     inp.plan_rows[0] = |si|::SelectedPlanRow {
         plan_fingerprint: 55,
-        requirement_id: 1000,
+        selected: selected(1000, 4000, true),
         declared_requirement_id: 101,
         has_calling_signature: true,
         calling_signature: 1000,
-        binding_kind: |si|::BIND_SYSCALL,
         syscall_ok: true,
-        locator_hash: 4000,
         schema_method_matches: 1,
         schema_calling_present: false,
         schema_calling_abi_id: 0,
@@ -194,13 +234,11 @@ machine make_valid_source_imports_input(
     };
     inp.plan_rows[1] = |si|::SelectedPlanRow {
         plan_fingerprint: 77,
-        requirement_id: 2000,
+        selected: selected(2000, 5000, false),
         declared_requirement_id: 201,
         has_calling_signature: true,
         calling_signature: 2000,
-        binding_kind: |si|::BIND_IMPORT,
         syscall_ok: false,
-        locator_hash: 5000,
         schema_method_matches: 1,
         schema_calling_present: true,
         schema_calling_abi_id: 2000,
@@ -210,13 +248,11 @@ machine make_valid_source_imports_input(
     };
     inp.plan_rows[2] = |si|::SelectedPlanRow {
         plan_fingerprint: 999,
-        requirement_id: 2000,
+        selected: selected(2000, 9999, false),
         declared_requirement_id: 201,
         has_calling_signature: false,
         calling_signature: 0,
-        binding_kind: |si|::BIND_IMPORT,
         syscall_ok: false,
-        locator_hash: 9999,
         schema_method_matches: 1,
         schema_calling_present: false,
         schema_calling_abi_id: 0,
@@ -231,7 +267,7 @@ machine make_valid_source_imports_input(
     inp.external_count = 1;
 
     // Native binding on boundary 30
-    inp.native_bindings[0] = |si|::NativeBindingRow { boundary_id: 30 };
+    inp.native_bindings[0] = 30u32;
     inp.native_binding_count = 1;
 
     // Installed calling for boundary 30 (abi 3000)
@@ -294,8 +330,8 @@ public machine test_source_imports_happy_and_bindings()
     let valid: TestSourceImportsInput = make_valid_source_imports_input();
     let r_ok: TestSourceImportsResult = test_derive_source_evaluated_mechanisms(@valid);
     require_true(r_ok.status == |si|::SI_OK && r_ok.mechanism_count == 2);
-    require_true(r_ok.mechanisms[0].boundary_id == 10 && r_ok.mechanisms[0].mechanism_hash == 4000);
-    require_true(r_ok.mechanisms[1].boundary_id == 20 && r_ok.mechanisms[1].mechanism_hash == 4560);
+    require_true(r_ok.mechanisms[0].boundary_id == 10 && r_ok.mechanisms[0].selected_row_idx == 0 && syscall(r_ok.mechanisms[0]));
+    require_true(r_ok.mechanisms[1].boundary_id == 20 && r_ok.mechanisms[1].selected_row_idx == 1 && foreign (r_ok.mechanisms[1], 600));
     require_true(r_ok.darwin_clock_count == 1 && r_ok.darwin_clock_rows[0] == 901);
 
     // 3. Missing boundary identity, duplicate boundary, absent boundary cited by op
@@ -402,9 +438,9 @@ public machine test_source_imports_callbacks()
     bad_op_kind.ops[3].kind = 99;
     require_true(test_derive_source_evaluated_mechanisms(@bad_op_kind).status == |si|::SI_ERR_INVALID_INPUT);
 
-    mutable bad_bind_kind: TestSourceImportsInput = make_valid_source_imports_input();
-    bad_bind_kind.plan_rows[2].binding_kind = 99;
-    require_true(test_derive_source_evaluated_mechanisms(@bad_bind_kind).status == |si|::SI_ERR_INVALID_INPUT);
+    mutable bad_plan: TestSourceImportsInput = make_valid_source_imports_input();
+    bad_plan.plan_rows[2].selected.requirement = 0u32;
+    require_true(test_derive_source_evaluated_mechanisms(@bad_plan).status == |si|::SI_ERR_INVALID_INPUT);
 
     // 6. More than 8 agreeing callbacks attached to one demanded boundary succeed via O(1) unanimous tracking,
     //    while a 9th disagreeing callback fails closed with SI_ERR_IMPORT_CALLBACK_MISMATCH.
@@ -475,13 +511,11 @@ machine fill_unbounded_source_imports_fixture(
                 true -> {
                     plan_rows[i] = |si|::SelectedPlanRow {
                         plan_fingerprint: fp,
-                        requirement_id: exp_req,
+                        selected: selected(exp_req, 7000 + i, false),
                         declared_requirement_id: decl_req,
                         has_calling_signature: true,
                         calling_signature: abi_id,
-                        binding_kind: |si|::BIND_IMPORT,
                         syscall_ok: false,
-                        locator_hash: 7000 + i,
                         schema_method_matches: 1,
                         schema_calling_present: true,
                         schema_calling_abi_id: abi_id,
@@ -494,13 +528,11 @@ machine fill_unbounded_source_imports_fixture(
                 _ -> {
                     plan_rows[i] = |si|::SelectedPlanRow {
                         plan_fingerprint: fp,
-                        requirement_id: exp_req,
+                        selected: selected(exp_req, 7000 + i, true),
                         declared_requirement_id: decl_req,
                         has_calling_signature: true,
                         calling_signature: abi_id,
-                        binding_kind: |si|::BIND_SYSCALL,
                         syscall_ok: true,
-                        locator_hash: 7000 + i,
                         schema_method_matches: 1,
                         schema_calling_present: false,
                         schema_calling_abi_id: 0,
@@ -567,7 +599,7 @@ public machine test_unbounded_source_imports_derivation()
     mutable targets: [|si|::RequirementTarget; 20];
     mutable plan_rows: [|si|::SelectedPlanRow; 20];
     mutable externals: [|si|::ExternalRow; 18];
-    mutable native_bindings: [|si|::NativeBindingRow; 1];
+    mutable native_bindings: [u32; 1];
     mutable installed_calling: [|si|::InstalledCallingRow; 1];
     mutable callbacks: [|si|::CallbackProposal; 20];
 
@@ -615,9 +647,9 @@ public machine test_unbounded_source_imports_derivation()
         @mutable out_darwin[..]
     );
     require_true(hdr_ok.status == |si|::SI_OK && hdr_ok.mechanism_count == 20 && hdr_ok.darwin_clock_count == 20);
-    require_true(out_mechanisms[0].boundary_id == 10 && out_mechanisms[0].mechanism_hash == (7000u64 ^ 600u64));
-    require_true(out_mechanisms[17].boundary_id == 180 && out_mechanisms[17].mechanism_hash == (7017u64 ^ 617u64));
-    require_true(out_mechanisms[19].boundary_id == 200 && out_mechanisms[19].mechanism_hash == 7019);
+    require_true(out_mechanisms[0].boundary_id == 10 && out_mechanisms[0].selected_row_idx == 0 && foreign (out_mechanisms[0], 600));
+    require_true(out_mechanisms[17].boundary_id == 180 && out_mechanisms[17].selected_row_idx == 17 && foreign (out_mechanisms[17], 617));
+    require_true(out_mechanisms[19].boundary_id == 200 && out_mechanisms[19].selected_row_idx == 19 && syscall(out_mechanisms[19]));
     require_true(out_darwin[0] == 400 && out_darwin[19] == 419);
 
     // 2. Fail-closed negative twins beyond 16
@@ -740,7 +772,7 @@ public machine test_strictly_sorted_fast_paths_and_repeated_ops()
     mutable targets: [|si|::RequirementTarget; 22];
     mutable plan_rows: [|si|::SelectedPlanRow; 22];
     mutable externals: [|si|::ExternalRow; 22];
-    mutable native_bindings: [|si|::NativeBindingRow; 1];
+    mutable native_bindings: [u32; 1];
     mutable installed_calling: [|si|::InstalledCallingRow; 1];
     mutable callbacks: [|si|::CallbackProposal; 1];
 
@@ -843,13 +875,11 @@ public machine test_strictly_sorted_fast_paths_and_repeated_ops()
                         };
                         plans_out[t] = |si|::SelectedPlanRow {
                             plan_fingerprint: fp,
-                            requirement_id: exp_req,
+                            selected: selected(exp_req, 8000u64 + i, false),
                             declared_requirement_id: decl_req,
                             has_calling_signature: true,
                             calling_signature: abi_id,
-                            binding_kind: |si|::BIND_IMPORT,
                             syscall_ok: false,
-                            locator_hash: 8000u64 + i,
                             schema_method_matches: 1u64,
                             schema_calling_present: false,
                             schema_calling_abi_id: 0u64,
@@ -879,7 +909,7 @@ public machine test_buffered_demanded_heapsort_compaction_and_capacity()
     mutable targets: [|si|::RequirementTarget; 24];
     mutable plan_rows: [|si|::SelectedPlanRow; 24];
     mutable externals: [|si|::ExternalRow; 24];
-    mutable native_bindings: [|si|::NativeBindingRow; 1];
+    mutable native_bindings: [u32; 1];
     mutable installed_calling: [|si|::InstalledCallingRow; 1];
     mutable callbacks: [|si|::CallbackProposal; 1];
 
@@ -1008,13 +1038,11 @@ public machine test_buffered_demanded_heapsort_compaction_and_capacity()
                 };
                 plans_out[i] = |si|::SelectedPlanRow {
                     plan_fingerprint: fp,
-                    requirement_id: exp_req,
+                    selected: selected(exp_req, 8000u64 + i, false),
                     declared_requirement_id: decl_req,
                     has_calling_signature: true,
                     calling_signature: abi_id,
-                    binding_kind: |si|::BIND_IMPORT,
                     syscall_ok: false,
-                    locator_hash: 8000u64 + i,
                     schema_method_matches: 1u64,
                     schema_calling_present: false,
                     schema_calling_abi_id: 0u64,
