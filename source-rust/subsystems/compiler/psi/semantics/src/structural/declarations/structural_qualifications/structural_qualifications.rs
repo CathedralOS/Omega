@@ -850,18 +850,22 @@ fn validate_shape_from_facts_all(
     // cannot establish the empty-return exception for any of them.
     let inhabitation = std::sync::OnceLock::new();
     let mut permissions = operation_permissions::PermissionRoots::new(module);
-    let check = |machine: &TerminalMachine| {
+    let routed_flags = routed_domain_flags(&module.types.structural_domains);
+    let mut routed_declared: Vec<(usize, Declared<'_>)> = Vec::new();
+    for (slot, machine) in module.machines.iter().enumerate() {
         let places = match Declared::new(machine) {
             Ok(places) => places,
             Err(error) => {
                 // Permission discovery skips bodyless declarations and
                 // stops at its first malformed inventory. Transfer checking
                 // still reports every machine's error.
-                return if machine.blocks.is_empty() {
-                    Ok((Some(error), None))
+                errors.push(error.clone());
+                if machine.blocks.is_empty() {
+                    permissions.record(Ok(None));
                 } else {
-                    Err(error)
-                };
+                    permissions.record(Err(error));
+                }
+                continue;
             }
         };
         let root = permissions.select(&places);
@@ -870,20 +874,10 @@ fn validate_shape_from_facts_all(
             (None, Some(index)) => index.for_machine(machine.id),
             (None, None) => &[],
         };
-        let error = validate_machine(rows, places, changes, facts, &inhabitation, None).err();
-        Ok((error, root))
-    };
-    let results: Vec<_> = module.machines.iter().map(check).collect();
-    for result in results {
-        match result {
-            Ok((error, root)) => {
-                errors.extend(error);
-                permissions.record(Ok(root));
-            }
-            Err(error) => {
-                errors.push(error.clone());
-                permissions.record(Err(error));
-            }
+        errors.extend(validate_machine(rows, &places, changes, facts, &inhabitation, None).err());
+        permissions.record(Ok(root));
+        if !routed_flags.is_empty() && machine_mentions_routed(machine, &routed_flags) {
+            routed_declared.push((slot, places));
         }
     }
     #[cfg(feature = "publication-profile")]
@@ -898,7 +892,7 @@ fn validate_shape_from_facts_all(
     let routed_result = {
         #[cfg(feature = "publication-profile")]
         let _routed = crate::publication_profile::ROUTED.start(module.machines.len());
-        validate_routed_replacements(rows)
+        validate_routed_replacements_with_declared(rows, &routed_flags, routed_declared)
     };
     let permission_result = operation_permissions::validate_all(
         permissions,
@@ -1119,12 +1113,14 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
     );
     let inhabitation = std::sync::OnceLock::new();
     let mut permissions = operation_permissions::PermissionRoots::new(module);
-    for machine in &module.machines {
+    let routed_flags = routed_domain_flags(&module.types.structural_domains);
+    let mut routed_declared: Vec<(usize, Declared<'_>)> = Vec::new();
+    for (slot, machine) in module.machines.iter().enumerate() {
         let places = Declared::new(machine)?;
         permissions.record(Ok(permissions.select(&places)));
         if validate_machine(
             rows,
-            places,
+            &places,
             changes_index.for_machine(machine.id),
             &facts,
             &inhabitation,
@@ -1138,10 +1134,105 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
                 "a byte transfer's source does not establish its primitive byte-domain qualifications",
             );
         }
+        if !routed_flags.is_empty() && machine_mentions_routed(machine, &routed_flags) {
+            routed_declared.push((slot, places));
+        }
     }
-    validate_routed_replacements(rows)?;
+    validate_routed_replacements_with_declared(rows, &routed_flags, routed_declared)?;
     operation_permissions::validate(permissions, rows, &[], &[], &[])?;
     validate_change_owners(module)
+}
+
+/// Build a dense `domain_id -> bool` table marking domains that have
+/// establishment routes or transitively require a domain with establishment routes.
+/// Returns an empty `Vec` when no domain in the module declares establishment routes.
+fn routed_domain_flags(domains: &[StructuralDomainDeclaration]) -> Vec<bool> {
+    if !domains
+        .iter()
+        .any(|domain| domain.establishment_routes.is_some())
+    {
+        return Vec::new();
+    }
+    let Some(max_id) = domains
+        .iter()
+        .map(|domain| domain.id.get())
+        .max()
+        .and_then(|raw| usize::try_from(raw).ok())
+    else {
+        return Vec::new();
+    };
+    let mut flags = vec![false; max_id + 1];
+    let mut any = false;
+    for domain in domains {
+        let is_routed = domain.establishment_routes.is_some()
+            || domain
+                .required_domain_closure(domains)
+                .is_none_or(|closure| {
+                    closure
+                        .into_iter()
+                        .any(|required| required.establishment_routes.is_some())
+                });
+        if is_routed && let Ok(idx) = usize::try_from(domain.id.get()) {
+            flags[idx] = true;
+            any = true;
+        }
+    }
+    if any { flags } else { Vec::new() }
+}
+
+#[inline]
+fn has_routed_domain(
+    routed_flags: &[bool],
+    whole: &[StructuralDomainId],
+    projected: &[terminal_psi::StructuralPathQualification],
+) -> bool {
+    whole.iter().any(|id| {
+        usize::try_from(id.get())
+            .ok()
+            .and_then(|idx| routed_flags.get(idx))
+            .copied()
+            .unwrap_or(false)
+    }) || projected.iter().any(|row| {
+        usize::try_from(row.domain.get())
+            .ok()
+            .and_then(|idx| routed_flags.get(idx))
+            .copied()
+            .unwrap_or(false)
+    })
+}
+
+fn machine_mentions_routed(machine: &TerminalMachine, routed_flags: &[bool]) -> bool {
+    machine
+        .structural_parameters
+        .iter()
+        .any(|p| has_routed_domain(routed_flags, &p.qualifications, &p.projected_qualifications))
+        || machine.block_structural_parameters().any(|p| {
+            has_routed_domain(routed_flags, &p.qualifications, &p.projected_qualifications)
+        })
+        || machine.result.structural().is_some_and(|r| {
+            has_routed_domain(routed_flags, &r.qualifications, &r.projected_qualifications)
+        })
+        || machine.operations().any(|op| {
+            op.result.structural().is_some_and(|r| {
+                has_routed_domain(routed_flags, &r.qualifications, &r.projected_qualifications)
+            })
+        })
+}
+
+#[cfg(test)]
+fn validate_routed_replacements(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
+    let module = rows.module();
+    let routed_flags = routed_domain_flags(&module.types.structural_domains);
+    if routed_flags.is_empty() {
+        return Ok(());
+    }
+    let mut prebuilt = Vec::new();
+    for (slot, machine) in module.machines.iter().enumerate() {
+        if machine_mentions_routed(machine, &routed_flags) {
+            prebuilt.push((slot, Declared::new(machine)?));
+        }
+    }
+    validate_routed_replacements_with_declared(rows, &routed_flags, prebuilt)
 }
 
 /// Reject whole-value replacements and weakened exclusive mutable loans that
@@ -1150,72 +1241,26 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
 ///
 /// Field mutations inside an existing issued value keep the value's issuance
 /// and are judged by `operation_permissions::validate` against `allow_writers`.
-fn validate_routed_replacements(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
+fn validate_routed_replacements_with_declared<'a>(
+    rows: &DescriptorRowSource<'_, '_>,
+    routed_flags: &[bool],
+    prebuilt: Vec<(usize, Declared<'a>)>,
+) -> Judged<()> {
     let module = rows.module();
     let domains = &module.types.structural_domains;
-    if !domains
-        .iter()
-        .any(|domain| domain.establishment_routes.is_some())
-    {
-        return Ok(());
-    }
-    let mut routed_ids: Vec<StructuralDomainId> = domains
-        .iter()
-        .filter(|domain| {
-            domain.establishment_routes.is_some()
-                || domain
-                    .required_domain_closure(domains)
-                    .is_none_or(|closure| {
-                        closure
-                            .into_iter()
-                            .any(|required| required.establishment_routes.is_some())
-                    })
-        })
-        .map(|domain| domain.id)
-        .collect();
-    if routed_ids.is_empty() {
-        return Ok(());
-    }
-    if routed_ids.len() > 1 && !routed_ids.is_sorted() {
-        routed_ids.sort_unstable();
-    }
-    let has_routed =
-        |whole: &[StructuralDomainId], projected: &[terminal_psi::StructuralPathQualification]| {
-            whole.iter().any(|id| routed_ids.binary_search(id).is_ok())
-                || projected
-                    .iter()
-                    .any(|row| routed_ids.binary_search(&row.domain).is_ok())
-        };
-    let routed_machines: Vec<&TerminalMachine> = module
-        .machines
-        .iter()
-        .filter(|machine| {
-            machine
-                .structural_parameters
-                .iter()
-                .any(|p| has_routed(&p.qualifications, &p.projected_qualifications))
-                || machine
-                    .block_structural_parameters()
-                    .any(|p| has_routed(&p.qualifications, &p.projected_qualifications))
-                || machine
-                    .result
-                    .structural()
-                    .is_some_and(|r| has_routed(&r.qualifications, &r.projected_qualifications))
-                || machine.operations().any(|op| {
-                    op.result
-                        .structural()
-                        .is_some_and(|r| has_routed(&r.qualifications, &r.projected_qualifications))
-                })
-        })
-        .collect();
-    if routed_machines.is_empty() {
+    if routed_flags.is_empty() || prebuilt.is_empty() {
         return Ok(());
     }
     let type_index = rows.type_index();
-    let defaults = routed_machines
-        .iter()
-        .map(|machine| DefaultRequirements::with_type_index(type_index, domains, machine))
-        .collect::<Judged<Vec<_>>>()?;
+    let mut routed_machines: Vec<&TerminalMachine> = Vec::with_capacity(prebuilt.len());
+    let mut defaults: Vec<DefaultRequirements<'_>> = Vec::with_capacity(prebuilt.len());
+    for (slot, declared) in prebuilt {
+        let machine = &module.machines[slot];
+        defaults.push(DefaultRequirements::with_type_index_and_declared(
+            type_index, domains, machine, declared,
+        )?);
+        routed_machines.push(machine);
+    }
     let roots_vec: Vec<MachineId> = routed_machines
         .iter()
         .zip(&defaults)
