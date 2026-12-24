@@ -11,10 +11,7 @@ path = "source_to_psi.rs"
 publication-profile = ["lowered-program-to-checked-program/publication-profile"]
 test-support = [
     "lowered-program-to-checked-program/test-support",
-    "syntax-trees-to-symbol-resolved-trees/test-support",
-    "symbol-resolved-trees-to-typed-trees/test-support",
     "prepared-typed-trees-to-lowered-program/test-support",
-    "typed-trees-to-prepared-typed-trees/test-support",
 ]
 
 [dependencies]
@@ -83,9 +80,6 @@ numerics = { path = "../foundation/numerics" }
 proof-admission = { path = "../psi/semantics/proofs/bounded" }
 lowered-program-to-checked-program = { path = "pipeline/03_check/06_lowered-program-to-checked-program", features = ["test-support"] }
 prepared-typed-trees-to-lowered-program = { path = "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program", features = ["test-support"] }
-symbol-resolved-trees-to-typed-trees = { path = "pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees", features = ["test-support"] }
-typed-trees-to-prepared-typed-trees = { path = "pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees", features = ["test-support"] }
-syntax-trees-to-symbol-resolved-trees = { path = "pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees", features = ["test-support"] }
 
 [[bench]]
 name = "lexing_lexer_timing"

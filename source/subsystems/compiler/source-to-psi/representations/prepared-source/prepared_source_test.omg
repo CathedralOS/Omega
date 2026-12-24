@@ -81,7 +81,6 @@ machine make_view(
 public machine test_entry_application_and_prepared_snapshot()
     satisfies PreparedValuesTests::run
     crashes? Trap {
-    let issuer: |ps|::PreparationIssuer = |ps|::PreparationIssuer { seal: 1u8 };
     let view: |val|::ProgramValidationView = make_view(42u64);
     let e_app: |ps|::EntryApplication = |ps|::entry_application_new(42u64, 7u32);
     require_ok(|ps|::entry_application_in_source(e_app, 42u64, 10u32) == 7u32);
@@ -103,7 +102,6 @@ public machine test_entry_application_and_prepared_snapshot()
 
     // Empty values succeeds and retains entries + domain schemas.
     let st_ok: u8 = |ps|::prepared_new_into(
-        issuer,
         @view,
         @dummy_vals[0u64..0u64],
         @dummy_decls[0u64..0u64],
@@ -123,7 +121,6 @@ public machine test_entry_application_and_prepared_snapshot()
 
     // Foreign value inputs are refused.
     let st_foreign: u8 = |ps|::prepared_new_into(
-        issuer,
         @view,
         @dummy_vals[..],
         @dummy_decls[..],
@@ -882,7 +879,6 @@ machine verify_sorted_constant_handles(
 public machine test_prepared_source_values_and_snapshot_unbounded_slices()
     satisfies PreparedValuesTests::run
     crashes? Trap {
-    let issuer: |ps|::PreparationIssuer = |ps|::PreparationIssuer { seal: 1u8 };
     let view: |val|::ProgramValidationView = make_view(88u64);
 
     // 72 distinct constants (> legacy 64 cap) supplied in reverse symbol order,
@@ -914,7 +910,6 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices()
         @mutable resolved_summary
     ) == |val|::PREP_ERR_CAPACITY_EXCEEDED);
     require_ok(|ps|::prepared_new_into(
-        issuer,
         @view,
         @values[..],
         @const_decls[..],
@@ -928,7 +923,6 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices()
         @mutable prepared_summary
     ) == |val|::PREP_ERR_CAPACITY_EXCEEDED);
     require_ok(|ps|::prepared_new_into(
-        issuer,
         @view,
         @values[..],
         @const_decls[..],
@@ -957,7 +951,6 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices()
 
     // Positive: prepared_new_into populates all 72 constants, 40 entries, and 40 schemas.
     let prepared_status: u8 = |ps|::prepared_new_into(
-        issuer,
         @view,
         @values[..],
         @const_decls[..],

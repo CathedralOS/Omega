@@ -7,9 +7,6 @@ autotests = false
 autoexamples = false
 autobenches = false
 
-[features]
-test-support = ["symbol-resolved-trees/test-support"]
-
 [dependencies]
 source-declarations = { path = "../../../representations/symbol-resolved-trees/declarations" }
 source-symbol-table = { path = "../../../representations/symbol-resolved-trees/symbol-table" }
@@ -33,4 +30,4 @@ symbols = { path = "../../../../foundation/declaration-identity" }
 source-parser = { path = "../../00_ingest/01_tokens-to-syntax-trees" }
 source-lexer = { path = "../../00_ingest/00_source-files-to-tokens" }
 tokens = { path = "../../../representations/tokens" }
-syntax-trees-to-symbol-resolved-trees = { path = "../../00_ingest/02_syntax-trees-to-symbol-resolved-trees", features = ["test-support"] }
+syntax-trees-to-symbol-resolved-trees = { path = "../../00_ingest/02_syntax-trees-to-symbol-resolved-trees" }

@@ -40,8 +40,8 @@ terminal-psi = { path = "../../../../psi" }
 terminal-semantics = { path = "../../../../psi/semantics" }
 
 [dev-dependencies]
-syntax-trees-to-symbol-resolved-trees = { path = "../../00_ingest/02_syntax-trees-to-symbol-resolved-trees", features = ["test-support"] }
-symbol-resolved-trees-to-typed-trees = { path = "../../01_analyze/03_symbol-resolved-trees-to-typed-trees", features = ["test-support"] }
+syntax-trees-to-symbol-resolved-trees = { path = "../../00_ingest/02_syntax-trees-to-symbol-resolved-trees" }
+symbol-resolved-trees-to-typed-trees = { path = "../../01_analyze/03_symbol-resolved-trees-to-typed-trees" }
 typed-trees-to-prepared-typed-trees = { path = "../../01_analyze/04_typed-trees-to-prepared-typed-trees" }
 source-parser = { path = "../../00_ingest/01_tokens-to-syntax-trees" }
 source-lexer = { path = "../../00_ingest/00_source-files-to-tokens" }

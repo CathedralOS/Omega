@@ -10,11 +10,6 @@ autobenches = false
 [lib]
 path = "lib.rs"
 
-[features]
-# Lets tests read back the demanded inputs and take the trees back
-# (`into_inner`) to prepare changed trees again.
-test-support = []
-
 [dependencies]
 numeric-literals = { path = "../../../foundation/numeric-literals" }
 source-admission = { path = "../source-files/custody" }
