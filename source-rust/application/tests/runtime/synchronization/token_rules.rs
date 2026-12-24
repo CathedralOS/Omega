@@ -27,7 +27,8 @@ public boundary trait Device {
 public machine work() -> |interrupt|::InterruptMaskGuard in |interrupt|::InterruptMaskGuard::Active
     reaches |assembly|::InterruptControl + Device blocks? {
     blocks? Device::write(7u64);
-    let mask: |interrupt|::InterruptMaskGuard in |interrupt|::InterruptMaskGuard::Active = |interrupt|::InterruptMaskControl::save_and_mask();
+    let controller: |interrupt|::InterruptMaskController in |interrupt|::InterruptMaskController::Authorized = |interrupt|::InterruptMaskAuthority::controller();
+    let mask: |interrupt|::InterruptMaskGuard in |interrupt|::InterruptMaskGuard::Active = |interrupt|::InterruptMaskControl::save_and_mask(@controller);
     move mask
 }
 machine main() {}
@@ -389,8 +390,10 @@ public machine work<'storage>(
     reaches |assembly|::InterruptControl
     suspends? {
     let pair: |reply|::ReplyPair<'storage, u32> = |reply|::new_reply_pair::<u32>(slot);
+    let controller: |interrupt|::InterruptMaskController in |interrupt|::InterruptMaskController::Authorized =
+        |interrupt|::InterruptMaskAuthority::controller();
     let mask: |interrupt|::InterruptMaskGuard in |interrupt|::InterruptMaskGuard::Active =
-        |interrupt|::InterruptMaskControl::save_and_mask();
+        |interrupt|::InterruptMaskControl::save_and_mask(@controller);
     let _out: u32 = suspends? |activation|::park::<u32>(move pair.request);
     |interrupt|::InterruptMaskRestore::restore(move mask);
     move pair.permit

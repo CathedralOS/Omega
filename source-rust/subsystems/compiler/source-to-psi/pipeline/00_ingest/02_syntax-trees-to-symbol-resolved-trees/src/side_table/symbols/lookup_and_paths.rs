@@ -340,10 +340,10 @@ impl SideTableSymbolIndex {
             let mut cursor = self.lookup_parent_name_last(scope_symbol, name_id);
             while cursor != 0 {
                 let slot = (cursor - 1) as usize;
-                if self
-                    .record_by_slot(slot)
-                    .is_some_and(|record| record.kind.is_runtime_binding())
-                {
+                if self.record_by_slot(slot).is_some_and(|record| {
+                    record.kind.is_runtime_binding()
+                        || record.kind == SideTableSymbolKind::GenericConstParam
+                }) {
                     return Some(SymbolId::from_zero_based(slot));
                 }
                 cursor = self.parent_name_prev_slot(slot);
