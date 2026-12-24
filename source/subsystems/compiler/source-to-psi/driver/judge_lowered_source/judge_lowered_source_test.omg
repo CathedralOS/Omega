@@ -56,18 +56,26 @@ public machine test_witness_retry_decision_and_completion_delta()
     satisfies CompilerDriverJudgeLoweredSourceTests::run
     crashes? Trap {
     let witnesses: [u64; 2] = [3u64, 7u64];
-    mutable decision: |judge_mod|::WitnessRetryDecision;
+    mutable retry_indices: [u64; 4];
 
-    require_true(|judge_mod|::decide_witness_retry_action(true, true, true, false, witnesses[0u64..0u64], @mutable decision) == |judge_mod|::WITNESS_ACTION_ACCEPT);
+    require_true(|judge_mod|::decide_witness_retry_action_into(true, true, true, false, witnesses[0u64..0u64], @mutable retry_indices[..]).action == |judge_mod|::WITNESS_ACTION_ACCEPT);
 
     // Non-stub or non-witness failure propagates rejection immediately
-    require_true(|judge_mod|::decide_witness_retry_action(false, false, true, true, witnesses[0u64..2u64], @mutable decision) == |judge_mod|::WITNESS_ACTION_PROPAGATE_REJECTION);
-    require_true(|judge_mod|::decide_witness_retry_action(false, true, true, false, witnesses[0u64..0u64], @mutable decision) == |judge_mod|::WITNESS_ACTION_PROPAGATE_REJECTION);
+    require_true(|judge_mod|::decide_witness_retry_action_into(false, false, true, true, witnesses[0u64..2u64], @mutable retry_indices[..]).action == |judge_mod|::WITNESS_ACTION_PROPAGATE_REJECTION);
+    require_true(|judge_mod|::decide_witness_retry_action_into(false, true, true, false, witnesses[0u64..0u64], @mutable retry_indices[..]).action == |judge_mod|::WITNESS_ACTION_PROPAGATE_REJECTION);
 
     // Mutable-stub witness failure retries only the failing witness indices
-    require_true(|judge_mod|::decide_witness_retry_action(false, true, true, true, witnesses[0u64..2u64], @mutable decision) == |judge_mod|::WITNESS_ACTION_RETRY_CONCRETE);
-    require_true(decision.retry_witness_count == 2u64);
-    require_true(decision.retry_witness_indices[0u64] == 3u64 && decision.retry_witness_indices[1u64] == 7u64);
+    let retry_outcome: |judge_mod|::WitnessRetryOutcome = |judge_mod|::decide_witness_retry_action_into(
+        false,
+        true,
+        true,
+        true,
+        witnesses[0u64..2u64],
+        @mutable retry_indices[..]
+    );
+    require_true(retry_outcome.action == |judge_mod|::WITNESS_ACTION_RETRY_CONCRETE);
+    require_true(retry_outcome.retry_witness_count == 2u64);
+    require_true(retry_indices[0u64] == 3u64 && retry_indices[1u64] == 7u64);
 
     require_true(|judge_mod|::compute_closure_completion_delta(120u64, 175u64) == 55u64);
     require_true(|judge_mod|::compute_closure_completion_delta(120u64, 100u64) == 0u64);
@@ -98,10 +106,18 @@ public machine test_judge_lowered_source_entrypoints_facade()
     require_true(plan_active.prepare_provider_choices && !plan_empty.prepare_provider_choices);
 
     let witnesses: [u64; 1] = [5u64];
-    mutable decision: |judge_mod|::WitnessRetryDecision;
-    require_true(|judge_mod|::decide_witness_retry_action(false, true, true, true, @witnesses[..], @mutable decision) == |judge_mod|::WITNESS_ACTION_RETRY_CONCRETE);
-    require_true(decision.retry_witness_count == 1u64 && decision.retry_witness_indices[0u64] == 5u64);
-    require_true(|judge_mod|::decide_witness_retry_action(false, false, true, true, @witnesses[..], @mutable decision) == |judge_mod|::WITNESS_ACTION_PROPAGATE_REJECTION);
+    mutable retry_indices: [u64; 4];
+    let retry_outcome: |judge_mod|::WitnessRetryOutcome = |judge_mod|::decide_witness_retry_action_into(
+        false,
+        true,
+        true,
+        true,
+        @witnesses[..],
+        @mutable retry_indices[..]
+    );
+    require_true(retry_outcome.action == |judge_mod|::WITNESS_ACTION_RETRY_CONCRETE);
+    require_true(retry_outcome.retry_witness_count == 1u64 && retry_indices[0u64] == 5u64);
+    require_true(|judge_mod|::decide_witness_retry_action_into(false, false, true, true, @witnesses[..], @mutable retry_indices[..]).action == |judge_mod|::WITNESS_ACTION_PROPAGATE_REJECTION);
 
     require_true(|judge_mod|::compute_closure_completion_delta(10u64, 25u64) == 15u64);
     require_true(|judge_mod|::compute_closure_completion_delta(25u64, 10u64) == 0u64);
@@ -125,7 +141,7 @@ public machine test_decide_witness_retry_action_into_exceed_legacy_cap()
     require_true(ok_outcome.action == |judge_mod|::WITNESS_ACTION_RETRY_CONCRETE && ok_outcome.retry_witness_count == 24u64);
     require_true(out_retry[0u64] == 100u64 && out_retry[23u64] == 123u64);
 
-    // Undersized 23-slot slice and legacy fixed-16 wrapper both fail closed instead of dropping witnesses.
+    // Undersized 23-slot slice fails closed instead of dropping witnesses.
     let short_outcome: |judge_mod|::WitnessRetryOutcome = |judge_mod|::decide_witness_retry_action_into(
         false,
         true,
@@ -135,10 +151,6 @@ public machine test_decide_witness_retry_action_into_exceed_legacy_cap()
         @mutable out_retry[0u64..23u64]
     );
     require_true(short_outcome.action == |judge_mod|::WITNESS_ACTION_CAPACITY_EXCEEDED && short_outcome.retry_witness_count == 0u64);
-
-    mutable legacy_decision: |judge_mod|::WitnessRetryDecision;
-    require_true(|judge_mod|::decide_witness_retry_action(false, true, true, true, @failing[..], @mutable legacy_decision) == |judge_mod|::WITNESS_ACTION_CAPACITY_EXCEEDED);
-    require_true(legacy_decision.retry_witness_count == 0u64);
 
     machine fill_witnesses(
         dst: @mutable [u64],

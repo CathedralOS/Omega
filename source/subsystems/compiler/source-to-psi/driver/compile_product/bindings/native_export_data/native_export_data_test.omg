@@ -115,53 +115,49 @@ public machine test_native_export_const_callable_and_callback_contracts()
 public machine test_layout_byte_encoder_endianness_and_bitfields()
     satisfies CompilerDriverNativeExportDataTests::run
     crashes? Trap {
-    mutable buffer: |encoder_mod|::ExportedByteBuffer = |encoder_mod|::ExportedByteBuffer {
-        length: 16u64,
-        bytes: [
-            238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8
-        ]
-    };
+    mutable bytes: [u8; 16] = [
+        238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8, 238u8
+    ];
 
     // 1-byte write at 0 must not clobber byte 1
-    require_true(|encoder_mod|::write_unsigned_bytes(@mutable buffer, 0u64, 1u64, true, 90u64) == |encoder_mod|::ENCODE_OK);
-    require_true(buffer.bytes[0u64] == 90u8 && buffer.bytes[1u64] == 238u8);
+    require_true(|encoder_mod|::write_unsigned_bytes_into(@mutable bytes[..], 0u64, 1u64, true, 90u64) == |encoder_mod|::ENCODE_OK);
+    require_true(bytes[0u64] == 90u8 && bytes[1u64] == 238u8);
 
     // 4-byte little-endian write of 0x12345678 at offset 4
-    require_true(|encoder_mod|::write_unsigned_bytes(@mutable buffer, 4u64, 4u64, true, 305419896u64) == |encoder_mod|::ENCODE_OK);
-    require_true(buffer.bytes[4u64] == 120u8);
-    require_true(buffer.bytes[5u64] == 86u8);
-    require_true(buffer.bytes[6u64] == 52u8);
-    require_true(buffer.bytes[7u64] == 18u8);
+    require_true(|encoder_mod|::write_unsigned_bytes_into(@mutable bytes[..], 4u64, 4u64, true, 305419896u64) == |encoder_mod|::ENCODE_OK);
+    require_true(bytes[4u64] == 120u8);
+    require_true(bytes[5u64] == 86u8);
+    require_true(bytes[6u64] == 52u8);
+    require_true(bytes[7u64] == 18u8);
 
     // 4-byte big-endian write of 0x11223344 at offset 8
-    require_true(|encoder_mod|::write_unsigned_bytes(@mutable buffer, 8u64, 4u64, false, 287454020u64) == |encoder_mod|::ENCODE_OK);
-    require_true(buffer.bytes[8u64] == 17u8);
-    require_true(buffer.bytes[9u64] == 34u8);
-    require_true(buffer.bytes[10u64] == 51u8);
-    require_true(buffer.bytes[11u64] == 68u8);
+    require_true(|encoder_mod|::write_unsigned_bytes_into(@mutable bytes[..], 8u64, 4u64, false, 287454020u64) == |encoder_mod|::ENCODE_OK);
+    require_true(bytes[8u64] == 17u8);
+    require_true(bytes[9u64] == 34u8);
+    require_true(bytes[10u64] == 51u8);
+    require_true(bytes[11u64] == 68u8);
 
     // Bitfield write: 12-bit value 0x0abc at destination_lsb=4 in 32-bit LE container at offset 12
     // Preserves low nibble 0xe (14) and high bits 0xeeee.
-    require_true(|encoder_mod|::write_bitfield_value(@mutable buffer, 12u64, 32u64, true, 4u64, 0u64, 12u64, 2748u64) == |encoder_mod|::ENCODE_OK);
+    require_true(|encoder_mod|::write_bitfield_value_into(@mutable bytes[..], 12u64, 32u64, true, 4u64, 0u64, 12u64, 2748u64) == |encoder_mod|::ENCODE_OK);
     // Low byte: (0xc << 4) | 0xe = 0xce = 206; second byte: 0xab = 171; high bytes stay 0xee = 238
-    require_true(buffer.bytes[12u64] == 206u8);
-    require_true(buffer.bytes[13u64] == 171u8);
-    require_true(buffer.bytes[14u64] == 238u8);
-    require_true(buffer.bytes[15u64] == 238u8);
+    require_true(bytes[12u64] == 206u8);
+    require_true(bytes[13u64] == 171u8);
+    require_true(bytes[14u64] == 238u8);
+    require_true(bytes[15u64] == 238u8);
 
     // Out-of-bounds write refused
-    require_true(|encoder_mod|::write_unsigned_bytes(@mutable buffer, 14u64, 4u64, true, 1u64) == |encoder_mod|::ENCODE_OUT_OF_BOUNDS);
+    require_true(|encoder_mod|::write_unsigned_bytes_into(@mutable bytes[..], 14u64, 4u64, true, 1u64) == |encoder_mod|::ENCODE_OUT_OF_BOUNDS);
 }
 
 public machine test_wired_all_native_export_data_entrypoints()
     satisfies CompilerDriverNativeExportDataTests::run
     crashes? Trap {
     // layout_byte_encoder.omg through facade
-    mutable buf: |encoder_mod|::ExportedByteBuffer;
-    buf.length = 4u64;
-    require_true(|ep|::write_unsigned_bytes(@mutable buf, 0u64, 2u64, true, 513u64) == |encoder_mod|::ENCODE_OK);
-    require_true(buf.bytes[0u64] == 1u8 && buf.bytes[1u64] == 2u8);
-    require_true(|ep|::write_unsigned_bytes(@mutable buf, 3u64, 2u64, true, 1u64) == |encoder_mod|::ENCODE_OUT_OF_BOUNDS);
+    mutable buf: [u8; 4];
+    require_true(|ep|::write_unsigned_bytes_into(@mutable buf[..], 0u64, 2u64, true, 513u64) == |encoder_mod|::ENCODE_OK);
+    require_true(buf[0u64] == 1u8 && buf[1u64] == 2u8);
+    require_true(|ep|::write_unsigned_bytes_into(@mutable buf[..], 3u64, 2u64, true, 1u64) == |encoder_mod|::ENCODE_OUT_OF_BOUNDS);
 
     // native_export_contracts.omg through facade
     require_true(|ep|::needs_data_only_shared_library_anchor(true, 1u64, 0u64));

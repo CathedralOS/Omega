@@ -23,15 +23,6 @@ public machine compare_advisory_identity(
     |usage|::compare_advisory_identity(left, right)
 }
 
-public machine merge_sorted_usage_advisories(
-    left_rows: @[|usage|::UsageAdvisoryRow],
-    right_rows: @[|usage|::UsageAdvisoryRow],
-    output: @mutable |usage|::MergedUsageTable
-) -> bool8
-    reaches none {
-    |usage|::merge_sorted_usage_advisories(left_rows, right_rows, output)
-}
-
 public machine merge_sorted_usage_advisories_into(
     left_rows: @[|usage|::UsageAdvisoryRow],
     right_rows: @[|usage|::UsageAdvisoryRow],
@@ -40,13 +31,6 @@ public machine merge_sorted_usage_advisories_into(
     reaches none
     ensures result.count <= out_rows.length {
     |usage|::merge_sorted_usage_advisories_into(left_rows, right_rows, out_rows)
-}
-
-public machine count_unused_warnings(
-    table: @|usage|::MergedUsageTable
-) -> u64
-    reaches none {
-    |usage|::count_unused_warnings(table)
 }
 
 public machine count_unused_warnings_in_slice(

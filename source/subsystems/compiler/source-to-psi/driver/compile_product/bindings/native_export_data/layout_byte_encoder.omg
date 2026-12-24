@@ -14,14 +14,8 @@ public const ENCODE_UNSUPPORTED_WIDTH: u8 = 1u8;
 public const ENCODE_OUT_OF_BOUNDS: u8 = 2u8;
 public const ENCODE_BITFIELD_SHIFT_OVERFLOW: u8 = 3u8;
 
-public const MAX_EXPORT_BYTES: u64 = 16u64;
 const U64_MAX_VALUE: u64 = 18446744073709551615u64;
 const U64_LOW_63_MASK: u64 = 9223372036854775807u64;
-
-public data ExportedByteBuffer [copy] {
-    length: u64;
-    bytes: [u8; 16];
-}
 
 machine wrapping_shift_left(
     value: u64,
@@ -144,21 +138,6 @@ public machine write_unsigned_bytes_into(
 }
 
 // Mirrors `LayoutByteEncoder::write_unsigned` for 1, 2, 4, or 8 byte widths.
-public machine write_unsigned_bytes(
-    buffer: @mutable ExportedByteBuffer,
-    offset: u64,
-    byte_width: u64,
-    little_endian: bool8,
-    value: u64
-) -> u8
-    reaches none {
-    let bounded_length: u64 = match buffer.length <= MAX_EXPORT_BYTES {
-        true -> buffer.length,
-        false -> MAX_EXPORT_BYTES
-    };
-    write_unsigned_bytes_into(@mutable buffer.bytes[0u64..bounded_length], offset, byte_width, little_endian, value)
-}
-
 // Unbounded slice-backed `LayoutByteEncoder::write_bitfield` for 8/16/32/64-bit containers.
 public machine write_bitfield_value_into(
     bytes: @mutable [u8],
@@ -266,32 +245,4 @@ public machine write_bitfield_value_into(
             }
         }
     }
-}
-
-// Mirrors `LayoutByteEncoder::write_bitfield` for 8/16/32/64-bit containers.
-public machine write_bitfield_value(
-    buffer: @mutable ExportedByteBuffer,
-    container_offset: u64,
-    container_width: u64,
-    little_endian: bool8,
-    destination_lsb: u64,
-    source_lsb: u64,
-    width: u64,
-    raw_bits: u64
-) -> u8
-    reaches none {
-    let bounded_length: u64 = match buffer.length <= MAX_EXPORT_BYTES {
-        true -> buffer.length,
-        false -> MAX_EXPORT_BYTES
-    };
-    write_bitfield_value_into(
-        @mutable buffer.bytes[0u64..bounded_length],
-        container_offset,
-        container_width,
-        little_endian,
-        destination_lsb,
-        source_lsb,
-        width,
-        raw_bits
-    )
 }

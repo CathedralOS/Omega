@@ -33,12 +33,6 @@ public data FrozenJudgmentPlan [copy] {
     attach_provider_selections: bool8;
 }
 
-public data WitnessRetryDecision [copy] {
-    action: u8;
-    retry_witness_count: u64;
-    retry_witness_indices: [u64; 16];
-}
-
 public data WitnessRetryOutcome [copy] {
     action: u8;
     retry_witness_count: u64;
@@ -137,28 +131,6 @@ public machine decide_witness_retry_action_into(
             }
         }
     }
-}
-
-public machine decide_witness_retry_action(
-    initial_accepted: bool8,
-    used_mutable_stubs: bool8,
-    has_roster: bool8,
-    has_failing_witnesses: bool8,
-    failing_witnesses: @[u64],
-    output: @mutable WitnessRetryDecision
-) -> u8
-    reaches none {
-    let outcome: WitnessRetryOutcome = decide_witness_retry_action_into(
-        initial_accepted,
-        used_mutable_stubs,
-        has_roster,
-        has_failing_witnesses,
-        failing_witnesses,
-        @mutable output.retry_witness_indices[..]
-    );
-    output.action = outcome.action;
-    output.retry_witness_count = outcome.retry_witness_count;
-    outcome.action
 }
 
 // Mirrors `SourcePublication::complete_lowering` saturating instruction delta.
