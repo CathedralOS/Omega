@@ -5574,28 +5574,6 @@ public machine validate_component_binary_into(
     }
 }
 
-public machine validate_component_binary(
-    bytes: @[u8],
-    byte_length: u64,
-    allowed_names_buf: @[u8],
-    allowed_name_spans: @[ComponentNameSpan],
-    require_exact_component_imports: bool8
-) -> ComponentValidationFullResult {
-    mutable core_decl_stack: [u32; 16];
-    mutable comp_type_frames: [CompInstanceTypeFrame; 16];
-    mutable seen_allowed_imports: [bool8; 64];
-    validate_component_binary_into(
-        bytes,
-        byte_length,
-        allowed_names_buf,
-        allowed_name_spans,
-        require_exact_component_imports,
-        @mutable core_decl_stack[..],
-        @mutable comp_type_frames[..],
-        @mutable seen_allowed_imports[..]
-    )
-}
-
 public machine validate_component_binary_structure_into(
     bytes: @[u8],
     byte_length: u64,
@@ -5622,13 +5600,4 @@ public machine validate_component_binary_structure_into(
         core_module_count: full.core_module_section_count,
         custom_section_count: full.custom_section_count
     }
-}
-
-public machine validate_component_binary_structure(
-    bytes: @[u8],
-    byte_length: u64
-) -> ComponentValidationResult {
-    mutable core_decl_stack: [u32; 16];
-    mutable comp_type_frames: [CompInstanceTypeFrame; 16];
-    validate_component_binary_structure_into(bytes, byte_length, @mutable core_decl_stack[..], @mutable comp_type_frames[..])
 }

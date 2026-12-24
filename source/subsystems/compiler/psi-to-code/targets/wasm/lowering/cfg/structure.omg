@@ -5,9 +5,6 @@ use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use lowering/cfg/cfg_stackifier.omg as cfg;
 use lowering/cfg/graph.omg;
 
-const MAX_CFG_BLOCKS: u64 = |graph|::MAX_CFG_BLOCKS;
-const MAX_CFG_EDGES: u64 = |graph|::MAX_CFG_EDGES;
-
 public data Block [copy] {
     offset: u64;
     first: u64;
@@ -23,33 +20,9 @@ public data PlanHeader [copy] {
     count: u64;
 }
 
-public data Plan {
-    dispatch: bool8;
-    count: u64;
-    position: [u64; MAX_CFG_BLOCKS];
-    rows: [Block; MAX_CFG_BLOCKS];
-    scopes: [|cfg|::ScopeOpenEntry; MAX_CFG_EDGES];
-}
-
 data ScopeCounts [copy] {
     loop_count: u64;
     forward_count: u64;
-}
-
-data AnalysisScratch {
-    offsets: [u64; MAX_CFG_BLOCKS + 1];
-    preds: [u64; MAX_CFG_EDGES];
-    loops: [|cfg|::ScopeSpan; MAX_CFG_BLOCKS];
-    forwards: [|cfg|::ScopeSpan; MAX_CFG_BLOCKS];
-}
-
-data GraphScratch {
-    nodes: [|graph|::Node; MAX_CFG_BLOCKS];
-    frames: [|graph|::Visit; MAX_CFG_BLOCKS];
-    reachable: [bool8; MAX_CFG_BLOCKS];
-    component: [u64; MAX_CFG_BLOCKS];
-    sizes: [u64; MAX_CFG_BLOCKS];
-    members: [u64; MAX_CFG_BLOCKS];
 }
 
 machine zero_u64_prefix(
@@ -160,44 +133,6 @@ public machine structure_slices(
             }
         }
     }
-}
-
-public machine structure(
-    terms: @[|ir|::AbstractTerminatorEntry],
-    first: u64,
-    entry: u64,
-    plan: @mutable Plan
-) -> bool8 {
-    mutable ord: |graph|::Order;
-    mutable gscratch: GraphScratch;
-    mutable ascratch: AnalysisScratch;
-    mutable hdr: PlanHeader;
-    let ok: bool8 = structure_slices(
-        terms,
-        first,
-        entry,
-        @mutable hdr,
-        @mutable plan.position[..],
-        @mutable plan.rows[..],
-        @mutable plan.scopes[..],
-        @mutable ord.block[..],
-        @mutable ord.position[..],
-        @mutable ord.conditional[..],
-        @mutable ord.edges[..],
-        @mutable gscratch.nodes[..],
-        @mutable gscratch.frames[..],
-        @mutable gscratch.reachable[..],
-        @mutable gscratch.component[..],
-        @mutable gscratch.sizes[..],
-        @mutable gscratch.members[..],
-        @mutable ascratch.offsets[..],
-        @mutable ascratch.preds[..],
-        @mutable ascratch.loops[..],
-        @mutable ascratch.forwards[..]
-    );
-    plan.dispatch = hdr.dispatch;
-    plan.count = hdr.count;
-    ok
 }
 
 machine install_slices(
@@ -548,14 +483,4 @@ public machine branch_depth_slices(
             }
         }
     }
-}
-
-public machine branch_depth(
-    plan: @Plan,
-    pos: u64,
-    dest: u64,
-    conditional: bool8
-) -> u64 {
-    let hdr: PlanHeader = PlanHeader { dispatch: plan.dispatch, count: plan.count };
-    branch_depth_slices(hdr, @plan.position[..], @plan.rows[..], pos, dest, conditional)
 }

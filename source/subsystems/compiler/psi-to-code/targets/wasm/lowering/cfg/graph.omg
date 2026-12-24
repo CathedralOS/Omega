@@ -3,22 +3,9 @@
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use lowering/cfg/cfg_stackifier.omg as cfg;
 
-public const MAX_CFG_BLOCKS: u64 = |ir|::MAX_ABSTRACT_BLOCKS;
-public const MAX_CFG_EDGES: u64 = |ir|::MAX_ABSTRACT_BLOCKS * 2;
-
 public data OrderHeader [copy] {
     count: u64;
     edge_count: u64;
-    dispatch: bool8;
-}
-
-public data Order {
-    count: u64;
-    block: [u64; MAX_CFG_BLOCKS];
-    position: [u64; MAX_CFG_BLOCKS];
-    conditional: [bool8; MAX_CFG_BLOCKS];
-    edge_count: u64;
-    edges: [|cfg|::CfgEdgePair; MAX_CFG_EDGES];
     dispatch: bool8;
 }
 
@@ -38,17 +25,6 @@ public data Visit [copy] {
 
 data TraversalHeader [copy] {
     components: u64;
-    pending: u64;
-}
-
-data Traversal {
-    nodes: [Node; MAX_CFG_BLOCKS];
-    frames: [Visit; MAX_CFG_BLOCKS];
-    reachable: [bool8; MAX_CFG_BLOCKS];
-    component: [u64; MAX_CFG_BLOCKS];
-    sizes: [u64; MAX_CFG_BLOCKS];
-    components: u64;
-    members: [u64; MAX_CFG_BLOCKS];
     pending: u64;
 }
 
@@ -154,38 +130,6 @@ public machine order_slices(
             }
         }
     }
-}
-
-// Tarjan visits only reachable blocks. Reuse the DFS frames for the
-// loop-aware postorder pass, visiting exits before in-component edges.
-public machine order(
-    terms: @[|ir|::AbstractTerminatorEntry],
-    first: u64,
-    entry: u64,
-    out: @mutable Order
-) -> bool8 {
-    mutable walk: Traversal;
-    mutable header: OrderHeader;
-    let ok: bool8 = order_slices(
-        terms,
-        first,
-        entry,
-        @mutable header,
-        @mutable out.block[..],
-        @mutable out.position[..],
-        @mutable out.conditional[..],
-        @mutable out.edges[..],
-        @mutable walk.nodes[..],
-        @mutable walk.frames[..],
-        @mutable walk.reachable[..],
-        @mutable walk.component[..],
-        @mutable walk.sizes[..],
-        @mutable walk.members[..]
-    );
-    out.count = header.count;
-    out.edge_count = header.edge_count;
-    out.dispatch = header.dispatch;
-    ok
 }
 
 // Keep the original successor order in the edge table for both arms of a

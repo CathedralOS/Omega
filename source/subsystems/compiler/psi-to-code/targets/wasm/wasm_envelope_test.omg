@@ -98,10 +98,64 @@ public machine test_wired_all_wasm_direct_modules()
 
     // Exercise CFG graph, structure, stackifier parallel copies, and activation layout.
     let empty_terms: [|ir|::AbstractTerminatorEntry; 0] = [];
-    mutable ord: |cfgg|::Order;
-    require_ok(!|wasm_ep|::wasm_cfg_order(@empty_terms[..], 0u64, 0u64, @mutable ord));
-    mutable plan: |cfgs|::Plan;
-    require_ok(!|wasm_ep|::wasm_cfg_structure(@empty_terms[..], 0u64, 0u64, @mutable plan));
+    mutable ord_hdr: |cfgg|::OrderHeader;
+    mutable ord_block: [u64; 1];
+    mutable ord_pos: [u64; 1];
+    mutable ord_cond: [bool8; 1];
+    mutable ord_edges: [|cfgst|::CfgEdgePair; 1];
+    mutable g_nodes: [|cfgg|::Node; 1];
+    mutable g_frames: [|cfgg|::Visit; 1];
+    mutable g_reach: [bool8; 1];
+    mutable g_comp: [u64; 1];
+    mutable g_sizes: [u64; 1];
+    mutable g_members: [u64; 1];
+    require_ok(!|wasm_ep|::wasm_cfg_order_slices(
+        @empty_terms[..],
+        0u64,
+        0u64,
+        @mutable ord_hdr,
+        @mutable ord_block[..],
+        @mutable ord_pos[..],
+        @mutable ord_cond[..],
+        @mutable ord_edges[..],
+        @mutable g_nodes[..],
+        @mutable g_frames[..],
+        @mutable g_reach[..],
+        @mutable g_comp[..],
+        @mutable g_sizes[..],
+        @mutable g_members[..]
+    ));
+    mutable plan_hdr: |cfgs|::PlanHeader;
+    mutable plan_pos: [u64; 1];
+    mutable plan_rows: [|cfgs|::Block; 1];
+    mutable plan_scopes: [|cfgst|::ScopeOpenEntry; 1];
+    mutable a_offsets: [u64; 2];
+    mutable a_preds: [u64; 1];
+    mutable a_loops: [|cfgst|::ScopeSpan; 1];
+    mutable a_forwards: [|cfgst|::ScopeSpan; 1];
+    require_ok(!|wasm_ep|::wasm_cfg_structure_slices(
+        @empty_terms[..],
+        0u64,
+        0u64,
+        @mutable plan_hdr,
+        @mutable plan_pos[..],
+        @mutable plan_rows[..],
+        @mutable plan_scopes[..],
+        @mutable ord_block[..],
+        @mutable ord_pos[..],
+        @mutable ord_cond[..],
+        @mutable ord_edges[..],
+        @mutable g_nodes[..],
+        @mutable g_frames[..],
+        @mutable g_reach[..],
+        @mutable g_comp[..],
+        @mutable g_sizes[..],
+        @mutable g_members[..],
+        @mutable a_offsets[..],
+        @mutable a_preds[..],
+        @mutable a_loops[..],
+        @mutable a_forwards[..]
+    ));
     let empty_pairs: [|cfgst|::CopyPair; 0] = [];
     mutable copy_ops: [|am|::WasmOp; 4];
     let pcopy: |cfgst|::ParallelCopyResult = |wasm_ep|::wasm_emit_parallel_edge_copies(@empty_pairs[..], @mutable copy_ops[..]);

@@ -39,6 +39,37 @@ machine require_true(
     }
 }
 
+machine validate_struct(
+    bytes: @[u8],
+    byte_length: u64
+) -> |cv|::ComponentValidationResult {
+    mutable core_decl_stack: [u32; 16];
+    mutable comp_type_frames: [|cv|::CompInstanceTypeFrame; 16];
+    |cv|::validate_component_binary_structure_into(bytes, byte_length, @mutable core_decl_stack[..], @mutable comp_type_frames[..])
+}
+
+machine validate_full(
+    bytes: @[u8],
+    byte_length: u64,
+    allowed_names_buf: @[u8],
+    allowed_name_spans: @[|cv|::ComponentNameSpan],
+    require_exact_component_imports: bool8
+) -> |cv|::ComponentValidationFullResult {
+    mutable core_decl_stack: [u32; 16];
+    mutable comp_type_frames: [|cv|::CompInstanceTypeFrame; 16];
+    mutable seen_allowed_imports: [bool8; 64];
+    |cv|::validate_component_binary_into(
+        bytes,
+        byte_length,
+        allowed_names_buf,
+        allowed_name_spans,
+        require_exact_component_imports,
+        @mutable core_decl_stack[..],
+        @mutable comp_type_frames[..],
+        @mutable seen_allowed_imports[..]
+    )
+}
+
 machine append_byte(
     out_bytes: @mutable [u8],
     cursor: u64,
@@ -148,68 +179,36 @@ public machine test_preamble_and_section_framing(
 
     // Component without any CoreModule section fails closed.
     let empty_component: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8];
-    let empty_res: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@empty_component[..], 8u64);
+    let empty_res: |cv|::ComponentValidationResult = validate_struct(@empty_component[..], 8u64);
     require_true(empty_res.status == |cv|::COMP_VAL_ERR_NO_CORE_MODULE);
 
     // Unknown section ID 12 fails closed.
     let unknown_section: [u8; 10] = [
-        0x00u8,
-        0x61u8,
-        0x73u8,
-        0x6Du8,
-        0x0Du8,
-        0x00u8,
-        0x01u8,
-        0x00u8,
-        12u8,
-        0u8
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8, 12u8, 0u8
     ];
-    let unknown_res: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@unknown_section[..], 10u64);
+    let unknown_res: |cv|::ComponentValidationResult = validate_struct(@unknown_section[..], 10u64);
     require_true(unknown_res.status == |cv|::COMP_VAL_ERR_BAD_SECTION_ID);
     require_true(unknown_res.error_offset == 8u64);
 
     // Section whose length extends past EOF fails closed.
     let truncated_section: [u8; 11] = [
-        0x00u8,
-        0x61u8,
-        0x73u8,
-        0x6Du8,
-        0x0Du8,
-        0x00u8,
-        0x01u8,
-        0x00u8,
-        3u8,
-        10u8,
-        0u8
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8, 3u8, 10u8, 0u8
     ];
-    let trunc_res: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@truncated_section[..], 11u64);
+    let trunc_res: |cv|::ComponentValidationResult = validate_struct(@truncated_section[..], 11u64);
     require_true(trunc_res.status == |cv|::COMP_VAL_ERR_SECTION_TRUNCATED);
 
     // Overlong LEB128 section length fails closed.
     let bad_leb_section: [u8; 14] = [
-        0x00u8,
-        0x61u8,
-        0x73u8,
-        0x6Du8,
-        0x0Du8,
-        0x00u8,
-        0x01u8,
-        0x00u8,
-        3u8,
-        0x80u8,
-        0x80u8,
-        0x80u8,
-        0x80u8,
-        0x80u8
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8, 3u8, 0x80u8, 0x80u8, 0x80u8, 0x80u8, 0x80u8
     ];
-    let leb_res: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@bad_leb_section[..], 14u64);
+    let leb_res: |cv|::ComponentValidationResult = validate_struct(@bad_leb_section[..], 14u64);
     require_true(leb_res.status == |cv|::COMP_VAL_ERR_BAD_LEB128);
 
     // Section size mismatch (CoreType count=0 followed by stray trailing byte) fails closed.
     let base_end: u64 = encode_component_with_minimal_core_module(bufs);
     let stray_payload: [u8; 2] = [0x00u8, 0xFFu8];
     let mismatch_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_CORE_TYPE, @stray_payload[..], 2u64);
-    let mismatch_res: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@bufs.component_bytes[..], mismatch_end);
+    let mismatch_res: |cv|::ComponentValidationResult = validate_struct(@bufs.component_bytes[..], mismatch_end);
     require_true(mismatch_res.status == |cv|::COMP_VAL_ERR_SECTION_SIZE_MISMATCH);
 
     // Custom section with valid UTF-8 name passes, invalid UTF-8 name fails closed.
@@ -222,7 +221,7 @@ public machine test_preamble_and_section_framing(
         @custom_data[..]
     );
     require_true(valid_custom_end.status == |leb|::CODEC_OK);
-    let custom_ok: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@bufs.component_bytes[..], valid_custom_end.next_cursor);
+    let custom_ok: |cv|::ComponentValidationResult = validate_struct(@bufs.component_bytes[..], valid_custom_end.next_cursor);
     require_true(custom_ok.status == |cv|::COMP_VAL_OK);
     require_true(custom_ok.section_count == 2u64);
     require_true(custom_ok.core_module_count == 1u32);
@@ -230,7 +229,7 @@ public machine test_preamble_and_section_framing(
 
     let bad_utf8_payload: [u8; 3] = [0x02u8, 0xFFu8, 0xFEu8];
     let bad_custom_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_CUSTOM, @bad_utf8_payload[..], 3u64);
-    let bad_custom_res: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_custom_end);
+    let bad_custom_res: |cv|::ComponentValidationResult = validate_struct(@bufs.component_bytes[..], bad_custom_end);
     require_true(bad_custom_res.status == |cv|::COMP_VAL_ERR_BAD_UTF8_NAME);
 }
 
@@ -339,13 +338,7 @@ public machine test_zero_ambient_imports_and_exact_contract(
     ];
 
     // 1. Exact admitted import ["log"] must pass.
-    let ok_res: |cv|::ComponentValidationFullResult = |cv|::validate_component_binary(
-        @bufs.component_bytes[..],
-        total_len,
-        @names_pool[..],
-        @exact_one[..],
-        true
-    );
+    let ok_res: |cv|::ComponentValidationFullResult = validate_full(@bufs.component_bytes[..], total_len, @names_pool[..], @exact_one[..], true);
     require_true(ok_res.status == |cv|::COMP_VAL_OK);
     require_true(ok_res.seen_import_count == 1u32);
     require_true(ok_res.spaces.comp_types == 1u32);
@@ -353,33 +346,15 @@ public machine test_zero_ambient_imports_and_exact_contract(
     require_true(ok_res.spaces.core_modules == 1u32);
 
     // 2. Empty allowed list with require_exact=true must reject ambient import "log".
-    let ambient_res: |cv|::ComponentValidationFullResult = |cv|::validate_component_binary(
-        @bufs.component_bytes[..],
-        total_len,
-        @names_pool[..],
-        @exact_one[0..0],
-        true
-    );
+    let ambient_res: |cv|::ComponentValidationFullResult = validate_full(@bufs.component_bytes[..], total_len, @names_pool[..], @exact_one[0..0], true);
     require_true(ambient_res.status == |cv|::COMP_VAL_ERR_AMBIENT_IMPORT);
 
     // 3. Required ["log", "clock"] with only "log" present must fail with missing import.
-    let missing_res: |cv|::ComponentValidationFullResult = |cv|::validate_component_binary(
-        @bufs.component_bytes[..],
-        total_len,
-        @names_pool[..],
-        @exact_two[..],
-        true
-    );
+    let missing_res: |cv|::ComponentValidationFullResult = validate_full(@bufs.component_bytes[..], total_len, @names_pool[..], @exact_two[..], true);
     require_true(missing_res.status == |cv|::COMP_VAL_ERR_MISSING_IMPORT);
 
     // 4. Non-exact mode passes regardless of allowed list.
-    let relaxed_res: |cv|::ComponentValidationFullResult = |cv|::validate_component_binary(
-        @bufs.component_bytes[..],
-        total_len,
-        @names_pool[..],
-        @exact_one[0..0],
-        false
-    );
+    let relaxed_res: |cv|::ComponentValidationFullResult = validate_full(@bufs.component_bytes[..], total_len, @names_pool[..], @exact_one[0..0], false);
     require_true(relaxed_res.status == |cv|::COMP_VAL_OK);
 }
 
@@ -477,13 +452,7 @@ public machine test_core_types_core_instances_and_aliases(
 
     let dummy_buf: [u8; 1] = [0u8];
     let dummy_spans: [|cv|::ComponentNameSpan; 1] = [|cv|::ComponentNameSpan { start_offset: 0u64, byte_length: 0u64 }];
-    let ok_res: |cv|::ComponentValidationFullResult = |cv|::validate_component_binary(
-        @bufs.component_bytes[..],
-        after_ci1,
-        @dummy_buf[0..0],
-        @dummy_spans[0..0],
-        false
-    );
+    let ok_res: |cv|::ComponentValidationFullResult = validate_full(@bufs.component_bytes[..], after_ci1, @dummy_buf[0..0], @dummy_spans[0..0], false);
     require_true(ok_res.status == |cv|::COMP_VAL_OK);
     require_true(ok_res.spaces.core_types == 2u32);
     require_true(ok_res.spaces.core_instances == 2u32);
@@ -496,22 +465,22 @@ public machine test_core_types_core_instances_and_aliases(
     // Negative twin 1: Core alias with bad target 0x00 instead of 0x01 (spliced at after_ci0).
     let bad_alias: [u8; 7] = [0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x66u8];
     let bad_alias_end: u64 = append_section(@mutable bufs.component_bytes[..], after_ci0, |cm|::COMP_SECTION_ALIAS, @bad_alias[..], 7u64);
-    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_alias_end).status == |cv|::COMP_VAL_ERR_BAD_ALIAS_TARGET);
+    require_true(validate_struct(@bufs.component_bytes[..], bad_alias_end).status == |cv|::COMP_VAL_ERR_BAD_ALIAS_TARGET);
 
     // Negative twin 2: CoreInstance referencing out-of-bounds core_module 1 (spliced at base_end).
     let bad_mod_inst: [u8; 4] = [0x01u8, 0x00u8, 0x01u8, 0x00u8];
     let bad_mod_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_CORE_INSTANCE, @bad_mod_inst[..], 4u64);
-    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_mod_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
+    require_true(validate_struct(@bufs.component_bytes[..], bad_mod_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
 
     // Negative twin 3: CoreInstance arg kind 0x11 instead of 0x12 (spliced at base_end).
     let bad_arg_kind: [u8; 8] = [0x01u8, 0x00u8, 0x00u8, 0x01u8, 0x01u8, 0x61u8, 0x11u8, 0x00u8];
     let bad_arg_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_CORE_INSTANCE, @bad_arg_kind[..], 8u64);
-    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_arg_end).status == |cv|::COMP_VAL_ERR_BAD_CORE_INSTANCE_TAG);
+    require_true(validate_struct(@bufs.component_bytes[..], bad_arg_end).status == |cv|::COMP_VAL_ERR_BAD_CORE_INSTANCE_TAG);
 
     // Negative twin 4: Invalid CoreType tag 0x51 (spliced at base_end).
     let bad_core_type: [u8; 2] = [0x01u8, 0x51u8];
     let bad_ct_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_CORE_TYPE, @bad_core_type[..], 2u64);
-    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_ct_end).status == |cv|::COMP_VAL_ERR_BAD_CORE_TYPE_TAG);
+    require_true(validate_struct(@bufs.component_bytes[..], bad_ct_end).status == |cv|::COMP_VAL_ERR_BAD_CORE_TYPE_TAG);
 }
 
 public machine test_component_types_and_nested_instance_types(
@@ -642,55 +611,41 @@ public machine test_component_types_and_nested_instance_types(
 
     let dummy_buf: [u8; 1] = [0u8];
     let dummy_spans: [|cv|::ComponentNameSpan; 1] = [|cv|::ComponentNameSpan { start_offset: 0u64, byte_length: 0u64 }];
-    let full_res: |cv|::ComponentValidationFullResult = |cv|::validate_component_binary(
-        @bufs.component_bytes[..],
-        after_types,
-        @dummy_buf[0..0],
-        @dummy_spans[0..0],
-        false
-    );
+    let full_res: |cv|::ComponentValidationFullResult = validate_full(@bufs.component_bytes[..], after_types, @dummy_buf[0..0], @dummy_spans[0..0], false);
     require_true(full_res.status == |cv|::COMP_VAL_OK);
     require_true(full_res.spaces.comp_types == 13u32);
 
     // Negative twin 1: list<type 0> when comp_types == 0 -> out of bounds.
     let oob_valtype: [u8; 3] = [0x01u8, 0x70u8, 0x00u8];
     let oob_val_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_COMPONENT_TYPE, @oob_valtype[..], 3u64);
-    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], oob_val_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
+    require_true(validate_struct(@bufs.component_bytes[..], oob_val_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
 
     // Negative twin 2: negative SLEB128 valtype index (0x72 = -14) -> out of bounds.
     let neg_valtype: [u8; 3] = [0x01u8, 0x70u8, 0x72u8];
     let neg_val_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_COMPONENT_TYPE, @neg_valtype[..], 3u64);
-    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], neg_val_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
+    require_true(validate_struct(@bufs.component_bytes[..], neg_val_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
 
     // Negative twin 3: invalid resource rep 0x7E (must be 0x7F).
     let bad_resource: [u8; 4] = [0x01u8, 0x3Fu8, 0x7Eu8, 0x00u8];
     let bad_res_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_COMPONENT_TYPE, @bad_resource[..], 4u64);
-    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_res_end).status == |cv|::COMP_VAL_ERR_BAD_COMP_TYPE_TAG);
+    require_true(validate_struct(@bufs.component_bytes[..], bad_res_end).status == |cv|::COMP_VAL_ERR_BAD_COMP_TYPE_TAG);
 
     // Negative twin 4: outer type alias out of bounds inside instance type (0x42).
     let bad_outer_alias: [u8; 8] = [0x01u8, 0x42u8, 0x01u8, 0x02u8, 0x03u8, 0x02u8, 0x00u8, 0x00u8];
     let bad_outer_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_COMPONENT_TYPE, @bad_outer_alias[..], 8u64);
-    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_outer_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
+    require_true(validate_struct(@bufs.component_bytes[..], bad_outer_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
 
     // Negative twin 5: invalid component alias sort 0x06 inside instance type (0x42).
     let bad_inst_sort: [u8; 8] = [0x01u8, 0x42u8, 0x01u8, 0x02u8, 0x06u8, 0x02u8, 0x00u8, 0x00u8];
     let bad_inst_sort_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_COMPONENT_TYPE, @bad_inst_sort[..], 8u64);
-    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_inst_sort_end).status == |cv|::COMP_VAL_ERR_INVALID_EXTERN_KIND);
+    require_true(validate_struct(@bufs.component_bytes[..], bad_inst_sort_end).status == |cv|::COMP_VAL_ERR_INVALID_EXTERN_KIND);
 
     // Negative twin 6: invalid core alias sort 0x04 inside instance type (0x42).
     let bad_inst_core_sort: [u8; 9] = [
-        0x01u8,
-        0x42u8,
-        0x01u8,
-        0x02u8,
-        0x00u8,
-        0x04u8,
-        0x02u8,
-        0x00u8,
-        0x00u8
+        0x01u8, 0x42u8, 0x01u8, 0x02u8, 0x00u8, 0x04u8, 0x02u8, 0x00u8, 0x00u8
     ];
     let bad_inst_core_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_COMPONENT_TYPE, @bad_inst_core_sort[..], 9u64);
-    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_inst_core_end).status == |cv|::COMP_VAL_ERR_INVALID_EXTERN_KIND);
+    require_true(validate_struct(@bufs.component_bytes[..], bad_inst_core_end).status == |cv|::COMP_VAL_ERR_INVALID_EXTERN_KIND);
 }
 
 public machine test_canon_start_nested_component_and_exports(
@@ -829,13 +784,7 @@ public machine test_canon_start_nested_component_and_exports(
 
     let dummy_buf: [u8; 1] = [0u8];
     let dummy_spans: [|cv|::ComponentNameSpan; 1] = [|cv|::ComponentNameSpan { start_offset: 0u64, byte_length: 0u64 }];
-    let full_res: |cv|::ComponentValidationFullResult = |cv|::validate_component_binary(
-        @bufs.component_bytes[..],
-        final_end,
-        @dummy_buf[0..0],
-        @dummy_spans[0..0],
-        false
-    );
+    let full_res: |cv|::ComponentValidationFullResult = validate_full(@bufs.component_bytes[..], final_end, @dummy_buf[0..0], @dummy_spans[0..0], false);
     require_true(full_res.status == |cv|::COMP_VAL_OK);
     require_true(full_res.seen_export_count == 1u32);
     require_true(full_res.spaces.core_funcs == 6u32);
@@ -852,37 +801,29 @@ public machine test_canon_start_nested_component_and_exports(
     // Negative twin 1: Nested component with bad header (spliced at cursor_st).
     let bad_nested: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
     let bad_nested_end: u64 = append_section(@mutable bufs.component_bytes[..], cursor_st, |cm|::COMP_SECTION_COMPONENT, @bad_nested[..], 8u64);
-    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_nested_end).status == |cv|::COMP_VAL_ERR_BAD_NESTED_COMPONENT);
+    require_true(validate_struct(@bufs.component_bytes[..], bad_nested_end).status == |cv|::COMP_VAL_ERR_BAD_NESTED_COMPONENT);
 
     // Negative twin 2: Start section referencing out-of-bounds comp_func 9 (spliced at cursor_cn).
     let bad_start: [u8; 3] = [0x09u8, 0x00u8, 0x00u8];
     let bad_start_end: u64 = append_section(@mutable bufs.component_bytes[..], cursor_cn, |cm|::COMP_SECTION_START, @bad_start[..], 3u64);
-    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_start_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
+    require_true(validate_struct(@bufs.component_bytes[..], bad_start_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
 
     // Negative twin 3: Export with invalid optional type flag 0x02 (spliced at cursor_cn).
     let bad_export_flag: [u8; 9] = [
-        0x01u8,
-        0x00u8,
-        0x03u8,
-        0x72u8,
-        0x75u8,
-        0x6Eu8,
-        0x01u8,
-        0x00u8,
-        0x02u8
+        0x01u8, 0x00u8, 0x03u8, 0x72u8, 0x75u8, 0x6Eu8, 0x01u8, 0x00u8, 0x02u8
     ];
     let bad_exp_end: u64 = append_section(@mutable bufs.component_bytes[..], cursor_cn, |cm|::COMP_SECTION_EXPORT, @bad_export_flag[..], 9u64);
-    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_exp_end).status == |cv|::COMP_VAL_ERR_BAD_EXPORT_TYPE_FLAG);
+    require_true(validate_struct(@bufs.component_bytes[..], bad_exp_end).status == |cv|::COMP_VAL_ERR_BAD_EXPORT_TYPE_FLAG);
 
     // Negative twin 4: canon lift with bad subtag 0x01 (spliced at cursor_ty).
     let bad_lift_sub: [u8; 6] = [0x01u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x01u8];
     let bad_lift_end: u64 = append_section(@mutable bufs.component_bytes[..], cursor_ty, |cm|::COMP_SECTION_CANONICAL, @bad_lift_sub[..], 6u64);
-    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_lift_end).status == |cv|::COMP_VAL_ERR_BAD_CANON_OP);
+    require_true(validate_struct(@bufs.component_bytes[..], bad_lift_end).status == |cv|::COMP_VAL_ERR_BAD_CANON_OP);
 
     // Negative twin 5: canon lift with out-of-bounds memory option (memory 1 when core_memories == 1, spliced at cursor_ty).
     let bad_canon_mem: [u8; 8] = [0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x03u8, 0x01u8, 0x01u8];
     let bad_mem_end: u64 = append_section(@mutable bufs.component_bytes[..], cursor_ty, |cm|::COMP_SECTION_CANONICAL, @bad_canon_mem[..], 8u64);
-    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_mem_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
+    require_true(validate_struct(@bufs.component_bytes[..], bad_mem_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
 }
 
 public machine test_helper_core_module_detection(
@@ -946,19 +887,7 @@ public machine test_helper_core_module_detection(
 
     // 5. Negative twins: helper core module with trailing section byte, unknown section ID 13, or invalid export kind 4 fails closed.
     let shim_trailing: [u8; 13] = [
-        0x01u8,
-        0x08u8,
-        0x24u8,
-        0x69u8,
-        0x6Du8,
-        0x70u8,
-        0x6Fu8,
-        0x72u8,
-        0x74u8,
-        0x73u8,
-        0x01u8,
-        0x00u8,
-        0xFFu8
+        0x01u8, 0x08u8, 0x24u8, 0x69u8, 0x6Du8, 0x70u8, 0x6Fu8, 0x72u8, 0x74u8, 0x73u8, 0x01u8, 0x00u8, 0xFFu8
     ];
     let shim_trailing_end: u64 = append_section(@mutable bufs.core_module_bytes[..], min_len, 7u8, @shim_trailing[..], 13u64);
     require_true(!|cv|::is_component_helper_core_module(@bufs.core_module_bytes[..], shim_trailing_end));
@@ -969,18 +898,7 @@ public machine test_helper_core_module_detection(
     require_true(!|cv|::is_component_helper_core_module(@bufs.core_module_bytes[..], shim_bad_sec_end));
 
     let shim_bad_kind: [u8; 12] = [
-        0x01u8,
-        0x08u8,
-        0x24u8,
-        0x69u8,
-        0x6Du8,
-        0x70u8,
-        0x6Fu8,
-        0x72u8,
-        0x74u8,
-        0x73u8,
-        0x04u8,
-        0x00u8
+        0x01u8, 0x08u8, 0x24u8, 0x69u8, 0x6Du8, 0x70u8, 0x6Fu8, 0x72u8, 0x74u8, 0x73u8, 0x04u8, 0x00u8
     ];
     let shim_bad_kind_end: u64 = append_section(@mutable bufs.core_module_bytes[..], min_len, 7u8, @shim_bad_kind[..], 12u64);
     require_true(!|cv|::is_component_helper_core_module(@bufs.core_module_bytes[..], shim_bad_kind_end));
@@ -1147,11 +1065,7 @@ public machine test_unbounded_type_nesting_and_exact_imports_into(
     );
     require_true(bad_comp_depth.status == |cv|::COMP_VAL_ERR_NESTING_LIMIT);
 
-    // Negative twin 3: legacy 16-depth wrapper fails closed with COMP_VAL_ERR_NESTING_LIMIT.
-    let bad_legacy: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@bufs.component_bytes[..], total_len);
-    require_true(bad_legacy.status == |cv|::COMP_VAL_ERR_NESTING_LIMIT);
-
-    // Negative twin 4: 71st expected import missing fails closed with COMP_VAL_ERR_MISSING_IMPORT.
+    // Negative twin 3: 71st expected import missing fails closed with COMP_VAL_ERR_MISSING_IMPORT.
     let bad_missing: |cv|::ComponentValidationFullResult = |we|::wasm_validate_component_binary_into(
         @bufs.component_bytes[..],
         total_len,
