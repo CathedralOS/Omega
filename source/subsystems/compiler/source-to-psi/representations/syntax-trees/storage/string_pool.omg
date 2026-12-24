@@ -44,11 +44,11 @@ public data StringPool {
     count: u64;
     epoch: u32;
     last_start: u32;
-    bytes: [u8; BYTE_CAPACITY];
-    entries: [Occurrence; CAPACITY];
     bucket_slots: [BucketSlot; BUCKETS];
     fixed_offsets: [u32; 256];
     fixed_epochs: [u32; 256];
+    entries: [Occurrence; CAPACITY];
+    bytes: [u8; BYTE_CAPACITY];
 }
 
 // Assigning a whole zero column here would put its buffer in the frame of
@@ -274,18 +274,16 @@ public machine intern_fixed(
     text: @[u8]
 ) -> bool8 {
     let slot: u64 = pool.count;
-    let epoch: u32 = match pool.epoch == 0u32 {
-        true -> 1u32,
-        false -> pool.epoch
-    };
-    transition pool.epoch <= MAX_BUCKET_EPOCH && slot < CAPACITY && text.length > 0u64 && text.length <= BYTE_CAPACITY && (slot == 0u64 || pool.last_start < start) {
-        false -> false,
-        true -> {
-            match pool.epoch == 0u32 {
+    let raw_epoch: u32 = pool.epoch;
+    transition raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || text.length == 0u64 || text.length > BYTE_CAPACITY || (slot > 0u64 && pool.last_start >= start) {
+        true -> false,
+        false -> {
+            let epoch: u32 = match raw_epoch == 0u32 {
                 true -> {
                     pool.epoch = 1u32;
+                    1u32
                 },
-                false -> {}
+                false -> raw_epoch
             };
             transition pool.fixed_epochs[code as u64] == epoch {
                 true -> {
@@ -347,44 +345,143 @@ machine lookup_head_long(
     }
 }
 
-public machine intern(
+machine copy_short_text(
+    bytes: @mutable [u8],
+    text: @[u8]
+)
+    requires text.length > 0u64 && text.length <= 8u64 && text.length == bytes.length {
+    let size: u64 = text.length;
+    transition {
+        size == 8u64 -> {
+            |byte_obs|::store_u64_le(bytes, 0u64, |byte_obs|::load_u64_le(text, 0u64));
+        },
+        size >= 4u64 -> {
+            let tail_offset: u64 = size - 4u64;
+            let tail_word: u32 = |byte_obs|::load_u32_le(text, tail_offset);
+            |byte_obs|::store_u32_le(bytes, 0u64, |byte_obs|::load_u32_le(text, 0u64));
+            |byte_obs|::store_u32_le(bytes, tail_offset, tail_word);
+        },
+        size == 1u64 -> {
+            bytes[0u64] = text[0u64];
+        },
+        _ -> {
+            bytes[0u64] = text[0u64];
+            bytes[1u64] = text[1u64];
+            bytes[size - 1u64] = text[size - 1u64];
+        }
+    }
+}
+
+public machine intern_short(
     pool: @mutable StringPool,
     start: u32,
     text: @[u8]
-) -> bool8 {
+) -> bool8
+    requires text.length > 0u64 && text.length <= 8u64 {
     let slot: u64 = pool.count;
-    let base: u64 = pool.used;
+    let raw_epoch: u32 = pool.epoch;
     let size: u64 = text.length;
-    transition {
-        pool.epoch > MAX_BUCKET_EPOCH -> false,
-        slot >= CAPACITY || size == 0u64 || size > BYTE_CAPACITY -> false,
-        slot > 0u64 && pool.last_start >= start -> false,
-        _ -> {
-            let short_key: u64 = match size <= 8u64 {
-                true -> pack_short_key(text),
-                false -> 0u64
-            };
-            let full_hash: u64 = match {
-                size <= 8u64 -> (short_key ^ (size << 24u64)) *% FIB_HASH_PRIME,
-                size <= 16u64 -> {
-                    let first: u64 = |byte_obs|::load_u64_le(text, 0u64);
-                    let last: u64 = |byte_obs|::load_u64_le(text, size - 8u64);
-                    ((first +% last) ^ (size *% HASH_MIX_PRIME)) *% FIB_HASH_PRIME
-                },
-                _ -> {
-                    let first: u64 = |byte_obs|::load_u64_le(text, 0u64);
-                    let last: u64 = |byte_obs|::load_u64_le(text, size - 8u64);
-                    (hash_words_loop(text, 8u64, first ^ size) +% last) *% FIB_HASH_PRIME
-                }
-            };
-            let bucket: u64 = full_hash >> BUCKET_SHIFT;
-            let epoch: u32 = match pool.epoch == 0u32 {
+    transition raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || (slot > 0u64 && pool.last_start >= start) {
+        true -> false,
+        false -> {
+            let epoch: u32 = match raw_epoch == 0u32 {
                 true -> {
                     pool.epoch = 1u32;
                     1u32
                 },
-                false -> pool.epoch
+                false -> raw_epoch
             };
+            let short_key: u64 = pack_short_key(text);
+            let bucket: u64 = ((short_key ^ (size << 24u64)) *% FIB_HASH_PRIME) >> BUCKET_SHIFT;
+            let slot_entry: BucketSlot = pool.bucket_slots[bucket];
+            let meta: u64 = slot_entry.meta;
+            let head: u64 = match (meta >> META_EPOCH_SHIFT) == (epoch as u64) {
+                true -> (meta >> META_HEAD_SHIFT) & META_HEAD_MASK,
+                false -> 0u64
+            };
+            let meta_len_m1: u64 = meta & META_LEN_MASK;
+            let meta_offset: u64 = (meta >> META_OFFSET_SHIFT) & META_OFFSET_MASK;
+            transition head != 0u64 && meta_len_m1 + 1u64 == size && slot_entry.key == short_key && meta_offset < BYTE_CAPACITY {
+                true -> {
+                    pool.entries[slot] = Occurrence {
+                        start: start,
+                        offset: meta_offset as u32,
+                        length: size as u32,
+                        previous: 0u32
+                    };
+                    pool.count = slot + 1u64;
+                    pool.last_start = start;
+                    true
+                },
+                false -> {
+                    let known: u64 = match head == 0u64 {
+                        true -> BYTE_CAPACITY,
+                        false -> lookup(pool, text, head, head)
+                    };
+                    let base: u64 = pool.used;
+                    transition {
+                        known < BYTE_CAPACITY -> {
+                            pool.entries[slot] = Occurrence {
+                                start: start,
+                                offset: known as u32,
+                                length: size as u32,
+                                previous: 0u32
+                            };
+                            pool.count = slot + 1u64;
+                            pool.last_start = start;
+                            true
+                        },
+                        base >= BYTE_CAPACITY || size > BYTE_CAPACITY - base -> false,
+                        _ -> {
+                            copy_short_text(@mutable pool.bytes[base..base + size], text);
+                            pool.entries[slot] = Occurrence {
+                                start: start,
+                                offset: base as u32,
+                                length: size as u32,
+                                previous: head as u32
+                            };
+                            pool.bucket_slots[bucket] = BucketSlot {
+                                meta: ((epoch as u64) << META_EPOCH_SHIFT) | (((slot + 1u64) & META_HEAD_MASK) << META_HEAD_SHIFT) | ((base & META_OFFSET_MASK) << META_OFFSET_SHIFT) | (size - 1u64),
+                                key: short_key
+                            };
+                            pool.used = base + size;
+                            pool.count = slot + 1u64;
+                            pool.last_start = start;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine intern_long(
+    pool: @mutable StringPool,
+    start: u32,
+    text: @[u8]
+) -> bool8
+    requires text.length > 8u64 && text.length <= BYTE_CAPACITY {
+    let slot: u64 = pool.count;
+    let raw_epoch: u32 = pool.epoch;
+    let size: u64 = text.length;
+    transition raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || (slot > 0u64 && pool.last_start >= start) {
+        true -> false,
+        false -> {
+            let epoch: u32 = match raw_epoch == 0u32 {
+                true -> {
+                    pool.epoch = 1u32;
+                    1u32
+                },
+                false -> raw_epoch
+            };
+            let first: u64 = |byte_obs|::load_u64_le(text, 0u64);
+            let last: u64 = |byte_obs|::load_u64_le(text, size - 8u64);
+            let full_hash: u64 = match size <= 16u64 {
+                true -> ((first +% last) ^ (size *% HASH_MIX_PRIME)) *% FIB_HASH_PRIME,
+                false -> (hash_words_loop(text, 8u64, first ^ size) +% last) *% FIB_HASH_PRIME
+            };
+            let bucket: u64 = full_hash >> BUCKET_SHIFT;
             let slot_entry: BucketSlot = pool.bucket_slots[bucket];
             let meta: u64 = slot_entry.meta;
             let head: u64 = match (meta >> META_EPOCH_SHIFT) == (epoch as u64) {
@@ -393,19 +490,9 @@ public machine intern(
             };
             let known: u64 = match head == 0u64 {
                 true -> BYTE_CAPACITY,
-                false ->
-                    match size <= 8u64 {
-                        true -> {
-                            let meta_len_m1: u64 = meta & META_LEN_MASK;
-                            let meta_offset: u64 = (meta >> META_OFFSET_SHIFT) & META_OFFSET_MASK;
-                            match meta_len_m1 + 1u64 == size && slot_entry.key == short_key && meta_offset < BYTE_CAPACITY {
-                                true -> meta_offset,
-                                false -> lookup(pool, text, head, head)
-                            }
-                        },
-                        false -> lookup_head_long(pool, text, slot_entry, head, full_hash, slot)
-                    }
+                false -> lookup_head_long(pool, text, slot_entry, head, full_hash, slot)
             };
+            let base: u64 = pool.used;
             transition {
                 known < BYTE_CAPACITY -> {
                     pool.entries[slot] = Occurrence {
@@ -431,13 +518,9 @@ public machine intern(
                         true -> size - 1u64,
                         false -> META_LONG_SENTINEL
                     };
-                    let stored_key: u64 = match size <= 8u64 {
-                        true -> short_key,
-                        false -> full_hash
-                    };
                     pool.bucket_slots[bucket] = BucketSlot {
                         meta: ((epoch as u64) << META_EPOCH_SHIFT) | (((slot + 1u64) & META_HEAD_MASK) << META_HEAD_SHIFT) | ((base & META_OFFSET_MASK) << META_OFFSET_SHIFT) | stored_len_m1,
-                        key: stored_key
+                        key: full_hash
                     };
                     pool.used = base + size;
                     pool.count = slot + 1u64;
@@ -446,6 +529,22 @@ public machine intern(
                 }
             }
         }
+    }
+}
+
+public machine intern(
+    pool: @mutable StringPool,
+    start: u32,
+    text: @[u8]
+) -> bool8 {
+    let size: u64 = text.length;
+    transition size == 0u64 || size > BYTE_CAPACITY {
+        true -> false,
+        false ->
+            match size <= 8u64 {
+                true -> intern_short(pool, start, text),
+                false -> intern_long(pool, start, text)
+            }
     }
 }
 

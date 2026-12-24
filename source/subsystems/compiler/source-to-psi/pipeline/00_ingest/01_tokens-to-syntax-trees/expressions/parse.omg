@@ -2742,9 +2742,14 @@ machine fast_operand(
                         false -> false,
                         true -> {
                             let byte_length: u64 = end_offset - start_offset;
-                            let first_byte: u8 = source[start_offset];
-                            (byte_length == 4u64 && first_byte == 109u8) || ((byte_length == 5u64 || byte_length == 6u64) && first_byte == 98u8)
-                                || ((byte_length == 7u64 || byte_length == 8u64) && first_byte == 115u8)
+                            match byte_length >= 4u64 && byte_length <= 8u64 {
+                                false -> false,
+                                true -> {
+                                    let first_byte: u8 = source[start_offset];
+                                    (byte_length == 4u64 && first_byte == 109u8) || ((byte_length == 5u64 || byte_length == 6u64) && first_byte == 98u8)
+                                        || ((byte_length == 7u64 || byte_length == 8u64) && first_byte == 115u8)
+                                }
+                            }
                         }
                     };
                     let id_status: u8 = match maybe_unary_word {
@@ -3161,6 +3166,16 @@ machine fast_operand(
     }
 }
 
+machine fast_has_generic_arguments(
+    stream: @|tokens|::CompactTokenStream,
+    pos: u64,
+    limit: u64
+) -> bool8
+    requires pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
+    let after_cc: u64 = fast_next_pos(stream, pos, limit);
+    after_cc < limit && stream.kinds[after_cc] == FAST_LESS
+}
+
 machine fast_value(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -3185,29 +3200,15 @@ machine fast_value(
                 true -> stream.kinds[pos],
                 false -> |tokens|::TAG_INVALID
             };
-            let has_arguments: bool8 = match code == |input|::PUNCT_COLON_COLON && pos < limit {
-                false -> false,
-                true -> {
-                    let after_cc: u64 = fast_next_pos(stream, pos, limit);
-                    after_cc < limit && stream.kinds[after_cc] == FAST_LESS
-                }
-            };
-            let pattern: bool8 = code == |input|::PUNCT_LEFT_BRACE && at_pattern_head(stream, table, handle, stack, depth);
-            match stack.matches.bound > 0u64 && !pattern && !has_arguments && code != |input|::PUNCT_LEFT_PAREN && !(stack.goal in Goal::ConstInteger) {
-                true -> {
-                    let grouped: bool8 = code == |input|::PUNCT_RIGHT_PAREN && depth > stack.base && depth <= stack.frames.length && (stack.frames[depth - 1u64] in Frame::Group);
-                    match !grouped {
+            transition {
+                // Fast path A: direct `.member` suffix.
+                code == FAST_DOT -> {
+                    match stack.matches.bound > 0u64 && !(stack.goal in Goal::ConstInteger) {
                         true -> {
                             |arms|::rewrite_name(source, @stack.matches, table, handle);
                         },
                         false -> {}
                     };
-                },
-                false -> {}
-            };
-            transition {
-                // Fast path A: direct `.member` suffix.
-                code == FAST_DOT -> {
                     let m_status: u8 = fast_member_leaf(source, stream, limit, source_id, table, stack, handle, pos);
                     transition {
                         m_status == FAST_LEAF_VALUE && stack.fast_pos <= limit ->
@@ -3334,6 +3335,12 @@ machine fast_value(
                 },
                 // Fast path C: indexing `expr[idx]`.
                 code == |input|::PUNCT_LEFT_BRACKET -> {
+                    match stack.matches.bound > 0u64 && !(stack.goal in Goal::ConstInteger) {
+                        true -> {
+                            |arms|::rewrite_name(source, @stack.matches, table, handle);
+                        },
+                        false -> {}
+                    };
                     let after_open: u64 = fast_next_pos(stream, pos, limit);
                     let after_code: u8 = match after_open < limit {
                         true -> stream.kinds[after_open],
@@ -3390,6 +3397,12 @@ machine fast_value(
                 },
                 // Fast path D: plain value cast `expr as SimpleType`.
                 code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS && prefixes_complete(stack, depth) -> {
+                    match stack.matches.bound > 0u64 && !(stack.goal in Goal::ConstInteger) {
+                        true -> {
+                            |arms|::rewrite_name(source, @stack.matches, table, handle);
+                        },
+                        false -> {}
+                    };
                     let c_status: u8 = fast_cast_leaf(source, stream, limit, source_id, table, types, stack, handle, pos, depth);
                     transition {
                         c_status == FAST_LEAF_VALUE && stack.fast_pos <= limit ->
@@ -3412,29 +3425,32 @@ machine fast_value(
                         _ -> FAST_INCOMPLETE
                     }
                 },
-                pattern && depth == stack.base -> {
-                    stack.fast_handle = handle;
-                    stack.fast_pos = pos;
-                    FAST_PARSED
-                },
-                pattern -> {
-                    mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
-                    rest_cursor.pos = pos;
-                    fast_dispatch_step(
-                        source,
-                        stream,
-                        limit,
-                        source_id,
-                        constant_position,
-                        generation,
-                        table,
-                        types,
-                        stack,
-                        begin_named_pattern(source, stream, rest_cursor, table, types, stack, depth, handle),
-                        remaining - 1u64
-                    )
-                },
-                has_arguments -> {
+                code == |input|::PUNCT_LEFT_BRACE && at_pattern_head(stream, table, handle, stack, depth) ->
+                    match depth == stack.base {
+                        true -> {
+                            stack.fast_handle = handle;
+                            stack.fast_pos = pos;
+                            FAST_PARSED
+                        },
+                        false -> {
+                            mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
+                            rest_cursor.pos = pos;
+                            fast_dispatch_step(
+                                source,
+                                stream,
+                                limit,
+                                source_id,
+                                constant_position,
+                                generation,
+                                table,
+                                types,
+                                stack,
+                                begin_named_pattern(source, stream, rest_cursor, table, types, stack, depth, handle),
+                                remaining - 1u64
+                            )
+                        }
+                    },
+                code == |input|::PUNCT_COLON_COLON && pos < limit && fast_has_generic_arguments(stream, pos, limit) -> {
                     mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
                     rest_cursor.pos = pos;
                     let parsed: |generic|::Result = |generic|::try_parse_static_machine_arguments(
@@ -3473,6 +3489,18 @@ machine fast_value(
                 },
                 // Inline unified Pratt reduction/shift and frame completion without `Step` copies.
                 _ -> {
+                    match stack.matches.bound > 0u64 && !(stack.goal in Goal::ConstInteger) {
+                        true -> {
+                            let grouped: bool8 = code == |input|::PUNCT_RIGHT_PAREN && depth > stack.base && depth <= stack.frames.length && (stack.frames[depth - 1u64] in Frame::Group);
+                            match !grouped {
+                                true -> {
+                                    |arms|::rewrite_name(source, @stack.matches, table, handle);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     let next_prec: u8 = |operators|::INFIX_PRECEDENCE_BY_CODE[code as u64];
                     transition {
                         // Hot exit: at base depth with an expression delimiter and no infix operator.
