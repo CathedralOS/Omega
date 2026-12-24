@@ -56,12 +56,24 @@ public machine fact(
             let def: |scalar|::ScalarOperation = producer(@input.ops[first..input.op_count], value, input.op_count - first);
             let range: |checked|::Interval = |checked|::value_range_at(verdict, id - 1);
             let literal: bool8 = def.kind == |scalar|::INTEGER_CONSTANT;
-            let low: i128 = range.minimum;
-            let high: i128 = range.maximum;
+            let has_literal_width: bool8 = literal && def.result.scalar_type.width > 0u16 && def.result.scalar_type.width <= 64u16;
+            let literal_value: i128 = match has_literal_width {
+                true -> decode_constant(def.constant, def.result.scalar_type.width, def.result.scalar_type.signed),
+                false -> 0i128
+            };
+            let known: bool8 = range.known || has_literal_width;
+            let low: i128 = match range.known {
+                true -> range.minimum,
+                false -> literal_value
+            };
+            let high: i128 = match range.known {
+                true -> range.maximum,
+                false -> literal_value
+            };
             transition {
-                !range.known || low > high || low < -9223372036854775808i128 || high > 18446744073709551615i128 -> unknown,
+                !known || low > high || low < -9223372036854775808i128 || high > 18446744073709551615i128 -> unknown,
                 def.kind == |publication|::OP_STRUCTURAL_DISPATCH && !current_read(input, def.constant, changed_homes) -> unknown,
-                literal && (low != high || (low & 18446744073709551615i128) != (def.constant as i128)) -> unknown,
+                literal && range.known && (low != high || (low & 18446744073709551615i128) != (def.constant as i128)) -> unknown,
                 _ ->
                     |evidence|::OperandFact {
                         is_const: literal,
@@ -108,6 +120,31 @@ public machine fact(
             end == 0 -> |scalar|::ScalarOperation { .. },
             operations[end - 1].result.id == value -> operations[end - 1],
             _ -> producer(operations, value, end - 1)
+        }
+    }
+
+    machine decode_constant(
+        raw: u64,
+        width: u16,
+        signed: bool8
+    ) -> i128 {
+        let bits: u64 = width as u64;
+        transition {
+            bits == 0u64 || bits > 64u64 -> 0i128,
+            bits == 64u64 ->
+                match signed && raw >= 9223372036854775808u64 {
+                    true -> (raw as i128) - 18446744073709551616i128,
+                    false -> raw as i128
+                },
+            _ -> {
+                let modulus: u64 = 1u64 <<% bits;
+                let masked: u64 = raw & (modulus -% 1u64);
+                let sign_bit: u64 = 1u64 <<% (bits - 1u64);
+                match signed && (masked & sign_bit) != 0u64 {
+                    true -> 0i128 -% ((modulus -% masked) as i128),
+                    false -> masked as i128
+                }
+            }
         }
     }
 

@@ -40,10 +40,14 @@ public machine scalar_slice(
 ) -> bool8 {
     let slice: u32 = |types|::type_data_a(pool, ty);
     let access: u32 = |types|::type_data_b(pool, ty);
-    let element: u32 = |types|::type_data_a(pool, slice);
+    let raw_element: u32 = |types|::type_data_a(pool, slice);
+    let element: u32 = match |types|::type_kind(pool, raw_element) == |types|::TY_KIND_POLICY_INTEGER && |types|::type_data_b(pool, raw_element) != 0 {
+        true -> |types|::type_data_a(pool, raw_element),
+        false -> raw_element
+    };
     let supported_access: bool8 = |storage|::borrow_access(access) != 0;
     |types|::type_kind(pool, ty) == |types|::TY_KIND_REFERENCE && supported_access && |types|::type_data_c(pool, ty) == 0 && |types|::type_kind(pool, slice) == |types|::TY_KIND_SLICE
-        && (element != |types|::TYPE_U8 || access != |types|::REF_ACCESS_SHARED) && |storage|::fixed_storage_scalar(element) != |types|::TYPE_NONE
+        && (raw_element != |types|::TYPE_U8 || access != |types|::REF_ACCESS_SHARED) && |storage|::fixed_storage_scalar(element) != |types|::TYPE_NONE
 }
 
 // The helper can precede its caller. Intern the primitive row in

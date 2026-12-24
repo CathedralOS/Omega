@@ -80,7 +80,7 @@ machine has_projected_scalar_field_use(
             budget == 0u64 -> false,
             _ -> {
                 let row: |lowered_ir|::LoweredInst = program.insts[current.scan_slot];
-                let uses_root: bool8 = row.arg_a == target_id || row.arg_b == target_id;
+                let uses_root: bool8 = inst_uses_value(program, row, target_id);
                 transition !uses_root {
                     true ->
                         walk(
@@ -135,6 +135,92 @@ machine has_projected_scalar_field_use(
                 }
             }
         }
+    }
+}
+
+machine args_contain_value(
+    program: @|lowered_ir|::LoweredProgram,
+    start: u64,
+    count: u64,
+    target_id: u32
+) -> bool8
+    terminates by count {
+    transition {
+        count == 0u64 -> false,
+        start >= (program.arg_count as u64) || start >= program.args.length -> true,
+        program.args[start] == target_id -> true,
+        _ -> args_contain_value(program, start + 1u64, count - 1u64, target_id)
+    }
+}
+
+machine inst_uses_value(
+    program: @|lowered_ir|::LoweredProgram,
+    row: |lowered_ir|::LoweredInst,
+    target_id: u32
+) -> bool8 {
+    match row.op {
+        |lowered_ir|::OP_NONE -> false,
+        |lowered_ir|::OP_CONST_UINT -> false,
+        |lowered_ir|::OP_CONST_INT -> false,
+        |lowered_ir|::OP_CONST_INTEGER128 -> false,
+        |lowered_ir|::OP_CONST_BOOL -> false,
+        |lowered_ir|::OP_CONST_FLOAT -> false,
+        |lowered_ir|::OP_CONST_BYTES -> false,
+        |lowered_ir|::OP_BLOCK_PARAM -> false,
+        |lowered_ir|::OP_PARAM -> false,
+        |lowered_ir|::OP_LOAD_LOCAL -> false,
+        |lowered_ir|::OP_MACHINE_VALUE -> false,
+        |lowered_ir|::OP_SIZE_OF -> false,
+        |lowered_ir|::OP_ALIGN_OF -> false,
+        |lowered_ir|::OP_CPU_SUPPORTS -> false,
+        |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> false,
+        |lowered_ir|::OP_STORE_LOCAL -> row.arg_b == target_id,
+        |lowered_ir|::OP_SCALAR_BIT -> row.arg_b == target_id,
+        |lowered_ir|::OP_BIT_NOT -> row.arg_a == target_id,
+        |lowered_ir|::OP_LOG_NOT -> row.arg_a == target_id,
+        |lowered_ir|::OP_DEREF -> row.arg_a == target_id,
+        |lowered_ir|::OP_CAST -> row.arg_a == target_id,
+        |lowered_ir|::OP_BORROW -> row.arg_a == target_id,
+        |lowered_ir|::OP_COLLECTION_LENGTH -> row.arg_a == target_id,
+        |lowered_ir|::OP_STORAGE_ALIGNMENT -> row.arg_a == target_id,
+        |lowered_ir|::OP_STORAGE_ADDRESS -> row.arg_a == target_id,
+        |lowered_ir|::OP_BYTE_PREDICATE -> row.arg_a == target_id,
+        |lowered_ir|::OP_FIELD_READ -> row.arg_a == target_id,
+        |lowered_ir|::OP_CASE_TEST -> row.arg_a == target_id,
+        |lowered_ir|::OP_ADD -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_SUB -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_MUL -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_DIV -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_MOD -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_BIT_AND -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_BIT_OR -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_BIT_XOR -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_SHL -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_SHR -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_EQ -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_NE -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_LT -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_LE -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_GT -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_GE -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_LOG_AND -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_LOG_OR -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_FIELD_WRITE -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_INDEX_READ -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_BYTE_WORD_READ -> row.arg_a == target_id || row.arg_b == target_id,
+        |lowered_ir|::OP_INDEX_WRITE -> row.arg_a == target_id || row.arg_b == target_id || row.imm_u64 == (target_id as u64),
+        |lowered_ir|::OP_BYTE_WORD_WRITE -> row.arg_a == target_id || row.arg_b == target_id || row.imm_u64 == (target_id as u64),
+        |lowered_ir|::OP_COLLECTION_WINDOW -> row.arg_a == target_id || row.arg_b == target_id || row.imm_u64 == (target_id as u64),
+        |lowered_ir|::OP_CALL -> args_contain_value(program, row.arg_b as u64, row.imm_u64, target_id),
+        |lowered_ir|::OP_BOUNDARY_CALL -> args_contain_value(program, row.arg_b as u64, row.imm_u64, target_id),
+        |lowered_ir|::OP_AUTHORED_ASSEMBLY -> args_contain_value(program, row.arg_b as u64, row.imm_u64, target_id),
+        |lowered_ir|::OP_ATOMIC_OP -> args_contain_value(program, row.arg_b as u64, row.imm_u64, target_id),
+        |lowered_ir|::OP_FLOAT_OPERATION -> args_contain_value(program, row.arg_b as u64, row.imm_u64, target_id),
+        |lowered_ir|::OP_INDIRECT_CALL -> row.arg_a == target_id || args_contain_value(program, row.arg_b as u64, row.imm_u64, target_id),
+        |lowered_ir|::OP_STRUCT_INIT -> args_contain_value(program, row.arg_a as u64, row.arg_b as u64, target_id),
+        |lowered_ir|::OP_ARRAY_INIT -> args_contain_value(program, row.arg_a as u64, row.arg_b as u64, target_id),
+        |lowered_ir|::OP_CASE_INIT -> args_contain_value(program, row.arg_a as u64, row.arg_b as u64, target_id),
+        _ -> true
     }
 }
 
@@ -215,7 +301,7 @@ machine emit_projected_element_view_write(
             transition {
                 declared == 0 || |collection_views|::scalar_slice(@typed.pool, ty) -> invalid,
                 source.access != |declaration|::ACCESS_MUTABLE_BORROW || |projection|::whole(source) == 0 -> invalid,
-                index_inst.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
+                index_inst.type_id != |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, slice)) -> invalid,
                 path.root != root || path.count == 0 || workspace.value_places[root].storage != declared || workspace.needs_value[root] -> invalid,
                 |checked_verdict|::index_minimum_length_at(verdict, root) == 0 && limit == 0 -> invalid,
                 workspace.val_remap[b - 1] == 0 || !|scalar_body|::same_type(workspace.val_types[b - 1], measured.scalar_type) -> invalid,
@@ -288,7 +374,7 @@ machine emit_element_view_write(
             transition {
                 declared == 0 || !|collection_views|::scalar_slice(@typed.pool, ty) -> invalid,
                 source.access != |declaration|::ACCESS_MUTABLE_BORROW || |projection|::whole(source) == 0 -> invalid,
-                inst.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
+                inst.type_id != |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, slice)) -> invalid,
                 |checked_verdict|::index_minimum_length_at(verdict, slot) == 0 && limit == 0 -> invalid,
                 workspace.val_remap[b - 1] == 0 || !|scalar_body|::same_type(workspace.val_types[b - 1], measured.scalar_type) -> invalid,
                 !|collection_views|::measure(@mutable workspace.input, source, |structural|::OP_ELEMENT_VIEW_LENGTH, state.next_op_id, measured) ->

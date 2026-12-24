@@ -231,6 +231,53 @@ machine write_call_formations(
     }
 }
 
+machine write_call_formations_pass(
+    input: @|canon|::CanonicalPublishInput,
+    out: @mutable [u8],
+    offset: u64,
+    spec: |canon|::PublishedMachineSpec,
+    edge_pass: bool8,
+    index: u64
+) -> |codec_bytes|::WriteResult
+    requires index <= spec.block_count
+    terminates by spec.block_count - index {
+    let fail: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
+    transition {
+        index == spec.block_count -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        spec.first_block >= |scalar|::MAX_BLOCKS || index >= |scalar|::MAX_BLOCKS - spec.first_block -> fail,
+        input.op_count > |canon|::CANONICAL_MAX_OPS || input.external_exit_count > |canon|::CANONICAL_MAX_EXTERNAL_EXITS -> fail,
+        _ -> {
+            let block_slot: u64 = spec.first_block + index;
+            let row: |scalar|::ScalarBlock = input.blocks.rows[block_slot];
+            let first: u64 = row.first_op;
+            let count: u64 = row.op_count;
+            transition first <= input.op_count && count <= input.op_count - first && first <= |canon|::CANONICAL_MAX_OPS && count <= |canon|::CANONICAL_MAX_OPS - first {
+                false -> fail,
+                true -> {
+                    let next: |codec_bytes|::WriteResult = match edge_pass {
+                        false -> write_call_formations(input, out, offset, first, count, 0u64),
+                        true -> {
+                            let ext_idx: u64 = |machine_graph|::find_external_exit_for_slot(input, block_slot, 0u64);
+                            match ext_idx < input.external_exit_count {
+                                false -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+                                true -> {
+                                    let ext: |canon|::PublishedExternalExit = input.external_exits[ext_idx];
+                                    let site: |mwire|::CallSiteRecord = |mwire|::CallSiteRecord { tag: |mwire|::TAG_CALL_SITE_EDGE, id: ext.edge_id };
+                                    write_authored_call(out, offset, site, false, false)
+                                }
+                            }
+                        }
+                    };
+                    transition next.ok {
+                        true -> write_call_formations_pass(input, out, next.next_pos, spec, edge_pass, index + 1u64),
+                        false -> next
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine write_extended_block(
     input: @|canon|::CanonicalPublishInput,
     out: @mutable [u8],
@@ -842,17 +889,7 @@ machine write_blocks(
                                 }
                             }
                         },
-                        section == |canon|::BLOCK_SECTION_FORMATIONS -> {
-                            let after_calls: |codec_bytes|::WriteResult = write_call_formations(input, out, offset, first, n, 0);
-                            match after_calls.ok && ext_idx < input.external_exit_count {
-                                false -> after_calls,
-                                true -> {
-                                    let ext: |canon|::PublishedExternalExit = input.external_exits[ext_idx];
-                                    let site: |mwire|::CallSiteRecord = |mwire|::CallSiteRecord { tag: |mwire|::TAG_CALL_SITE_EDGE, id: ext.edge_id };
-                                    write_authored_call(out, after_calls.next_pos, site, false, false)
-                                }
-                            }
-                        },
+                        section == |canon|::BLOCK_SECTION_FORMATIONS -> fail,
                         section == |canon|::BLOCK_SECTION_BODY ->
                             match bext_idx < input.block_ext_count || |canon|::floating_parameters(input, row.first_param, row.param_count) || |machine_graph|::block_requirements(
                                     input,

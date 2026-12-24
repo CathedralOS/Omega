@@ -546,6 +546,7 @@ machine emit_place(
                         },
                         false -> {}
                     };
+                    workspace.value_places[slot].resident_source = (slot +| 1) as u32;
                     mutable next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
                         state,
                         |block_state|::increment_u64_clamped(state.next_op_id),
@@ -592,7 +593,7 @@ machine emit_place(
                 }
             }
         },
-        inst.op == |lowered_ir|::OP_DEREF || (inst.op == |lowered_ir|::OP_CAST && inst.imm_u64 == 0) -> {
+        inst.op == |lowered_ir|::OP_DEREF || (inst.op == |lowered_ir|::OP_CAST && inst.imm_u64 == 0 && a != 0 && a <= slot && ((a == slot && program.insts[a - 1].op == |lowered_ir|::OP_COLLECTION_WINDOW && is_fixed_byte_window_recast(typed, program, a - 1)) || |projection|::nominal(@typed.pool, |typed_table|::reference_carrier(@typed.pool, program.insts[a - 1].type_id as u32)))) -> {
             transition {
                 a == 0 || a > slot || inst.arg_b != 0 || inst.imm_u64 != 0 || inst.selection != 0 -> invalid,
                 inst.op == |lowered_ir|::OP_CAST && a == slot && program.insts[a - 1].op == |lowered_ir|::OP_COLLECTION_WINDOW && is_fixed_byte_window_recast(typed, program, a - 1) ->

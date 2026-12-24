@@ -240,10 +240,13 @@ machine write_machine_bodies(
                         true -> |codec_bytes|::write_u32(semantic_out, w1c.next_pos, (calls + ext_exits) as u32),
                         _ -> w1c
                     };
-                    let w3: |codec_bytes|::WriteResult = match w2.ok {
-                        true ->
-                            |block_encoding|::write_blocks(input, @mutable scratch.calls, semantic_out, w2.next_pos, spec, |canon|::BLOCK_SECTION_FORMATIONS, 0),
+                    let w3_ops: |codec_bytes|::WriteResult = match w2.ok {
+                        true -> |block_encoding|::write_call_formations_pass(input, semantic_out, w2.next_pos, spec, false, 0u64),
                         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                    };
+                    let w3: |codec_bytes|::WriteResult = match w3_ops.ok {
+                        true -> |block_encoding|::write_call_formations_pass(input, semantic_out, w3_ops.next_pos, spec, true, 0u64),
+                        _ -> w3_ops
                     };
                     // Fields 8..10: loan_completions, content_reshuffles, content_partitions (0, 0, 0)
                     let w4: |codec_bytes|::WriteResult = match w3.ok {
