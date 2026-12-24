@@ -1,5 +1,5 @@
 // Local x86-64 post-allocation peephole matchers, encoders, and linear RFLAGS liveness.
-// 1:1 port of encoding-and-layout/src/post_alloc_opt/x86_peephole.rs.
+// 1:1 port of encoding-and-layout/src/post_alloc_opt/x86/peephole.rs.
 
 public const FLAG_EVENT_NONE: u8 = 0u8;
 public const FLAG_EVENT_WRITE: u8 = 1u8;
@@ -303,7 +303,7 @@ public machine flags_dead_step(
 }
 
 // AVX stack-lane reload forwarding (`#17400`, `#17461`) and split 16-byte reload
-// (`#17499`) mirroring `encoding-and-layout/src/post_alloc_opt/x86_peephole.rs`.
+// (`#17499`) mirroring `encoding-and-layout/src/post_alloc_opt/x86/peephole.rs`.
 public const VMOVE_NONE: u8 = 0u8;
 public const VMOVE_STORE_LANE: u8 = 1u8;
 public const VMOVE_STORE_WIDE: u8 = 2u8;

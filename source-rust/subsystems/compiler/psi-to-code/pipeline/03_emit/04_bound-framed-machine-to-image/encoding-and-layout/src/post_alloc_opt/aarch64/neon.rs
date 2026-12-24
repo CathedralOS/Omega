@@ -1,9 +1,9 @@
 //! Replace a packed shift followed by an integer add with SSRA or USRA.
 //! The accumulator must already occupy the result register. Dropping the
 //! shift also requires proving that no continuation observes its temporary.
-use super::aarch64_decode::{decode_aarch64, read_u32_le, simd_reg};
-use super::spill_reload::SuccessorGraph;
-use super::{ForeignSiteSet, is_region_eligible};
+use crate::post_alloc_opt::aarch64::decode::{decode_aarch64, read_u32_le, simd_reg};
+use crate::post_alloc_opt::spill_reload::SuccessorGraph;
+use crate::post_alloc_opt::{ForeignSiteSet, is_region_eligible};
 use machine_code::FunctionFragment;
 use machine_code::{
     FunctionFragmentBlockSpan as Block, FunctionFragmentControlProvenance as Control,
@@ -49,7 +49,7 @@ fn accumulate(shift: u32, add: u32) -> Option<u32> {
 
 // A plain AAPCS64 procedure with no result may discard a caller-saved
 // vector on RET. Private assembly contracts and vector results are excluded.
-pub(super) fn return_scratch(
+pub(in crate::post_alloc_opt) fn return_scratch(
     fragment: &FunctionFragment,
     contracts: Option<&SelectedProgramContracts>,
 ) -> u32 {
@@ -71,7 +71,7 @@ pub(super) fn return_scratch(
     disposable
 }
 
-pub(super) fn fold_shift_add(
+pub(in crate::post_alloc_opt) fn fold_shift_add(
     fragment: &mut FunctionFragment,
     edges: &SuccessorGraph,
     contracts: Option<&SelectedProgramContracts>,
@@ -141,7 +141,7 @@ pub(super) fn fold_shift_add(
 // Follow all paths until a full overwrite or a permitted exit. Visit a block
 // from its beginning once, even on a backedge to the original partial block.
 // The fixed worklist bounds both scanning and storage on large graphs.
-pub(super) fn unused(
+pub(in crate::post_alloc_opt) fn unused(
     blocks: &[Block],
     edges: &SuccessorGraph,
     b: usize,
@@ -310,9 +310,9 @@ mod tests {
         use selected_instructions::{MachineAlternativeFamily, SelectedBlockId};
         use semantic_vocabulary::MachineId;
 
-        let mut barrier = super::super::tests::make_row(0, 0, Vec::new(), Control::None);
+        let mut barrier = crate::post_alloc_opt::tests::make_row(0, 0, Vec::new(), Control::None);
         barrier.alternative.family = MachineAlternativeFamily::MemoryFence;
-        let overwrite = super::super::tests::make_row(
+        let overwrite = crate::post_alloc_opt::tests::make_row(
             1,
             0,
             0x4ee3_8440_u32.to_le_bytes().to_vec(),
@@ -332,7 +332,7 @@ mod tests {
             bytes: 0x4ee3_8440_u32.to_le_bytes().to_vec(),
             blocks: vec![block],
         };
-        let edges = super::super::spill_reload::build_successors(&fragment).unwrap();
+        let edges = crate::post_alloc_opt::spill_reload::build_successors(&fragment).unwrap();
         assert!(!unused(&fragment.blocks, &edges, 0, 0, 0, false));
         assert!(unused(&fragment.blocks, &edges, 0, 1, 0, false));
     }

@@ -3,17 +3,17 @@
 // branch words only when the accepted path executes the materialization before
 // the guard and that guard is its sole use across the entire function.
 
-use super::aarch64_control::{flags_unused, guard};
-use super::aarch64_decode::{decode_aarch64, read_u32_le};
-use super::spill_reload::SuccessorGraph;
 use crate::pgo_layout::ResolvedControls;
+use crate::post_alloc_opt::aarch64::control::{flags_unused, guard};
+use crate::post_alloc_opt::aarch64::decode::{decode_aarch64, read_u32_le};
+use crate::post_alloc_opt::spill_reload::SuccessorGraph;
 use machine_code::{
     FunctionFragment, FunctionFragmentBlockSpan as Block, FunctionFragmentBranchEvidence as Branch,
     FunctionFragmentConditionalBranchPredicate as Predicate,
     FunctionFragmentControlProvenance as Control,
 };
 
-pub(super) fn prune_redundant_bounds(
+pub(in crate::post_alloc_opt) fn prune_redundant_bounds(
     fragment: &mut FunctionFragment,
     successors: &SuccessorGraph,
     controls: &mut ResolvedControls<'_>,

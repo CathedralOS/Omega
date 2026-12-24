@@ -16,11 +16,11 @@
 //   into offset-addressed accesses against the existing anchor register, and
 // - same-region 64-bit/32-bit store-to-load forwarding.
 
-use super::aarch64_decode::{
+use crate::post_alloc_opt::aarch64::decode::{
     MemAccess, MemLoc, SingleRegClass, decode_aarch64, encode_ldp_stp, gpr_or_sp, gpr_or_zr,
     match_signed_offset_pair_op, match_single_mem_op,
 };
-use super::aarch64_ldpstp::may_alias_loc;
+use crate::post_alloc_opt::aarch64::ldpstp::may_alias_loc;
 
 const REGISTER: u32 = 31;
 const WIDTH: u32 = 1 << 31;
@@ -29,7 +29,7 @@ const SUB: u32 = 0x4b00_0000;
 const DEAD_SCAN_WINDOW: usize = 32;
 const S2L_WINDOW: usize = 8;
 
-pub(super) fn fold_register_operations(words: &mut [Option<u32>]) -> bool {
+pub(in crate::post_alloc_opt) fn fold_register_operations(words: &mut [Option<u32>]) -> bool {
     let mut previous = None;
     let mut changed = false;
     for index in 0..words.len() {

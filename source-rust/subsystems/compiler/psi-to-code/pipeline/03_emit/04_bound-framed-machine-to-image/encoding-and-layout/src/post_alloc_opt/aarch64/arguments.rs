@@ -7,8 +7,8 @@
 // each destination after the last use of its old value, leaving cycles untouched
 // because the scratch register may be breaking the cycle.
 
-use super::aarch64_decode::read_u32_le;
-use super::{ForeignSiteSet, has_instruction_boundary};
+use crate::post_alloc_opt::aarch64::decode::read_u32_le;
+use crate::post_alloc_opt::{ForeignSiteSet, has_instruction_boundary};
 use calling_conventions::{CallPlan, MachineRegister};
 use machine_code::{
     FunctionFragment, FunctionFragmentControlProvenance as Control,
@@ -16,7 +16,7 @@ use machine_code::{
 };
 use selected_instructions::{SelectedCallTarget, SelectedProgramContracts};
 
-pub(super) fn shorten_tail_copies(
+pub(in crate::post_alloc_opt) fn shorten_tail_copies(
     fragment: &mut FunctionFragment,
     contracts: &SelectedProgramContracts,
 ) -> bool {
@@ -63,7 +63,7 @@ pub(super) fn shorten_tail_copies(
     changed
 }
 
-pub(super) fn return_scratch(plan: &CallPlan) -> u32 {
+pub(in crate::post_alloc_opt) fn return_scratch(plan: &CallPlan) -> u32 {
     if !plan.policy.is_aapcs64() {
         return 0;
     }

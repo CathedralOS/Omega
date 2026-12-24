@@ -2,11 +2,13 @@
 // range-guard tests, and rotates test-only loop headers into latch backedges
 // while preserving original Psi edges for later PC-relative patching.
 
-use super::aarch64_decode::{REG_FLAGS, decode_aarch64, match_add_sub_imm64, read_u32_le};
-use super::spill_reload::SuccessorGraph;
-use super::{ForeignSiteSet, is_region_eligible};
 use crate::pgo_layout::ResolvedControls;
 use crate::pgo_layout::branch_flip::{invert_control_alternatives, invert_predicate};
+use crate::post_alloc_opt::aarch64::decode::{
+    REG_FLAGS, decode_aarch64, match_add_sub_imm64, read_u32_le,
+};
+use crate::post_alloc_opt::spill_reload::SuccessorGraph;
+use crate::post_alloc_opt::{ForeignSiteSet, is_region_eligible};
 use machine_code::{
     FunctionFragment, FunctionFragmentBlockSpan as Block, FunctionFragmentBranchEvidence as Branch,
     FunctionFragmentConditionalBranchEvidence as Conditional,
@@ -15,7 +17,10 @@ use machine_code::{
 };
 use target::Architecture;
 
-pub(super) fn fold_tests(fragment: &mut FunctionFragment, successors: &SuccessorGraph) -> bool {
+pub(in crate::post_alloc_opt) fn fold_tests(
+    fragment: &mut FunctionFragment,
+    successors: &SuccessorGraph,
+) -> bool {
     let blocks = &mut fragment.blocks;
     let mut changed = false;
     let mut foreign_sites = ForeignSiteSet::default();
@@ -109,7 +114,7 @@ fn subtract_and_test(
 
 // Bound the lookahead even on empty jump cycles. An unknown instruction,
 // call, conditional use or missing exit leaves the flags live.
-pub(super) fn flags_unused(
+pub(in crate::post_alloc_opt) fn flags_unused(
     blocks: &[Block],
     successors: &SuccessorGraph,
     mut index: usize,
@@ -176,7 +181,7 @@ pub(super) fn flags_unused(
     false
 }
 
-pub(super) fn guard(block: &Block) -> Option<(u32, &Conditional)> {
+pub(in crate::post_alloc_opt) fn guard(block: &Block) -> Option<(u32, &Conditional)> {
     let [.., compare, branch] = block.instructions.as_slice() else {
         return None;
     };
@@ -372,7 +377,7 @@ fn append_counter_test(header: &Block, body: &mut [Row], sites: &ForeignSiteSet)
 /// zero trips. The latch branches directly to the body and falls through to
 /// the adjacent exit. Both paths still take the original unconditional Psi
 /// edge. CBZ and CBNZ leave flags intact, and ordinary CMP reproduces them.
-pub(super) fn rotate_loop_tests(
+pub(in crate::post_alloc_opt) fn rotate_loop_tests(
     fragment: &mut FunctionFragment,
     controls: &mut ResolvedControls<'_>,
     successors: &SuccessorGraph,

@@ -1,4 +1,4 @@
-// 1:1 port of `post_alloc_opt/aarch64_neon.rs`:
+// 1:1 port of `post_alloc_opt/aarch64/neon.rs`:
 // Replace a packed 128-bit vector right shift (`SSHR`/`USHR` across `16B`/`8H`/`4S`/`2D`)
 // followed by a matching wrapping vector `ADD` with `SSRA`/`USRA`, hoisting a trailing
 // wrapping `SUB` `(a + (x >> k)) - b -> (a - b) + (x >> k)` when safe.

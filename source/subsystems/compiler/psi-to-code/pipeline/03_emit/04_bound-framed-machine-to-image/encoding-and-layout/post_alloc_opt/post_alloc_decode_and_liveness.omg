@@ -1,9 +1,9 @@
 /*
 post_alloc_decode_and_liveness.omg:
 1:1 Omega port of:
-- `post_alloc_opt/aarch64_decode.rs` (compact register bitmasks and unsigned-offset
+- `post_alloc_opt/aarch64/decode.rs` (compact register bitmasks and unsigned-offset
   single-register `ldr`/`str` decoder)
-- `post_alloc_opt/x86_decode.rs` (conservative x86-64 ModR/M + instruction decoder
+- `post_alloc_opt/x86/decode.rs` (conservative x86-64 ModR/M + instruction decoder
   with exact `RFLAGS` read/write and `xor r, r` zero-idiom tracking)
 - `post_alloc_opt/post_alloc_opt.rs` (affine backward x86-64 liveness transfer
   and predecessor-indexed live-out worklist)

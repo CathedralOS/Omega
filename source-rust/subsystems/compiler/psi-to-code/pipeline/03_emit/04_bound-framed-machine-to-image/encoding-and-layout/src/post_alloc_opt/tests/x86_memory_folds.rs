@@ -1,4 +1,4 @@
-use super::super::x86_peephole::optimize_x86_64_region;
+use super::super::x86::peephole::optimize_x86_64_region;
 use super::{make_x86_single_block_fragment, optimize_function_fragment};
 use iced_x86::{Decoder, DecoderOptions, Instruction, OpKind, Register};
 use target::Architecture;

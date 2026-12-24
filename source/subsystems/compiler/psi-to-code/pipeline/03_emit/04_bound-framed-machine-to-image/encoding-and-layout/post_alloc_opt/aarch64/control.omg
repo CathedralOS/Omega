@@ -1,4 +1,4 @@
-// 1:1 port of `post_alloc_opt/aarch64_control.rs`:
+// 1:1 port of `post_alloc_opt/aarch64/control.rs`:
 // - `is_guard_compare`: matches AArch64 `CMP` immediate or unshifted register
 //   forms with discarded `XZR`/`WZR` result (`guard`).
 // - `subtract_and_test`: folds `SUB` + matching `CMP` (or `CMP Rd, #0` for

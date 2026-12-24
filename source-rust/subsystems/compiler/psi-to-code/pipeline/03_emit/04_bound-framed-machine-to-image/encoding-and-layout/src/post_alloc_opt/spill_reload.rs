@@ -23,11 +23,11 @@ use selected_instructions::{MachineAlternativeFamily, SelectedBlockId};
 use target::Architecture;
 
 use super::ForeignSiteSet;
-use super::aarch64_decode::{
+use super::aarch64::decode::{
     MemAccess, MemLoc, REG_SP, SingleRegClass, decode_aarch64, match_single_mem_op, read_u32_le,
 };
-use super::x86_decode::decode_x86_64;
-use super::x86_peephole::{VexMemEffect, classify_vex_simd_mem};
+use super::x86::decode::decode_x86_64;
+use super::x86::peephole::{VexMemEffect, classify_vex_simd_mem};
 
 const MAX_REGS: usize = 31;
 const X86_RSP: u8 = 4;
@@ -657,7 +657,7 @@ pub(super) fn promote_loop_invariant_reloads_with_escape(
                     if row.bytes.is_empty() || row.bytes.as_slice() == [0xc5, 0xf8, 0x77] {
                         continue;
                     }
-                    let decoded = super::x86_decode::decode_liveness(&row.bytes);
+                    let decoded = super::x86::decode::decode_liveness(&row.bytes);
                     if decoded.is_barrier {
                         // Allow known pure register-only ops (`cmovcc`, `setcc`, `movsxd`).
                         if let Some(written) = match_x86_64_reg_only_write(&row.bytes) {
@@ -672,7 +672,7 @@ pub(super) fn promote_loop_invariant_reloads_with_escape(
                     }
                     used_gprs |= ((decoded.reads | decoded.writes) as u32) & 0xffff;
                     if let Some(vex_reads) =
-                        super::x86_peephole::decode_vex_simd_gpr_reads(&row.bytes)
+                        super::x86::peephole::decode_vex_simd_gpr_reads(&row.bytes)
                     {
                         used_gprs |= u32::from(vex_reads);
                     }
@@ -877,7 +877,7 @@ fn pure_return_exit_live_in(block: &machine_code::FunctionFragmentBlockSpan) -> 
         if !saw_return || row.bytes.is_empty() {
             continue;
         }
-        let decoded = super::x86_decode::decode_liveness(&row.bytes);
+        let decoded = super::x86::decode::decode_liveness(&row.bytes);
         if decoded.is_barrier {
             return None;
         }
@@ -1494,7 +1494,7 @@ fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeIn
 
     // Register-only BMI2 shifts and copy/ALU spans have known clobbers
     // even when the scheduler keeps their instruction boundaries fixed.
-    let d = super::x86_decode::decode_liveness(bytes);
+    let d = super::x86::decode::decode_liveness(bytes);
     if d.is_barrier {
         match classify_wide_frame_move(bytes).or_else(|| classify_vex_simd_mem(bytes)) {
             Some(VexMemEffect::NoneOrLoad) => return,
@@ -1754,7 +1754,7 @@ fn x86_64_stores_rsp(bytes: &[u8]) -> bool {
 /// `%rsp` into another register or memory (`push rsp`, `xchg` with `rsp`,
 /// `cmovcc` reading `rsp`, `vmovd`/`vmovq xmm, rsp`, BMI2 shifts reading `rsp`).
 fn x86_64_barrier_escapes_rsp(bytes: &[u8]) -> bool {
-    let dl = super::x86_decode::decode_liveness(bytes);
+    let dl = super::x86::decode::decode_liveness(bytes);
     if !dl.is_barrier && (dl.reads & (1u128 << X86_RSP)) != 0 {
         return true;
     }
@@ -1949,7 +1949,7 @@ mod tests {
 
     #[test]
     fn x86_decode_handles_bmi1_not_neg_and_low_byte_store() {
-        use super::super::x86_decode::decode_liveness;
+        use super::super::x86::decode::decode_liveness;
         // `blsr r14, r14`
         let blsr = decode_liveness(&[0xc4, 0xc2, 0x88, 0xf3, 0xce]);
         assert!(!blsr.is_barrier);

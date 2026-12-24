@@ -2,12 +2,12 @@
 //! leaf procedure. Only accept a single memory base, fixed whole-word
 //! transfers, no pointer escape, and no implicit side effects. The borrow
 //! contract supplies the initialized extent and exclusive write access.
-use super::aarch64_decode::{
+use crate::post_alloc_opt::aarch64::decode::{
     PairRegClass, SingleRegClass, encode_ldp_stp, match_signed_offset_pair_op, match_single_mem_op,
     read_u32_le,
 };
-use super::spill_reload::SuccessorGraph;
-use super::{ForeignSiteSet, has_instruction_boundary};
+use crate::post_alloc_opt::spill_reload::SuccessorGraph;
+use crate::post_alloc_opt::{ForeignSiteSet, has_instruction_boundary};
 use calling_conventions::{
     IndirectPointerLocation, MachineRegister::Aarch64X, ValueClass, ValueLocation,
 };
@@ -34,7 +34,7 @@ fn transfers(load: bool, base: u32, fields: &[u32]) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-pub(super) fn promote(
+pub(in crate::post_alloc_opt) fn promote(
     f: &mut FunctionFragment,
     edges: &SuccessorGraph,
     c: &SelectedProgramContracts,
@@ -80,7 +80,7 @@ pub(super) fn promote(
     }
     let base = u32::from(n);
     let count = (byte_size / 8) as usize;
-    let volatile = super::aarch64_arguments::return_scratch(&abi.call_plan);
+    let volatile = crate::post_alloc_opt::aarch64::arguments::return_scratch(&abi.call_plan);
     // Skip empty entry jumps. Require the constant prefix to execute once
     // and dominate every subsequent block, including all returns.
     let pre = f

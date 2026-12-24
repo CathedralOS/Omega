@@ -2,7 +2,7 @@
 // folding (`ldr/str/ldp/stp ..., [base], #imm`), and consecutive post-index
 // vector-stream pairing over straight-line pure regions.
 
-use super::aarch64_decode::{
+use crate::post_alloc_opt::aarch64::decode::{
     MemAccess, MemLoc, PairRegClass, RegMask, decode_aarch64, encode_ldp_stp,
     encode_post_index_pair, encode_post_index_single, gpr_or_sp, gpr_or_zr, match_add_sub_imm64,
     match_signed_offset_pair_op, match_single_mem_op, simd_reg,
@@ -26,14 +26,17 @@ pub(crate) fn may_alias_loc(a: MemLoc, b: MemLoc) -> bool {
                 offset: o2,
                 size: s2,
             },
-        ) if b1 == b2 => {
+        ) => {
+            if b1 != b2 {
+                return true;
+            }
             let a_start = i128::from(o1);
             let a_end = a_start + i128::from(s1);
             let b_start = i128::from(o2);
             let b_end = b_start + i128::from(s2);
             !(a_end <= b_start || b_end <= a_start)
         }
-        _ => true,
+        (MemLoc::Unknown, _) | (_, MemLoc::Unknown) => true,
     }
 }
 
@@ -284,8 +287,8 @@ fn fold_post_index(words: &mut [Option<u32>]) -> bool {
         };
 
         enum Candidate {
-            Single(super::aarch64_decode::SingleMemOp),
-            Pair(super::aarch64_decode::PairMemOp),
+            Single(crate::post_alloc_opt::aarch64::decode::SingleMemOp),
+            Pair(crate::post_alloc_opt::aarch64::decode::PairMemOp),
         }
 
         let candidate = if let Some(op) = match_single_mem_op(w1)

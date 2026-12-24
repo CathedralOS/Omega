@@ -4,8 +4,8 @@
 // load->use and mul/fmla->use stalls while relieving bottleneck execution ports
 // from the unified `MicroarchModel`.
 
-use super::aarch64_decode::{DecodedInsn, MemAccess, MemLoc, gpr_or_sp};
-use super::aarch64_ldpstp::may_alias_loc;
+use super::aarch64::decode::{DecodedInsn, MemAccess, MemLoc, gpr_or_sp};
+use super::aarch64::ldpstp::may_alias_loc;
 use selected_instruction_analyses::simd_cost::{MicroarchModel, PortPressure};
 
 /// Maximum straight-line region length scheduled in one O(N^2) DAG build.
@@ -219,13 +219,13 @@ pub(crate) fn schedule_region(insns: &[DecodedInsn]) -> Option<Vec<usize>> {
 
 fn mem_may_alias_across(a: MemLoc, b: MemLoc, modified_between: u128) -> bool {
     match (a, b) {
-        (MemLoc::BaseOffset { base: b1, .. }, MemLoc::BaseOffset { base: b2, .. }) if b1 == b2 => {
-            if (modified_between & gpr_or_sp(u32::from(b1))) != 0 {
+        (MemLoc::BaseOffset { base: b1, .. }, MemLoc::BaseOffset { base: b2, .. }) => {
+            if b1 != b2 || (modified_between & gpr_or_sp(u32::from(b1))) != 0 {
                 return true;
             }
             may_alias_loc(a, b)
         }
-        _ => true,
+        (MemLoc::Unknown, _) | (_, MemLoc::Unknown) => true,
     }
 }
 

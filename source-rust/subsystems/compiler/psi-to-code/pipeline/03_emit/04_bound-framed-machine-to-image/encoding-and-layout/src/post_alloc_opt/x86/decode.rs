@@ -3,7 +3,7 @@
 // shift, and base+disp load/store forms with exact `RFLAGS` tracking and treats
 // everything else as `DecodedInsn::BARRIER`.
 
-use super::aarch64_decode::{DecodedInsn, MemAccess, MemLoc, REG_FLAGS, RegMask};
+use crate::post_alloc_opt::aarch64::decode::{DecodedInsn, MemAccess, MemLoc, REG_FLAGS, RegMask};
 use selected_instruction_analyses::simd_cost::MicroarchModel;
 use selected_instructions::InstructionSchedulingClass;
 
@@ -13,7 +13,7 @@ const fn x86_gpr(reg: u8) -> RegMask {
 }
 
 /// Track register effects even for spans that must remain scheduling barriers.
-pub(super) fn decode_liveness(bytes: &[u8]) -> DecodedInsn {
+pub(in crate::post_alloc_opt) fn decode_liveness(bytes: &[u8]) -> DecodedInsn {
     // The selector can emit a destructive ALU operation and the copy
     // that initializes its destination as a single span. Compose the
     // effects only for two exactly decoded register instructions.
@@ -151,7 +151,7 @@ fn bmi1_tzcnt(bytes: &[u8]) -> Option<(u8, u8)> {
     Some((source, destination))
 }
 
-pub(super) struct Bmi2Shift {
+pub(in crate::post_alloc_opt) struct Bmi2Shift {
     pub value: u8,
     pub count: u8,
     pub destination: u8,
@@ -159,7 +159,7 @@ pub(super) struct Bmi2Shift {
 
 /// VEX.LZ.0F38.F7 with 66/F3/F2 selects SHLX/SARX/SHRX. With no
 /// mandatory prefix the opcode is BEXTR, which has different flag effects.
-pub(super) fn bmi2_register_shift(bytes: &[u8]) -> Option<Bmi2Shift> {
+pub(in crate::post_alloc_opt) fn bmi2_register_shift(bytes: &[u8]) -> Option<Bmi2Shift> {
     let &[0xc4, map, control, 0xf7, operands] = bytes else {
         return None;
     };

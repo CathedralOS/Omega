@@ -1,8 +1,8 @@
 //! Lower packed affine lane constructors to a broadcast plus an invariant
 //! vector of offsets. Restrict hoisting to small ordinary leaf functions
 //! with spare volatile registers and no indirect control transfers.
-use super::aarch64_decode::{decode_aarch64, gpr_or_zr, read_u32_le, simd_reg};
-use super::{ForeignSiteSet, has_instruction_boundary};
+use crate::post_alloc_opt::aarch64::decode::{decode_aarch64, gpr_or_zr, read_u32_le, simd_reg};
+use crate::post_alloc_opt::{ForeignSiteSet, has_instruction_boundary};
 use machine_code::{
     FunctionFragment, FunctionFragmentBranchEvidence as Branch,
     FunctionFragmentControlProvenance as Control, FunctionFragmentInstructionSpan as Row,
@@ -60,7 +60,7 @@ fn ramp(rows: &[Row]) -> Option<Ramp> {
 
 // Account for GPR-to-vector transfers and shifts not modeled by the
 // scheduler. All other undecoded instructions stop the proof.
-pub(super) fn registers(w: u32) -> Option<(u128, u128)> {
+pub(in crate::post_alloc_opt) fn registers(w: u32) -> Option<(u128, u128)> {
     let d = w & 31;
     let n = (w >> 5) & 31;
     match w & 0xffff_fc00 {
@@ -207,9 +207,9 @@ fn plan(
     Some((eb, ei, hoist, free_gprs))
 }
 
-pub(super) fn fold(
+pub(in crate::post_alloc_opt) fn fold(
     f: &mut FunctionFragment,
-    edges: &super::spill_reload::SuccessorGraph,
+    edges: &crate::post_alloc_opt::spill_reload::SuccessorGraph,
     contracts: Option<&SelectedProgramContracts>,
     vectors: u32,
     frame: Option<&machine_code::FunctionTargetFrameLayout>,
@@ -222,7 +222,7 @@ pub(super) fn fold(
     let Some(abi) = contracts.and_then(|c| c.function_abi(f.machine)) else {
         return false;
     };
-    let gprs = super::aarch64_arguments::return_scratch(&abi.call_plan);
+    let gprs = crate::post_alloc_opt::aarch64::arguments::return_scratch(&abi.call_plan);
     for b in 0..f.blocks.len() {
         for i in 0..f.blocks[b].instructions.len().saturating_sub(6) {
             let Some(r) = ramp(&f.blocks[b].instructions[i..i + 7]) else {
@@ -276,12 +276,19 @@ pub(super) fn fold(
     if let Some((_, _, _, free)) = plan(f, 0, 0, 0, gprs, vectors, writable_gprs, writable_vectors)
     {
         if let Some(frame) = frame
-            && super::aarch64_records::lower(f, edges, frame, gprs, vectors, writable_gprs)
-                .is_some()
+            && crate::post_alloc_opt::aarch64::records::lower(
+                f,
+                edges,
+                frame,
+                gprs,
+                vectors,
+                writable_gprs,
+            )
+            .is_some()
         {
             return true;
         }
-        return super::aarch64_lanes::lower(f, edges, free, vectors);
+        return crate::post_alloc_opt::aarch64::lanes::lower(f, edges, free, vectors);
     }
     false
 }
@@ -294,7 +301,7 @@ fn exchange(
     b: usize,
     i: usize,
     dst: u32,
-    edges: &super::spill_reload::SuccessorGraph,
+    edges: &crate::post_alloc_opt::spill_reload::SuccessorGraph,
     vectors: u32,
 ) -> Option<(usize, u32, u32)> {
     let rows = &f.blocks[b].instructions;
@@ -310,7 +317,7 @@ fn exchange(
             if shift & 0xdfe0_fc00 != 0x4f20_0400 || shift & 31 != result {
                 return None;
             }
-            if !super::aarch64_neon::unused(
+            if !crate::post_alloc_opt::aarch64::neon::unused(
                 &f.blocks,
                 edges,
                 b,
@@ -347,7 +354,7 @@ mod tests {
         .into_iter()
         .enumerate()
         .map(|(i, w)| {
-            super::super::tests::make_row(
+            crate::post_alloc_opt::tests::make_row(
                 i as u32,
                 4 * i as u64,
                 w.to_le_bytes().to_vec(),
@@ -394,13 +401,13 @@ mod tests {
                 instructions,
             }],
         };
-        let add = super::super::tests::make_row(
+        let add = crate::post_alloc_opt::tests::make_row(
             0,
             0,
             0x9100_0400_u32.to_le_bytes().to_vec(),
             Control::None,
         );
-        let ret = super::super::tests::make_row(
+        let ret = crate::post_alloc_opt::tests::make_row(
             1,
             4,
             0xd65f_03c0_u32.to_le_bytes().to_vec(),
@@ -408,7 +415,7 @@ mod tests {
                 psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
             },
         );
-        let trailing = super::super::tests::make_row(
+        let trailing = crate::post_alloc_opt::tests::make_row(
             2,
             8,
             0x9100_0400_u32.to_le_bytes().to_vec(),

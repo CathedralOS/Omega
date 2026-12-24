@@ -1,4 +1,4 @@
-// 1:1 port of `post_alloc_opt/aarch64_arithmetic.rs`:
+// 1:1 port of `post_alloc_opt/aarch64/arithmetic.rs`:
 // Fold adjacent AArch64 physical-register operations before layout.
 // - Elides full-width `MOV Xd, Xd` (`ORR Xd, XZR, Xd`) self-copies while preserving
 //   the preceding producer so `MUL + MOV Xd, Xd + ADD` folds to a single `MADD`
