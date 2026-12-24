@@ -10769,3 +10769,248 @@ public machine test_disjoint_nested_field_write_under_loan_twins()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
 }
+
+// Inline single-use call returning a shared-ref-only aggregate (`Sources`)
+// between `@mutable report` and trailing call args (as in
+// `project_build.omg::run_registered_test_groups` calling `execute(@mutable report, sources(...), ...)`):
+//   mode 0 (positive): `sources(@child.items[..], prod)` where `prod` has shared formal `@Child`, then `finish(@report)` -> ADMITS
+//   mode 1 (negative): `sources(@child.items[..], prod)` where `prod` has mutable formal `@mutable Child` -> REFUSES LOAN_CONFLICT
+//   mode 2 (negative): `sources(...)` result is stored in a local and used again after `finish` while `@mutable child.items[..]` is borrowed -> REFUSES LOAN_CONFLICT
+machine build_inline_shared_ref_agg_call_peel_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |ir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    program.types.pool.lengths[0] = |types|::FixedArrayLength::Literal { value: 4u64 };
+    program.types.pool.length_count = 1u32;
+    let arr_u64_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_ARRAY, |types|::TYPE_U64, 1u32, 0u32);
+    let slice_u64_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
+    let shared_slice_ty: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |types|::TY_KIND_REFERENCE,
+        slice_u64_ty,
+        |types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let mut_slice_ty: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |types|::TY_KIND_REFERENCE,
+        slice_u64_ty,
+        |types|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let report_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 40u32, 0u32, 0u32);
+    let shared_report_ty: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |types|::TY_KIND_REFERENCE,
+        report_ty,
+        |types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let mut_report_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, report_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+    let child_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 41u32, 0u32, 0u32);
+    let shared_child_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, child_ty, |types|::REF_ACCESS_SHARED, 0u32);
+    let mut_child_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, child_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+    let sources_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 42u32, 0u32, 0u32);
+
+    program.types.sym_types[39] = test_type_u16(report_ty);
+    program.types.sym_types[40] = test_type_u16(child_ty);
+    program.types.sym_types[41] = test_type_u16(sources_ty);
+    program.types.sym_types[42] = test_type_u16(|types|::TYPE_U64);
+    program.types.sym_types[43] = test_type_u16(arr_u64_ty);
+    program.types.sym_types[44] = test_type_u16(shared_slice_ty);
+    |ir|::set_record_at(program, 39u64, |ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    |ir|::set_record_at(program, 40u64, |ir|::SourceRecord::Fields { first: 1u32, count: 1u32 });
+    |ir|::set_record_at(program, 41u64, |ir|::SourceRecord::Fields { first: 2u32, count: 1u32 });
+    program.fields[0] = |ir|::SourceField { symbol: 43u32, type_id: |types|::TYPE_U64, .. };
+    program.fields[1] = |ir|::SourceField { symbol: 44u32, type_id: arr_u64_ty, .. };
+    program.fields[2] = |ir|::SourceField { symbol: 45u32, type_id: shared_slice_ty, .. };
+    program.field_count = 3u64;
+
+    // Machine 1: make_sources(items: @[u64], prod: @Child | @mutable Child) -> Sources
+    let prod_formal_ty: u32 = match mode == 1u8 {
+        true -> mut_child_ty,
+        false -> shared_child_ty
+    };
+    let m1_items: u32 = |ir|::append_local(program, 50u32, shared_slice_ty, true, false);
+    let m1_prod: u32 = |ir|::append_local(program, 51u32, prod_formal_ty, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b1);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, shared_slice_ty, m1_items, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, prod_formal_ty, m1_prod, 0u32, 0u64);
+    let m1_ld: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, shared_slice_ty, m1_items, 0u32, 0u64);
+    let m1_a: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(program, m1_ld));
+    let m1_res: u32 = |ir|::append_inst(program, b1, |ir|::OP_STRUCT_INIT, sources_ty, m1_a, 1u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, m1_res, 0u32, 0u32, 0u32);
+
+    // Machine 2: execute(rep: @mutable Report, src: Sources, items: @[u64]) -> u64
+    let m2_rep: u32 = |ir|::append_local(program, 52u32, mut_report_ty, true, false);
+    let m2_src: u32 = |ir|::append_local(program, 53u32, sources_ty, true, false);
+    let m2_items: u32 = |ir|::append_local(program, 54u32, shared_slice_ty, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b2);
+    _ = |ir|::append_inst(program, b2, |ir|::OP_PARAM, mut_report_ty, m2_rep, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b2, |ir|::OP_PARAM, sources_ty, m2_src, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b2, |ir|::OP_PARAM, shared_slice_ty, m2_items, 0u32, 0u64);
+    let m2_z: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, m2_z, 0u32, 0u32, 0u32);
+
+    // Machine 3: finish(rep: @Report | @mutable [u64]) -> u64
+    let m3_ty: u32 = match mode == 2u8 {
+        true -> mut_slice_ty,
+        false -> shared_report_ty
+    };
+    let m3_p: u32 = |ir|::append_local(program, 55u32, m3_ty, true, false);
+    let b3: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b3);
+    _ = |ir|::append_inst(program, b3, |ir|::OP_PARAM, m3_ty, m3_p, 0u32, 0u64);
+    let m3_z: u32 = |ir|::append_inst(program, b3, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b3, |ir|::TERM_RETURN, m3_z, 0u32, 0u32, 0u32);
+
+    // Machine 4: caller(child: @mutable Child, prod: @mutable Child) -> u64
+    let c_child: u32 = |ir|::append_local(program, 56u32, mut_child_ty, true, false);
+    let c_prod: u32 = |ir|::append_local(program, 57u32, mut_child_ty, true, false);
+    let c_rep: u32 = |ir|::append_local(program, 58u32, report_ty, false, true);
+    let c_saved: u32 = |ir|::append_local(program, 59u32, sources_ty, false, false);
+    let b4: u32 = |ir|::append_block(program);
+    |ir|::begin_block_insts(program, b4);
+    _ = |ir|::append_inst(program, b4, |ir|::OP_PARAM, mut_child_ty, c_child, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b4, |ir|::OP_PARAM, mut_child_ty, c_prod, 0u32, 0u64);
+    let v_z0: u32 = |ir|::append_inst(program, b4, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let a_rep0: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(program, v_z0));
+    let v_rep0: u32 = |ir|::append_inst(program, b4, |ir|::OP_STRUCT_INIT, report_ty, a_rep0, 1u32, 0u64);
+    _ = |ir|::append_inst(program, b4, |ir|::OP_STORE_LOCAL, report_ty, c_rep, v_rep0, 0u64);
+
+    let v_rep1: u32 = |ir|::append_inst(program, b4, |ir|::OP_LOAD_LOCAL, report_ty, c_rep, 0u32, 0u64);
+    let v_brep1: u32 = |ir|::append_inst(program, b4, |ir|::OP_BORROW, mut_report_ty, v_rep1, |types|::REF_ACCESS_MUTABLE, 0u64);
+
+    let v_ch1: u32 = |ir|::append_inst(program, b4, |ir|::OP_LOAD_LOCAL, mut_child_ty, c_child, 0u32, 0u64);
+    let v_arr1: u32 = |ir|::append_inst(program, b4, |ir|::OP_FIELD_READ, arr_u64_ty, v_ch1, 0u32, 0u64);
+    let v_c0: u32 = |ir|::append_inst(program, b4, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let v_c4: u32 = |ir|::append_inst(program, b4, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 4u64);
+    let v_win1: u32 = |ir|::append_inst(program, b4, |ir|::OP_COLLECTION_WINDOW, shared_slice_ty, v_arr1, v_c0, v_c4 as u64);
+    let v_prod1: u32 = |ir|::append_inst(program, b4, |ir|::OP_LOAD_LOCAL, mut_child_ty, c_prod, 0u32, 0u64);
+    let a_src: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(program, v_win1) && |ir|::append_arg(program, v_prod1));
+    let v_src: u32 = |ir|::append_inst(program, b4, |ir|::OP_CALL, sources_ty, 1u32, a_src, 2u64);
+
+    let src_arg: u32 = match mode == 2u8 {
+        true -> {
+            _ = |ir|::append_inst(program, b4, |ir|::OP_STORE_LOCAL, sources_ty, c_saved, v_src, 0u64);
+            |ir|::append_inst(program, b4, |ir|::OP_LOAD_LOCAL, sources_ty, c_saved, 0u32, 0u64)
+        },
+        false -> v_src
+    };
+
+    let v_ch2: u32 = |ir|::append_inst(program, b4, |ir|::OP_LOAD_LOCAL, mut_child_ty, c_child, 0u32, 0u64);
+    let v_arr2: u32 = |ir|::append_inst(program, b4, |ir|::OP_FIELD_READ, arr_u64_ty, v_ch2, 0u32, 0u64);
+    let v_c0b: u32 = |ir|::append_inst(program, b4, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let v_c4b: u32 = |ir|::append_inst(program, b4, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 4u64);
+    let v_win2: u32 = |ir|::append_inst(program, b4, |ir|::OP_COLLECTION_WINDOW, shared_slice_ty, v_arr2, v_c0b, v_c4b as u64);
+
+    let a_exec: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(program, v_brep1) && |ir|::append_arg(program, src_arg) && |ir|::append_arg(program, v_win2));
+    _ = |ir|::append_inst(program, b4, |ir|::OP_CALL, |types|::TYPE_U64, 2u32, a_exec, 3u64);
+
+    let fin_arg: u32 = match mode == 2u8 {
+        true -> {
+            let v_ch3: u32 = |ir|::append_inst(program, b4, |ir|::OP_LOAD_LOCAL, mut_child_ty, c_child, 0u32, 0u64);
+            let v_arr3: u32 = |ir|::append_inst(program, b4, |ir|::OP_FIELD_READ, arr_u64_ty, v_ch3, 0u32, 0u64);
+            let v_c0c: u32 = |ir|::append_inst(program, b4, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+            let v_c4c: u32 = |ir|::append_inst(program, b4, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 4u64);
+            |ir|::append_inst(program, b4, |ir|::OP_COLLECTION_WINDOW, mut_slice_ty, v_arr3, v_c0c, v_c4c as u64)
+        },
+        false -> {
+            let v_rep2: u32 = |ir|::append_inst(program, b4, |ir|::OP_LOAD_LOCAL, report_ty, c_rep, 0u32, 0u64);
+            |ir|::append_inst(program, b4, |ir|::OP_BORROW, shared_report_ty, v_rep2, |types|::REF_ACCESS_SHARED, 0u64)
+        }
+    };
+    let a_fin: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(program, fin_arg));
+    let v_ret: u32 = |ir|::append_inst(program, b4, |ir|::OP_CALL, |types|::TYPE_U64, 3u32, a_fin, 1u64);
+    match mode == 2u8 {
+        true -> {
+            let v_sav_end: u32 = |ir|::append_inst(program, b4, |ir|::OP_LOAD_LOCAL, sources_ty, c_saved, 0u32, 0u64);
+            _ = |ir|::append_inst(program, b4, |ir|::OP_FIELD_READ, shared_slice_ty, v_sav_end, 0u32, 0u64);
+        },
+        false -> {}
+    };
+    |ir|::set_block_terminator(program, b4, |ir|::TERM_RETURN, v_ret, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        return_type: sources_ty,
+        entry_block: b1,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 2u32,
+        param_count: 3u32,
+        local_start: 2u32,
+        local_count: 3u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b2,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[2] = |ir|::LoweredMachine {
+        sym_id: 3u32,
+        spec_id: 3u32,
+        param_start: 5u32,
+        param_count: 1u32,
+        local_start: 5u32,
+        local_count: 1u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b3,
+        block_start: 2u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[3] = |ir|::LoweredMachine {
+        sym_id: 4u32,
+        spec_id: 4u32,
+        param_start: 6u32,
+        param_count: 2u32,
+        local_start: 6u32,
+        local_count: 4u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b4,
+        block_start: 3u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 4u32;
+}
+
+public machine test_inline_shared_ref_agg_call_peel_twins()
+    satisfies CaseEnsuresAndCfgTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+
+    build_inline_shared_ref_agg_call_peel_program(@mutable program, 0u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    build_inline_shared_ref_agg_call_peel_program(@mutable program, 1u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
+
+    build_inline_shared_ref_agg_call_peel_program(@mutable program, 2u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
