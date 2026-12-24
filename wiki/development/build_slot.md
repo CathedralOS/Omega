@@ -10,10 +10,9 @@ made it unusable for its owner twice.
 
 | Limit | Scope | How to set it |
 | --- | --- | --- |
-| mbx host ceiling | Every process an mbx command starts, on every agent of the host | Follows the mbx scheduler budget below; nothing else to set |
-| mbx scheduler budget | Every mbx-run Cargo command that shares the mbx cache directory | `scheduler.cpus`, `scheduler.reserve_cpus` in the mbx configuration, or `MBX_SCHEDULER_CPUS`, `MBX_SCHEDULER_RESERVE_CPUS` in the environment |
 | Cargo jobs | One Cargo invocation | `CARGO_BUILD_JOBS`, or `-j N` |
 | Operating-system priority | One process tree | `nice -n 19 <command>`; on Windows, the Idle priority class |
+| Optional `mbx` scheduler & host ceiling | Every `mbx`-run command sharing an `mbx` cache directory | `scheduler.cpus`, `scheduler.reserve_cpus` in `mbx` config, or `MBX_SCHEDULER_CPUS`, `MBX_SCHEDULER_RESERVE_CPUS` |
 
 Job counts are per invocation, so they multiply across agents: four agents at
 six jobs each are twenty-four compilers. The mbx
@@ -27,11 +26,12 @@ other work"; the budget defaults to every logical CPU. Cache hits take no
 permit. `scheduler.priority = "low"` only changes admission order among mbx
 builds.
 
-## The host CPU ceiling
+<a id="the-host-cpu-ceiling"></a>
+## The host CPU ceiling (optional `mbx`)
 
-The pinned mbx (`1.29.2-omega.3` and later, from
-[`mbx-host-ceiling.patch`](../../tools/xtask/mbx/mbx-host-ceiling.patch)) turns that
-budget into a hard ceiling. When `scheduler.cpus` minus `scheduler.reserve_cpus`
+On hosts where the optional pinned `mbx` (`1.29.2-omega.3` and later, from
+[`mbx-host-ceiling.patch`](../../tools/xtask/mbx/mbx-host-ceiling.patch)) is
+configured, that budget becomes a hard ceiling. When `scheduler.cpus` minus `scheduler.reserve_cpus`
 is smaller than the machine, every mbx command that runs work (a Cargo command,
 `exec`, `reserve`, `explain` or `prefetch`) limits itself before it starts
 anything, and Cargo, every `rustc`, test binaries and the programs they spawn
@@ -100,24 +100,22 @@ left the process in its ssh session scope with all 8 CPUs.
 Set the budget before the first build, not after the owner complains. A limit
 the owner states replaces these defaults.
 
-1. Cap the total once per host, in the global mbx configuration:
-   `mbx settings set scheduler.reserve_cpus <cores to leave free>`. Every mbx
-   of every agent on the host reads it, and the host ceiling follows it. That
-   file belongs to the owner: an agent proposes the value and does not write
-   it uninvited.
-2. Leave headroom and never drive the machine to 100%. Without a stated limit,
+1. Leave headroom and never drive the machine to 100%. Without a stated limit,
    reserve at least a quarter of the logical CPUs and keep whole cores free for
    the owner. Do not overcorrect either: a build crawling on a few cores of an
    idle machine wastes it.
-3. Run everything that builds or tests through the pinned mbx. Its ceiling
-   already runs the work at the lowest operating-system priority; a program
-   started outside mbx is outside the ceiling, so run it through `mbx exec` or
-   count it with `mbx reserve --cpus N -- <command>`.
-4. Worker prompts need no thread caps or priority settings once the global
-   setting exists. Until the owner sets it, put `MBX_SCHEDULER_CPUS` in every
-   worker prompt: a subagent does not inherit the coordinator's shell
-   environment.
-5. After an unexplained restart or killed processes, suspect the agents' own
+2. With standard `cargo`, bound parallelism with `CARGO_BUILD_JOBS` / `-j N`
+   and run background builds at low OS priority (`nice -n 19` on POSIX, Idle
+   priority class on Windows).
+3. On hosts using the optional `mbx` wrapper, cap the total once per host in
+   the global `mbx` configuration:
+   `mbx settings set scheduler.reserve_cpus <cores to leave free>`. Every `mbx`
+   of every agent on the host reads it, and the host ceiling follows it. That
+   file belongs to the owner: an agent proposes the value and does not write it
+   uninvited. Run non-Cargo work under `mbx exec` or
+   `mbx reserve --cpus N -- <command>`, or pass `MBX_SCHEDULER_CPUS` in worker
+   prompts until a global setting exists.
+4. After an unexplained restart or killed processes, suspect the agents' own
    load before restarting the same work.
 
 Earlier, on a 24-CPU Windows host (i9-12900K, mbx 1.29.2, 2026-11-09), agents
@@ -215,5 +213,5 @@ Docs-only changes need no compiler build.
 ## Diagnostics don't queue with chains
 
 A compile-error or red-test repair is a minutes-scale check-edit-check loop.
-Keep those checks to one crate (`mbx check -p <crate>`) and inside the same
+Keep those checks to one crate (`cargo check -p <crate>`) and inside the same
 budget; under memory or CPU pressure, drop diagnostic work before the chain.
