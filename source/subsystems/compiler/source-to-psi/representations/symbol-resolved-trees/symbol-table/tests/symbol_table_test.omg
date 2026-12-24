@@ -513,6 +513,26 @@ public machine test_indexed_symbol_chains_and_rebuild_parity(
     // At fn_scope: sees newest local x_after_blk_b.
     require_true(|side|::live_binding(@table, fn_scope, x_name) == x_after_blk_b);
 
+    // `LANG-15`: const generic value binders participate in live_binding conflict
+    // checks across ancestor block scopes, while type generic binders do not.
+    let n_name: u32 = |side|::intern_name(@mutable table.names, "N");
+    let t_name: u32 = |side|::intern_name(@mutable table.names, "T");
+    let g_fn: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_MACHINE, |side|::ROOT_SYMBOL, fn_name, true, 5u32, 0u64, 0u64);
+    let n_const: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_GENERIC_PARAM, g_fn, n_name, false, 0u32, 0u64, 0u64);
+    let t_type: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_GENERIC_PARAM, g_fn, t_name, false, 1u32, 0u64, 0u64);
+    match n_const > 0u32 && (n_const as u64) <= table.parameter_role.length && t_type > 0u32 && (t_type as u64) <= table.parameter_role.length {
+        true -> {
+            table.parameter_role[(n_const - 1u32) as u64] = |side|::PARAMETER_VALUE;
+            table.parameter_role[(t_type - 1u32) as u64] = |side|::PARAMETER_TYPE;
+        },
+        false -> require_true(false)
+    };
+    let g_blk: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_BLOCK_SCOPE, g_fn, 0u32, false, 0u32, 0u64, 0u64);
+    require_true(|side|::live_binding(@table, g_fn, n_name) == n_const);
+    require_true(|side|::live_binding(@table, g_blk, n_name) == n_const);
+    require_true(|side|::live_binding(@table, g_fn, t_name) == |side|::SYMBOL_NONE);
+    require_true(|side|::live_binding(@table, g_blk, t_name) == |side|::SYMBOL_NONE);
+
     // Negative twin: truncating symbol_count and names.count invalidates the
     // hash index; fallback scan and post-sync indexed lookups must agree exactly.
     let saved_syms: u32 = x_local_a;
