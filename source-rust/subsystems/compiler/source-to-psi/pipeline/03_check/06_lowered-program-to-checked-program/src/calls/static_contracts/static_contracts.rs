@@ -230,10 +230,10 @@ pub(crate) fn requirement_declarations(
                 .machine(id)
                 .ok_or_else(|| fault(id, "abstract declaration names no exact machine"))?;
             let header = &instance.header;
-            if module
+            if !module
                 .identities
                 .text(instance.member)
-                .is_none_or(str::is_empty)
+                .is_some_and(|text| !text.is_empty())
             {
                 return Err(fault(
                     id,
@@ -1099,10 +1099,10 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
                         || elaboration.machines.get(instance.machine) != Some(&instance.signature)
                         || elaboration.value_arguments.get(instance.machine)
                             != Some(&instance.arguments)
-                        || elaboration
+                        || !elaboration
                             .module
                             .machine(instance.machine)
-                            .is_none_or(|machine| !machine.blocks.is_empty())
+                            .is_some_and(|machine| machine.blocks.is_empty())
                     {
                         return Err(fault(
                             site,
@@ -1691,9 +1691,9 @@ pub(crate) fn publish(elaboration: &mut Elaboration) -> Checked<()> {
             .declaration
             .as_ref()
             .ok_or_else(|| fault(id, "static provider body lost its checked declaration"))?;
-        if identities
+        if !identities
             .text(source.declaration.identity())
-            .is_none_or(|identity| identity.is_empty())
+            .is_some_and(|identity| !identity.is_empty())
             || source.source_requirement.is_empty()
             || source.source_candidate.is_empty()
             || source.provider_identity.is_empty()

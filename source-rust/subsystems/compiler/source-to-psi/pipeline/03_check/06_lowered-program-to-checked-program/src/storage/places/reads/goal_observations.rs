@@ -354,7 +354,7 @@ impl Held<'_, '_> {
                     .map_or(ProgramPoint::BlockEntry(self.block), |previous| {
                         ProgramPoint::AfterOperation(block.operations[previous].id)
                     });
-                if written_index.is_none_or(|index| index == observed_index) {
+                if !written_index.is_some_and(|index| index != observed_index) {
                     alternatives.push(ScalarTerm::value(value, scalar_type));
                     if written_index.is_some()
                         && selected.segments.iter().all(|segment| {

@@ -224,7 +224,7 @@ pub(super) fn next_expansion(
             (false, false) => Expands::Left,
         };
         let count = summands(arena, law, expands, term);
-        if count.is_none_or(|count| count > index_expansion_terms) {
+        if !count.is_some_and(|count| count <= index_expansion_terms) {
             return Err(SearchError::Budget(BudgetLimit::IndexExpansionTerms {
                 limit: index_expansion_terms,
                 summands: count,

@@ -354,10 +354,10 @@ impl Graph {
                 edge,
                 action_ordinal,
             } => {
-                if self
+                if !self
                     .cleanup_counts
                     .get(index(edge.get()))
-                    .is_none_or(|count| action_ordinal >= *count)
+                    .is_some_and(|count| action_ordinal < *count)
                 {
                     return Err(self.refuse(Construct::Edge(edge)));
                 }

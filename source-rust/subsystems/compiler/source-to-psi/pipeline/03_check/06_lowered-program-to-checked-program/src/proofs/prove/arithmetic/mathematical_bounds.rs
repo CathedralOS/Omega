@@ -378,7 +378,7 @@ impl Prover<'_> {
                     for &v in [v1, v2] {
                         if self.bound_facts().tracks_value(v) {
                             let len = self.bound_facts().value_facts(v).len();
-                            if best.is_none_or(|(_, best_len)| len < best_len) {
+                            if !best.is_some_and(|(_, best_len)| len >= best_len) {
                                 best = Some((v, len));
                             }
                         }
@@ -400,7 +400,7 @@ impl Prover<'_> {
                     for &v in [v1, v2] {
                         if self.bound_facts().tracks_value(v) {
                             let len = self.bound_facts().value_facts(v).len();
-                            if best.is_none_or(|(_, best_len)| len < best_len) {
+                            if !best.is_some_and(|(_, best_len)| len >= best_len) {
                                 best = Some((v, len));
                             }
                         }
@@ -427,7 +427,7 @@ impl Prover<'_> {
                 continue;
             }
             let count = self.bound_facts().value_facts(value).len();
-            if best.is_none_or(|(_, best_len)| count < best_len) {
+            if !best.is_some_and(|(_, best_len)| count >= best_len) {
                 best = Some((value, count));
             }
         }

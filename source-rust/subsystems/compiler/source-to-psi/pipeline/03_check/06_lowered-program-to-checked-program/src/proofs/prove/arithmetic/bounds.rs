@@ -1160,10 +1160,9 @@ impl<'a> Prover<'a> {
                     None
                 };
                 let endpoint = adjacent.as_ref().unwrap_or(&literal).clone();
-                if best_arm
-                    .as_ref()
-                    .is_none_or(|prev| direction.prefers(endpoint.compare(integer, &prev.endpoint)))
-                {
+                if !best_arm.as_ref().is_some_and(|prev| {
+                    !direction.prefers(endpoint.compare(integer, &prev.endpoint))
+                }) {
                     best_arm = Some(ArmMatch {
                         arm,
                         path,
@@ -1178,9 +1177,9 @@ impl<'a> Prover<'a> {
                 }
             }
             let arm_match = best_arm?;
-            if worst
+            if !worst
                 .as_ref()
-                .is_none_or(|w| direction.prefers(w.compare(integer, &arm_match.endpoint)))
+                .is_some_and(|w| !direction.prefers(w.compare(integer, &arm_match.endpoint)))
             {
                 worst = Some(arm_match.endpoint.clone());
             }
@@ -1674,9 +1673,9 @@ impl<'a> Prover<'a> {
         {
             let zero = BoundLiteral::from(integer.zero());
             if let Some(one) = zero.stepped(integer, direction)
-                && best
+                && !best
                     .as_ref()
-                    .is_none_or(|bound| direction.prefers(one.compare(integer, &bound.literal)))
+                    .is_some_and(|bound| !direction.prefers(one.compare(integer, &bound.literal)))
                 && let Some(origin) = zero.scalar(integer)
                 && let Some(proof) =
                     self.positive_difference(&Proposition::LessThan(origin, subject.clone()))
@@ -2070,7 +2069,7 @@ impl<'a> Prover<'a> {
             } else {
                 literal
             };
-            current.is_none_or(|current| direction.prefers(literal.compare(integer, current)))
+            !current.is_some_and(|current| !direction.prefers(literal.compare(integer, current)))
         };
         let step_strict = |literal: BoundLiteral, proof: ProofNode| {
             let adjacent = if matches!(proof.conclusion, Proposition::LessThan(..)) {

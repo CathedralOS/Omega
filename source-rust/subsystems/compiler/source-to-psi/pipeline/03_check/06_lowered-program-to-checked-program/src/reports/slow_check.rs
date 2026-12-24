@@ -576,9 +576,9 @@ fn report_stalls(inner: &MonitorInner) {
         let mut lines = Vec::new();
         for entry in &mut state.in_flight {
             let elapsed = now.saturating_duration_since(entry.started);
-            let due = entry
+            let due = !entry
                 .last_reported
-                .is_none_or(|last| now.saturating_duration_since(last) >= inner.threshold);
+                .is_some_and(|last| now.saturating_duration_since(last) < inner.threshold);
             if elapsed >= inner.threshold && due {
                 entry.last_reported = Some(now);
                 let label = inner.format_machine(entry.machine);
@@ -593,9 +593,9 @@ fn report_stalls(inner: &MonitorInner) {
         }
         if lines.is_empty() {
             let elapsed = now.saturating_duration_since(state.phase_started);
-            let due = state
+            let due = !state
                 .phase_last_reported
-                .is_none_or(|last| now.saturating_duration_since(last) >= inner.threshold);
+                .is_some_and(|last| now.saturating_duration_since(last) < inner.threshold);
             if elapsed >= inner.threshold && due {
                 state.phase_last_reported = Some(now);
                 lines.push(format!(

@@ -494,8 +494,8 @@ impl<'a> super::super::Storage<'a> {
                 };
                 let surviving_at = life.surviving.get(at);
                 let authorized_at = life.authorized.get(at);
-                if surviving_at.is_none_or(|set| set.is_empty())
-                    && authorized_at.is_none_or(|set| set.is_empty())
+                if !surviving_at.is_some_and(|set| !set.is_empty())
+                    && !authorized_at.is_some_and(|set| !set.is_empty())
                 {
                     continue;
                 }

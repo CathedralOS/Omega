@@ -171,7 +171,7 @@ impl Prover<'_> {
                     true
                 } else {
                     within_rules(definition)
-                        && axiom.is_none_or(|axiom| self.reaches(axiom, definition))
+                        && !axiom.is_some_and(|axiom| !self.reaches(axiom, definition))
                 };
                 if !reached_op {
                     if self.is_landed_literal(value) {

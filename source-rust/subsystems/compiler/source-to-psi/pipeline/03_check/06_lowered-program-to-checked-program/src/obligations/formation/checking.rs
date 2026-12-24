@@ -164,10 +164,10 @@ pub(crate) fn module(
                 detail,
             )
         };
-        if module
+        if !module
             .identities
             .text(definition.declaration)
-            .is_none_or(str::is_empty)
+            .is_some_and(|text| !text.is_empty())
         {
             return Err(invalid(
                 "mathematical predicate has no exact declaration identity",
@@ -370,9 +370,9 @@ fn lookup_unique_declaration<'types>(
     };
     let row = *declarations.get(position)?;
     (row.id == id
-        && declarations
+        && !declarations
             .get(position + 1)
-            .is_none_or(|next| next.id != id))
+            .is_some_and(|next| next.id == id))
     .then_some(row)
 }
 

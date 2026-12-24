@@ -706,7 +706,7 @@ impl Instantiation {
                     storage: actual_storage,
                 },
             ) if scalar_type == actual
-                && storage.zip(actual_storage).is_none_or(|(a, b)| a == b) =>
+                && !storage.zip(actual_storage).is_some_and(|(a, b)| a != b) =>
             {
                 *known = TypeArgument::Scalar {
                     scalar_type,

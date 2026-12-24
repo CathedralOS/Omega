@@ -807,14 +807,14 @@ impl<'a> Storage<'a> {
                         terminal_semantics::PackedArrayRole::Input
                     };
                     if argument.access != StructuralAccess::SharedBorrow
-                        || self.projection_type(&place, concerns).is_none_or(|ty| {
+                        || !self.projection_type(&place, concerns).is_some_and(|ty| {
                             terminal_semantics::packed_integer_array_type(
                                 self.type_index,
                                 ty,
                                 *primitive,
                                 role,
                             )
-                            .is_none()
+                            .is_some()
                         })
                     {
                         return Err(self.foreign(
@@ -856,14 +856,14 @@ impl<'a> Storage<'a> {
                 ] {
                     let place = self.argument(argument, concerns)?;
                     if argument.access != StructuralAccess::SharedBorrow
-                        || self.projection_type(&place, concerns).is_none_or(|ty| {
+                        || !self.projection_type(&place, concerns).is_some_and(|ty| {
                             terminal_semantics::packed_float_binary_operand_type(
                                 self.type_index,
                                 ty,
                                 *primitive,
                                 role,
                             )
-                            .is_none()
+                            .is_some()
                         })
                     {
                         return Err(self.foreign(
@@ -899,14 +899,14 @@ impl<'a> Storage<'a> {
                 }
                 let place = self.argument(source, concerns)?;
                 if source.access != StructuralAccess::SharedBorrow
-                    || self.projection_type(&place, concerns).is_none_or(|ty| {
+                    || !self.projection_type(&place, concerns).is_some_and(|ty| {
                         terminal_semantics::packed_float_unary_operand_type(
                             self.type_index,
                             ty,
                             *primitive,
                             PackedFloatRole::FirstInput,
                         )
-                        .is_none()
+                        .is_some()
                     })
                 {
                     return Err(self.foreign(
@@ -951,14 +951,14 @@ impl<'a> Storage<'a> {
                 ] {
                     let place = self.argument(argument, concerns)?;
                     if argument.access != StructuralAccess::SharedBorrow
-                        || self.projection_type(&place, concerns).is_none_or(|ty| {
+                        || !self.projection_type(&place, concerns).is_some_and(|ty| {
                             terminal_semantics::packed_integer_ternary_array_type(
                                 self.types.iter(),
                                 ty,
                                 *primitive,
                                 role,
                             )
-                            .is_none()
+                            .is_some()
                         })
                     {
                         return Err(self.foreign(
@@ -1002,14 +1002,14 @@ impl<'a> Storage<'a> {
                 ] {
                     let place = self.argument(argument, concerns)?;
                     if argument.access != StructuralAccess::SharedBorrow
-                        || self.projection_type(&place, concerns).is_none_or(|ty| {
+                        || !self.projection_type(&place, concerns).is_some_and(|ty| {
                             terminal_semantics::packed_float_ternary_operand_type(
                                 self.type_index,
                                 ty,
                                 *primitive,
                                 role,
                             )
-                            .is_none()
+                            .is_some()
                         })
                     {
                         return Err(self.foreign(

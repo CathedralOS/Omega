@@ -480,11 +480,11 @@ impl<'a> Storage<'a> {
                 .content_entry_claims
                 .iter()
                 .any(|claim| claim.input.root == argument.place)
-            && self
+            && !self
                 .lowered
                 .producing_operation(argument.place)
-                .is_none_or(|(operation, _)| {
-                    operation.result.as_structural().is_some_and(|result| {
+                .is_some_and(|(operation, _)| {
+                    !operation.result.as_structural().is_some_and(|result| {
                         result.claims.is_empty() && result.qualification_establishments.is_empty()
                     })
                 });
@@ -1186,8 +1186,8 @@ impl<'a> Storage<'a> {
         use terminal_psi::control_flow::ByteSequenceOperand;
         let concerns = Construct::Operation(operation.id);
         let operands = self.byte_observation_operands(operation)?;
-        if operation.result.scalar_ref().is_none_or(|result| {
-            result.scalar_type != ScalarType::Boolean || result.qualifications != Default::default()
+        if !operation.result.scalar_ref().is_some_and(|result| {
+            result.scalar_type == ScalarType::Boolean && result.qualifications == Default::default()
         }) {
             return Err(self.foreign(concerns, "a byte observation must produce a plain bool"));
         }
@@ -1624,11 +1624,11 @@ impl<'a> Storage<'a> {
                     StructuralTypeShape::ElementView {
                         element: selected,
                         access: declared,
-                    } if Some(*selected) == element && declared.is_none_or(|declared| access.admits_referent(declared))
+                    } if Some(*selected) == element && !declared.is_some_and(|declared| !access.admits_referent(declared))
                 )
             } else {
                 matches!(shape, StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView { access: declared })
-                    if declared.is_none_or(|declared| access.admits_referent(declared)))
+                    if !declared.is_some_and(|declared| !access.admits_referent(declared)))
             }
         };
         if !is_descriptor(&selected)
@@ -1717,7 +1717,7 @@ impl<'a> Storage<'a> {
                         element,
                         access: declared,
                     } if typed || access == StructuralAccess::SharedBorrow => {
-                        declared.is_none_or(|available| access.admits_referent(available))
+                        !declared.is_some_and(|available| !access.admits_referent(available))
                             && (converted == Some(*element)
                                 || self.view_arrives_with_element(source, *element, concerns)?)
                     }
@@ -2188,11 +2188,11 @@ impl<'a> Storage<'a> {
                     StructuralTypeShape::ElementView {
                         element: selected,
                         access: declared,
-                    } if Some(*selected) == element && declared.is_none_or(|declared| access.admits_referent(declared))
+                    } if Some(*selected) == element && !declared.is_some_and(|declared| !access.admits_referent(declared))
                 )
             } else {
                 matches!(shape, StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView { access: declared })
-                    if declared.is_none_or(|declared| access.admits_referent(declared)))
+                    if !declared.is_some_and(|declared| !access.admits_referent(declared)))
             }
         };
         if !matching_element

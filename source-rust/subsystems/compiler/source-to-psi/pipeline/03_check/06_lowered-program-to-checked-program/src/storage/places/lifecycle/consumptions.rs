@@ -668,13 +668,13 @@ impl<'a> Storage<'a> {
     ) -> bool {
         let implies_broken = |id: semantic_vocabulary::StructuralDomainId| {
             id == broken_domain
-                || self
+                || !self
                     .module
                     .structural_domain(id)
                     .and_then(|row| {
                         row.required_domain_closure(&self.module.types.structural_domains)
                     })
-                    .is_none_or(|closure| closure.iter().any(|node| node.id == broken_domain))
+                    .is_some_and(|closure| closure.iter().all(|node| node.id != broken_domain))
         };
         formal.qualifications.iter().copied().any(implies_broken)
             || formal

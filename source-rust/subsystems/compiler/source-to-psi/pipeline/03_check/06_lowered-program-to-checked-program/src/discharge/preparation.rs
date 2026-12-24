@@ -131,10 +131,10 @@ impl MachineStructure {
             types
                 .iter()
                 .filter(|(value, _)| {
-                    tables
+                    !tables
                         .values
                         .get(*value)
-                        .is_none_or(|row| row.rigid.is_none())
+                        .is_some_and(|row| row.rigid.is_some())
                 })
                 .map(|(value, scalar_type)| (value, *scalar_type)),
             lowered

@@ -580,10 +580,10 @@ impl<'a> Storage<'a> {
                         }
                 }
                 loans::ExternalReferent::Provider => {
-                    crossing.is_none_or(|crossing| {
+                    !crossing.is_some_and(|crossing| {
                         original.segments[..crossing]
                             .iter()
-                            .all(|step| matches!(step, Segment::Field(_)))
+                            .any(|step| !matches!(step, Segment::Field(_)))
                     }) && tail.iter().all(|step| {
                         matches!(
                             step,
@@ -1071,7 +1071,7 @@ impl<'a> Storage<'a> {
                     let end =
                         observations.partition_point(|observation| observation.position <= up_to);
                     if let Some(observation) = end.checked_sub(1).map(|last| &observations[last])
-                        && last.is_none_or(|(_, row)| row.position < observation.position)
+                        && !last.is_some_and(|(_, row)| row.position >= observation.position)
                         && !budget.crossed_entries.is_crossed(index(block.get()))
                         && self.read_is_current(observation, block, budget.used, concerns)?
                     {
@@ -1091,7 +1091,7 @@ impl<'a> Storage<'a> {
                     let end = established_uses.partition_point(|point| *point <= (block, up_to));
                     if let Some(&(owner, position)) = established_uses[..end].last()
                         && owner == block
-                        && last.is_none_or(|(_, row)| row.position <= position)
+                        && !last.is_some_and(|(_, row)| row.position > position)
                     {
                         budget.add_supply(destination, Supply::Direct(Reached::Closed));
                         continue;

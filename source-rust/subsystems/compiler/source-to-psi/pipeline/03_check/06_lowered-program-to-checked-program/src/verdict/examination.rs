@@ -893,9 +893,9 @@ pub(super) fn conclude(
                 let first = providers.partition_point(|(boundary, _)| *boundary < slot);
                 if let Some((boundary, candidate)) = providers.get(first)
                     && *boundary == slot
-                    && providers
+                    && !providers
                         .get(first + 1)
-                        .is_none_or(|(next, _)| *next != slot)
+                        .is_some_and(|(next, _)| *next == slot)
                 {
                     return Some(TokenCall::Local(*candidate));
                 }

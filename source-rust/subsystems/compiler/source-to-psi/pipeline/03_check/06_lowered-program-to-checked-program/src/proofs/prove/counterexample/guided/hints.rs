@@ -478,8 +478,8 @@ impl Prover<'_> {
     }
 
     pub(super) fn is_assignable_structural_read_target(&self, id: ValueId) -> bool {
-        self.definition_rhs(id).is_none_or(|rhs| {
-            matches!(
+        !self.definition_rhs(id).is_some_and(|rhs| {
+            !matches!(
                 rhs,
                 ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
             )

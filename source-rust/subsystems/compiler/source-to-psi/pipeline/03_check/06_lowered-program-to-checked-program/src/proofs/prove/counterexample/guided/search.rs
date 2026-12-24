@@ -99,10 +99,10 @@ impl Prover<'_> {
         models: &mut [Option<semantic_vocabulary::IntegerValue>; 2],
     ) {
         let needs_low = weakest_lower.is_some_and(|c| {
-            models[0].is_none_or(|v| integer.compare(c, v) != Some(Ordering::Greater))
+            !models[0].is_some_and(|v| integer.compare(c, v) == Some(Ordering::Greater))
         });
         let needs_high = weakest_upper.is_some_and(|c| {
-            models[1].is_none_or(|v| integer.compare(c, v) != Some(Ordering::Less))
+            !models[1].is_some_and(|v| integer.compare(c, v) == Some(Ordering::Less))
         });
         if !needs_low && !needs_high {
             return;
@@ -137,10 +137,11 @@ impl Prover<'_> {
         let record_model =
             |found: semantic_vocabulary::IntegerValue,
              models: &mut [Option<semantic_vocabulary::IntegerValue>; 2]| {
-                if models[0].is_none_or(|v| integer.compare(found, v) == Some(Ordering::Less)) {
+                if !models[0].is_some_and(|v| integer.compare(found, v) != Some(Ordering::Less)) {
                     models[0] = Some(found);
                 }
-                if models[1].is_none_or(|v| integer.compare(found, v) == Some(Ordering::Greater)) {
+                if !models[1].is_some_and(|v| integer.compare(found, v) != Some(Ordering::Greater))
+                {
                     models[1] = Some(found);
                 }
             };
@@ -180,13 +181,13 @@ impl Prover<'_> {
         let subject = ScalarTerm::value(id, ScalarType::Integer(integer));
         let mut targets: Vec<(bool, Proposition)> = Vec::with_capacity(2);
         if let Some(first) = weakest_lower
-            && models[0].is_none_or(|v| integer.compare(first, v) != Some(Ordering::Greater))
+            && !models[0].is_some_and(|v| integer.compare(first, v) == Some(Ordering::Greater))
             && let Ok(lit) = ScalarTerm::integer(integer, first)
         {
             targets.push((false, Proposition::LessThan(subject.clone(), lit)));
         }
         if let Some(last) = weakest_upper
-            && models[1].is_none_or(|v| integer.compare(last, v) != Some(Ordering::Less))
+            && !models[1].is_some_and(|v| integer.compare(last, v) == Some(Ordering::Less))
             && let Ok(lit) = ScalarTerm::integer(integer, last)
         {
             targets.push((true, Proposition::LessThan(lit, subject)));

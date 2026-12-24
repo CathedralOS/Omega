@@ -600,7 +600,7 @@ impl Direction {
     /// frame to it (`checking_required_floor` overflows otherwise).
     #[inline(always)]
     fn improves(self, integer: IntegerType, next: &Bound, best: Option<&Bound>) -> bool {
-        best.is_none_or(|best| self.prefers(next.literal.compare(integer, &best.literal)))
+        !best.is_some_and(|best| !self.prefers(next.literal.compare(integer, &best.literal)))
     }
 
     /// The tighter of two bounds in this direction, `best` on a tie.
@@ -2013,8 +2013,8 @@ impl<'a> Prover<'a> {
                 .copied()
                 .filter(|&candidate| {
                     integer.compare(candidate, minimum) != Some(Ordering::Equal)
-                        && lower.is_none_or(|current| {
-                            integer.compare(candidate, current) == Some(Ordering::Greater)
+                        && !lower.is_some_and(|current| {
+                            integer.compare(candidate, current) != Some(Ordering::Greater)
                         })
                         && !models
                             .iter()
@@ -2055,8 +2055,8 @@ impl<'a> Prover<'a> {
                 .copied()
                 .filter(|&candidate| {
                     integer.compare(candidate, maximum) != Some(Ordering::Equal)
-                        && upper.is_none_or(|current| {
-                            integer.compare(candidate, current) == Some(Ordering::Less)
+                        && !upper.is_some_and(|current| {
+                            integer.compare(candidate, current) != Some(Ordering::Less)
                         })
                         && !models
                             .iter()

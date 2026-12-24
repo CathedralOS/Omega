@@ -416,9 +416,10 @@ pub(crate) fn form(
             .rank_values(first.values)
             .ok_or_else(|| foreign(machine.id, "ranking has no complete nonempty carrier tuple"))?;
         if signature.iter().any(|rank| {
-            rank.integer_type
+            !rank
+                .integer_type
                 .width()
-                .is_none_or(|width| matches!(width, semantic_vocabulary::IntegerWidth::Bits(0)))
+                .is_some_and(|width| !matches!(width, semantic_vocabulary::IntegerWidth::Bits(0)))
         }) {
             return Err(foreign(
                 machine.id,
@@ -1243,8 +1244,8 @@ struct Normalize<'a> {
 
 impl Normalize<'_> {
     fn typed(&self, rank: TerminalIntegerRankValue) -> Checked<()> {
-        if self.tables.values.get(rank.value).is_none_or(|row| {
-            row.rigid.is_some() || row.scalar_type != ScalarType::Integer(rank.integer_type)
+        if !self.tables.values.get(rank.value).is_some_and(|row| {
+            row.rigid.is_none() && row.scalar_type == ScalarType::Integer(rank.integer_type)
         }) {
             return Err(foreign(
                 self.machine.id,
