@@ -128,10 +128,14 @@ machine supported_boolean_operation(
                 rhs == |tside|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, lhs),
                 float_scalar(typed, lhs) && float_scalar(typed, rhs) -> lhs == rhs && (equality || order),
                 lhs == |tside|::TYPE_UNTYPED_INT ->
-                    local_integer(typed, rhs) || rhs == |tside|::TYPE_UNTYPED_INT || |tside|::type_kind(@typed.pool, rhs) == |tside|::TY_KIND_GENERIC_PARAM,
-                rhs == |tside|::TYPE_UNTYPED_INT -> local_integer(typed, lhs) || |tside|::type_kind(@typed.pool, lhs) == |tside|::TY_KIND_GENERIC_PARAM,
+                    local_integer(typed, rhs) || rhs == |tside|::TYPE_UNTYPED_INT || |tside|::type_kind(@typed.pool, rhs) == |tside|::TY_KIND_GENERIC_PARAM
+                        || |tside|::type_kind(@typed.pool, rhs) == |tside|::TY_KIND_MATHEMATICAL_INTEGER,
+                rhs == |tside|::TYPE_UNTYPED_INT ->
+                    local_integer(typed, lhs) || |tside|::type_kind(@typed.pool, lhs) == |tside|::TY_KIND_GENERIC_PARAM || |tside|::type_kind(@typed.pool, lhs) == |tside|::TY_KIND_MATHEMATICAL_INTEGER,
                 |tside|::type_kind(@typed.pool, lhs) == |tside|::TY_KIND_GENERIC_PARAM || |tside|::type_kind(@typed.pool, rhs) == |tside|::TY_KIND_GENERIC_PARAM ->
                     equality || order,
+                |tside|::type_kind(@typed.pool, lhs) == |tside|::TY_KIND_MATHEMATICAL_INTEGER || |tside|::type_kind(@typed.pool, rhs) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
+                    (equality || order) && |tside|::type_kind(@typed.pool, lhs) == |tside|::type_kind(@typed.pool, rhs),
                 // Comparisons preserve each operand's width. Arithmetic requires one carrier.
                 _ -> local_integer(typed, lhs) && local_integer(typed, rhs)
             }

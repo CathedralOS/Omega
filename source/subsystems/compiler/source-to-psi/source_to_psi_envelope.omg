@@ -2084,7 +2084,12 @@ machine supported_default(
                     local.defaulted == |lpir|::can_zero_record(@workspace.lowered, element),
                 !local.defaulted -> false,
                 kind == |tside|::TY_KIND_DATA -> |lpir|::can_zero_record(@workspace.lowered, element),
-                kind == |tside|::TY_KIND_ARRAY -> |application|::fixed_nested_scalar_array(@workspace.typed, ty),
+                kind == |tside|::TY_KIND_ARRAY ->
+                    |application|::fixed_nested_scalar_array(@workspace.typed, ty) || (|tside|::array_length(@workspace.typed.pool, ty) in |tside|::FixedArrayLength::Literal
+                        && |tside|::type_kind(@workspace.typed.pool, element) == |tside|::TY_KIND_DATA && |lpir|::can_zero_record(
+                        @workspace.lowered,
+                        |tside|::type_data_a(@workspace.typed.pool, element)
+                    )),
                 _ -> |application|::local_scalar(@workspace.typed, ty)
             }
         }
@@ -2632,7 +2637,9 @@ machine supported_expressions(
                     match {
                         result == |tside|::TYPE_NONE -> callable_alias_clause_fact(roots, index, expression),
                         |application|::boolean(typed, result) -> |application|::supported_boolean_operation(typed, expression),
-                        _ -> |application|::local_integer(typed, result) || |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_GENERIC_PARAM
+                        _ ->
+                            |application|::local_integer(typed, result) || |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_GENERIC_PARAM
+                                || |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_MATHEMATICAL_INTEGER
                     }
                 },
                 |values|::ExpressionNode::Unary { expression } ->

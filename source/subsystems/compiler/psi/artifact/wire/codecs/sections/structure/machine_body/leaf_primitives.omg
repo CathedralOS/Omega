@@ -749,10 +749,22 @@ public machine skip_structural_path(
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
+    mutable empty: [|evidence|::GoalLink; 1];
+    read_structural_path(reader, bytes, keys, sites, 0, @mutable empty[..0])
+}
+
+public machine read_structural_path(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
+) -> u8 {
     let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
     match segment_count.status != |codec|::CODEC_OK {
         true -> segment_count.status,
-        false -> skip_path_segments(reader, bytes, keys, sites, segment_count.value, true)
+        false -> read_path_segments(reader, bytes, keys, sites, segment_count.value, true, operation, goals)
     }
 }
 

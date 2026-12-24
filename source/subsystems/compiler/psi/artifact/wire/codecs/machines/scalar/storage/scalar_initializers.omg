@@ -120,11 +120,11 @@ public machine read_initializers(
                                     destination_field: offset,
                                     ..
                                 };
-                                home.count == member.width && |local_records|::pass_record(locals, place, source.access) && |inputs|::append(
-                                    records,
-                                    @mutable op.record_arguments,
-                                    row
-                                )
+                                home.count == member.width && (!|local_records|::has_open_views(locals) || !|local_records|::open_view_aliases(
+                                    locals,
+                                    place,
+                                    true
+                                )) && |local_records|::pass_record(locals, place, source.access) && |inputs|::append(records, @mutable op.record_arguments, row)
                             },
                             !home.explicit_elements && home.element.tag != 0 && home.extent == member.width -> {
                                 let row: |inputs|::Input = |inputs|::Input {
@@ -135,7 +135,11 @@ public machine read_initializers(
                                     destination_field: offset,
                                     ..
                                 };
-                                |local_records|::pass_record(locals, place, source.access) && |inputs|::append(records, @mutable op.record_arguments, row)
+                                (!|local_records|::has_open_views(locals) || !|local_records|::open_view_aliases(locals, place, true)) && |local_records|::pass_record(
+                                    locals,
+                                    place,
+                                    source.access
+                                ) && |inputs|::append(records, @mutable op.record_arguments, row)
                             },
                             _ ->
                                 home.explicit_elements && home.element.tag != 0 && home.extent == member.width && home.argument_start <= index

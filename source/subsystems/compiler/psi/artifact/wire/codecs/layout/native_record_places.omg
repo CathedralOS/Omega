@@ -2604,7 +2604,22 @@ public machine copy_member(
         _ -> {
             let home: Place = locals.slots[source - 1];
             transition {
-                home.count == 0 || home.case_count != 0 || home.extent != 0 || home.referent != 0 || home.byte_view -> Member { .. },
+                home.count == 0 || home.extent != 0 || home.referent != 0 || home.byte_view -> Member { .. },
+                home.case_count != 0 -> {
+                    transition path.len < 2 || path.segments[0].tag != |places|::SEG_CASE || !live_sum(locals, source) {
+                        true -> Member { .. },
+                        false -> {
+                            let payload: CaseFields = case_fields(locals, home, path.segments[0].u64_a, home.case_count);
+                            let possible: u64 = case_mask(home) ^ (case_mask(home) & locals.excluded);
+                            transition {
+                                payload.count == 0 || payload.bit == 0 || payload.place_start >= locals.first_member.length -> Member { .. },
+                                home.selected_case == 0 && possible != payload.bit -> Member { .. },
+                                home.selected_case != 0 && home.selected_case != payload.case_id -> Member { .. },
+                                _ -> descend(locals, path, member_start(locals, payload.place_start), payload.place_start +| payload.width, home.first, 1)
+                            }
+                        }
+                    }
+                },
                 _ -> descend(locals, path, member_start(locals, home.first), home.first +| home.count, home.first, 0)
             }
         }
@@ -3359,7 +3374,7 @@ public machine payload_position(
     payload: CaseFields,
     id: u64
 ) -> u64 {
-    let field: Member = find_member(locals, member_start(locals, payload.place_start), payload.place_start +| payload.count, id, false);
+    let field: Member = find_member(locals, member_start(locals, payload.place_start), payload.place_start +| payload.width, id, false);
     transition field.id != 0 && field.storage == 0 && field.width == 1 && field.first > home.first && field.first - home.first < home.count {
         true -> field.first - home.first,
         false -> 0
@@ -3465,7 +3480,7 @@ public machine field_position(
                                         identity,
                                         home.first,
                                         member_start(locals, payload.place_start),
-                                        payload.place_start +| payload.count,
+                                        payload.place_start +| payload.width,
                                         1
                                     )
                             }

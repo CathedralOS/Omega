@@ -336,7 +336,7 @@ public machine test_structural_case_resolves_named_payloads_and_refines_each_edg
             ..
         };
         locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
-        locals.cases[1] = |homes|::CaseFields { case_id: 9, bit: 2, place_start: 1, count: 2, .. };
+        locals.cases[1] = |homes|::CaseFields { case_id: 9, bit: 2, place_start: 1, count: 2, width: 2 };
         locals.member_count = 2;
         locals.members[0] = |homes|::Member { id: 11, first: 1, width: 1, next: 1, .. };
         locals.members[1] = |homes|::Member { id: 12, first: 2, width: 1, next: 2, .. };
@@ -1034,4 +1034,62 @@ public machine test_plain_fixed_record_array_allows_branch_arrival_while_raw_buf
     // Negative twin: without plain membership, a live affine root is refused at branch arrival.
     locals.plain = |sets|::PlaceSet { .. };
     |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 21, |sets|::single(1)));
+}
+
+public machine test_copy_member_descends_sum_case_payload_using_width()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.case_count = 2;
+    // Case 5 has 2 top-level fields spanning 3 scalar slots (nested record of width 2 at slot 0, leaf at slot 2).
+    locals.cases[0] = |homes|::CaseFields { case_id: 5, bit: 1, place_start: 0, count: 2, width: 3, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 9, bit: 2, place_start: 3, count: 1, width: 1, .. };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        first: 0,
+        count: 4,
+        storage: 1,
+        case_count: 2,
+        selected_case: 5,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.roots = |sets|::single(1);
+    locals.first_member[0] = 0;
+    locals.member_count = 3;
+    locals.members[0] = |homes|::Member {
+        identity: 7,
+        storage: 2,
+        first: 0,
+        width: 2,
+        nested: true,
+        child: 1,
+        next: 2,
+        ..
+    };
+    locals.members[1] = |homes|::Member { identity: 8, storage: 3, first: 0, width: 1, next: 2, .. };
+    locals.members[2] = |homes|::Member { identity: 9, storage: 4, first: 2, width: 1, next: 3, .. };
+
+    mutable path: |places|::StructuralPathList;
+    path.len = 2;
+    path.segments[0].tag = |places|::SEG_CASE;
+    path.segments[0].u64_a = 5;
+    path.segments[1].tag = |places|::SEG_FIELD;
+    path.segments[1].field_index = 9;
+
+    // Positive: descends SEG_CASE -> SEG_FIELD using payload.width (3), reaching member at slot 2.
+    let member: |homes|::Member = |homes|::copy_member(@locals, 1u64, @path);
+    |fixtures|::require_true(member.storage == 4 && member.first == 2 && member.width == 1);
+
+    // Negative twin 1: wrong selected case fails closed.
+    locals.slots[0].selected_case = 9;
+    |fixtures|::require_true(|homes|::copy_member(@locals, 1u64, @path).storage == 0);
+    locals.slots[0].selected_case = 5;
+
+    // Negative twin 2: missing SEG_CASE prefix on a sum fails closed.
+    path.len = 1;
+    path.segments[0].tag = |places|::SEG_FIELD;
+    path.segments[0].field_index = 9;
+    |fixtures|::require_true(|homes|::copy_member(@locals, 1u64, @path).storage == 0);
 }
