@@ -531,6 +531,7 @@ machine piece(
 public data GraphMachine [copy] {
     decl: ScalarDeclarationLayout;
     callable: u32;
+    owner_component: u32;
     entry_requires: bool8;
     evaluation_services: u64;
     owns_obligations: bool8;
@@ -702,7 +703,6 @@ public machine bind_program_graph(
     bodies: @[ProviderBody]
 ) -> bool8 {
     let count: u64 = counts.machine_count;
-    mutable all: Selection;
     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: tables.proof_scope_start };
     graph.external_exit_count = 0;
     graph.process_exit_boundary_count = 0;
@@ -723,7 +723,7 @@ public machine bind_program_graph(
         graph.count != count || p.offset != tables.proof_scope_end -> false,
         bodies.length != 0 && (!check_installations(graph, @tables.boundary_machines[..counts.boundary_machine_count], bodies) || !link_calls(graph, @tables.boundary_machines[..counts.boundary_machine_count], bodies, 0)) ->
             false,
-        root == 0 && !selected_seals(@all, count, evidence, checked, 0) -> false,
+        root == 0 && !selected_seals_all(count, evidence, checked, 0) -> false,
         count > tables.machines.length || counts.callable_descriptor_count > tables.callable_descriptors.length -> false,
         root != 0 && !select_closure(graph, root, evidence, checked, @tables.machines[..count], @tables.descriptor_edges[..], @tables.callable_descriptors[..counts.callable_descriptor_count]) ->
             false,
@@ -848,6 +848,27 @@ machine visit(
 
 // The caller supplies links only after canonical goal comparison.
 // Unselected providers need no representation in the native program.
+machine selected_seals_all(
+    machine_count: u64,
+    evidence: @[|prefix|::IdentitySlot],
+    checked: @[|seals|::GoalLink],
+    index: u64
+) -> bool8
+    requires index <= evidence.length
+    terminates by evidence.length - index {
+    transition index < evidence.length {
+        false -> true,
+        true -> {
+            let owner: u64 = evidence[index].start;
+            transition {
+                owner > machine_count || owner > CATALOG_MACHINE_CAPACITY -> false,
+                owner > 0 && !supported_goal(checked, index) -> false,
+                _ -> selected_seals_all(machine_count, evidence, checked, index + 1)
+            }
+        }
+    }
+}
+
 machine selected_seals(
     selection: @Selection,
     machine_count: u64,
@@ -988,15 +1009,13 @@ machine progress_scope(
     graph: @mutable ScalarGraph
 ) -> bool8 {
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
-    mutable owners: [u32; CATALOG_MACHINE_CAPACITY];
     // Pending evaluation conditions are not executable evidence.
-    count.ok && count.value as u64 <= graph.count && count_is(bytes, p, 0) && components(bytes, p, graph, @mutable owners[..], count.value)
+    count.ok && count.value as u64 <= graph.count && count_is(bytes, p, 0) && components(bytes, p, graph, count.value)
 
     machine components(
         bytes: @[u8],
         p: @mutable |cursor|::Cursor,
         graph: @mutable ScalarGraph,
-        owners: @mutable [u32],
         remaining: u32
     ) -> bool8
         terminates by remaining {
@@ -1006,11 +1025,11 @@ machine progress_scope(
                 let size: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
                 transition {
                     !size.ok || size.value == 0 || size.value as u64 > graph.count -> false,
-                    !members(bytes, p, owners, graph.count, remaining, size.value) -> false,
+                    !members(bytes, p, graph, graph.count, remaining, size.value) -> false,
                     _ -> {
                         let calls: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
-                        transition calls.ok && calls.value as u64 <= graph.call_count && edges(bytes, p, graph, owners, remaining, calls.value) {
-                            true -> components(bytes, p, graph, owners, remaining - 1),
+                        transition calls.ok && calls.value as u64 <= graph.call_count && edges(bytes, p, graph, remaining, calls.value) {
+                            true -> components(bytes, p, graph, remaining - 1),
                             false -> false
                         }
                     }
@@ -1022,7 +1041,7 @@ machine progress_scope(
     machine members(
         bytes: @[u8],
         p: @mutable |cursor|::Cursor,
-        owners: @mutable [u32],
+        graph: @mutable ScalarGraph,
         count: u64,
         component: u32,
         remaining: u32
@@ -1034,10 +1053,10 @@ machine progress_scope(
                 let member: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
                 let id: u64 = member.value as u64;
                 transition {
-                    !member.ok || id == 0 || id > count || id > owners.length || owners[id - 1] != 0 -> false,
+                    !member.ok || id == 0 || id > count || id > graph.rows.length || graph.rows[id - 1].owner_component != 0 -> false,
                     _ -> {
-                        owners[id - 1] = component;
-                        members(bytes, p, owners, count, component, remaining - 1)
+                        graph.rows[id - 1].owner_component = component;
+                        members(bytes, p, graph, count, component, remaining - 1)
                     }
                 }
             }
@@ -1048,7 +1067,6 @@ machine progress_scope(
         bytes: @[u8],
         p: @mutable |cursor|::Cursor,
         graph: @mutable ScalarGraph,
-        owners: @[u32],
         component: u32,
         remaining: u32
     ) -> bool8
@@ -1063,8 +1081,8 @@ machine progress_scope(
                 let callee: u64 = target.value as u64;
                 transition {
                     !source.ok || !ordinal.ok || !target.ok -> false,
-                    caller == 0 || caller > owners.length || owners[caller - 1] != component || caller > graph.rows.length -> false,
-                    callee == 0 || callee > owners.length || owners[callee - 1] != component -> false,
+                    caller == 0 || caller > graph.rows.length || graph.rows[caller - 1].owner_component != component -> false,
+                    callee == 0 || callee > graph.rows.length || graph.rows[callee - 1].owner_component != component -> false,
                     _ -> {
                         let row: GraphMachine = graph.rows[caller - 1];
                         let site: u64 = row.first_call +| ordinal.value as u64;
@@ -1073,7 +1091,7 @@ machine progress_scope(
                             graph.sites[site].boundary != 0 || graph.sites[site].callee != callee || graph.progress[site] -> false,
                             _ -> {
                                 graph.progress[site] = true;
-                                edges(bytes, p, graph, owners, component, remaining - 1)
+                                edges(bytes, p, graph, component, remaining - 1)
                             }
                         }
                     }
