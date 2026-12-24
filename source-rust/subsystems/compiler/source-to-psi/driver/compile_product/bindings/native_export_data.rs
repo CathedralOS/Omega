@@ -29,10 +29,92 @@ pub struct SideTablePrivateCallbackSlotBinding {
     pub source_span: SourceSpan,
 }
 
+/// Single-pass symbol index over root items needed for native data export
+/// validation, callback slot resolution, and constant materialization.
+pub(in super::super) struct ExportDataRootIndex {
+    items_by_symbol: arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>,
+}
+
+impl ExportDataRootIndex {
+    pub(in super::super) fn new(
+        syntax: &SyntaxTrees,
+        dense_index: &DenseSyntaxIndex,
+        resolved: &ResolvedSideTable,
+    ) -> Self {
+        let mut items_by_symbol = arena::FlatFnvMap::new();
+        for &handle in syntax.root_item_handles() {
+            if matches!(
+                syntax.root_item(handle),
+                Item::Const(_)
+                    | Item::TypeAlias(_)
+                    | Item::Data(_)
+                    | Item::Trait(_)
+                    | Item::Conformance(_)
+            ) && let Some(symbol) = resolved.item_symbol(dense_index, handle)
+            {
+                items_by_symbol.insert(symbol.raw(), handle);
+            }
+        }
+        Self { items_by_symbol }
+    }
+
+    fn const_item<'a>(
+        &self,
+        syntax: &'a SyntaxTrees,
+        symbol: SymbolId,
+    ) -> Option<(
+        syntax_trees::item::ItemHandle,
+        &'a syntax_trees::item::ConstDefinition,
+    )> {
+        let &handle = self.items_by_symbol.get(symbol.raw())?;
+        match syntax.root_item(handle) {
+            Item::Const(constant) => Some((handle, constant)),
+            _ => None,
+        }
+    }
+
+    fn type_alias<'a>(
+        &self,
+        syntax: &'a SyntaxTrees,
+        symbol: SymbolId,
+    ) -> Option<&'a syntax_trees::item::TypeAliasDefinition> {
+        let &handle = self.items_by_symbol.get(symbol.raw())?;
+        match syntax.root_item(handle) {
+            Item::TypeAlias(alias) => Some(alias),
+            _ => None,
+        }
+    }
+
+    fn data_item<'a>(
+        &self,
+        syntax: &'a SyntaxTrees,
+        symbol_raw: u32,
+    ) -> Option<&'a syntax_trees::item::DataDefinition> {
+        let &handle = self.items_by_symbol.get(symbol_raw)?;
+        match syntax.root_item(handle) {
+            Item::Data(data) => Some(data),
+            _ => None,
+        }
+    }
+
+    fn conformance_item<'a>(
+        &self,
+        syntax: &'a SyntaxTrees,
+        symbol: SymbolId,
+    ) -> Option<&'a syntax_trees::item::ConformanceItem> {
+        let &handle = self.items_by_symbol.get(symbol.raw())?;
+        match syntax.root_item(handle) {
+            Item::Conformance(conformance) => Some(conformance),
+            _ => None,
+        }
+    }
+}
+
 fn resolves_to_layout_storage(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
+    index: &ExportDataRootIndex,
     type_reference: syntax_trees::types::TypeReferenceHandle,
     remaining_depth: usize,
 ) -> bool {
@@ -45,21 +127,18 @@ fn resolves_to_layout_storage(
     if remaining_depth == 0 {
         return false;
     }
-    syntax.root_item_handles().iter().copied().any(|handle| {
-        if resolved.item_symbol(dense_index, handle) != Some(target_symbol) {
-            return false;
-        }
-        match syntax.root_item(handle) {
-            Item::TypeAlias(alias) => resolves_to_layout_storage(
+    index
+        .type_alias(syntax, target_symbol)
+        .is_some_and(|alias| {
+            resolves_to_layout_storage(
                 syntax,
                 dense_index,
                 resolved,
+                index,
                 alias.expansion,
                 remaining_depth - 1,
-            ),
-            _ => false,
-        }
-    })
+            )
+        })
 }
 
 /// Verifies over frozen `SyntaxTrees` and `ResolvedSideTable` that `symbol` is a
@@ -73,25 +152,33 @@ pub fn validate_exported_data_const_from_side_tables(
     path: &str,
     source_span: SourceSpan,
 ) -> Result<(), Diagnostic> {
+    let index = ExportDataRootIndex::new(syntax, dense_index, resolved);
+    validate_exported_data_const_with_index(
+        syntax,
+        dense_index,
+        resolved,
+        &index,
+        symbol,
+        path,
+        source_span,
+    )
+}
+
+pub(in super::super) fn validate_exported_data_const_with_index(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    index: &ExportDataRootIndex,
+    symbol: SymbolId,
+    path: &str,
+    source_span: SourceSpan,
+) -> Result<(), Diagnostic> {
     let refuse = |message: String| {
         Diagnostic::error(message)
             .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
             .with_source_span(source_span)
     };
-    let Some(constant) = syntax
-        .root_item_handles()
-        .iter()
-        .copied()
-        .find_map(|handle| {
-            if resolved.item_symbol(dense_index, handle) != Some(symbol) {
-                return None;
-            }
-            match syntax.root_item(handle) {
-                Item::Const(constant) => Some(constant),
-                _ => None,
-            }
-        })
-    else {
+    let Some((_, constant)) = index.const_item(syntax, symbol) else {
         return Err(refuse(format!(
             "native data export `{path}` lost its constant declaration"
         )));
@@ -117,6 +204,7 @@ pub fn validate_exported_data_const_from_side_tables(
         syntax,
         dense_index,
         resolved,
+        index,
         constant.declaration.type_reference,
         8,
     );
@@ -136,21 +224,7 @@ pub fn validate_exported_data_const_from_side_tables(
     };
     let data_def = resolved
         .type_symbol(dense_index, semantic_arg)
-        .and_then(|semantic_symbol| {
-            syntax
-                .root_item_handles()
-                .iter()
-                .copied()
-                .find_map(|handle| {
-                    if resolved.item_symbol(dense_index, handle) != Some(semantic_symbol) {
-                        return None;
-                    }
-                    match syntax.root_item(handle) {
-                        Item::Data(data) => Some(data),
-                        _ => None,
-                    }
-                })
-        });
+        .and_then(|semantic_symbol| index.data_item(syntax, semantic_symbol.raw()));
     let Some(data_def) = data_def else {
         return Err(refuse(format!(
             "native data export `{path}` requires a closed record semantic type"
@@ -199,6 +273,33 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
     if callback_requests.is_empty() {
         return Ok((program_entries, Vec::new()));
     }
+    let mut aliased_conformances =
+        crate::compile_product::policy::declaration_lookup::RootNameIndex::new();
+    let mut selected_machines =
+        crate::compile_product::policy::declaration_lookup::RootNameIndex::new();
+    let mut traits_by_symbol = arena::FlatFnvMap::<u32, syntax_trees::item::ItemHandle>::new();
+    for &handle in syntax.root_item_handles() {
+        match syntax.root_item(handle) {
+            Item::Conformance(conformance) => {
+                if let Some(alias) = conformance.alias.as_ref()
+                    && sources.source_is_selected(alias.source_span().source_id)
+                {
+                    aliased_conformances.insert(alias.as_str(syntax), handle);
+                }
+            }
+            Item::Machine(machine) => {
+                if sources.source_is_selected(machine.name.source_span().source_id) {
+                    selected_machines.insert(machine.name.as_str(syntax), handle);
+                }
+            }
+            Item::Trait(_) => {
+                if let Some(symbol) = resolved.item_symbol(dense_index, handle) {
+                    traits_by_symbol.insert(symbol.raw(), handle);
+                }
+            }
+            _ => {}
+        }
+    }
     let mut bindings: Vec<SideTablePrivateCallbackSlotBinding> =
         Vec::with_capacity(callback_requests.len());
     let mut diagnostics = Vec::new();
@@ -221,10 +322,8 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
         let (implementation_source, implementation_name) = names
             .resolve(request.source_span.source_id, implementation_path)
             .map_err(resolve)?;
-        let mut slot_matches = syntax
-            .root_item_handles()
-            .iter()
-            .copied()
+        let mut slot_matches = aliased_conformances
+            .iter_named(slot_name)
             .filter_map(|handle| {
                 let Item::Conformance(conformance) = syntax.root_item(handle) else {
                     return None;
@@ -233,9 +332,6 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
                 if alias.as_str(syntax) != slot_name
                     || slot_source.is_some_and(|source| source != alias.source_span().source_id)
                 {
-                    return None;
-                }
-                if !sources.source_is_selected(alias.source_span().source_id) {
                     return None;
                 }
                 let symbol = resolved.item_symbol(dense_index, handle)?;
@@ -261,6 +357,7 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
                 syntax,
                 dense_index,
                 resolved,
+                &traits_by_symbol,
                 slot_symbol,
                 slot_conformance,
                 slot_path,
@@ -272,10 +369,8 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
                     continue;
                 }
             };
-        let mut impl_matches = syntax
-            .root_item_handles()
-            .iter()
-            .copied()
+        let mut impl_matches = selected_machines
+            .iter_named(implementation_name)
             .filter_map(|handle| {
                 let Item::Machine(machine) = syntax.root_item(handle) else {
                     return None;
@@ -284,9 +379,6 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
                     || implementation_source
                         .is_some_and(|source| source != machine.name.source_span().source_id)
                 {
-                    return None;
-                }
-                if !sources.source_is_selected(machine.name.source_span().source_id) {
                     return None;
                 }
                 let symbol = resolved.item_symbol(dense_index, handle)?;
@@ -309,8 +401,8 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
         };
         if let Err(diagnostic) = validate_private_callback_implementation(
             syntax,
-            dense_index,
             resolved,
+            &traits_by_symbol,
             slot_path,
             implementation_path,
             implementation_machine,
@@ -361,29 +453,22 @@ pub(crate) fn is_program_entry_slot(slot: &str, targets: &[SourceTarget]) -> boo
 
 fn find_trait_by_symbol<'a>(
     syntax: &'a SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
+    items_by_symbol: &arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>,
     trait_symbol: SymbolId,
 ) -> Option<&'a syntax_trees::item::TraitDefinition> {
-    syntax
-        .root_item_handles()
-        .iter()
-        .copied()
-        .find_map(|handle| {
-            if resolved.item_symbol(dense_index, handle) != Some(trait_symbol) {
-                return None;
-            }
-            match syntax.root_item(handle) {
-                Item::Trait(trait_def) => Some(trait_def),
-                _ => None,
-            }
-        })
+    let &handle = items_by_symbol.get(trait_symbol.raw())?;
+    match syntax.root_item(handle) {
+        Item::Trait(trait_def) => Some(trait_def),
+        _ => None,
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_private_callback_slot_requirement(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
+    items_by_symbol: &arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>,
     slot_symbol: SymbolId,
     conformance: &syntax_trees::item::ConformanceItem,
     slot_path: &str,
@@ -399,7 +484,7 @@ fn resolve_private_callback_slot_requirement(
             "binding slot `{slot_path}` must implement `core::layout::PrivateCallbackSlot`"
         )));
     };
-    let Some(slot_trait) = find_trait_by_symbol(syntax, dense_index, resolved, trait_symbol) else {
+    let Some(slot_trait) = find_trait_by_symbol(syntax, items_by_symbol, trait_symbol) else {
         return Err(invalid_slot(format!(
             "binding slot `{slot_path}` must implement `core::layout::PrivateCallbackSlot`"
         )));
@@ -450,8 +535,7 @@ fn resolve_private_callback_slot_requirement(
             "private callback slot `{slot_path}` callable requirement must name a boundary trait machine"
         )));
     };
-    let Some(req_trait) = find_trait_by_symbol(syntax, dense_index, resolved, req_trait_symbol)
-    else {
+    let Some(req_trait) = find_trait_by_symbol(syntax, items_by_symbol, req_trait_symbol) else {
         return Err(invalid_slot(format!(
             "private callback slot `{slot_path}` lost its requirement trait declaration"
         )));
@@ -482,8 +566,8 @@ fn resolve_private_callback_slot_requirement(
 #[allow(clippy::too_many_arguments)]
 fn validate_private_callback_implementation(
     syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
+    items_by_symbol: &arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>,
     slot_path: &str,
     implementation_path: &str,
     machine: &syntax_trees::item::Machine,
@@ -518,8 +602,7 @@ fn validate_private_callback_implementation(
         else {
             continue;
         };
-        let Some(clause_trait) =
-            find_trait_by_symbol(syntax, dense_index, resolved, clause_trait_symbol)
+        let Some(clause_trait) = find_trait_by_symbol(syntax, items_by_symbol, clause_trait_symbol)
         else {
             continue;
         };
@@ -569,9 +652,13 @@ pub fn materialize_exported_data_objects_from_side_tables(
     providers: &[super::super::providers::provider_declarations::SideTableProviderSelection],
     resolve_machine: impl Fn(SymbolId) -> Option<semantic_vocabulary::MachineId>,
 ) -> Result<Vec<checked_program_to_psi::ExportedDataObject>, Vec<Diagnostic>> {
+    if exports.is_empty() {
+        return Ok(Vec::new());
+    }
     let syntax = &typed.ast;
     let dense_index = &typed.dense_index;
     let resolved = &typed.resolved;
+    let root_index = ExportDataRootIndex::new(syntax, dense_index, resolved);
     let eval_context = crate::compile_time_invocations::side_table::SideTableContext {
         syntax,
         dense_index,
@@ -590,21 +677,7 @@ pub fn materialize_exported_data_objects_from_side_tables(
         }) {
             continue;
         }
-        let Some((const_handle, const_def)) =
-            syntax
-                .root_item_handles()
-                .iter()
-                .copied()
-                .find_map(|handle| {
-                    if resolved.item_symbol(dense_index, handle) != Some(export.symbol) {
-                        return None;
-                    }
-                    match syntax.root_item(handle) {
-                        Item::Const(definition) => Some((handle, definition)),
-                        _ => None,
-                    }
-                })
-        else {
+        let Some((const_handle, const_def)) = root_index.const_item(syntax, export.symbol) else {
             diagnostics.push(
                 Diagnostic::error(format!(
                     "native data export `{}` lost its constant declaration",
@@ -674,6 +747,7 @@ pub fn materialize_exported_data_objects_from_side_tables(
         if let Err(reason) = encode_laid_out_value(
             typed,
             prepared,
+            &root_index,
             layout_entry,
             &evaluated,
             0,
@@ -711,6 +785,7 @@ pub fn materialize_exported_data_objects_from_side_tables(
 
 fn resolve_private_slot_from_provider(
     typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    root_index: &ExportDataRootIndex,
     providers: &[super::super::providers::provider_declarations::SideTableProviderSelection],
     slot_symbol_id: u32,
     target_name: &str,
@@ -722,20 +797,7 @@ fn resolve_private_slot_from_provider(
     let Some(slot_sym) = SymbolId::new(slot_symbol_id) else {
         return Ok(None);
     };
-    let Some(slot_conformance) = syntax
-        .root_item_handles()
-        .iter()
-        .copied()
-        .find_map(|handle| {
-            if resolved.item_symbol(dense_index, handle) != Some(slot_sym) {
-                return None;
-            }
-            match syntax.root_item(handle) {
-                Item::Conformance(conformance) => Some(conformance),
-                _ => None,
-            }
-        })
-    else {
+    let Some(slot_conformance) = root_index.conformance_item(syntax, slot_sym) else {
         return Ok(None);
     };
     let (required_trait_symbol, required_method_name, _) =
@@ -743,6 +805,7 @@ fn resolve_private_slot_from_provider(
             syntax,
             dense_index,
             resolved,
+            &root_index.items_by_symbol,
             slot_sym,
             slot_conformance,
             export_path,
@@ -757,30 +820,22 @@ fn resolve_private_slot_from_provider(
     }) else {
         return Ok(None);
     };
+    let Some(provider_conformance) = root_index.conformance_item(syntax, selection.provider.symbol)
+    else {
+        return Ok(None);
+    };
     let Some(member_index) = syntax
-        .root_item_handles()
+        .items
+        .conformance_members(provider_conformance.members)
         .iter()
-        .copied()
-        .find_map(|handle| {
-            if resolved.item_symbol(dense_index, handle) != Some(selection.provider.symbol) {
-                return None;
+        .enumerate()
+        .find_map(|(idx, member)| match member {
+            syntax_trees::item::ConformanceMember::Machine(machine)
+                if machine.name.as_str(syntax) == required_method_name =>
+            {
+                Some(idx)
             }
-            let Item::Conformance(conformance) = syntax.root_item(handle) else {
-                return None;
-            };
-            syntax
-                .items
-                .conformance_members(conformance.members)
-                .iter()
-                .enumerate()
-                .find_map(|(idx, member)| match member {
-                    syntax_trees::item::ConformanceMember::Machine(machine)
-                        if machine.name.as_str(syntax) == required_method_name =>
-                    {
-                        Some(idx)
-                    }
-                    _ => None,
-                })
+            _ => None,
         })
     else {
         return Ok(None);
@@ -800,6 +855,7 @@ fn resolve_private_slot_from_provider(
 fn encode_laid_out_value(
     typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     prepared: &prepared_source::side_table::PreparedSideTable,
+    root_index: &ExportDataRootIndex,
     layout: &prepared_source::side_table::PreparedFixedLayoutEntry,
     value: &crate::compile_time_invocations::BuildTimeValue,
     base_offset: u64,
@@ -824,6 +880,7 @@ fn encode_laid_out_value(
             )
         } else if let Some(found) = resolve_private_slot_from_provider(
             typed,
+            root_index,
             providers,
             private_field.slot_symbol_id,
             &layout.target_name,
@@ -852,7 +909,7 @@ fn encode_laid_out_value(
             "exported data `{export_path}` did not evaluate to a struct value"
         ));
     };
-    let field_types = collect_data_field_types(typed, layout.value_symbol_id);
+    let field_types = collect_data_field_types(typed, root_index, layout.value_symbol_id);
     for (storage_entry, schema_field) in layout
         .field_storages
         .iter()
@@ -872,6 +929,7 @@ fn encode_laid_out_value(
                 encode_field_value(
                     typed,
                     prepared,
+                    root_index,
                     &layout.target_name,
                     layout.little_endian,
                     field_type_raw,
@@ -901,6 +959,7 @@ fn encode_laid_out_value(
                     encode_field_value(
                         typed,
                         prepared,
+                        root_index,
                         &layout.target_name,
                         layout.little_endian,
                         0,
@@ -928,22 +987,11 @@ fn encode_laid_out_value(
 
 fn collect_data_field_types(
     typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    root_index: &ExportDataRootIndex,
     value_symbol_id: u32,
 ) -> Vec<u32> {
     let syntax = &typed.ast;
-    let dense_index = &typed.dense_index;
-    let resolved = &typed.resolved;
-    let Some(Item::Data(data)) = syntax
-        .root_item_handles()
-        .iter()
-        .copied()
-        .find_map(|handle| {
-            if resolved.item_symbol(dense_index, handle).map(|s| s.raw()) != Some(value_symbol_id) {
-                return None;
-            }
-            Some(syntax.root_item(handle))
-        })
-    else {
+    let Some(data) = root_index.data_item(syntax, value_symbol_id) else {
         return Vec::new();
     };
     syntax
@@ -965,6 +1013,7 @@ fn collect_data_field_types(
 fn encode_field_value(
     typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     prepared: &prepared_source::side_table::PreparedSideTable,
+    root_index: &ExportDataRootIndex,
     target_name: &str,
     little_endian: bool,
     field_type_raw: u32,
@@ -1047,6 +1096,7 @@ fn encode_field_value(
                 encode_field_value(
                     typed,
                     prepared,
+                    root_index,
                     target_name,
                     little_endian,
                     0,
@@ -1077,6 +1127,7 @@ fn encode_field_value(
             encode_laid_out_value(
                 typed,
                 prepared,
+                root_index,
                 nested,
                 value,
                 offset,

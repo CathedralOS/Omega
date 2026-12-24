@@ -313,20 +313,20 @@ fn fnv1a_name_hash(name: &str) -> u64 {
 /// Flat hash-bucketed index mapping root declaration leaf names to their
 /// `ItemHandle`s so policy collectors resolve requests in O(1) instead of
 /// rescanning `syntax.root_item_handles()` per request.
-pub(in super::super) struct RootNameIndex {
+pub(crate) struct RootNameIndex {
     heads: arena::FlatFnvMap<u64, u32>,
     nodes: Vec<(syntax_trees::item::ItemHandle, u32)>,
 }
 
 impl RootNameIndex {
-    pub(in super::super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             heads: arena::FlatFnvMap::new(),
             nodes: Vec::new(),
         }
     }
 
-    pub(in super::super) fn insert(&mut self, name: &str, handle: syntax_trees::item::ItemHandle) {
+    pub(crate) fn insert(&mut self, name: &str, handle: syntax_trees::item::ItemHandle) {
         let key = fnv1a_name_hash(name);
         let prev = self.heads.get(key).copied().unwrap_or(u32::MAX);
         let slot = self.nodes.len() as u32;
@@ -334,7 +334,7 @@ impl RootNameIndex {
         self.heads.insert(key, slot);
     }
 
-    pub(in super::super) fn iter_named<'a>(
+    pub(crate) fn iter_named<'a>(
         &'a self,
         name: &str,
     ) -> impl Iterator<Item = syntax_trees::item::ItemHandle> + 'a {

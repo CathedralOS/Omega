@@ -101,6 +101,33 @@ pub(in super::super) fn admit_product_policy_from_side_tables(
     )?;
     let mut native_export_machines = Vec::new();
     let mut native_export_constants = Vec::new();
+    let export_candidates = (!request.native_exports.is_empty()).then(|| {
+        use syntax_trees::item::Item;
+        let mut index = super::declaration_lookup::RootNameIndex::new();
+        for &item in syntax.root_item_handles() {
+            let name = match syntax.root_item(item) {
+                Item::Machine(machine)
+                    if !machine.boundary && machine.type_parameters.is_empty() =>
+                {
+                    &machine.name
+                }
+                Item::Const(value) => &value.declaration.name,
+                _ => continue,
+            };
+            let source = name.source_span().source_id;
+            if sources.source_is_selected(source)
+                && sources.get(source).is_some_and(|file| {
+                    file.dependency_scope == source_provenance::DependencyScope::Product
+                })
+            {
+                index.insert(name.as_str(syntax), item);
+            }
+        }
+        index
+    });
+    let mut export_data_index: Option<
+        crate::compile_product::bindings::native_export_data::ExportDataRootIndex,
+    > = None;
     for export in request.native_exports {
         let source_span = export.request.source_span;
         let refuse = |message: String| {
@@ -122,37 +149,39 @@ pub(in super::super) fn admit_product_policy_from_side_tables(
         let (selected, member) = crate::compile_product::ProductNames { sources, resolved }
             .resolve(author.source_id, path)
             .map_err(|reason| refuse(format!("native export `{path}`: {reason}")))?;
-        let mut candidates = syntax.root_item_handles().iter().filter_map(|&item| {
-            use syntax_trees::item::Item;
-            let (name, public, constant) = match syntax.root_item(item) {
-                Item::Machine(machine)
-                    if !machine.boundary && machine.type_parameters.is_empty() =>
+        let mut candidates = export_candidates
+            .as_ref()
+            .into_iter()
+            .flat_map(|index| index.iter_named(member))
+            .filter_map(|item| {
+                use syntax_trees::item::Item;
+                let (name, public, constant) = match syntax.root_item(item) {
+                    Item::Machine(machine)
+                        if !machine.boundary && machine.type_parameters.is_empty() =>
+                    {
+                        (&machine.name, machine.is_public, false)
+                    }
+                    Item::Const(value) => {
+                        (&value.declaration.name, value.declaration.is_public, true)
+                    }
+                    _ => return None,
+                };
+                let source = name.source_span().source_id;
+                if name.as_str(syntax) != member || selected.is_some_and(|target| target != source)
                 {
-                    (&machine.name, machine.is_public, false)
+                    return None;
                 }
-                Item::Const(value) => (&value.declaration.name, value.declaration.is_public, true),
-                _ => return None,
-            };
-            let source = name.source_span().source_id;
-            if name.as_str(syntax) != member
-                || !sources.source_is_selected(source)
-                || selected.is_some_and(|target| target != source)
-            {
-                return None;
-            }
-            let file = sources.get(source)?;
-            let same_package = file.package_identity == author.package_identity
-                && file.package_root == author.package_root;
-            // Cross-package native exports require both an explicit file-alias
-            // selection and a `public` declaration; unqualified names only
-            // match within the Build author's own package.
-            if file.dependency_scope != source_provenance::DependencyScope::Product
-                || (!same_package && (selected.is_none() || !public))
-            {
-                return None;
-            }
-            Some((resolved.item_symbol(dense_index, item)?, constant))
-        });
+                let file = sources.get(source)?;
+                let same_package = file.package_identity == author.package_identity
+                    && file.package_root == author.package_root;
+                // Cross-package native exports require both an explicit file-alias
+                // selection and a `public` declaration; unqualified names only
+                // match within the Build author's own package.
+                if !same_package && (selected.is_none() || !public) {
+                    return None;
+                }
+                Some((resolved.item_symbol(dense_index, item)?, constant))
+            });
         let Some((symbol, constant)) = candidates.next().filter(|_| candidates.next().is_none())
         else {
             return Err(refuse(format!(
@@ -160,9 +189,23 @@ pub(in super::super) fn admit_product_policy_from_side_tables(
             )));
         };
         if constant {
-            crate::compile_product::bindings::native_export_data::validate_exported_data_const_from_side_tables(
-                syntax, dense_index, resolved, symbol, path, source_span,
-            ).map_err(|error| vec![error])?;
+            let data_index = export_data_index.get_or_insert_with(|| {
+                crate::compile_product::bindings::native_export_data::ExportDataRootIndex::new(
+                    syntax,
+                    dense_index,
+                    resolved,
+                )
+            });
+            crate::compile_product::bindings::native_export_data::validate_exported_data_const_with_index(
+                syntax,
+                dense_index,
+                resolved,
+                data_index,
+                symbol,
+                path,
+                source_span,
+            )
+            .map_err(|error| vec![error])?;
             native_export_constants.push(SideTableAdmittedNativeExportConstant {
                 symbol,
                 declaration_path: path.clone(),

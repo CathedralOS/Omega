@@ -43,14 +43,6 @@ impl SideTableEntryContractSchema {
     ) -> Result<EntryParents, &'static str> {
         use prepared_typed_trees_to_lowered_program::side_table_lowering::DeclaredBoundaryMethod;
         use syntax_trees::types::TypeReferenceNode;
-        let item_for = |symbol| {
-            syntax
-                .root_item_handles()
-                .iter()
-                .copied()
-                .find(|&handle| resolved.item_symbol(dense, handle) == Some(symbol))
-                .map(|handle| syntax.root_item(handle))
-        };
         let Item::Trait(schema) = syntax.root_item(self.schema_item) else {
             return Err("selected entry schema is not a trait");
         };
@@ -62,9 +54,52 @@ impl SideTableEntryContractSchema {
             self.schema_symbol.raw(),
             schema,
         )?;
-        if let Some(spec) = policy {
-            let policy = SymbolId::new(spec.policy_conformance_symbol)
-                .ok_or("invalid entry calling policy")?;
+        let policy_symbol = match policy {
+            Some(spec) => Some((
+                spec,
+                SymbolId::new(spec.policy_conformance_symbol)
+                    .ok_or("invalid entry calling policy")?,
+            )),
+            None => None,
+        };
+        let parent_refs = syntax
+            .type_references
+            .type_reference_handles(schema.parents);
+        let mut needed_items: Vec<(SymbolId, Option<ItemHandle>)> =
+            Vec::with_capacity(parent_refs.len() + usize::from(policy_symbol.is_some()));
+        if let Some((_, symbol)) = policy_symbol {
+            needed_items.push((symbol, None));
+        }
+        for &reference in parent_refs {
+            if let Some(symbol) = resolved.type_symbol(dense, reference)
+                && !needed_items.iter().any(|&(existing, _)| existing == symbol)
+            {
+                needed_items.push((symbol, None));
+            }
+        }
+        let mut remaining = needed_items.len();
+        if remaining > 0 {
+            for &handle in syntax.root_item_handles() {
+                if let Some(symbol) = resolved.item_symbol(dense, handle)
+                    && let Some((_, slot)) = needed_items
+                        .iter_mut()
+                        .find(|(wanted, slot)| *wanted == symbol && slot.is_none())
+                {
+                    *slot = Some(handle);
+                    remaining -= 1;
+                    if remaining == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        let item_for = |symbol| {
+            needed_items
+                .iter()
+                .find_map(|&(wanted, handle)| (wanted == symbol).then_some(handle)?)
+                .map(|handle| syntax.root_item(handle))
+        };
+        if let Some((spec, policy)) = policy_symbol {
             let Some(Item::Conformance(conformance)) = item_for(policy) else {
                 return Err("invalid entry calling policy");
             };
@@ -73,10 +108,7 @@ impl SideTableEntryContractSchema {
             }
             parents.policy = Some(spec);
         }
-        for &reference in syntax
-            .type_references
-            .type_reference_handles(schema.parents)
-        {
+        for &reference in parent_refs {
             let Some(symbol) = resolved.type_symbol(dense, reference) else {
                 continue;
             };
