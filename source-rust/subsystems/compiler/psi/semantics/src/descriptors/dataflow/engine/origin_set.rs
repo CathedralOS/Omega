@@ -79,7 +79,7 @@ impl OriginSet {
                 }
             },
             Self::Many(origins) => {
-                if origins.last().is_none_or(|last| *last < origin) {
+                if !origins.last().is_some_and(|last| *last >= origin) {
                     origins.push(origin);
                     return true;
                 }

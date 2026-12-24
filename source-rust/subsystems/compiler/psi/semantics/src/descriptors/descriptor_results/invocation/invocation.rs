@@ -827,9 +827,9 @@ pub fn writable_descriptor_slots_indexed(
             .into_observations()
             .filter(|slot| {
                 !slot.path.is_empty()
-                    && selected
+                    && !selected
                         .as_ref()
-                        .is_none_or(|selected| selected.contains(slot))
+                        .is_some_and(|selected| !selected.contains(slot))
             })
             .collect(),
     )

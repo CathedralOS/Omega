@@ -119,7 +119,7 @@ impl AliasIndex {
     }
 
     fn insert_indirect(&mut self, location: &DescriptorLocation) {
-        if self.indirect.last().is_none_or(|last| last < location) {
+        if !self.indirect.last().is_some_and(|last| last >= location) {
             Arc::make_mut(&mut self.indirect).push(location.clone());
             return;
         }
@@ -243,7 +243,7 @@ impl AliasIndex {
         };
 
         if let Some(owned) = Arc::get_mut(&mut self.indirect) {
-            if owned.last().is_none_or(|last| last < first) {
+            if !owned.last().is_some_and(|last| last >= first) {
                 // All additions follow the existing keys, so even a subtree
                 // replacement cannot remove an old descendant.
                 let independent = &self.independent;
@@ -424,10 +424,10 @@ impl Slots {
     }
 
     fn record_unknown_projected(&mut self, root: PlaceId) {
-        if self
+        if !self
             .unknown_projected_roots
             .last()
-            .is_none_or(|last| *last < root)
+            .is_some_and(|last| *last >= root)
         {
             Arc::make_mut(&mut self.unknown_projected_roots).push(root);
             return;
@@ -512,9 +512,9 @@ impl Slots {
         }
         let mut prefixes: Vec<&DescriptorLocation> = Vec::with_capacity(ordered.len());
         for definition in ordered {
-            if prefixes
+            if !prefixes
                 .last()
-                .is_none_or(|parent| !parent.contains(definition))
+                .is_some_and(|parent| parent.contains(definition))
             {
                 prefixes.push(definition);
             }
@@ -559,9 +559,9 @@ impl Slots {
             }
             let mut disjoint: Vec<&DescriptorLocation> = Vec::with_capacity(ordered.len());
             for definition in ordered {
-                if disjoint
+                if !disjoint
                     .last()
-                    .is_none_or(|parent| !parent.contains(definition))
+                    .is_some_and(|parent| parent.contains(definition))
                 {
                     disjoint.push(definition);
                 }
@@ -1437,9 +1437,9 @@ impl State {
         };
         let entries = self.contents.as_slice();
         let start = entries.partition_point(|(query, _)| compare_prefix(query).is_lt());
-        if entries
+        if !entries
             .get(start)
-            .is_none_or(|(query, _)| !compare_prefix(query).is_eq())
+            .is_some_and(|(query, _)| compare_prefix(query).is_eq())
         {
             return;
         }

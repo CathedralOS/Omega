@@ -132,9 +132,9 @@ impl<'machine> BlockLookup<'machine> {
                 let position = blocks.partition_point(|block| block.id < target);
                 let block = *blocks.get(position)?;
                 (block.id == target
-                    && blocks
+                    && !blocks
                         .get(position + 1)
-                        .is_none_or(|next| next.id != target))
+                        .is_some_and(|next| next.id == target))
                 .then_some(block)
             }
         }

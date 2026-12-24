@@ -104,14 +104,12 @@ pub(crate) fn feasible_bindings(
             ..
         } => (
             [(true, when_true), (false, when_false)].map(|(value, successor)| {
-                condition
-                    .is_none_or(|known| known == value)
-                    .then_some(ForwardedBinding {
-                        target: successor.target,
-                        arguments: Some(successor.arguments.as_slice()),
-                        structural_arguments: &successor.structural_arguments,
-                        cleanup_actions: &successor.cleanup_actions,
-                    })
+                (!condition.is_some_and(|known| known != value)).then_some(ForwardedBinding {
+                    target: successor.target,
+                    arguments: Some(successor.arguments.as_slice()),
+                    structural_arguments: &successor.structural_arguments,
+                    cleanup_actions: &successor.cleanup_actions,
+                })
             }),
             &[][..],
         ),

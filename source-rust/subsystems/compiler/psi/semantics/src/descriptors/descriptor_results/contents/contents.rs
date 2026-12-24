@@ -1180,8 +1180,8 @@ fn storage_use_keeps_query(
     bytes: Option<Option<terminal_psi::ByteSequenceCarrier>>,
 ) -> bool {
     bytes.is_some_and(|bytes| {
-        bytes.is_none_or(|carrier| {
-            ByteSequenceAccess::for_operation(operation).is_some()
+        !bytes.is_some_and(|carrier| {
+            !(ByteSequenceAccess::for_operation(operation).is_some()
                 // Copying a shared view reads its descriptor. A later
                 // byte access still resolves and checks the backing.
                 || (matches!(operation, terminal_psi::OperationKind::StructuralLeafCopy { .. })
@@ -1204,7 +1204,7 @@ fn storage_use_keeps_query(
                     ) || matches!(
                         operation,
                         terminal_psi::call_structural_argument_variants!(_arguments)
-                    )))
+                    ))))
         })
     })
 }

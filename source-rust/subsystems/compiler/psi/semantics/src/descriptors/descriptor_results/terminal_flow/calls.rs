@@ -60,9 +60,9 @@ impl FlowAdapter<'_> {
                 continue;
             }
             if descriptor.machine == self.machine.id
-                || self
+                || !self
                     .callee_machine(descriptor.machine)
-                    .is_none_or(|body| body.blocks.is_empty())
+                    .is_some_and(|body| !body.blocks.is_empty())
             {
                 closed = false;
                 break;
@@ -594,8 +594,8 @@ impl FlowAdapter<'_> {
                     self.slot_kind,
                     DescriptorSlotKind::BorrowedStorage | DescriptorSlotKind::AccessOrigins
                 )
-                && result.is_none_or(|r| {
-                    plain_owned_shape_indexed(self.zeroed_cases.types(), r.structural_type)
+                && !result.is_some_and(|r| {
+                    !plain_owned_shape_indexed(self.zeroed_cases.types(), r.structural_type)
                 })
             {
                 // The sealed park reads the stored reference, not the
@@ -892,9 +892,9 @@ impl FlowAdapter<'_> {
             // declared result lifetimes name every such slot, the provider
             // invocation gives each one debts that retain the inputs its
             // group names, so the result carries no loan undeclared.
-            && result.is_none_or(|result| {
-                plain_owned_shape_indexed(indexed, result.structural_type)
-                    || self
+            && !result.is_some_and(|result| {
+                !plain_owned_shape_indexed(indexed, result.structural_type)
+                    && !self
                         .slot_kind
                         .slots_indexed(indexed, result.place, result.structural_type)
                         .is_some_and(|slots| {
@@ -934,11 +934,13 @@ impl FlowAdapter<'_> {
         let indexed = self.zeroed_cases.types();
         step.may_escape = true;
         if actuals.iter().any(|actual| {
-            self.graph
+            !self
+                .graph
                 .place_types
                 .get(&actual.place)
-                .is_none_or(|root_type| {
-                    self.slot_kind
+                .is_some_and(|root_type| {
+                    !self
+                        .slot_kind
                         .may_write_indirect_contents_indexed(indexed, *root_type, actual)
                 })
         }) {
@@ -1020,7 +1022,7 @@ impl FlowAdapter<'_> {
             step.definitions.extend(
                 slots
                     .into_iter()
-                    .filter(|slot| reach.as_ref().is_none_or(|reach| reach.contains(slot))),
+                    .filter(|slot| !reach.as_ref().is_some_and(|reach| !reach.contains(slot))),
             );
         }
         Some(())

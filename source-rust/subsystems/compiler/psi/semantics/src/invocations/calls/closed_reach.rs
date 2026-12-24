@@ -661,15 +661,15 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                         let callee = machines
                             .find(callee)
                             .ok_or("closed reach selected callee is absent")?;
-                        if callee.declaration.as_ref().is_none_or(|decl| {
-                            !decl.matches_selection(
+                        if !callee.declaration.as_ref().is_some_and(|decl| {
+                            decl.matches_selection(
                                 binding.selected_identity,
                                 &binding.selected_contract_commitment,
                             )
                         }) || callee.published_service_ceiling != binding.selected_reach
-                            || callee.declaration.as_ref().is_none_or(|declaration| {
-                                declaration.published_may_suspend != binding.selected_may_suspend
-                                    || declaration.published_may_block != binding.selected_may_block
+                            || !callee.declaration.as_ref().is_some_and(|declaration| {
+                                declaration.published_may_suspend == binding.selected_may_suspend
+                                    && declaration.published_may_block == binding.selected_may_block
                             })
                             || crate::static_reach::crash_flags(&callee.crash_routes)
                                 != binding.selected_crashes
@@ -941,7 +941,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                     .binary_search_by_key(&invocation.site, |call| call.site)
                     .ok()
                     .and_then(|position| application.calls.get(position));
-                if call.is_none_or(|call| call.binder != binder) {
+                if !call.is_some_and(|call| call.binder == binder) {
                     return Err("closed reach invocation marker has no exact call occurrence");
                 }
             }

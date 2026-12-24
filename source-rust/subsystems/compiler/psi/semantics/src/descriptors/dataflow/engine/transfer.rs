@@ -2108,7 +2108,7 @@ impl RootDestinations {
             let start = self.strong_rows.partition_point(|&row| row < next);
             self.strong_rows.get(start).map(|&index| &self.rows[index])
         };
-        successor.is_none_or(|(candidate, _)| !candidate.starts_with(path))
+        !successor.is_some_and(|(candidate, _)| candidate.starts_with(path))
     }
 }
 

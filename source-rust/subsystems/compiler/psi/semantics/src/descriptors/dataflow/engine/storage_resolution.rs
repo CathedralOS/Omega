@@ -967,9 +967,9 @@ impl<'a> DescriptorDataflow<'a> {
             if aliases_backing {
                 let origins = self.root_storage_origins(machine, state, current.root);
                 if borrowed_arrival
-                    && origins
+                    && !origins
                         .and_then(Option::as_ref)
-                        .is_none_or(|origins| origins.is_empty())
+                        .is_some_and(|origins| !origins.is_empty())
                 {
                     return None;
                 }

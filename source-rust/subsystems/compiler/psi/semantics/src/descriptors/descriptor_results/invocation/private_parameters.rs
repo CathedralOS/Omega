@@ -395,8 +395,8 @@ impl PrivateLocations {
                 break;
             }
             if *private
-                && selected.is_none_or(|used| {
-                    crate::descriptors::dataflow::case_flow::values::overwrites_tag(used, tag)
+                && !selected.is_some_and(|used| {
+                    !crate::descriptors::dataflow::case_flow::values::overwrites_tag(used, tag)
                 })
             {
                 *private = false;

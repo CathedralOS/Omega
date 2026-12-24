@@ -979,9 +979,9 @@ fn owned_local_roots(machine: &DescriptorMachine) -> Vec<PlaceId> {
         {
             let first = bindings.partition_point(|(root, _)| *root < parameter.root);
             let owned = bindings.get(first) == Some(&(parameter.root, true))
-                && bindings
+                && !bindings
                     .get(first + 1)
-                    .is_none_or(|(root, _)| *root != parameter.root);
+                    .is_some_and(|(root, _)| *root == parameter.root);
             arrivals.push((parameter.root, owned));
         }
     }

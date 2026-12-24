@@ -649,9 +649,9 @@ pub fn contract_refinement_goals(
                     scalar_type: target.scalar_type,
                 },
             );
-            if values
+            if !values
                 .last()
-                .is_none_or(|(last_id, _)| *last_id < source.id)
+                .is_some_and(|(last_id, _)| *last_id >= source.id)
             {
                 values.push(mapped);
             } else {
@@ -662,9 +662,9 @@ pub fn contract_refinement_goals(
             }
         }
         (TerminalMachineResult::Structural(source), TerminalMachineResult::Structural(target)) => {
-            if places
+            if !places
                 .last()
-                .is_none_or(|(last_place, _)| *last_place < source.place)
+                .is_some_and(|(last_place, _)| *last_place >= source.place)
             {
                 places.push((source.place, (target.place, Vec::new())));
             } else {
@@ -1005,10 +1005,10 @@ pub fn descriptor_refinement_goals(
         .requirement;
     if let Some(requirement) = expected
         && (descriptor.origin.requirement != Some(requirement)
-            || module
+            || !module
                 .identities
                 .text(requirement)
-                .is_none_or(str::is_empty))
+                .is_some_and(|text| !text.is_empty()))
     {
         return Err("descriptor is not bound to the named callable requirement");
     }
@@ -1078,8 +1078,9 @@ fn lookup_unique_row<K: Copy + Ord, T: PartialEq>(rows: &[(K, &T)], key: K, expe
     if *first_key != key || *first_row != expected {
         return false;
     }
-    rows.get(start_index + 1)
-        .is_none_or(|(next_key, _)| *next_key != key)
+    !rows
+        .get(start_index + 1)
+        .is_some_and(|(next_key, _)| *next_key == key)
 }
 
 /// The supplied lane table must rejoin the complete public contract exactly.

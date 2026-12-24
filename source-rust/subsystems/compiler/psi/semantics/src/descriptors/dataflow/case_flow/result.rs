@@ -58,7 +58,7 @@ impl ResultCases {
                     descendants.push((relative_path.to_vec(), subtree.clone()));
                 }
             }
-            if descendants.first().is_none_or(|(path, _)| !path.is_empty())
+            if !descendants.first().is_some_and(|(path, _)| path.is_empty())
                 && let Some(sliced) = slice_ancestor_zeroed(
                     &state.cases.zeroed,
                     &*dataflow.type_index,

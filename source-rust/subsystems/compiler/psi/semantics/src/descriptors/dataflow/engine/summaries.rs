@@ -638,9 +638,9 @@ impl<'a> DescriptorDataflow<'a> {
             .call_inputs
             .is_some_and(|inputs| inputs.machine == identity)
             || self.excluded_shared.is_some_and(|(slots, excluded)| {
-                slots
+                !slots
                     .slot(identity)
-                    .is_none_or(|slot| excluded.get(slot).copied().unwrap_or(true))
+                    .is_some_and(|slot| excluded.get(slot).copied() == Some(false))
             })
         {
             return None;
@@ -702,9 +702,9 @@ impl<'a> DescriptorDataflow<'a> {
                 .call_inputs
                 .is_some_and(|inputs| inputs.machine == machine)
                 || self.excluded_shared.is_some_and(|(slots, excluded)| {
-                    slots
+                    !slots
                         .slot(machine)
-                        .is_none_or(|slot| excluded.get(slot).copied().unwrap_or(true))
+                        .is_some_and(|slot| excluded.get(slot).copied() == Some(false))
                 })
             {
                 return None;

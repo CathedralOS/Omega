@@ -314,9 +314,9 @@ pub(super) fn retire_incoming_write(
         return clear(state);
     };
     if *access == StructuralAccess::Owned
-        && input
+        && !input
             .inline_layout(types, *structural_type)
-            .is_none_or(|layout| layout.is_inline())
+            .is_some_and(|layout| !layout.is_inline())
     {
         return clear(state);
     }

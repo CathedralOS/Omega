@@ -473,7 +473,7 @@ fn execution_backing_carrier(
             (access == Some(StructuralAccess::MutableBorrow)).then_some(input.id)
         }
         StructuralAccess::MutableBorrow
-            if declared_access.is_none_or(|a| a == StructuralAccess::MutableBorrow) =>
+            if !declared_access.is_some_and(|a| a != StructuralAccess::MutableBorrow) =>
         {
             Some(input.id)
         }

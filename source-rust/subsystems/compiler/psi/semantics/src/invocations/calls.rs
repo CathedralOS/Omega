@@ -356,10 +356,10 @@ pub fn nominal_call_type_matches(
     };
     if constructor(row.actual) != Some(row.actual_constructor)
         || constructor(row.expected) != Some(row.expected_constructor)
-        || module
+        || !module
             .identities
             .text(row.actual_application)
-            .is_none_or(str::is_empty)
+            .is_some_and(|text| !text.is_empty())
     {
         return false;
     }

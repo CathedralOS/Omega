@@ -66,7 +66,7 @@ impl CallableValueBody {
             exposed.fill(false);
             pending.clear();
             for (pos_idx, (&at, step)) in flow.flow.iter().enumerate() {
-                if operands(at).is_none_or(|uses| uses.contains(&parameter.place))
+                if !operands(at).is_some_and(|uses| !uses.contains(&parameter.place))
                     || step.successors.iter().any(|edge| !edge.effects.is_empty())
                 {
                     exposed[pos_idx] = true;

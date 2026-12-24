@@ -686,7 +686,7 @@ fn extend_sorted_targets(destination: &mut PayloadTargetSet, mut incoming: Paylo
         return;
     };
     let start = destination.partition_point(|target| target < first);
-    if destination.get(start).is_none_or(|next| last < next) {
+    if !destination.get(start).is_some_and(|next| last >= next) {
         destination.splice(start..start, incoming);
         return;
     }
@@ -1054,7 +1054,7 @@ impl DescriptorDataflow<'_> {
                 if layout.is_none() {
                     layout = self.inline_layout(machine, query);
                 }
-                layout.is_none_or(|layout| prefix_length < layout.tail_start)
+                !layout.is_some_and(|layout| prefix_length >= layout.tail_start)
             },
         )
     }
