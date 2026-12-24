@@ -944,7 +944,7 @@ impl Prover<'_> {
             for prop in &flattened_extra {
                 populate_boolean_literal(prop, &mut scalar_values);
             }
-            for &index in &self.equations {
+            for &index in &*self.equations {
                 let Some((ScalarTerm::Value { id, scalar_type }, term)) =
                     self.facts[index].proposition().as_equal()
                 else {

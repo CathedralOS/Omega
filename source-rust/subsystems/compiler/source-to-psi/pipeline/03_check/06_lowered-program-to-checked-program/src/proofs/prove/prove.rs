@@ -805,12 +805,12 @@ pub(crate) struct Prover<'a> {
     /// Checked definitions for transport: Boolean values, literals, exact
     /// initial-content aliases, and semantic integer expressions retaining
     /// their selected arithmetic meaning, each citing its prepared fact.
-    equations: Vec<usize>,
-    definitions: ValueRows<Option<usize>>,
+    equations: std::sync::Arc<[usize]>,
+    definitions: std::sync::Arc<ValueRows<Option<usize>>>,
     /// `equations` extended by arrivals' compound equalities, which only
     /// `by_transport` cites after `equations` alone fails (`Known`).
-    arrival_equations: Vec<usize>,
-    arrival_definitions: ValueRows<Option<usize>>,
+    arrival_equations: std::sync::Arc<[usize]>,
+    arrival_definitions: std::sync::Arc<ValueRows<Option<usize>>>,
     transport: crate::known::TransportInputs,
     // Memoized bounds and domain solver caches for this branch's fixed premises.
     /// `[upper, lower]` in the exact declared value namespace, allocated on
@@ -964,6 +964,8 @@ pub(crate) struct Prover<'a> {
     proof_cells_shared: bool,
     /// True when `equations` includes any `ScalarTerm::Application` equation.
     has_application_equations: bool,
+    /// True when `facts` contains any `Proposition::Implication` fact.
+    has_implications: bool,
     /// The budget the last top-level goal was given.
     step_limit: usize,
     /// Optional seed subjects for advisory unreachable-branch `Falsehood`
@@ -1803,6 +1805,9 @@ impl<'a> Prover<'a> {
                 Proposition::Equal(ScalarTerm::Application { .. }, _)
             )
         });
+        let has_implications = facts
+            .iter()
+            .any(|fact| matches!(fact.proposition(), Proposition::Implication { .. }));
         let mode = activity.mode();
         Self {
             mode,
@@ -1819,10 +1824,10 @@ impl<'a> Prover<'a> {
             float_integer_equalities: std::cell::OnceCell::new(),
             literal_landings: std::cell::OnceCell::new(),
             float_meaning_index: std::cell::OnceCell::new(),
-            equations,
-            definitions,
-            arrival_equations,
-            arrival_definitions,
+            equations: std::sync::Arc::from(equations),
+            definitions: std::sync::Arc::new(definitions),
+            arrival_equations: std::sync::Arc::from(arrival_equations),
+            arrival_definitions: std::sync::Arc::new(arrival_definitions),
             transport,
             bounds: None,
             scoped_bounds: CandidateMap::default(),
@@ -1871,6 +1876,7 @@ impl<'a> Prover<'a> {
             branch: is_branch,
             proof_cells_shared: false,
             has_application_equations,
+            has_implications,
             step_limit: PROOF_STEP_BUDGET,
             advisory_seed_subjects: None,
             speculative_step_limit: None,
@@ -1891,11 +1897,12 @@ impl<'a> Prover<'a> {
         facts: Vec<Fact<'a>>,
         parent_exact_facts: &ExactFacts,
         parent_len: usize,
-        equations: Vec<usize>,
-        definitions: ValueRows<Option<usize>>,
-        arrival_equations: Vec<usize>,
-        arrival_definitions: ValueRows<Option<usize>>,
+        equations: std::sync::Arc<[usize]>,
+        definitions: std::sync::Arc<ValueRows<Option<usize>>>,
+        arrival_equations: std::sync::Arc<[usize]>,
+        arrival_definitions: std::sync::Arc<ValueRows<Option<usize>>>,
         has_application_equations: bool,
+        has_implications: bool,
         activity: &'a mut ProofSearchActivity,
     ) -> Self {
         activity.started = activity.started.saturating_add(1);
@@ -1983,6 +1990,7 @@ impl<'a> Prover<'a> {
             branch: true,
             proof_cells_shared: false,
             has_application_equations,
+            has_implications,
             step_limit: PROOF_STEP_BUDGET,
             advisory_seed_subjects: None,
             speculative_step_limit: None,

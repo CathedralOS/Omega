@@ -1255,13 +1255,14 @@ impl<'a> Prover<'a> {
                         if part.any_value_id(|id| {
                             self.definitions.get(id).copied().flatten().is_some()
                         }) || crate::known::Known::premise_needs_closed_normalization(part)
-                            || self.implications().positions.iter().any(|&(_, imp_idx)| {
-                                matches!(
-                                    self.facts[imp_idx].proposition(),
-                                    Proposition::Implication { premise, .. }
-                                        if premise.as_ref() == part
-                                )
-                            })
+                            || (self.has_implications
+                                && self.implications().positions.iter().any(|&(_, imp_idx)| {
+                                    matches!(
+                                        self.facts[imp_idx].proposition(),
+                                        Proposition::Implication { premise, .. }
+                                            if premise.as_ref() == part
+                                    )
+                                }))
                         {
                             eligible = false;
                             break;
@@ -1306,11 +1307,12 @@ impl<'a> Prover<'a> {
                 child_facts,
                 &self.exact_facts,
                 parent_len,
-                self.equations.clone(),
-                self.definitions.clone(),
-                self.arrival_equations.clone(),
-                self.arrival_definitions.clone(),
+                std::sync::Arc::clone(&self.equations),
+                std::sync::Arc::clone(&self.definitions),
+                std::sync::Arc::clone(&self.arrival_equations),
+                std::sync::Arc::clone(&self.arrival_definitions),
                 self.has_application_equations,
+                self.has_implications,
                 self.activity,
             );
             branch.speculative_step_limit = self.speculative_step_limit;

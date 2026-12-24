@@ -567,18 +567,19 @@ impl<'a> Prover<'a> {
             ScalarTerm::Boolean(!wanted),
         );
         self.exact_fact(&opposite).is_some()
-            || self.implications().candidates(&opposite).any(|position| {
-                let index = self.implications().positions[position].1;
-                let Proposition::Implication {
-                    premise,
-                    conclusion,
-                } = self.facts[index].proposition()
-                else {
-                    return false;
-                };
-                conclusion.same_commutative_predicate(&opposite)
-                    && self.closed_ref(premise.as_ref()).is_some()
-            })
+            || (self.has_implications
+                && self.implications().candidates(&opposite).any(|position| {
+                    let index = self.implications().positions[position].1;
+                    let Proposition::Implication {
+                        premise,
+                        conclusion,
+                    } = self.facts[index].proposition()
+                    else {
+                        return false;
+                    };
+                    conclusion.same_commutative_predicate(&opposite)
+                        && self.closed_ref(premise.as_ref()).is_some()
+                }))
     }
 
     /// Whether the rules cover `goal`'s form (`covered`) at this prover's
