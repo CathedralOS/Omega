@@ -7795,3 +7795,203 @@ public machine test_linear_relation_rhs_order_call_missing_upper_refuses()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
 }
+
+// Caller has `position == length + 4` (`LinearRelation`, from `length == position - 4`) and
+// `position <= raw.length` (`ParameterComparison`), calling `copy(raw, start_const, length)`
+// with `requires length <= raw.length && start + length <= raw.length`:
+//   mode 0 (positive): `start_const == 4`, `equal == true`, `position <= raw.length` -> ADMITS
+//   mode 1 (negative): `start_const == 5` (exceeds delta 4) -> REFUSES PRECONDITION
+//   mode 2 (negative): caller guard is inequality `position <= length + 4` (`equal == false`) -> REFUSES PRECONDITION
+//   mode 3 (negative): callee requires `start + length == raw.length` (`equal == true`) -> REFUSES PRECONDITION
+//   mode 4 (negative): missing `position <= raw.length` comparison -> REFUSES PRECONDITION
+machine build_flipped_linear_equality_call_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |fixture_types|::seed(@mutable program.types);
+    let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let shared_slice_ty: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |types|::TY_KIND_REFERENCE,
+        slice_u8_ty,
+        |types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    |ir|::init_lowered_program(program);
+
+    // Machine 0 (caller): (raw: @[u8], position: u64, length: u64) -> u64
+    let m0_raw: u32 = |ir|::append_local(program, 1080u32, shared_slice_ty, true, false);
+    let m0_pos: u32 = |ir|::append_local(program, 1081u32, |types|::TYPE_U64, true, false);
+    let m0_len: u32 = |ir|::append_local(program, 1082u32, |types|::TYPE_U64, true, false);
+    // Machine 1 (callee): (raw: @[u8], start: u64, length: u64) -> u64
+    let m1_raw: u32 = |ir|::append_local(program, 1083u32, shared_slice_ty, true, false);
+    let m1_start: u32 = |ir|::append_local(program, 1084u32, |types|::TYPE_U64, true, false);
+    let m1_len: u32 = |ir|::append_local(program, 1085u32, |types|::TYPE_U64, true, false);
+
+    // Caller guard: `position == length + 4` (or `<=` in mode 2)
+    program.guards[0] = |ir|::EntryGuard {
+        machine_id: 1u32,
+        carrier: |types|::TYPE_U64,
+        predicate: |ir|::ScalarGuard::LinearRelation {
+            left_a: |ir|::GuardSubject { local: m0_pos, field: 0u32, is_length: false },
+            left_b: |ir|::GuardSubject { .. },
+            right: |ir|::GuardSubject { local: m0_len, field: 0u32, is_length: false },
+            right_const: 4u64,
+            equal: mode != 2u8
+        }
+    };
+    // Callee guard: `start + length <= raw.length` (or `== raw.length` in mode 3)
+    program.guards[1] = |ir|::EntryGuard {
+        machine_id: 2u32,
+        carrier: |types|::TYPE_U64,
+        predicate: |ir|::ScalarGuard::LinearRelation {
+            left_a: |ir|::GuardSubject { local: m1_start, field: 0u32, is_length: false },
+            left_b: |ir|::GuardSubject { local: m1_len, field: 0u32, is_length: false },
+            right: |ir|::GuardSubject { local: m1_raw, field: 0u32, is_length: true },
+            right_const: 0u64,
+            equal: mode == 3u8
+        }
+    };
+    program.guard_count = 2u64;
+
+    // ParameterComparisons:
+    //   0: callee (owner=1) requires `length <= raw.length`
+    //   1: caller (owner=0) assumes `position <= raw.length` (omitted in mode 4)
+    program.comparisons[0] = |ir|::ParameterComparison {
+        owner: 1u64,
+        carrier: |types|::TYPE_U64,
+        left: m1_len,
+        left_length: false,
+        right: m1_raw,
+        right_length: true,
+        relation: |ir|::ParameterRelation::LessOrEqual
+    };
+    match mode == 4u8 {
+        true -> {
+            program.comparison_count = 1u64;
+        },
+        false -> {
+            program.comparisons[1] = |ir|::ParameterComparison {
+                owner: 0u64,
+                carrier: |types|::TYPE_U64,
+                left: m0_pos,
+                left_length: false,
+                right: m0_raw,
+                right_length: true,
+                relation: |ir|::ParameterRelation::LessOrEqual
+            };
+            program.comparison_count = 2u64;
+        }
+    };
+
+    let b0: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, shared_slice_ty, m0_raw, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, m0_pos, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, m0_len, 0u32, 0u64);
+    let lraw: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, shared_slice_ty, m0_raw, 0u32, 0u64);
+    let cstart: u32 = |ir|::append_inst(
+        program,
+        b0,
+        |ir|::OP_CONST_UINT,
+        |types|::TYPE_U64,
+        0u32,
+        0u32,
+        match mode == 1u8 {
+            true -> 5u64,
+            false -> 4u64
+        }
+    );
+    let llen: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m0_len, 0u32, 0u64);
+    let astart: u32 = program.arg_count as u32;
+    _ = |ir|::append_arg(program, lraw);
+    _ = |ir|::append_arg(program, cstart);
+    _ = |ir|::append_arg(program, llen);
+    let res: u32 = |ir|::append_inst(program, b0, |ir|::OP_CALL, |types|::TYPE_U64, 1083u32, astart, 3u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+
+    let b1: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, shared_slice_ty, m1_raw, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, m1_start, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, m1_len, 0u32, 0u64);
+    let m1_ret: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m1_len, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, m1_ret, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1080u32,
+        spec_id: 1080u32,
+        param_start: 0u32,
+        param_count: 3u32,
+        local_start: 0u32,
+        local_count: 3u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 1083u32,
+        spec_id: 1083u32,
+        param_start: 3u32,
+        param_count: 3u32,
+        local_start: 3u32,
+        local_count: 3u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b1,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 2u32;
+}
+
+public machine test_flipped_linear_equality_call_admits()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_flipped_linear_equality_call_program(@mutable program, 0u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_flipped_linear_equality_call_overshoot_const_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_flipped_linear_equality_call_program(@mutable program, 1u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_flipped_linear_equality_call_inequality_guard_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_flipped_linear_equality_call_program(@mutable program, 2u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_flipped_linear_equality_call_callee_equality_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_flipped_linear_equality_call_program(@mutable program, 3u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_flipped_linear_equality_call_missing_upper_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_flipped_linear_equality_call_program(@mutable program, 4u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}
