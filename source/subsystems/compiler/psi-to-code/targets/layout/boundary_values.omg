@@ -7,10 +7,6 @@ use {backend_target}/target_profile.omg as tp;
 use {backend_calling_conventions}/vocabulary.omg as voc;
 use layout.omg as lay;
 
-public const BOUNDARY_VALUE_SHAPE_CAPACITY: u64 = 256u64;
-public const BOUNDARY_VALUE_FIELD_CAPACITY: u64 = 256u64;
-public const BOUNDARY_OPAQUE_CAPACITY: u64 = 64u64;
-
 // BoundaryValueClass tags (0..=4).
 public const BV_CLASS_INTEGER: u8 = 0u8;
 public const BV_CLASS_FLOAT: u8 = 1u8;
@@ -87,16 +83,6 @@ public data BoundaryValueLayoutHeader [copy] {
     target: |tp|::NativeTarget;
     shape_len: u64;
     field_len: u64;
-    opaque_len: u64;
-}
-
-public data BoundaryValueLayoutState {
-    target: |tp|::NativeTarget;
-    shapes: [BoundaryValueShape; 256];
-    shape_len: u64;
-    fields: [BoundaryValueField; 256];
-    field_len: u64;
-    opaque_occurrences: [BoundaryOpaqueOccurrence; 64];
     opaque_len: u64;
 }
 
@@ -328,16 +314,6 @@ public machine init_boundary_layout_header(
     }
 }
 
-public machine init_boundary_layout(
-    state: @mutable BoundaryValueLayoutState,
-    target: |tp|::NativeTarget
-) {
-    state.target = target;
-    state.shape_len = 0u64;
-    state.field_len = 0u64;
-    state.opaque_len = 0u64;
-}
-
 public machine append_boundary_value_shape_slice(
     shapes: @mutable [BoundaryValueShape],
     shape_len: u64,
@@ -354,23 +330,6 @@ public machine append_boundary_value_shape_slice(
                 next_len: shape_len + 1u64
             }
         },
-        false -> AppendShapeResult {
-                error: BV_ERR_SHAPE_CAPACITY,
-                index: 0u16,
-                next_len: shape_len
-            }
-    }
-}
-
-public machine append_boundary_value_shape(
-    shapes: @mutable [BoundaryValueShape],
-    shape_len: u64,
-    shape: BoundaryValueShape
-) -> AppendShapeResult
-    requires shape_len <= shapes.length
-    ensures result.next_len <= shapes.length {
-    transition shape_len < BOUNDARY_VALUE_SHAPE_CAPACITY {
-        true -> append_boundary_value_shape_slice(shapes, shape_len, shape),
         false -> AppendShapeResult {
                 error: BV_ERR_SHAPE_CAPACITY,
                 index: 0u16,
@@ -1135,38 +1094,6 @@ public machine layout_value_type_slice(
     }
 }
 
-public machine layout_value_type(
-    state: @mutable BoundaryValueLayoutState,
-    recipes: @[BoundaryValueRecipe],
-    recipe_fields: @[BoundaryFieldRecipe],
-    recipe_index: u16,
-    initial_depth: u8
-) -> ValueTypeResult
-    requires initial_depth <= 32u8 {
-    mutable hdr: BoundaryValueLayoutHeader = BoundaryValueLayoutHeader {
-        target: state.target,
-        shape_len: state.shape_len,
-        field_len: state.field_len,
-        opaque_len: state.opaque_len
-    };
-    mutable scratch: [BoundaryValueField; 256];
-    let res: ValueTypeResult = layout_value_type_slice(
-        @mutable hdr,
-        @mutable state.shapes[..],
-        @mutable state.fields[..],
-        @mutable state.opaque_occurrences[..],
-        @mutable scratch[..],
-        recipes,
-        recipe_fields,
-        recipe_index,
-        initial_depth
-    );
-    state.shape_len = hdr.shape_len;
-    state.field_len = hdr.field_len;
-    state.opaque_len = hdr.opaque_len;
-    res
-}
-
 public machine matches_value_slice(
     expected_shapes: @[BoundaryValueShape],
     expected_fields: @[BoundaryValueField],
@@ -1224,61 +1151,6 @@ public machine matches_value_with_opaque_occurrences_slice(
     transition r.matched {
         true -> r,
         false -> MatchResult { matched: false, next_opaque_len: initial_len }
-    }
-}
-
-public machine matches_value(
-    expected_state: @BoundaryValueLayoutState,
-    expected_root: u16,
-    actual_shapes: @[BoundaryValueShape],
-    actual_fields: @[BoundaryValueField],
-    actual_root: u16
-) -> bool8 {
-    transition expected_state.shape_len <= BOUNDARY_VALUE_SHAPE_CAPACITY && expected_state.field_len <= BOUNDARY_VALUE_FIELD_CAPACITY {
-        false -> false,
-        true -> {
-            mutable work: [MatchPair; 256];
-            matches_value_slice(
-                @expected_state.shapes[..expected_state.shape_len],
-                @expected_state.fields[..expected_state.field_len],
-                expected_root,
-                actual_shapes,
-                actual_fields,
-                actual_root,
-                @mutable work[..]
-            )
-        }
-    }
-}
-
-public machine matches_value_with_opaque_occurrences(
-    expected_state: @BoundaryValueLayoutState,
-    expected_root: u16,
-    actual_shapes: @[BoundaryValueShape],
-    actual_fields: @[BoundaryValueField],
-    actual_root: u16,
-    matched_out: @mutable [BoundaryOpaqueOccurrence],
-    initial_len: u64
-) -> MatchResult
-    requires initial_len <= matched_out.length
-    ensures result.next_opaque_len <= matched_out.length {
-    transition expected_state.shape_len <= BOUNDARY_VALUE_SHAPE_CAPACITY && expected_state.field_len <= BOUNDARY_VALUE_FIELD_CAPACITY && expected_state.opaque_len <= BOUNDARY_OPAQUE_CAPACITY {
-        false -> MatchResult { matched: false, next_opaque_len: initial_len },
-        true -> {
-            mutable work: [MatchPair; 256];
-            matches_value_with_opaque_occurrences_slice(
-                @expected_state.shapes[..expected_state.shape_len],
-                @expected_state.fields[..expected_state.field_len],
-                @expected_state.opaque_occurrences[..expected_state.opaque_len],
-                expected_root,
-                actual_shapes,
-                actual_fields,
-                actual_root,
-                @mutable work[..],
-                matched_out,
-                initial_len
-            )
-        }
     }
 }
 
