@@ -103,15 +103,6 @@ public machine ev_enc_baseline_encode_domain_uses_slice(
     |enc_base|::encode_domain_uses_slice(st, out, uses);
 }
 
-public machine ev_enc_decl_append_byte_ok(
-    max_bytes: u64,
-    value: u8
-) -> bool8 {
-    mutable encoder: |enc_decl|::ReviewEncoder = |enc_decl|::encoder_init_bounded(max_bytes);
-    |enc_decl|::encoder_append_byte(@mutable encoder, value);
-    !encoder.exceeded && encoder.output_len == 1u64
-}
-
 public machine ev_enc_decl_slice_append_byte_ok(
     max_bytes: u64,
     out: @mutable [u8],

@@ -21,123 +21,145 @@ public machine test_encoder_modes_limits_and_header_encoding()
     satisfies EncoderAndDeclarationsTests::run
     crashes? Trap {
     // 1. Measure mode (`write_binary = false`) counts bytes without mutating output_len.
-    mutable meas: |ead|::ReviewEncoder = |ead|::encoder_init_row_measure(64u64, 10u64, 2u64);
-    assert_true(|ead|::encoder_enter_nested(@mutable meas) == |ead|::ENC_OK);
-    assert_true(|ead|::encoder_enter_nested(@mutable meas) == |ead|::ENC_OK);
+    mutable empty_out: [u8; 0];
+    mutable meas: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_row_measure(64u64, 10u64, 2u64);
+    assert_true(|ead|::slice_encoder_enter_nested(@mutable meas) == |ead|::ENC_OK);
+    assert_true(|ead|::slice_encoder_enter_nested(@mutable meas) == |ead|::ENC_OK);
     // Nesting depth ceiling (2) rejects third nested frame.
-    assert_true(|ead|::encoder_enter_nested(@mutable meas) == |ead|::ENC_DEPTH_CEILING);
-    |ead|::encoder_exit_nested(@mutable meas);
-    |ead|::encoder_u32(@mutable meas, 0x11223344u32);
-    |ead|::encoder_u64(@mutable meas, 0x0102030405060708u64);
+    assert_true(|ead|::slice_encoder_enter_nested(@mutable meas) == |ead|::ENC_DEPTH_CEILING);
+    |ead|::slice_encoder_exit_nested(@mutable meas);
+    |ead|::slice_encoder_u32(@mutable meas, @mutable empty_out[..], 0x11223344u32);
+    |ead|::slice_encoder_u64(@mutable meas, @mutable empty_out[..], 0x0102030405060708u64);
     assert_true(meas.encoded_bytes == 12u64 && meas.output_len == 0u64 && !meas.exceeded);
 
     // 2. Output mode (`write_binary = true`) writes exact LE bytes for the single current schema version.
-    mutable out: |ead|::ReviewEncoder = |ead|::encoder_init_row_output(32u64, 10u64, 4u64);
-    |ead|::encoder_append_byte(@mutable out, 0x4fu8);
-    |ead|::encoder_append_byte(@mutable out, 0x4du8);
-    |ead|::encoder_u16(@mutable out, 80u16);
-    assert_true(out.output_len == 4u64 && out.output[0u64] == 0x4fu8 && out.output[1u64] == 0x4du8 && out.output[2u64] == 80u8 && out.output[3u64] == 0u8);
+    mutable out_buf: [u8; 32];
+    mutable out: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_row_output(32u64, 10u64, 4u64);
+    |ead|::slice_encoder_append_byte(@mutable out, @mutable out_buf[..], 0x4fu8);
+    |ead|::slice_encoder_append_byte(@mutable out, @mutable out_buf[..], 0x4du8);
+    |ead|::slice_encoder_u16(@mutable out, @mutable out_buf[..], 80u16);
+    assert_true(out.output_len == 4u64 && out_buf[0u64] == 0x4fu8 && out_buf[1u64] == 0x4du8 && out_buf[2u64] == 80u8 && out_buf[3u64] == 0u8);
 
     // 3. First membership error latches and overrides check().
-    |ead|::encoder_record_membership_error(@mutable out, 3u8);
-    |ead|::encoder_record_membership_error(@mutable out, 9u8);
-    assert_true(out.membership_error == 3u8 && |ead|::encoder_check(out) == |ead|::ENC_MEMBERSHIP_FAILED);
+    |ead|::slice_encoder_record_membership_error(@mutable out, 3u8);
+    |ead|::slice_encoder_record_membership_error(@mutable out, 9u8);
+    assert_true(out.membership_error == 3u8 && |ead|::slice_encoder_check(out) == |ead|::ENC_MEMBERSHIP_FAILED);
 
     // 4. Byte ceiling trips cleanly without out-of-bounds writes.
-    mutable tiny: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(3u64);
-    |ead|::encoder_u32(@mutable tiny, 0xdeadbeefu32);
-    assert_true(tiny.exceeded && |ead|::encoder_check(tiny) == |ead|::ENC_BYTE_CEILING);
+    mutable tiny_buf: [u8; 8];
+    mutable tiny: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_bounded(3u64);
+    |ead|::slice_encoder_u32(@mutable tiny, @mutable tiny_buf[..], 0xdeadbeefu32);
+    assert_true(tiny.exceeded && |ead|::slice_encoder_check(tiny) == |ead|::ENC_BYTE_CEILING);
 }
 
 public machine test_declaration_target_register_and_data_encodings()
     satisfies EncoderAndDeclarationsTests::run
     crashes? Trap {
-    mutable enc: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(128u64);
+    mutable out: [u8; 64];
+    mutable enc: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_bounded(64u64);
 
     // Representation target: LinuxX64 (1), X86_64 (1), Elf (0), ptr_size=8, ptr_align=8.
-    |ead|::encode_representation_target(@mutable enc, |ead|::PROF_LINUX_X64, |ead|::REPR_ARCH_X86_64, |ead|::OBJ_ELF, 8u16, 8u16);
+    |ead|::encode_representation_target_slice(@mutable enc, @mutable out[..], |ead|::PROF_LINUX_X64, |ead|::REPR_ARCH_X86_64, |ead|::OBJ_ELF, 8u16, 8u16);
     assert_true(enc.output_len == 7u64);
-    assert_true(enc.output[0u64] == 1u8 && enc.output[1u64] == 1u8 && enc.output[2u64] == 0u8 && enc.output[3u64] == 8u8 && enc.output[4u64] == 0u8
-        && enc.output[5u64] == 8u8 && enc.output[6u64] == 0u8);
+    assert_true(out[0u64] == 1u8 && out[1u64] == 1u8 && out[2u64] == 0u8 && out[3u64] == 8u8 && out[4u64] == 0u8 && out[5u64] == 8u8 && out[6u64] == 0u8);
 
     // Machine registers: unindexed X86Rax (1 byte) vs indexed Aarch64X(19) (2 bytes).
-    |ead|::encode_machine_register(@mutable enc, |ead|::REG_X86_RAX, 0u8);
-    |ead|::encode_machine_register(@mutable enc, |ead|::REG_AARCH64_X, 19u8);
+    |ead|::encode_machine_register_slice(@mutable enc, @mutable out[..], |ead|::REG_X86_RAX, 0u8);
+    |ead|::encode_machine_register_slice(@mutable enc, @mutable out[..], |ead|::REG_AARCH64_X, 19u8);
     assert_true(enc.output_len == 10u64);
-    assert_true(enc.output[7u64] == 0u8 && enc.output[8u64] == 17u8 && enc.output[9u64] == 19u8);
+    assert_true(out[7u64] == 0u8 && out[8u64] == 17u8 && out[9u64] == 19u8);
 
     // Data properties: affine (1) + absent carry tag (0).
-    |ead|::encode_data_properties(@mutable enc, |ead|::MULT_AFFINE);
-    assert_true(enc.output_len == 12u64 && enc.output[10u64] == 1u8 && enc.output[11u64] == 0u8);
+    |ead|::encode_data_properties_slice(@mutable enc, @mutable out[..], |ead|::MULT_AFFINE);
+    assert_true(enc.output_len == 12u64 && out[10u64] == 1u8 && out[11u64] == 0u8);
 
     // Optional u64: None (1 byte) vs Some(0x1122334455667788) (9 bytes).
-    |ead|::encode_optional_u64(@mutable enc, false, 0u64);
-    |ead|::encode_optional_u64(@mutable enc, true, 0x1122334455667788u64);
+    |ead|::encode_optional_u64_slice(@mutable enc, @mutable out[..], false, 0u64);
+    |ead|::encode_optional_u64_slice(@mutable enc, @mutable out[..], true, 0x1122334455667788u64);
     assert_true(enc.output_len == 22u64);
-    |ead|::encode_representation_target(@mutable enc, |ead|::PROF_ALPHA_BOOTSTRAP, |ead|::REPR_ARCH_ALPHA, |ead|::OBJ_ALPHA_TAPE, 8u16, 8u16);
-    |ead|::encode_machine_register(@mutable enc, |ead|::REG_ALPHA, 255u8);
-    assert_true(enc.output_len == 31u64 && enc.output[22] == 14 && enc.output[23] == 4 && enc.output[24] == 5);
-    assert_true(enc.output[29] == 19 && enc.output[30] == 255);
-    assert_true(enc.output[12u64] == 0u8 && enc.output[13u64] == 1u8 && enc.output[14u64] == 0x88u8 && enc.output[21u64] == 0x11u8);
-    assert_true(|ead|::encoder_check(enc) == |ead|::ENC_OK);
+    |ead|::encode_representation_target_slice(
+        @mutable enc,
+        @mutable out[..],
+        |ead|::PROF_ALPHA_BOOTSTRAP,
+        |ead|::REPR_ARCH_ALPHA,
+        |ead|::OBJ_ALPHA_TAPE,
+        8u16,
+        8u16
+    );
+    |ead|::encode_machine_register_slice(@mutable enc, @mutable out[..], |ead|::REG_ALPHA, 255u8);
+    assert_true(enc.output_len == 31u64 && out[22] == 14 && out[23] == 4 && out[24] == 5);
+    assert_true(out[29] == 19 && out[30] == 255);
+    assert_true(out[12u64] == 0u8 && out[13u64] == 1u8 && out[14u64] == 0x88u8 && out[21u64] == 0x11u8);
+    assert_true(|ead|::slice_encoder_check(enc) == |ead|::ENC_OK);
 }
 
 public machine test_fail_closed_encoder_and_declarations()
     satisfies EncoderAndDeclarationsTests::run
     crashes? Trap {
     // 1. Depth ceiling rejection does not leak element budget.
-    mutable depth_enc: |ead|::ReviewEncoder = |ead|::encoder_init_row_measure(64u64, 5u64, 1u64);
-    assert_true(|ead|::encoder_enter_nested(@mutable depth_enc) == |ead|::ENC_OK);
+    mutable depth_enc: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_row_measure(64u64, 5u64, 1u64);
+    assert_true(|ead|::slice_encoder_enter_nested(@mutable depth_enc) == |ead|::ENC_OK);
     assert_true(depth_enc.remaining_elements == 4u64 && depth_enc.policy_depth == 1u64);
-    assert_true(|ead|::encoder_enter_nested(@mutable depth_enc) == |ead|::ENC_DEPTH_CEILING);
+    assert_true(|ead|::slice_encoder_enter_nested(@mutable depth_enc) == |ead|::ENC_DEPTH_CEILING);
     assert_true(depth_enc.remaining_elements == 4u64 && depth_enc.policy_depth == 1u64);
 
     // 2. Membership error halts subsequent byte writes.
-    mutable mem_enc: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(64u64);
-    |ead|::encoder_record_membership_error(@mutable mem_enc, 7u8);
-    |ead|::encoder_append_byte(@mutable mem_enc, 0xaau8);
+    mutable scratch: [u8; 64];
+    mutable mem_enc: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_bounded(64u64);
+    |ead|::slice_encoder_record_membership_error(@mutable mem_enc, 7u8);
+    |ead|::slice_encoder_append_byte(@mutable mem_enc, @mutable scratch[..], 0xaau8);
     assert_true(mem_enc.output_len == 0u64 && mem_enc.encoded_bytes == 0u64);
 
     // 3. Invalid representation target, register tag/slot, and multiplicity fail closed without writing bytes.
-    mutable bad_target: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(64u64);
-    |ead|::encode_representation_target(@mutable bad_target, 99u8, |ead|::REPR_ARCH_X86_64, |ead|::OBJ_ELF, 8u16, 8u16);
-    assert_true(|ead|::encoder_check(bad_target) == |ead|::ENC_MEMBERSHIP_FAILED && bad_target.output_len == 0u64);
+    mutable bad_target: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_bounded(64u64);
+    |ead|::encode_representation_target_slice(@mutable bad_target, @mutable scratch[..], 99u8, |ead|::REPR_ARCH_X86_64, |ead|::OBJ_ELF, 8u16, 8u16);
+    assert_true(|ead|::slice_encoder_check(bad_target) == |ead|::ENC_MEMBERSHIP_FAILED && bad_target.output_len == 0u64);
 
-    mutable bad_align: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(64u64);
-    |ead|::encode_representation_target(@mutable bad_align, |ead|::PROF_LINUX_X64, |ead|::REPR_ARCH_X86_64, |ead|::OBJ_ELF, 8u16, 3u16);
-    assert_true(|ead|::encoder_check(bad_align) == |ead|::ENC_MEMBERSHIP_FAILED && bad_align.output_len == 0u64);
+    mutable bad_align: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_bounded(64u64);
+    |ead|::encode_representation_target_slice(
+        @mutable bad_align,
+        @mutable scratch[..],
+        |ead|::PROF_LINUX_X64,
+        |ead|::REPR_ARCH_X86_64,
+        |ead|::OBJ_ELF,
+        8u16,
+        3u16
+    );
+    assert_true(|ead|::slice_encoder_check(bad_align) == |ead|::ENC_MEMBERSHIP_FAILED && bad_align.output_len == 0u64);
 
-    mutable bad_reg: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(64u64);
-    |ead|::encode_machine_register(@mutable bad_reg, |ead|::REG_X86_XMM, 16u8);
-    assert_true(|ead|::encoder_check(bad_reg) == |ead|::ENC_MEMBERSHIP_FAILED && bad_reg.output_len == 0u64);
+    mutable bad_reg: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_bounded(64u64);
+    |ead|::encode_machine_register_slice(@mutable bad_reg, @mutable scratch[..], |ead|::REG_X86_XMM, 16u8);
+    assert_true(|ead|::slice_encoder_check(bad_reg) == |ead|::ENC_MEMBERSHIP_FAILED && bad_reg.output_len == 0u64);
 
-    mutable bad_reg_tag: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(64u64);
-    |ead|::encode_machine_register(@mutable bad_reg_tag, 20u8, 0u8);
-    assert_true(|ead|::encoder_check(bad_reg_tag) == |ead|::ENC_MEMBERSHIP_FAILED && bad_reg_tag.output_len == 0u64);
+    mutable bad_reg_tag: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_bounded(64u64);
+    |ead|::encode_machine_register_slice(@mutable bad_reg_tag, @mutable scratch[..], 20u8, 0u8);
+    assert_true(|ead|::slice_encoder_check(bad_reg_tag) == |ead|::ENC_MEMBERSHIP_FAILED && bad_reg_tag.output_len == 0u64);
 
-    mutable bad_mult: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(64u64);
-    |ead|::encode_data_properties(@mutable bad_mult, 3u8);
-    assert_true(|ead|::encoder_check(bad_mult) == |ead|::ENC_MEMBERSHIP_FAILED && bad_mult.output_len == 0u64);
+    mutable bad_mult: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_bounded(64u64);
+    |ead|::encode_data_properties_slice(@mutable bad_mult, @mutable scratch[..], 3u8);
+    assert_true(|ead|::slice_encoder_check(bad_mult) == |ead|::ENC_MEMBERSHIP_FAILED && bad_mult.output_len == 0u64);
 
-    // 4. MAX_OUT overflow does not leave encoded_bytes > MAX_OUT.
-    mutable full_enc: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(256u64);
-    fill_bytes(@mutable full_enc, 0u64, 130u64);
-    assert_true(full_enc.exceeded && full_enc.output_len == |ead|::MAX_OUT && full_enc.encoded_bytes == |ead|::MAX_OUT);
+    // 4. Output slice overflow does not leave encoded_bytes > out.length.
+    mutable full_buf: [u8; 128];
+    mutable full_enc: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_bounded(256u64);
+    fill_bytes(@mutable full_enc, @mutable full_buf[..], 0u64, 130u64);
+    assert_true(full_enc.exceeded && full_enc.output_len == 128u64 && full_enc.encoded_bytes == 128u64);
 
     machine fill_bytes(
-        enc: @mutable |ead|::ReviewEncoder,
+        enc: @mutable |ead|::ReviewSliceEncoder,
+        out: @mutable [u8],
         idx: u64,
         total: u64
     )
-        requires enc.output_len <= |ead|::MAX_OUT
+        requires enc.output_len <= out.length
         requires idx <= total
-        ensures enc.output_len <= |ead|::MAX_OUT
+        ensures enc.output_len <= out.length
         terminates by total - idx {
         match idx < total {
             false -> {},
             true -> {
-                |ead|::encoder_append_byte(enc, 1u8);
-                fill_bytes(enc, idx + 1u64, total)
+                |ead|::slice_encoder_append_byte(enc, out, 1u8);
+                fill_bytes(enc, out, idx + 1u64, total)
             }
         }
     }
