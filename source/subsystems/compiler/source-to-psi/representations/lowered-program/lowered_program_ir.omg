@@ -849,6 +849,9 @@ public const MAX_SPARSE_RECORD_FLAGS: u64 = 32768u64;
 public const RECORD_FLAG_BUCKETS: u64 = 65536u64;
 public const MAX_SPARSE_RECORDS: u64 = 32768u64;
 public const SPARSE_RECORD_BUCKETS: u64 = 65536u64;
+public const MAX_SPARSE_ORIGIN_SUSPENSIONS: u64 = 4096u64;
+public const ORIGIN_SUSPENSION_BUCKETS: u64 = 8192u64;
+public const MAX_FIELD_PREFIXES: u64 = 65536u64;
 
 public data SparseCallableBoundTable {
     count: u64;
@@ -871,6 +874,15 @@ public data SparseLocalEntryRangeTable {
     keys: [u32; MAX_SPARSE_LOCAL_ENTRY_RANGES];
     entry_buckets: [u16; MAX_SPARSE_LOCAL_ENTRY_RANGES];
     values: [EntryRange; MAX_SPARSE_LOCAL_ENTRY_RANGES];
+}
+
+public data SparseOriginSuspensionTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; ORIGIN_SUSPENSION_BUCKETS];
+    keys: [u32; MAX_SPARSE_ORIGIN_SUSPENSIONS];
+    entry_buckets: [u16; MAX_SPARSE_ORIGIN_SUSPENSIONS];
+    values: [bool8; MAX_SPARSE_ORIGIN_SUSPENSIONS];
 }
 
 public data SparseSourceRecordTable {
@@ -1085,7 +1097,7 @@ public data LoweredProgram {
     progress: [MachineProgress; MAX_LOWERED_MACHINES];
     rank_components: [RankingComponent; MAX_RANK_COMPONENTS];
     rank_component_count: u32;
-    field_prefixes: [FieldPath; MAX_LOWERED_LOCALS];
+    field_prefixes: [FieldPath; MAX_FIELD_PREFIXES];
     field_prefix_count: u32;
     // The declaration page owns the default domain. Its field syntax
     // is no longer available when lowering a body from another file.
@@ -1111,7 +1123,7 @@ public data LoweredProgram {
     insts: [LoweredInst; MAX_LOWERED_INSTS];
     atomic_domains: SparseAtomicDomainTable;
     origins: [OperationOrigin; MAX_LOWERED_INSTS];
-    origin_suspension: [bool8; MAX_LOWERED_INSTS];
+    origin_suspension: SparseOriginSuspensionTable;
     inst_count: u32;
     args: [u32; MAX_LOWERED_ARGS];
     arg_count: u32;
@@ -3863,7 +3875,6 @@ public machine append_inst(
         true -> {
             // Storage is reused across compilations.
             program.origins[slot] = OperationOrigin { .. };
-            program.origin_suspension[slot] = false;
             program.insts[slot] = LoweredInst {
                 selection: 0,
                 implicit_discard: false,
@@ -4477,6 +4488,24 @@ machine clear_program_sparse_tables(
     program: @mutable LoweredProgram
 ) {
     clear_records(program);
+    match program.origin_suspension.count == 0u64 && !program.origin_suspension.overflowed {
+        true -> {},
+        false -> {
+            let susp_limit: u64 = match program.origin_suspension.count <= MAX_SPARSE_ORIGIN_SUSPENSIONS {
+                true -> program.origin_suspension.count,
+                false -> MAX_SPARSE_ORIGIN_SUSPENSIONS
+            };
+            ir_clear_sparse_index(
+                @mutable program.origin_suspension.buckets[..],
+                @mutable program.origin_suspension.keys[..],
+                @mutable program.origin_suspension.entry_buckets[..],
+                0u64,
+                susp_limit
+            );
+            program.origin_suspension.count = 0u64;
+            program.origin_suspension.overflowed = false;
+        }
+    };
     match program.local_entry_ranges.count == 0u64 && !program.local_entry_ranges.overflowed {
         true -> {},
         false -> {
@@ -5232,6 +5261,72 @@ public machine copy_service_row(
                         copy_loop(src, base, out, index + 1u64, count)
                     },
                     false -> false
+                }
+            }
+        }
+    }
+}
+
+public machine origin_suspension_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> bool8 {
+    let raw: u64 = ir_sparse_find(
+        @program.origin_suspension.buckets[..],
+        @program.origin_suspension.keys[..],
+        program.origin_suspension.count,
+        slot,
+        MAX_LOWERED_INSTS
+    );
+    match raw > 0u64 && raw - 1u64 < program.origin_suspension.values.length {
+        true -> program.origin_suspension.values[raw - 1u64],
+        false -> false
+    }
+}
+
+public machine set_origin_suspension(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    value: bool8
+) {
+    match !value {
+        true -> {
+            let raw: u64 = ir_sparse_find(
+                @program.origin_suspension.buckets[..],
+                @program.origin_suspension.keys[..],
+                program.origin_suspension.count,
+                slot,
+                MAX_LOWERED_INSTS
+            );
+            match raw > 0u64 && raw - 1u64 < program.origin_suspension.values.length {
+                true -> {
+                    program.origin_suspension.values[raw - 1u64] = false;
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: IrSparseInsert = ir_sparse_insert(
+                @mutable program.origin_suspension.buckets[..],
+                @mutable program.origin_suspension.keys[..],
+                @mutable program.origin_suspension.entry_buckets[..],
+                program.origin_suspension.count,
+                slot,
+                MAX_LOWERED_INSTS
+            );
+            match res.ok && res.entry_index < program.origin_suspension.values.length {
+                true -> {
+                    program.origin_suspension.values[res.entry_index] = true;
+                    match res.inserted && program.origin_suspension.count < MAX_SPARSE_ORIGIN_SUSPENSIONS {
+                        true -> {
+                            program.origin_suspension.count = program.origin_suspension.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    program.origin_suspension.overflowed = true;
+                    record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
                 }
             }
         }

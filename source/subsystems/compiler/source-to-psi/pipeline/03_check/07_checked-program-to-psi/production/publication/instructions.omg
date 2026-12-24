@@ -795,7 +795,7 @@ machine emit_block_ops(
                         opcode == |lowered_ir|::OP_CALL && !|block_state|::record_progress(@mutable workspace.input, program, state, |checked_verdict|::progress_call_at(verdict, inst_slot)) ->
                             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                         _ -> {
-                            workspace.input.ops[call_slot].suspension_position = program.origin_suspension[inst_slot];
+                            workspace.input.ops[call_slot].suspension_position = |lowered_ir|::origin_suspension_at(program, inst_slot);
                             workspace.value_places[inst_slot] = match {
                                 registration || borrowed ->
                                     |returned_borrow|::project(@mutable workspace.input, emitted.place, result_shape.referent, result_shape.access),
