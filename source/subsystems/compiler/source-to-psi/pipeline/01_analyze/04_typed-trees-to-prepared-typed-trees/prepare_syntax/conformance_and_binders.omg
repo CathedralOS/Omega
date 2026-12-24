@@ -704,8 +704,11 @@ machine prepare_proof_subjects(
             let sort: u32 = typed.expr_types[index - 1];
             let owner: u64 = |tside|::type_data_a(@typed.pool, sort) as u64;
             let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
+            let is_strict: bool8 = owner == first + (|builtin|::CORE_STRICT as u64);
+            let is_identity: bool8 = owner == first + (|builtin|::CORE_TYPE as u64) && identity.found && target == first +| identity.ordinal;
+            let is_type_alias: bool8 = owner == first + (|builtin|::CORE_TYPE as u64) && !is_identity;
             transition {
-                !definition(resolved, typed, target, sort, owner == first + (|builtin|::CORE_STRICT as u64)) || |tside|::type_kind(@typed.pool, sort) != |tside|::TY_KIND_MATHEMATICAL_SORT || |tside|::type_data_b(@typed.pool, sort) != 0 || |tside|::type_data_c(@typed.pool, sort) != 0 ->
+                !definition(resolved, typed, target, sort, is_strict || is_type_alias) || |tside|::type_kind(@typed.pool, sort) != |tside|::TY_KIND_MATHEMATICAL_SORT || |tside|::type_data_b(@typed.pool, sort) != 0 || |tside|::type_data_c(@typed.pool, sort) != 0 ->
                     false,
                 _ ->
                     match tables.expressions.nodes[index - 1] {
@@ -717,7 +720,7 @@ machine prepare_proof_subjects(
                                     false,
                                 owner == first + (|builtin|::CORE_TYPE as u64) && identity.found && target == first +| identity.ordinal ->
                                     subjects(tables, resolved, typed, value.generation, target, call, prepared),
-                                owner == first + (|builtin|::CORE_STRICT as u64) && call.machine_arguments.count == 0 -> {
+                                (is_strict || is_type_alias) && call.machine_arguments.count == 0 -> {
                                     |ps_tpl|::push_span(|ps_root|::SPAN_EXPRESSIONS, call.arguments, used, false, prepared);
                                     true
                                 },

@@ -773,7 +773,7 @@ machine direct_field(
         context: FieldUse
     ) -> bool8 {
         transition {
-            context in FieldUse::Payload || reference == 0 || reference > tables.type_references.count || reference > tables.type_references.nodes.length || reference > typed.type_ref_types.length || typed.type_ref_types[reference - 1] != field_type ->
+            reference == 0 || reference > tables.type_references.count || reference > tables.type_references.nodes.length || reference > typed.type_ref_types.length || typed.type_ref_types[reference - 1] != field_type ->
                 false,
             _ ->
                 match tables.type_references.nodes[reference - 1] {
