@@ -159,19 +159,46 @@ machine expand_small_frame(
     }
 }
 
+// Large step payloads (`Action`, `TypeReferenceNode`, `expressions::Step`)
+// live in `Stack` staging fields so `Step` stays compact.
 public data Step [copy] {
     case DomainIndices(arguments: |spans|::PageHandleSpan, rest: |input|::ParserCursor);
     case Conjunct(test: |values|::TableMembershipExpression, rest: |input|::ParserCursor);
     case Block(opening: |input|::ParserCursor, depth: u64);
-    case Expression(next: |expressions|::Step);
+    case ExpressionPending;
     case Evaluate(request: Embedded, cursor: |input|::ParserCursor);
-    case Cast(action: |casts|::Action);
+    case CastPending;
     case Domain(base: |spans|::PageHandle, first: u64, rest: |input|::ParserCursor);
     case EnterPending;
     case Static;
     case SelectionPending;
-    case Emit(node: |types|::TypeReferenceNode, rest: |input|::ParserCursor);
+    case EmitPending(rest: |input|::ParserCursor);
     case Stop(result: TypeResult);
+}
+
+machine set_cast(
+    stack: @mutable Stack,
+    action: |casts|::Action
+) -> Step {
+    stack.pending_cast = action;
+    Step::CastPending
+}
+
+machine set_emit(
+    stack: @mutable Stack,
+    node: |types|::TypeReferenceNode,
+    rest: |input|::ParserCursor
+) -> Step {
+    stack.pending_emit = node;
+    Step::EmitPending { rest: rest }
+}
+
+machine set_expr(
+    stack: @mutable Stack,
+    next: |expressions|::Step
+) -> Step {
+    stack.pending_expr_step = next;
+    Step::ExpressionPending
 }
 
 machine expected(
@@ -222,13 +249,14 @@ machine next_domain_constraint(
                     stack.pending_frame_rest = |input|::cursor_advance(stream, rest);
                     Step::EnterPending
                 },
-                false -> finish_domain(stream, rest, base, start, |types|::DomainConstraint { name: name,.. }, table)
+                false -> finish_domain(stack, stream, rest, base, start, |types|::DomainConstraint { name: name,.. }, table)
             }
         }
     }
 }
 
 machine finish_domain(
+    stack: @mutable Stack,
     stream: @|tokens|::CompactTokenStream,
     rest: |input|::ParserCursor,
     base: |spans|::PageHandle,
@@ -251,10 +279,7 @@ machine finish_domain(
             let range: |spans|::PageHandleSpan = |args|::finish_constraints(table, start, domain, base.generation);
             transition range.count == 0 {
                 true -> Step::Stop { result: TypeResult::Incomplete },
-                false -> Step::Emit {
-                        node: |types|::TypeReferenceNode::Constrained { base_type: base, constraints: range },
-                        rest: rest
-                    }
+                false -> set_emit(stack, |types|::TypeReferenceNode::Constrained { base_type: base, constraints: range }, rest)
             }
         }
     }
@@ -389,10 +414,7 @@ machine finish_generic(
                     stack.pending_selection_position = |generic|::SelectionPosition::Type;
                     Step::SelectionPending
                 },
-                kind == |dispatch|::GENERIC_COMPLETION_SLICE -> Step::Emit {
-                        node: |types|::TypeReferenceNode::Slice { element_type: last },
-                        rest: rest
-                    },
+                kind == |dispatch|::GENERIC_COMPLETION_SLICE -> set_emit(stack, |types|::TypeReferenceNode::Slice { element_type: last }, rest),
                 _ -> {
                     let arguments: |spans|::PageHandleSpan = match argument_count == 0 {
                         true -> |spans|::PageHandleSpan { .. },
@@ -407,14 +429,7 @@ machine finish_generic(
                     transition (arguments.count as u64) == argument_count {
                         false -> Step::Stop { result: TypeResult::Incomplete },
                         true ->
-                            Step::Emit {
-                                node: |types|::TypeReferenceNode::Generic {
-                                    base_name: name,
-                                    lifetime_arguments: lifetimes,
-                                    arguments: arguments
-                                },
-                                rest: rest
-                            }
+                            set_emit(stack, |types|::TypeReferenceNode::Generic { base_name: name, lifetime_arguments: lifetimes, arguments: arguments }, rest)
                     }
                 }
             }
@@ -462,11 +477,7 @@ machine enter_argument(
                     },
                 true -> {
                     transition |input|::take_identifier(stream, after, generation) {
-                        |input|::IdentifierResult::Taken { member, rest } ->
-                            Step::Emit {
-                                node: |types|::TypeReferenceNode::SomeOpening { name: member },
-                                rest: rest
-                            },
+                        |input|::IdentifierResult::Taken { member, rest } -> set_emit(stack, |types|::TypeReferenceNode::SomeOpening { name: member }, rest),
                         |input|::IdentifierResult::Refused { refusal } -> expected(after, |tokens|::KIND_IDENTIFIER)
                     }
                 }
@@ -553,6 +564,7 @@ machine classify_argument(
 // Like Rust, retain the complete displayed application as one named
 // argument. Its expression owns the qualifier and the argument lists.
 machine applied_argument_name(
+    stack: @mutable Stack,
     source: @[u8],
     tables: @mutable |trees|::SyntaxTreeTables,
     handle: |spans|::PageHandle,
@@ -577,10 +589,7 @@ machine applied_argument_name(
                     let path: |spans|::PageHandleSpan = |values|::appended_span(slot as u32, handle.generation, 1);
                     mutable after: |input|::ParserCursor = rest;
                     after.constant_position = cursor.constant_position;
-                    Step::Emit {
-                        node: |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: path,.. } },
-                        rest: after
-                    }
+                    set_emit(stack, |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: path,.. } }, after)
                 }
             }
         }
@@ -590,6 +599,7 @@ machine applied_argument_name(
 // The expression parser has already matched the parentheses. Reuse its
 // end cursor and retain only the inner path on the type name page.
 machine grouped_argument_name(
+    stack: @mutable Stack,
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
@@ -603,10 +613,7 @@ machine grouped_argument_name(
         |names|::NameResult::Parsed { name,.. } -> {
             mutable after: |input|::ParserCursor = rest;
             after.constant_position = cursor.constant_position;
-            Step::Emit {
-                node: |types|::TypeReferenceNode::Named { name: name },
-                rest: after
-            }
+            set_emit(stack, |types|::TypeReferenceNode::Named { name: name }, after)
         }
     }
 
@@ -624,6 +631,7 @@ machine grouped_argument_name(
 }
 
 machine static_argument_expression(
+    stack: @mutable Stack,
     cursor: |input|::ParserCursor,
     result: |expressions|::ExpressionResult
 ) -> Step {
@@ -631,10 +639,7 @@ machine static_argument_expression(
         |expressions|::ExpressionResult::Parsed { handle, rest } -> {
             mutable after: |input|::ParserCursor = rest;
             after.constant_position = cursor.constant_position;
-            Step::Emit {
-                node: |types|::TypeReferenceNode::ConstExpression { expression: handle },
-                rest: after
-            }
+            set_emit(stack, |types|::TypeReferenceNode::ConstExpression { expression: handle }, after)
         },
         _ -> Step::Stop { result: TypeResult::Incomplete }
     }
@@ -721,17 +726,17 @@ machine finish_domain_arguments(
             mutable complete: |membership|::Test = test;
             complete.node.domain_arguments = range;
             stack.expressions.pending_membership = |membership|::Action::Publish { test: complete, rest: rest };
-            Step::Expression { next: |expressions|::Step::Membership }
+            set_expr(stack, |expressions|::Step::Membership)
         },
         |args|::Target::Cast { site } -> {
             mutable cast: |casts|::Site = site;
             cast.node.semantic_domain = |types|::DomainConstraint { name: call.name, arguments: range };
-            Step::Cast { action: |casts|::Action::Ready { site: cast, rest: rest } }
+            set_cast(stack, |casts|::Action::Ready { site: cast, rest: rest })
         },
         |args|::Target::DomainIndices -> Step::DomainIndices { arguments: range, rest: rest },
         |args|::Target::Domain { base, first } -> {
             let domain: |types|::DomainConstraint = |types|::DomainConstraint { name: call.name, arguments: range };
-            finish_domain(stream, rest, base, first, domain, table)
+            finish_domain(stack, stream, rest, base, first, domain, table)
         },
         |args|::Target::Generic { .. } -> Step::Stop { result: TypeResult::Incomplete }
     }
@@ -795,10 +800,7 @@ machine enter_type(
         },
         kind == |dispatch|::ENTER_TYPE_UNIT -> {
             transition |input|::cursor_code(stream, after) == |input|::PUNCT_RIGHT_PAREN {
-                true -> Step::Emit {
-                        node: |types|::TypeReferenceNode::Unit,
-                        rest: |input|::cursor_advance(stream, after)
-                    },
+                true -> set_emit(stack, |types|::TypeReferenceNode::Unit, |input|::cursor_advance(stream, after)),
                 false -> expected(after, |input|::PUNCT_RIGHT_PAREN)
             }
         },
@@ -881,10 +883,7 @@ machine enter_named(
                         |tokens|::COMPACT_MAX_TOKENS
                     )
                 },
-                _ -> Step::Emit {
-                        node: |types|::TypeReferenceNode::Named { name: name },
-                        rest: rest
-                    }
+                _ -> set_emit(stack, |types|::TypeReferenceNode::Named { name: name }, rest)
             }
         }
     }
@@ -963,9 +962,7 @@ machine unwind(
                 }
             };
             transition accepted {
-                true -> Step::Expression {
-                        next: |expressions|::finish_type_operand(stream, @mutable tables.expressions, level, probe.cursor, current, cursor)
-                    },
+                true -> set_expr(stack, |expressions|::finish_type_operand(stream, @mutable tables.expressions, level, probe.cursor, current, cursor)),
                 false -> {
                     transition fallback {
                         |expressions|::TypeFallback::Name { name, members, rest } ->
@@ -977,9 +974,7 @@ machine unwind(
         },
         TypeFrame::ZeroValue { base, level } -> {
             stack.expressions.base = base;
-            Step::Expression {
-                next: |expressions|::finish_zero_value(stream, @mutable tables.expressions, @stack.expressions, level, current, cursor)
-            }
+            set_expr(stack, |expressions|::finish_zero_value(stream, @mutable tables.expressions, @stack.expressions, level, current, cursor))
         },
         TypeFrame::AppliedRequirement { base, level, separator, target, after_member,.. } -> {
             stack.expressions.base = base;
@@ -988,8 +983,9 @@ machine unwind(
                     || tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::StaticSelection) {
                 false -> Step::Stop { result: TypeResult::Incomplete },
                 true ->
-                    Step::Expression {
-                        next: |expressions|::begin_applied_requirement(
+                    set_expr(
+                        stack,
+                        |expressions|::begin_applied_requirement(
                             source,
                             stream,
                             @mutable tables.expressions,
@@ -1002,31 +998,23 @@ machine unwind(
                             target,
                             after_member
                         )
-                    }
+                    )
             }
         },
         TypeFrame::CastTarget { site } -> {
             transition cursor.pos > 0 {
-                true -> Step::Cast {
-                        action: |casts|::target (source, stream, site, current, cursor)
-                    },
+                true -> set_cast(stack, |casts|::target (source, stream, site, current, cursor)),
                 false -> Step::Stop { result: TypeResult::Incomplete }
             }
         },
         TypeFrame::Application { call } -> finish_argument(source, stream, cursor, call, current, stack, @mutable tables.type_references),
         TypeFrame::Borrow { access, lifetime,.. } ->
-            Step::Emit {
-                node: |types|::TypeReferenceNode::Reference { referee: current, access: access, lifetime: lifetime },
-                rest: cursor
-            },
+            set_emit(stack, |types|::TypeReferenceNode::Reference { referee: current, access: access, lifetime: lifetime }, cursor),
         TypeFrame::BracketElement -> {
             let code: u8 = |input|::cursor_code(stream, cursor);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition {
-                code == |input|::PUNCT_RIGHT_BRACKET -> Step::Emit {
-                        node: |types|::TypeReferenceNode::Slice { element_type: current },
-                        rest: after
-                    },
+                code == |input|::PUNCT_RIGHT_BRACKET -> set_emit(stack, |types|::TypeReferenceNode::Slice { element_type: current }, after),
                 code == |input|::PUNCT_SEMICOLON -> Step::Evaluate {
                         request: Embedded::Length { element: current },
                         cursor: after
@@ -1041,6 +1029,7 @@ machine unwind(
 // Only a canonical decimal spelling that fits usize is a literal length.
 // Other values retain the expression through a ConstExpression type.
 machine fixed_array(
+    stack: @mutable Stack,
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     tables: @mutable |trees|::SyntaxTreeTables,
@@ -1066,17 +1055,17 @@ machine fixed_array(
                     transition node {
                         |values|::ExpressionNode::Name { name, application,.. } -> {
                             transition |values|::has_application(application) {
-                                true -> array_expression(@mutable tables.type_references, element, handle, next),
-                                false -> emit_array(element, |types|::FixedArrayLength::ConstParameter { name: name }, next)
+                                true -> array_expression(stack, @mutable tables.type_references, element, handle, next),
+                                false -> emit_array(stack, element, |types|::FixedArrayLength::ConstParameter { name: name }, next)
                             }
                         },
                         |values|::ExpressionNode::Integer { value, digits,.. } -> {
                             transition value.radix == |numbers|::RADIX_DECIMAL && !value.is_large && !value.negative {
-                                true -> emit_array(element, |types|::FixedArrayLength::Literal { value: value.magnitude }, next),
-                                false -> array_expression(@mutable tables.type_references, element, handle, next)
+                                true -> emit_array(stack, element, |types|::FixedArrayLength::Literal { value: value.magnitude }, next),
+                                false -> array_expression(stack, @mutable tables.type_references, element, handle, next)
                             }
                         },
-                        _ -> array_expression(@mutable tables.type_references, element, handle, next)
+                        _ -> array_expression(stack, @mutable tables.type_references, element, handle, next)
                     }
                 },
                 _ -> Step::Stop { result: TypeResult::Incomplete }
@@ -1086,6 +1075,7 @@ machine fixed_array(
 }
 
 machine array_expression(
+    stack: @mutable Stack,
     table: @mutable |types|::TypeReferenceTable,
     element: |spans|::PageHandle,
     expression: |spans|::PageHandle,
@@ -1095,19 +1085,17 @@ machine array_expression(
     let handle: |spans|::PageHandle = |types|::insert(table, element.generation, node);
     transition handle.arena_index == 0 {
         true -> Step::Stop { result: TypeResult::Incomplete },
-        false -> emit_array(element, |types|::FixedArrayLength::Expression { type_reference: handle }, rest)
+        false -> emit_array(stack, element, |types|::FixedArrayLength::Expression { type_reference: handle }, rest)
     }
 }
 
 machine emit_array(
+    stack: @mutable Stack,
     element: |spans|::PageHandle,
     length: |types|::FixedArrayLength,
     rest: |input|::ParserCursor
 ) -> Step {
-    Step::Emit {
-        node: |types|::TypeReferenceNode::FixedArray { element_type: element, length: length },
-        rest: rest
-    }
+    set_emit(stack, |types|::TypeReferenceNode::FixedArray { element_type: element, length: length }, rest)
 }
 
 // A type may contain an expression and a cast may contain a type. Both
@@ -1126,6 +1114,9 @@ public data Stack {
     pending_frame_rest: |input|::ParserCursor;
     pending_selection_post_check: |args|::NamedPostCheck;
     pending_selection_position: |generic|::SelectionPosition;
+    pending_cast: |casts|::Action;
+    pending_emit: |types|::TypeReferenceNode;
+    pending_expr_step: |expressions|::Step;
     expressions: |expressions|::ExpressionStack;
 }
 
@@ -1301,10 +1292,7 @@ machine symbol_step(
                     transition {
                         handle.arena_index == 0 -> Step::Stop { result: TypeResult::Incomplete },
                         head.position in |generic|::SelectionPosition::Declaration -> Step::Stop { result: TypeResult::Parsed { handle: handle, rest: after } },
-                        _ -> Step::Emit {
-                                node: |types|::TypeReferenceNode::StaticSelection { selection: handle },
-                                rest: after
-                            }
+                        _ -> set_emit(stack, |types|::TypeReferenceNode::StaticSelection { selection: handle }, after)
                     }
                 }
             }
@@ -1330,8 +1318,9 @@ machine resume_operand(
 ) -> Step {
     transition target {
         StaticTarget::Call { call } ->
-            Step::Expression {
-                next: |expressions|::resume_static_operand(
+            set_expr(
+                stack,
+                |expressions|::resume_static_operand(
                     source,
                     stream,
                     @mutable tables.expressions,
@@ -1342,7 +1331,7 @@ machine resume_operand(
                     generation,
                     rest
                 )
-            },
+            ),
         StaticTarget::Symbol { head, operand } -> {
             let next: |generic|::Result = |generic|::finish_operand(
                 source,
@@ -1822,7 +1811,7 @@ public machine parse_expression_handle_with_stack(
                     generation,
                     tables,
                     stack,
-                    Step::Expression { next: stack.expressions.handoff },
+                    set_expr(stack, stack.expressions.handoff),
                     8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64
                 ) {
                 Step::Stop { result as parsed } -> parsed,
@@ -1901,15 +1890,7 @@ public machine statement_operand_handoff(
             }
         },
         _ -> {
-            transition run(
-                    source,
-                    stream,
-                    generation,
-                    tables,
-                    stack,
-                    Step::Expression { next: stack.expressions.handoff },
-                    8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64
-                ) {
+            transition run(source, stream, generation, tables, stack, set_expr(stack, stack.expressions.handoff), 8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64) {
                 Step::Block { opening, depth } -> Progress::Block { opening: opening, depth: depth },
                 Step::Stop { result } -> Progress::Done { result: result },
                 _ -> Progress::Done { result: TypeResult::Incomplete }
@@ -1953,15 +1934,7 @@ public machine statement_operand(
                         }
                     },
                 false -> {
-                    transition run(
-                            source,
-                            stream,
-                            generation,
-                            tables,
-                            stack,
-                            Step::Expression { next: inline_step },
-                            8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64
-                        ) {
+                    transition run(source, stream, generation, tables, stack, set_expr(stack, inline_step), 8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64) {
                         Step::Block { opening, depth } -> Progress::Block { opening: opening, depth: depth },
                         Step::Stop { result as parsed } -> Progress::Done { result: parsed },
                         _ -> Progress::Done { result: TypeResult::Incomplete }
@@ -1976,7 +1949,7 @@ public machine statement_operand(
             }
         },
         _ -> {
-            transition run(source, stream, generation, tables, stack, Step::Expression { next: inline_step }, 8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64) {
+            transition run(source, stream, generation, tables, stack, set_expr(stack, inline_step), 8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64) {
                 Step::Block { opening, depth } -> Progress::Block { opening: opening, depth: depth },
                 Step::Stop { result } -> Progress::Done { result: result },
                 _ -> Progress::Done { result: TypeResult::Incomplete }
@@ -2021,7 +1994,7 @@ public machine parse_proof_membership_with_stack(
     };
     let action: |membership|::Action = |membership|::begin(stream, separator, subject, 0, 0, form);
     stack.expressions.pending_membership = action;
-    let first: Step = Step::Expression { next: |expressions|::Step::Membership };
+    let first: Step = set_expr(stack, |expressions|::Step::Membership);
     transition run(source, stream, subject.generation, tables, stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
         Step::Conjunct { test, rest } -> ProofMember::Conjunct { test: test, rest: rest },
         Step::Stop { result } -> ProofMember::Expression { result: expression_result(result) },
@@ -2086,9 +2059,7 @@ machine parse_with_stack(
             },
         Start::Expression { goal } -> {
             stack.expressions.goal = goal;
-            Step::Expression {
-                next: |expressions|::Step::Operand { cursor: cursor, depth: 0 }
-            }
+            set_expr(stack, |expressions|::Step::Operand { cursor: cursor, depth: 0 })
         }
     };
     let result: TypeResult = match run(source, stream, generation, tables, stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
@@ -2160,9 +2131,7 @@ machine evaluate(
             };
             mutable start: |input|::ParserCursor = cursor;
             start.constant_position = true;
-            Step::Expression {
-                next: |expressions|::Step::Operand { cursor: start, depth: stack.expressions.base }
-            }
+            set_expr(stack, |expressions|::Step::Operand { cursor: start, depth: stack.expressions.base })
         }
     }
 }
@@ -2202,7 +2171,7 @@ machine finish_call_value(
                                 _ -> Step::Stop { result: TypeResult::Incomplete }
                             }
                         },
-                        _ -> static_argument_expression(probe.cursor, result)
+                        _ -> static_argument_expression(stack, probe.cursor, result)
                     }
                 }
             }
@@ -2241,7 +2210,7 @@ machine finish_expression(
                     stack.expressions.goal = probe.goal;
                     stack.expressions.base = probe.base;
                     transition request {
-                        Embedded::Length { element } -> fixed_array(stream, probe.cursor, tables, element, result),
+                        Embedded::Length { element } -> fixed_array(stack, stream, probe.cursor, tables, element, result),
                         Embedded::CallValue -> {
                             transition {
                                 result in |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
@@ -2274,10 +2243,10 @@ machine finish_argument_probe(
         |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
         _ -> {
             transition classify_argument(stream, @tables.expressions, result) {
-                ArgumentResult::Value -> static_argument_expression(probe.cursor, result),
+                ArgumentResult::Value -> static_argument_expression(stack, probe.cursor, result),
                 ArgumentResult::Applied { handle, rest } -> {
                     transition required {
-                        true -> applied_argument_name(source, tables, handle, probe.cursor, rest),
+                        true -> applied_argument_name(stack, source, tables, handle, probe.cursor, rest),
                         false -> {
                             rewind_probe(stack, tables, probe);
                             enter_type(source, stream, probe.cursor, generation, tables, stack, probe.first, false)
@@ -2287,7 +2256,7 @@ machine finish_argument_probe(
                 ArgumentResult::Name { rest } -> {
                     rewind_probe(stack, tables, probe);
                     transition required {
-                        true -> grouped_argument_name(stream, probe.cursor, generation, rest, @mutable tables.type_references),
+                        true -> grouped_argument_name(stack, stream, probe.cursor, generation, rest, @mutable tables.type_references),
                         false -> enter_type(source, stream, probe.cursor, generation, tables, stack, probe.first, false)
                     }
                 },
@@ -2339,19 +2308,17 @@ machine cast_step(
                         false -> {
                             mutable cast: |casts|::Site = site;
                             cast.node.semantic_domain = |types|::DomainConstraint { name: name, .. };
-                            Step::Cast { action: |casts|::Action::Ready { site: cast, rest: rest } }
+                            set_cast(stack, |casts|::Action::Ready { site: cast, rest: rest })
                         }
                     }
                 }
             }
         },
-        |casts|::Action::Ready { site, rest } -> Step::Cast { action: |casts|::publish(stream, site, rest, tables) },
+        |casts|::Action::Ready { site, rest } -> set_cast(stack, |casts|::publish(stream, site, rest, tables)),
         |casts|::Action::Resume { base, depth, value, rest } -> {
             stack.expressions.base = base;
             let result: |expressions|::ExpressionResult = |expressions|::ExpressionResult::Parsed { handle: value, rest: rest };
-            Step::Expression {
-                next: |expressions|::Step::Value { result: result, depth: depth }
-            }
+            set_expr(stack, |expressions|::Step::Value { result: result, depth: depth })
         }
     }
 }
@@ -2399,9 +2366,7 @@ machine retry_name(
     rest: |input|::ParserCursor
 ) -> Step {
     rewind_probe(stack, tables, probe);
-    Step::Expression {
-        next: |expressions|::ordinary_name(rest, generation, @mutable tables.expressions, level, name, members)
-    }
+    set_expr(stack, |expressions|::ordinary_name(rest, generation, @mutable tables.expressions, level, name, members))
 }
 
 machine advance_type(
@@ -2414,7 +2379,8 @@ machine advance_type(
 ) -> Step {
     let depth: u64 = stack.depth;
     transition step {
-        Step::Expression { next as selected_next } -> {
+        Step::ExpressionPending -> {
+            let selected_next: |expressions|::Step = stack.pending_expr_step;
             let next: |expressions|::Step = selected_next;
             transition next {
                 |expressions|::Step::Membership -> {
@@ -2443,7 +2409,7 @@ machine advance_type(
                                 true -> Step::Conjunct { test: test.node, rest: rest },
                                 false -> {
                                     stack.expressions.pending_membership = |membership|::publish(stream, @mutable tables.expressions, test, rest);
-                                    Step::Expression { next: |expressions|::Step::Membership }
+                                    set_expr(stack, |expressions|::Step::Membership)
                                 }
                             }
                         },
@@ -2451,8 +2417,9 @@ machine advance_type(
                             transition (stack.expressions.goal in |expressions|::Goal::ProofFact) && level == 0 {
                                 true -> Step::Stop { result: TypeResult::Parsed { handle: value, rest: rest } },
                                 false ->
-                                    Step::Expression {
-                                        next: |expressions|::advance(
+                                    set_expr(
+                                        stack,
+                                        |expressions|::advance(
                                             source,
                                             stream,
                                             generation,
@@ -2461,12 +2428,13 @@ machine advance_type(
                                             @mutable stack.expressions,
                                             next
                                         )
-                                    }
+                                    )
                             }
                         },
                         _ -> {
-                            Step::Expression {
-                                next: |expressions|::advance(
+                            set_expr(
+                                stack,
+                                |expressions|::advance(
                                     source,
                                     stream,
                                     generation,
@@ -2475,14 +2443,12 @@ machine advance_type(
                                     @mutable stack.expressions,
                                     next
                                 )
-                            }
+                            )
                         }
                     }
                 },
                 |expressions|::Step::ProofSelectors { start, depth as level, first } ->
-                    Step::Expression {
-                        next: |expressions|::resume_proof_selectors(source, stream, generation, tables, @mutable stack.expressions, start, level, first)
-                    },
+                    set_expr(stack, |expressions|::resume_proof_selectors(source, stream, generation, tables, @mutable stack.expressions, start, level, first)),
                 |expressions|::Step::Block { opening, depth as level } -> {
                     transition depth == 0 {
                         true -> Step::Block { opening: opening, depth: level },
@@ -2559,15 +2525,14 @@ machine advance_type(
                         false -> Step::Stop { result: TypeResult::Incomplete },
                         true -> {
                             stack.expressions.base = level + 1;
-                            Step::Cast {
-                                action: |casts|::begin(source, stream, cursor, value, level, base)
-                            }
+                            set_cast(stack, |casts|::begin(source, stream, cursor, value, level, base))
                         }
                     }
                 },
                 _ ->
-                    Step::Expression {
-                        next: |expressions|::run_until_handoff(
+                    set_expr(
+                        stack,
+                        |expressions|::run_until_handoff(
                             source,
                             stream,
                             generation,
@@ -2577,7 +2542,7 @@ machine advance_type(
                             next,
                             8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64
                         )
-                    }
+                    )
             }
         },
         Step::Static -> {
@@ -2611,7 +2576,7 @@ machine advance_type(
             }
         },
         Step::Evaluate { request, cursor } -> evaluate(stack, tables, request, cursor),
-        Step::Cast { action } -> cast_step(stream, generation, tables, stack, action),
+        Step::CastPending -> cast_step(stream, generation, tables, stack, stack.pending_cast),
         Step::Domain { base, first, rest } -> next_domain_constraint(stream, rest, base, first, @mutable tables.type_references, stack),
         Step::EnterPending -> {
             let rest: |input|::ParserCursor = stack.pending_frame_rest;
@@ -2668,7 +2633,8 @@ machine advance_type(
             |trees|::rewind_operand(tables, post_check.checkpoint);
             begin_symbol(source, stream, post_check.authored, generation, @mutable tables.expressions, stack, position)
         },
-        Step::Emit { node, rest } -> {
+        Step::EmitPending { rest } -> {
+            let node: |types|::TypeReferenceNode = stack.pending_emit;
             let current: |spans|::PageHandle = |types|::insert(@mutable tables.type_references, generation, node);
             transition current.arena_index != 0 {
                 false -> Step::Stop { result: TypeResult::Incomplete },
