@@ -700,7 +700,7 @@ public machine types_compatible(
     transition expected == TYPE_NONE || actual == TYPE_NONE {
         true -> false,
         false -> {
-            transition expected == actual || actual == TYPE_NEVER || expected == TYPE_NEVER {
+            transition expected == actual || actual == TYPE_NEVER {
                 true -> true,
                 false -> {
                     let expected_kind: u8 = type_kind(pool, expected);

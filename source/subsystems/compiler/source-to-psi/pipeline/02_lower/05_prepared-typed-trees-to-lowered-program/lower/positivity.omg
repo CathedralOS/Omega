@@ -280,26 +280,1022 @@ public machine data_parent(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Cross-data SCC positivity & generic-parameter polarity fixed point.
+// ---------------------------------------------------------------------------
+
+const SMALL_PARAM_ROWS: u64 = 128;
+const SMALL_DATA_ROWS: u64 = 128;
+const SMALL_EDGE_ROWS: u64 = 256;
+const WIDE_PARAM_ROWS: u64 = 4096;
+const WIDE_DATA_ROWS: u64 = 4096;
+const WIDE_EDGE_ROWS: u64 = 8192;
+const MAX_PACKED_PARAM_INDEX: u64 = 65535;
+
+data NonPosParamRow [copy] {
+    key: u64;
+}
+
+data DataHeadRow [copy] {
+    data_sym: u32;
+    first_edge: u32;
+}
+
+data DataEdgeRow [copy] {
+    to_data: u32;
+    next_edge: u32;
+}
+
+data NegEdgeRow [copy] {
+    from_data: u32;
+    to_data: u32;
+    field_slot: u32;
+}
+
+data VisitRow [copy] {
+    data_sym: u32;
+    next: u32;
+}
+
+data GraphState {
+    edge_count: u64;
+    neg_count: u64;
+    changed: bool8;
+    full: bool8;
+    overflow: bool8;
+}
+
+machine find_u64_key_slot(
+    rows: @[NonPosParamRow],
+    key: u64
+) -> u64 {
+    transition rows.length > 0 && key != 0 {
+        false -> rows.length,
+        true -> probe(rows, key, (key -| 1u64) % rows.length, rows.length)
+    }
+
+    machine probe(
+        rows: @[NonPosParamRow],
+        key: u64,
+        index: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining {
+        transition {
+            remaining == 0 || index >= rows.length -> rows.length,
+            rows[index].key == key || rows[index].key == 0 -> index,
+            index + 1u64 == rows.length -> probe(rows, key, 0, remaining - 1u64),
+            _ -> probe(rows, key, index + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+machine pack_param_key(
+    owner: u32,
+    param_index: u32
+) -> u64 {
+    transition owner == 0 || (param_index as u64) >= MAX_PACKED_PARAM_INDEX {
+        true -> 0u64,
+        false -> (owner as u64) * 65536u64 + (param_index as u64) + 1u64
+    }
+}
+
+machine param_is_non_positive(
+    params: @[NonPosParamRow],
+    owner: u32,
+    param_index: u32
+) -> bool8 {
+    let key: u64 = pack_param_key(owner, param_index);
+    let slot: u64 = find_u64_key_slot(params, key);
+    key != 0 && slot < params.length && params[slot].key == key
+}
+
+machine mark_param_non_positive(
+    params: @mutable [NonPosParamRow],
+    state: @mutable GraphState,
+    owner: u32,
+    param_index: u32
+) -> bool8 {
+    let key: u64 = pack_param_key(owner, param_index);
+    let slot: u64 = find_u64_key_slot(@params[..], key);
+    transition {
+        key == 0 -> {
+            state.overflow = true;
+            false
+        },
+        slot >= params.length -> {
+            state.full = true;
+            false
+        },
+        params[slot].key == key -> true,
+        _ -> {
+            params[slot] = NonPosParamRow { key: key };
+            state.changed = true;
+            true
+        }
+    }
+}
+
+machine find_data_head_slot(
+    heads: @[DataHeadRow],
+    data_sym: u32
+) -> u64 {
+    transition heads.length > 0 && data_sym != 0 {
+        false -> heads.length,
+        true -> probe(heads, data_sym, ((data_sym as u64) -| 1u64) % heads.length, heads.length)
+    }
+
+    machine probe(
+        heads: @[DataHeadRow],
+        data_sym: u32,
+        index: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining {
+        transition {
+            remaining == 0 || index >= heads.length -> heads.length,
+            heads[index].data_sym == data_sym || heads[index].data_sym == 0 -> index,
+            index + 1u64 == heads.length -> probe(heads, data_sym, 0, remaining - 1u64),
+            _ -> probe(heads, data_sym, index + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+machine find_visit_slot(
+    rows: @[VisitRow],
+    data_sym: u32
+) -> u64 {
+    transition rows.length > 0 && data_sym != 0 {
+        false -> rows.length,
+        true -> probe(rows, data_sym, ((data_sym as u64) -| 1u64) % rows.length, rows.length)
+    }
+
+    machine probe(
+        rows: @[VisitRow],
+        data_sym: u32,
+        index: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining {
+        transition {
+            remaining == 0 || index >= rows.length -> rows.length,
+            rows[index].data_sym == data_sym || rows[index].data_sym == 0 -> index,
+            index + 1u64 == rows.length -> probe(rows, data_sym, 0, remaining - 1u64),
+            _ -> probe(rows, data_sym, index + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+machine is_data_symbol(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    sym: u32
+) -> bool8 {
+    let slot: u64 = (sym as u64) -| 1u64;
+    sym != 0 && sym <= resolved.symbol_count && slot < resolved.symbol_kind.length && resolved.symbol_kind[slot] == |symbols|::KIND_DATA
+}
+
+machine record_data_edge(
+    heads: @mutable [DataHeadRow],
+    edges: @mutable [DataEdgeRow],
+    neg_edges: @mutable [NegEdgeRow],
+    state: @mutable GraphState,
+    from_data: u32,
+    to_data: u32,
+    negative: bool8,
+    field_slot: u32
+) -> u8 {
+    let head_slot: u64 = find_data_head_slot(@heads[..], from_data);
+    transition {
+        head_slot >= heads.length -> {
+            state.full = true;
+            |ir|::LOWER_REFUSAL_NONE
+        },
+        negative && from_data == to_data -> |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        state.edge_count >= edges.length || state.edge_count >= 4294967295u64 -> {
+            state.full = true;
+            |ir|::LOWER_REFUSAL_NONE
+        },
+        _ -> {
+            let prev: u32 = heads[head_slot].first_edge;
+            // Avoid duplicating an identical outgoing target in the linked list.
+            let already_linked: bool8 = edge_exists(@edges[..], prev, to_data, state.edge_count);
+            match !already_linked {
+                true -> {
+                    let edge_pos: u64 = state.edge_count;
+                    edges[edge_pos] = DataEdgeRow { to_data: to_data, next_edge: prev };
+                    heads[head_slot] = DataHeadRow { data_sym: from_data, first_edge: (edge_pos + 1u64) as u32 };
+                    state.edge_count = edge_pos + 1u64;
+                },
+                false -> {}
+            };
+            transition negative {
+                false -> |ir|::LOWER_REFUSAL_NONE,
+                true -> {
+                    transition state.neg_count >= neg_edges.length {
+                        true -> {
+                            state.full = true;
+                            |ir|::LOWER_REFUSAL_NONE
+                        },
+                        false -> {
+                            let neg_pos: u64 = state.neg_count;
+                            neg_edges[neg_pos] = NegEdgeRow {
+                                from_data: from_data,
+                                to_data: to_data,
+                                field_slot: field_slot
+                            };
+                            state.neg_count = neg_pos + 1u64;
+                            |ir|::LOWER_REFUSAL_NONE
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine edge_exists(
+        edges: @[DataEdgeRow],
+        position: u32,
+        target: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let slot: u64 = (position as u64) -| 1u64;
+        transition {
+            position == 0 || remaining == 0 || slot >= edges.length -> false,
+            edges[slot].to_data == target -> true,
+            _ -> edge_exists(edges, edges[slot].next_edge, target, remaining - 1u64)
+        }
+    }
+}
+
+machine field_needs_cross_check(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @|types|::TypePool,
+    owner: u32,
+    field_type: u32
+) -> bool8 {
+    let root_kind: u8 = |types|::type_kind(pool, field_type);
+    transition {
+        root_kind == |types|::TY_KIND_GENERIC_INSTANCE || root_kind == |types|::TY_KIND_GENERIC_PARAM -> true,
+        root_kind == |types|::TY_KIND_DATA -> {
+            let target: u32 = |types|::type_data_a(pool, field_type);
+            target != owner && is_data_symbol(resolved, target)
+        },
+        leaf(root_kind) -> false,
+        _ -> scan_small(resolved, pool, owner, field_type)
+    }
+
+    machine scan_small(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        pool: @|types|::TypePool,
+        owner: u32,
+        field_type: u32
+    ) -> bool8 {
+        mutable rows: [PendingRow; SMALL_PENDING_ROWS];
+        mutable pending: Pending;
+        let found: bool8 = run_scan(resolved, pool, @mutable rows[..], @mutable pending, owner, field_type);
+        transition pending.table_full {
+            true -> true,
+            false -> found
+        }
+    }
+
+    machine run_scan(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        pool: @|types|::TypePool,
+        rows: @mutable [PendingRow],
+        pending: @mutable Pending,
+        owner: u32,
+        field_type: u32
+    ) -> bool8 {
+        transition enqueue(rows, pending, field_type, false) {
+            false -> false,
+            true -> walk_scan(resolved, pool, rows, pending, owner, pending.last, SMALL_PENDING_ROWS)
+        }
+    }
+
+    machine walk_scan(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        pool: @|types|::TypePool,
+        rows: @mutable [PendingRow],
+        pending: @mutable Pending,
+        owner: u32,
+        position: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let slot: u64 = (position as u64) -| 1u64;
+        transition {
+            position == 0 || remaining == 0 || slot >= rows.length -> false,
+            _ -> {
+                let role: u64 = (rows[slot].key as u64) -| 1u64;
+                let subject: u32 = (role / 2u64 + 1u64) as u32;
+                let kind: u8 = |types|::type_kind(pool, subject);
+                let first: u32 = |types|::type_data_a(pool, subject);
+                let second: u32 = |types|::type_data_b(pool, subject);
+                let third: u32 = |types|::type_data_c(pool, subject);
+                transition {
+                    kind == |types|::TY_KIND_GENERIC_INSTANCE || kind == |types|::TY_KIND_GENERIC_PARAM -> true,
+                    kind == |types|::TY_KIND_DATA && first != owner && is_data_symbol(resolved, first) -> true,
+                    _ -> {
+                        let ok: bool8 = match kind {
+                            |types|::TY_KIND_MACHINE ->
+                                (third == 0 || enqueue(rows, pending, third, false)) && arguments(pool, rows, pending, first as u64, second as u64, false),
+                            |types|::TY_KIND_TUPLE -> arguments(pool, rows, pending, first as u64, second as u64, false),
+                            |types|::TY_KIND_REFERENCE -> enqueue(rows, pending, first, false),
+                            |types|::TY_KIND_SLICE -> enqueue(rows, pending, first, false),
+                            |types|::TY_KIND_ARRAY -> enqueue(rows, pending, first, false),
+                            _ -> true
+                        };
+                        transition !ok || pending.table_full {
+                            true -> pending.table_full,
+                            false -> walk_scan(resolved, pool, rows, pending, owner, rows[slot].next, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine enqueue_generic_instance_args(
+    pool: @|types|::TypePool,
+    rows: @mutable [PendingRow],
+    pending: @mutable Pending,
+    params: @[NonPosParamRow],
+    target_data: u32,
+    args_start: u64,
+    offset: u64,
+    remaining: u64,
+    input: bool8
+) -> bool8
+    terminates by remaining {
+    transition {
+        remaining == 0 || offset >= 4294967295u64 -> true,
+        args_start +| offset >= pool.args.length || args_start +| offset >= (pool.args_count as u64) -> false,
+        _ -> {
+            let child_input: bool8 = input || param_is_non_positive(params, target_data, offset as u32);
+            transition enqueue(rows, pending, pool.args[args_start +| offset], child_input) {
+                false -> false,
+                true -> enqueue_generic_instance_args(pool, rows, pending, params, target_data, args_start, offset + 1u64, remaining - 1u64, input)
+            }
+        }
+    }
+}
+
+machine visit_param_polarity_field(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @|types|::TypePool,
+    params: @mutable [NonPosParamRow],
+    state: @mutable GraphState,
+    rows: @mutable [PendingRow],
+    field_type: u32
+) {
+    mutable pending: Pending;
+    match enqueue(rows, @mutable pending, field_type, false) {
+        false -> {
+            state.full = true;
+        },
+        true -> walk(resolved, pool, params, state, rows, @mutable pending, pending.last, LIMIT)
+    }
+
+    machine walk(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        pool: @|types|::TypePool,
+        params: @mutable [NonPosParamRow],
+        state: @mutable GraphState,
+        rows: @mutable [PendingRow],
+        pending: @mutable Pending,
+        position: u32,
+        remaining: u64
+    )
+        terminates by remaining {
+        let slot: u64 = (position as u64) -| 1u64;
+        transition {
+            state.full || state.overflow || position == 0 || remaining == 0 || slot >= rows.length -> {},
+            _ -> {
+                let role: u64 = (rows[slot].key as u64) -| 1u64;
+                let subject: u32 = (role / 2u64 + 1u64) as u32;
+                let input: bool8 = role % 2u64 == 1u64;
+                let kind: u8 = |types|::type_kind(pool, subject);
+                let first: u32 = |types|::type_data_a(pool, subject);
+                let second: u32 = |types|::type_data_b(pool, subject);
+                let third: u32 = |types|::type_data_c(pool, subject);
+                match kind {
+                    |types|::TY_KIND_MACHINE -> {
+                        let _ok: bool8 = (third == 0 || enqueue(rows, pending, third, input)) && arguments(
+                            pool,
+                            rows,
+                            pending,
+                            first as u64,
+                            second as u64,
+                            true
+                        );
+                        match pending.table_full {
+                            true -> {
+                                state.full = true;
+                            },
+                            false -> {}
+                        };
+                    },
+                    |types|::TY_KIND_TUPLE -> {
+                        let _ok: bool8 = arguments(pool, rows, pending, first as u64, second as u64, input);
+                        match pending.table_full {
+                            true -> {
+                                state.full = true;
+                            },
+                            false -> {}
+                        };
+                    },
+                    |types|::TY_KIND_GENERIC_INSTANCE -> {
+                        let _ok: bool8 = enqueue_generic_instance_args(pool, rows, pending, @params[..], first, second as u64, 0u64, third as u64, input);
+                        match pending.table_full {
+                            true -> {
+                                state.full = true;
+                            },
+                            false -> {}
+                        };
+                    },
+                    |types|::TY_KIND_REFERENCE -> {
+                        let _ok: bool8 = enqueue(rows, pending, first, input);
+                        match pending.table_full {
+                            true -> {
+                                state.full = true;
+                            },
+                            false -> {}
+                        };
+                    },
+                    |types|::TY_KIND_SLICE -> {
+                        let _ok: bool8 = enqueue(rows, pending, first, input);
+                        match pending.table_full {
+                            true -> {
+                                state.full = true;
+                            },
+                            false -> {}
+                        };
+                    },
+                    |types|::TY_KIND_ARRAY -> {
+                        let _ok: bool8 = enqueue(rows, pending, first, input);
+                        match pending.table_full {
+                            true -> {
+                                state.full = true;
+                            },
+                            false -> {}
+                        };
+                    },
+                    |types|::TY_KIND_GENERIC_PARAM -> {
+                        match input {
+                            true -> {
+                                let p_slot: u64 = (first as u64) -| 1u64;
+                                match first != 0 && first <= resolved.symbol_count && p_slot < resolved.symbol_kind.length && p_slot < resolved.symbol_parent.length
+                                        && p_slot < resolved.symbol_decl_index.length && resolved.symbol_kind[p_slot] == |symbols|::KIND_GENERIC_PARAM {
+                                    true -> {
+                                        let p_owner: u32 = data_parent(resolved, resolved.symbol_parent[p_slot]);
+                                        match p_owner != 0 {
+                                            true -> {
+                                                let _ok: bool8 = mark_param_non_positive(params, state, p_owner, resolved.symbol_decl_index[p_slot]);
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                let next: u32 = rows[slot].next;
+                walk(resolved, pool, params, state, rows, pending, next, remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine clear_pending_rows(
+    rows: @mutable [PendingRow],
+    index: u64,
+    remaining: u64
+)
+    terminates by remaining {
+    transition remaining == 0 || index >= rows.length {
+        true -> {},
+        false -> {
+            rows[index] = PendingRow { key: 0u32, next: 0u32 };
+            clear_pending_rows(rows, index + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+machine clear_visit_rows(
+    rows: @mutable [VisitRow],
+    index: u64,
+    remaining: u64
+)
+    terminates by remaining {
+    transition remaining == 0 || index >= rows.length {
+        true -> {},
+        false -> {
+            rows[index] = VisitRow { data_sym: 0u32, next: 0u32 };
+            clear_visit_rows(rows, index + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+machine collect_field_edges(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @|types|::TypePool,
+    params: @[NonPosParamRow],
+    heads: @mutable [DataHeadRow],
+    edges: @mutable [DataEdgeRow],
+    neg_edges: @mutable [NegEdgeRow],
+    state: @mutable GraphState,
+    rows: @mutable [PendingRow],
+    owner: u32,
+    field_slot: u32,
+    field_type: u32
+) -> u8 {
+    mutable pending: Pending;
+    match enqueue(rows, @mutable pending, field_type, false) {
+        false -> {
+            state.full = true;
+            |ir|::LOWER_REFUSAL_NONE
+        },
+        true -> walk(resolved, pool, params, heads, edges, neg_edges, state, rows, @mutable pending, owner, field_slot, pending.last, LIMIT)
+    }
+
+    machine walk(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        pool: @|types|::TypePool,
+        params: @[NonPosParamRow],
+        heads: @mutable [DataHeadRow],
+        edges: @mutable [DataEdgeRow],
+        neg_edges: @mutable [NegEdgeRow],
+        state: @mutable GraphState,
+        rows: @mutable [PendingRow],
+        pending: @mutable Pending,
+        owner: u32,
+        field_slot: u32,
+        position: u32,
+        remaining: u64
+    ) -> u8
+        terminates by remaining {
+        let slot: u64 = (position as u64) -| 1u64;
+        transition {
+            state.full || position == 0 || remaining == 0 || slot >= rows.length -> |ir|::LOWER_REFUSAL_NONE,
+            _ -> {
+                let role: u64 = (rows[slot].key as u64) -| 1u64;
+                let subject: u32 = (role / 2u64 + 1u64) as u32;
+                let input: bool8 = role % 2u64 == 1u64;
+                let kind: u8 = |types|::type_kind(pool, subject);
+                let first: u32 = |types|::type_data_a(pool, subject);
+                let second: u32 = |types|::type_data_b(pool, subject);
+                let third: u32 = |types|::type_data_c(pool, subject);
+                let edge_refusal: u8 = match (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && is_data_symbol(resolved, first) {
+                    true -> record_data_edge(heads, edges, neg_edges, state, owner, first, input, field_slot),
+                    false -> |ir|::LOWER_REFUSAL_NONE
+                };
+                transition edge_refusal != |ir|::LOWER_REFUSAL_NONE || state.full {
+                    true -> edge_refusal,
+                    false -> {
+                        match kind {
+                            |types|::TY_KIND_MACHINE -> {
+                                let _ok: bool8 = (third == 0 || enqueue(rows, pending, third, input)) && arguments(
+                                    pool,
+                                    rows,
+                                    pending,
+                                    first as u64,
+                                    second as u64,
+                                    true
+                                );
+                                match pending.table_full {
+                                    true -> {
+                                        state.full = true;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            |types|::TY_KIND_TUPLE -> {
+                                let _ok: bool8 = arguments(pool, rows, pending, first as u64, second as u64, input);
+                                match pending.table_full {
+                                    true -> {
+                                        state.full = true;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            |types|::TY_KIND_GENERIC_INSTANCE -> {
+                                let _ok: bool8 = enqueue_generic_instance_args(pool, rows, pending, params, first, second as u64, 0u64, third as u64, input);
+                                match pending.table_full {
+                                    true -> {
+                                        state.full = true;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            |types|::TY_KIND_REFERENCE -> {
+                                let _ok: bool8 = enqueue(rows, pending, first, input);
+                                match pending.table_full {
+                                    true -> {
+                                        state.full = true;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            |types|::TY_KIND_SLICE -> {
+                                let _ok: bool8 = enqueue(rows, pending, first, input);
+                                match pending.table_full {
+                                    true -> {
+                                        state.full = true;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            |types|::TY_KIND_ARRAY -> {
+                                let _ok: bool8 = enqueue(rows, pending, first, input);
+                                match pending.table_full {
+                                    true -> {
+                                        state.full = true;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            _ -> {}
+                        };
+                        let next: u32 = rows[slot].next;
+                        walk(resolved, pool, params, heads, edges, neg_edges, state, rows, pending, owner, field_slot, next, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reaches_owner(
+    heads: @[DataHeadRow],
+    edges: @[DataEdgeRow],
+    visited: @mutable [VisitRow],
+    state: @mutable GraphState,
+    start_data: u32,
+    target_owner: u32
+) -> bool8 {
+    clear_visit_rows(visited, 0u64, visited.length);
+    let start_slot: u64 = find_visit_slot(@visited[..], start_data);
+    transition {
+        start_data == target_owner -> true,
+        start_slot >= visited.length || start_slot >= 4294967295u64 -> {
+            state.full = true;
+            false
+        },
+        _ -> {
+            let safe_len: u64 = match visited.length < 4294967295u64 {
+                true -> visited.length,
+                false -> 4294967295u64
+            };
+            visited[start_slot] = VisitRow { data_sym: start_data, next: 0u32 };
+            let start_pos: u32 = (start_slot + 1u64) as u32;
+            bfs(heads, edges, visited, state, target_owner, start_pos, start_pos, safe_len)
+        }
+    }
+
+    machine bfs(
+        heads: @[DataHeadRow],
+        edges: @[DataEdgeRow],
+        visited: @mutable [VisitRow],
+        state: @mutable GraphState,
+        target_owner: u32,
+        head_pos: u32,
+        tail_pos: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        let h_slot: u64 = (head_pos as u64) -| 1u64;
+        transition {
+            state.full || head_pos == 0 || remaining == 0 || h_slot >= visited.length -> false,
+            _ -> {
+                let current: u32 = visited[h_slot].data_sym;
+                let dh_slot: u64 = find_data_head_slot(heads, current);
+                let first_edge: u32 = match dh_slot < heads.length && heads[dh_slot].data_sym == current {
+                    true -> heads[dh_slot].first_edge,
+                    false -> 0u32
+                };
+                let next_tail_res: u64 = expand(edges, visited, state, target_owner, first_edge, tail_pos, state.edge_count);
+                transition {
+                    next_tail_res == 18446744073709551615u64 -> true,
+                    state.full -> false,
+                    next_tail_res >= 4294967296u64 -> {
+                        state.full = true;
+                        false
+                    },
+                    _ -> {
+                        let next_head: u32 = visited[h_slot].next;
+                        bfs(heads, edges, visited, state, target_owner, next_head, next_tail_res as u32, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine expand(
+        edges: @[DataEdgeRow],
+        visited: @mutable [VisitRow],
+        state: @mutable GraphState,
+        target_owner: u32,
+        edge_pos: u32,
+        tail_pos: u32,
+        remaining: u64
+    ) -> u64
+        terminates by remaining {
+        let e_slot: u64 = (edge_pos as u64) -| 1u64;
+        transition {
+            edge_pos == 0 || remaining == 0 || e_slot >= edges.length -> tail_pos as u64,
+            _ -> {
+                let dest: u32 = edges[e_slot].to_data;
+                let next_e: u32 = edges[e_slot].next_edge;
+                transition dest == target_owner {
+                    true -> 18446744073709551615u64,
+                    false -> {
+                        let v_slot: u64 = find_visit_slot(@visited[..], dest);
+                        transition {
+                            v_slot >= visited.length || v_slot >= 4294967295u64 -> {
+                                state.full = true;
+                                tail_pos as u64
+                            },
+                            visited[v_slot].data_sym == dest -> expand(edges, visited, state, target_owner, next_e, tail_pos, remaining - 1u64),
+                            _ -> {
+                                visited[v_slot] = VisitRow { data_sym: dest, next: 0u32 };
+                                let new_pos: u32 = (v_slot + 1u64) as u32;
+                                let t_slot: u64 = (tail_pos as u64) -| 1u64;
+                                match tail_pos != 0 && t_slot < visited.length {
+                                    true -> {
+                                        visited[t_slot] = VisitRow { data_sym: visited[t_slot].data_sym, next: new_pos };
+                                    },
+                                    false -> {}
+                                };
+                                expand(edges, visited, state, target_owner, next_e, new_pos, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_mutual_and_generic(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    params: @mutable [NonPosParamRow],
+    heads: @mutable [DataHeadRow],
+    edges: @mutable [DataEdgeRow],
+    neg_edges: @mutable [NegEdgeRow],
+    visited: @mutable [VisitRow],
+    rows: @mutable [PendingRow],
+    state: @mutable GraphState
+) {
+    // Pass A: least fixed point for non-positive generic parameters.
+    fixpoint(resolved, typed, params, rows, state, params.length +| 1u64);
+    transition {
+        state.full || state.overflow -> {},
+        _ -> {
+            // Pass B: build cross-data dependency graph and check direct self-negatives.
+            let edge_refusal_slot: u64 = build_edges(resolved, typed, @params[..], heads, edges, neg_edges, rows, state, 0u64, resolved.symbol_count as u64);
+            transition {
+                edge_refusal_slot != 18446744073709551615u64 && edge_refusal_slot < 4294967295u64 ->
+                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, (edge_refusal_slot + 1u64) as u32),
+                edge_refusal_slot != 18446744073709551615u64 -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                state.full -> {},
+                _ -> {
+                    // Pass C: verify no negative edge can reach its own source data.
+                    let cycle_slot: u64 = check_neg_edges(@heads[..], @edges[..], @neg_edges[..], visited, state, 0u64, state.neg_count);
+                    transition {
+                        cycle_slot != 18446744073709551615u64 && cycle_slot < 4294967295u64 ->
+                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, (cycle_slot + 1u64) as u32),
+                        cycle_slot != 18446744073709551615u64 -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                        _ -> {}
+                    }
+                }
+            }
+        }
+    }
+
+    machine fixpoint(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        params: @mutable [NonPosParamRow],
+        rows: @mutable [PendingRow],
+        state: @mutable GraphState,
+        remaining: u64
+    )
+        terminates by remaining {
+        transition remaining == 0 || state.full || state.overflow {
+            true -> {},
+            false -> {
+                state.changed = false;
+                scan_fields(resolved, typed, params, rows, state, 0u64, resolved.symbol_count as u64);
+                transition state.changed {
+                    true -> fixpoint(resolved, typed, params, rows, state, remaining - 1u64),
+                    false -> {}
+                }
+            }
+        }
+    }
+
+    machine scan_fields(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        params: @mutable [NonPosParamRow],
+        rows: @mutable [PendingRow],
+        state: @mutable GraphState,
+        slot: u64,
+        remaining: u64
+    )
+        terminates by remaining {
+        transition {
+            state.full || state.overflow || remaining == 0 || slot >= (resolved.symbol_count as u64) -> {},
+            slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length || slot >= typed.sym_types.length -> {},
+            _ -> {
+                match resolved.symbol_kind[slot] == |symbols|::KIND_FIELD && typed.sym_types[slot] != |types|::TYPE_NONE {
+                    true -> {
+                        let owner: u32 = data_parent(resolved, resolved.symbol_parent[slot]);
+                        match owner != 0 {
+                            true -> {
+                                clear_pending_rows(rows, 0u64, rows.length);
+                                visit_param_polarity_field(resolved, @typed.pool, params, state, rows, typed.sym_types[slot]);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scan_fields(resolved, typed, params, rows, state, slot + 1u64, remaining - 1u64)
+            }
+        }
+    }
+
+    machine build_edges(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        params: @[NonPosParamRow],
+        heads: @mutable [DataHeadRow],
+        edges: @mutable [DataEdgeRow],
+        neg_edges: @mutable [NegEdgeRow],
+        rows: @mutable [PendingRow],
+        state: @mutable GraphState,
+        slot: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining {
+        transition {
+            state.full || remaining == 0 || slot >= (resolved.symbol_count as u64) || slot >= 4294967295u64 -> 18446744073709551615u64,
+            slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length || slot >= typed.sym_types.length -> 18446744073709551615u64,
+            _ -> {
+                let refusal: u8 = match resolved.symbol_kind[slot] == |symbols|::KIND_FIELD && typed.sym_types[slot] != |types|::TYPE_NONE {
+                    false -> |ir|::LOWER_REFUSAL_NONE,
+                    true -> {
+                        let owner: u32 = data_parent(resolved, resolved.symbol_parent[slot]);
+                        match owner != 0 {
+                            false -> |ir|::LOWER_REFUSAL_NONE,
+                            true -> {
+                                clear_pending_rows(rows, 0u64, rows.length);
+                                collect_field_edges(
+                                    resolved,
+                                    @typed.pool,
+                                    params,
+                                    heads,
+                                    edges,
+                                    neg_edges,
+                                    state,
+                                    rows,
+                                    owner,
+                                    slot as u32,
+                                    typed.sym_types[slot]
+                                )
+                            }
+                        }
+                    }
+                };
+                transition refusal != |ir|::LOWER_REFUSAL_NONE {
+                    true -> slot,
+                    false -> build_edges(resolved, typed, params, heads, edges, neg_edges, rows, state, slot + 1u64, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_neg_edges(
+        heads: @[DataHeadRow],
+        edges: @[DataEdgeRow],
+        neg_edges: @[NegEdgeRow],
+        visited: @mutable [VisitRow],
+        state: @mutable GraphState,
+        index: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining {
+        transition {
+            state.full || remaining == 0 || index >= state.neg_count || index >= neg_edges.length -> 18446744073709551615u64,
+            _ -> {
+                let neg: NegEdgeRow = neg_edges[index];
+                transition reaches_owner(heads, edges, visited, state, neg.to_data, neg.from_data) {
+                    true -> neg.field_slot as u64,
+                    false -> check_neg_edges(heads, edges, neg_edges, visited, state, index + 1u64, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine check_mutual_and_generic(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram
+) {
+    mutable params: [NonPosParamRow; SMALL_PARAM_ROWS];
+    mutable heads: [DataHeadRow; SMALL_DATA_ROWS];
+    mutable edges: [DataEdgeRow; SMALL_EDGE_ROWS];
+    mutable neg_edges: [NegEdgeRow; SMALL_EDGE_ROWS];
+    mutable visited: [VisitRow; SMALL_DATA_ROWS];
+    mutable rows: [PendingRow; SMALL_PENDING_ROWS];
+    mutable state: GraphState;
+    run_mutual_and_generic(
+        resolved,
+        typed,
+        program,
+        @mutable params[..],
+        @mutable heads[..],
+        @mutable edges[..],
+        @mutable neg_edges[..],
+        @mutable visited[..],
+        @mutable rows[..],
+        @mutable state
+    );
+    transition |ir|::is_ok(program) && (state.full || state.overflow) {
+        true -> check_mutual_and_generic_wide(resolved, typed, program),
+        false -> {}
+    }
+
+    machine check_mutual_and_generic_wide(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @mutable |ir|::LoweredProgram
+    ) {
+        mutable params: [NonPosParamRow; WIDE_PARAM_ROWS];
+        mutable heads: [DataHeadRow; WIDE_DATA_ROWS];
+        mutable edges: [DataEdgeRow; WIDE_EDGE_ROWS];
+        mutable neg_edges: [NegEdgeRow; WIDE_EDGE_ROWS];
+        mutable visited: [VisitRow; WIDE_DATA_ROWS];
+        mutable rows: [PendingRow; LIMIT];
+        mutable state: GraphState;
+        run_mutual_and_generic(
+            resolved,
+            typed,
+            program,
+            @mutable params[..],
+            @mutable heads[..],
+            @mutable edges[..],
+            @mutable neg_edges[..],
+            @mutable visited[..],
+            @mutable rows[..],
+            @mutable state
+        );
+        transition |ir|::is_ok(program) && (state.full || state.overflow) {
+            true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+            false -> {}
+        }
+    }
+}
+
 // At the batch boundary, check even declarations with no runtime machine.
 public machine check(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 ) {
-    fields(resolved, typed, program, 0)
+    let needs_cross: bool8 = fields(resolved, typed, program, 0, false);
+    match |ir|::is_ok(program) && needs_cross {
+        true -> check_mutual_and_generic(resolved, typed, program),
+        false -> {}
+    };
 
     machine fields(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
         program: @mutable |ir|::LoweredProgram,
-        slot: u64
-    )
+        slot: u64,
+        needs_cross: bool8
+    ) -> bool8
         terminates by 18446744073709551615u64 - slot {
         transition {
-            !|ir|::is_ok(program) || slot >= (resolved.symbol_count as u64) -> {},
-            slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length || slot >= typed.sym_types.length ->
-                |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+            !|ir|::is_ok(program) || slot >= (resolved.symbol_count as u64) -> needs_cross,
+            slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length || slot >= typed.sym_types.length -> {
+                |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
+                false
+            },
             _ -> {
+                mutable next_cross: bool8 = needs_cross;
                 match resolved.symbol_kind[slot] == |symbols|::KIND_FIELD && typed.sym_types[slot] != |types|::TYPE_NONE {
                     true -> {
                         let owner: u32 = data_parent(resolved, resolved.symbol_parent[slot]);
@@ -308,7 +1304,14 @@ public machine check(
                                 let result: Occurrences = occurrences(@typed.pool, owner, typed.sym_types[slot]);
                                 match result.refusal != |ir|::LOWER_REFUSAL_NONE {
                                     true -> |ir|::record_refusal(program, result.refusal, 0, 0, (slot + 1u64) as u32),
-                                    false -> {}
+                                    false -> {
+                                        match !next_cross {
+                                            true -> {
+                                                next_cross = field_needs_cross_check(resolved, @typed.pool, owner, typed.sym_types[slot]);
+                                            },
+                                            false -> {}
+                                        };
+                                    }
                                 };
                             },
                             false -> {}
@@ -316,7 +1319,7 @@ public machine check(
                     },
                     false -> {}
                 };
-                fields(resolved, typed, program, slot + 1u64)
+                fields(resolved, typed, program, slot + 1u64, next_cross)
             }
         }
     }
