@@ -1,5 +1,5 @@
 // Canonical Stage 01 `machines_and_math_bindings` entry point, mirroring
-// `source-rust/.../01_tokens-to-syntax-trees/src/declarations/{machines.rs,mathematical_bindings.rs}`.
+// `source-rust/.../01_tokens-to-syntax-trees/src/declarations/machines_and_bindings/{machines.rs,mathematical_bindings.rs}`.
 //
 // Directory map:
 // - `machines_and_math_bindings.omg` -- package entry point, header/binder lookahead validation, and facade wrappers

@@ -1,5 +1,5 @@
 // Stage 01 trait body, transparent refinement clause, and named conformance member validation.
-// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/declarations/{traits.rs,conformances.rs}.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/declarations/contracts_and_types/{traits.rs,conformances.rs}.
 
 use {psi_tokens}/keywords.omg;
 
