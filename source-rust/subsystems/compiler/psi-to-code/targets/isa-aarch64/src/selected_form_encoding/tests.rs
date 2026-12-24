@@ -6654,3 +6654,70 @@ fn count_ones_u64_and_u32_encode_exact_neon_words_and_reject_bad_operands() {
         encode_aarch64_selected_form(p, Kind::CountOnesU64, key(Fam::CountOnesU64), &bad).is_err()
     );
 }
+
+#[test]
+fn packed_clmul_step_and_xor_avoid_clobbering_live_operands() {
+    let physical = phys();
+    let step_key = key(Fam::PackedClmulStepU64x2Reg);
+    let xor_key = key(Fam::PackedClmulXorU64x2Reg);
+
+    // Step with left == q16 (which previously collided with scratch 16 + (16 & 7) == 16):
+    // pmull must write a scratch distinct from q16, q0, q1 so pmull2 reads intact q16.
+    let step_ops = vs(physical, &["q16", "q0", "q1"]);
+    let step_encoded =
+        encode_aarch64_selected_form(physical, Kind::PackedClmulStepU64x2Reg, step_key, &step_ops)
+            .unwrap();
+    assert_eq!(step_encoded.bytes().len(), 12);
+    let step_word0 = u32::from_le_bytes(step_encoded.bytes()[0..4].try_into().unwrap());
+    let step_word1 = u32::from_le_bytes(step_encoded.bytes()[4..8].try_into().unwrap());
+    let step_word2 = u32::from_le_bytes(step_encoded.bytes()[8..12].try_into().unwrap());
+    let scratch = (step_word0 & 31) as u8;
+    assert!((16..24).contains(&scratch));
+    assert_ne!(scratch, 16);
+    assert_ne!(scratch, 0);
+    assert_ne!(scratch, 1);
+    assert_eq!(step_word1 & 31, 1);
+    assert_eq!((step_word2 >> 16) & 31, u32::from(scratch));
+    validate_aarch64_selected_form_encoding(
+        physical,
+        Kind::PackedClmulStepU64x2Reg,
+        step_key,
+        &step_ops,
+        step_encoded.bytes(),
+    )
+    .unwrap();
+
+    // Xor with left == q16 and dst == xor == q17:
+    // pmull and pmull2 must both write distinct scratches outside {q16, q0, q17},
+    // leaving q17 intact for eor3.
+    let xor_ops = vs(physical, &["q16", "q0", "q17", "q17"]);
+    let xor_encoded =
+        encode_aarch64_selected_form(physical, Kind::PackedClmulXorU64x2Reg, xor_key, &xor_ops)
+            .unwrap();
+    assert_eq!(xor_encoded.bytes().len(), 12);
+    let xor_word0 = u32::from_le_bytes(xor_encoded.bytes()[0..4].try_into().unwrap());
+    let xor_word1 = u32::from_le_bytes(xor_encoded.bytes()[4..8].try_into().unwrap());
+    let xor_word2 = u32::from_le_bytes(xor_encoded.bytes()[8..12].try_into().unwrap());
+    let low_scratch = (xor_word0 & 31) as u8;
+    let high_scratch = (xor_word1 & 31) as u8;
+    assert!((16..24).contains(&low_scratch));
+    assert!((16..24).contains(&high_scratch));
+    assert_ne!(low_scratch, high_scratch);
+    for operand in [16_u8, 0, 17] {
+        assert_ne!(low_scratch, operand);
+        assert_ne!(high_scratch, operand);
+    }
+    // eor3 Vd.16B, Vn.16B, Vm.16B, Va.16B -> Rd=17, Rn=high_scratch, Rm=low_scratch, Ra=17
+    assert_eq!(xor_word2 & 31, 17);
+    assert_eq!((xor_word2 >> 5) & 31, u32::from(high_scratch));
+    assert_eq!((xor_word2 >> 10) & 31, 17);
+    assert_eq!((xor_word2 >> 16) & 31, u32::from(low_scratch));
+    validate_aarch64_selected_form_encoding(
+        physical,
+        Kind::PackedClmulXorU64x2Reg,
+        xor_key,
+        &xor_ops,
+        xor_encoded.bytes(),
+    )
+    .unwrap();
+}
