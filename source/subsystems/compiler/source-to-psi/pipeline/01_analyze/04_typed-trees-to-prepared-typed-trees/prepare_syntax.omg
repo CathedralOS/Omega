@@ -1620,6 +1620,13 @@ machine integer_range(
                 negative: MIN_I64_MAGNITUDE,
                 anonymous: true
             },
+        kind == |tside|::TY_KIND_INT && width == 128 && |tside|::type_data_a(@typed.pool, type_id) == 1 ->
+            IntegerRange {
+                width: width,
+                positive: MAX_U64,
+                negative: MIN_I64_MAGNITUDE,
+                anonymous: false
+            },
         kind == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, type_id) == 1 ->
             IntegerRange {
                 width: width,

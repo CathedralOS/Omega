@@ -189,9 +189,11 @@ machine check_instruction(
                     let word: u64 = inst.imm_u64 & |s6_kb|::all_bits_u64(effective_width);
                     |cverdict|::set_value_range(verdict, inst_id, |integer_bounds|::signed_word(word, effective_width));
                 },
+                is_signed && inst.op == |lpir|::OP_CONST_INT && !carrier.known && bit_width == 128u32 ->
+                    |cverdict|::set_value_range(verdict, inst_id, |integer_bounds|::signed_word(inst.imm_u64, 64u32)),
                 carrier.known && inst.imm_u64 <= carrier.maximum ->
                     |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(inst.imm_u64, inst.imm_u64)),
-                !carrier.known && bit_width == 128u32 && !is_signed ->
+                !carrier.known && bit_width == 128u32 ->
                     |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(inst.imm_u64, inst.imm_u64)),
                 _ -> {}
             };
