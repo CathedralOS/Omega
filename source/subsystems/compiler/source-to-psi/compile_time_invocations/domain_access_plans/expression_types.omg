@@ -387,8 +387,8 @@ machine scan_expr_type_domains(
                 next_epoch,
                 scratch_type_frames
             );
-            match node.kind {
-                1u8 -> { // |demanded|::EXPR_KIND_NAME
+            match |demanded|::decode_expr_kind(node.kind) {
+                |demanded|::ExprKindTag::Name -> { // |demanded|::EXPR_KIND_NAME
                     match |reflection|::symbol_key_is_valid(node.symbol) {
                         true -> {
                             scan_matching_locals_loop(
@@ -479,7 +479,7 @@ machine scan_expr_type_domains(
                         false -> {}
                     };
                 },
-                2u8 -> { // |demanded|::EXPR_KIND_CAST
+                |demanded|::ExprKindTag::Cast -> { // |demanded|::EXPR_KIND_CAST
                     |demanded|::demand_domain(
                         symbol_metas,
                         static_args,
@@ -545,7 +545,7 @@ machine scan_expr_type_domains(
                         scratch_type_frames
                     );
                 },
-                3u8 -> { // |demanded|::EXPR_KIND_MEMBER
+                |demanded|::ExprKindTag::Member -> { // |demanded|::EXPR_KIND_MEMBER
                     let field_meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, node.field_symbol, 0u64);
                     match |reflection|::symbol_key_is_valid(node.field_symbol) && field_meta_index < symbol_metas.length {
                         true -> {
@@ -633,7 +633,7 @@ machine scan_expr_type_domains(
                         scratch_zero_types
                     )
                 },
-                4u8 ->
+                |demanded|::ExprKindTag::Indexed ->
                     scan_expr_type_domains( // |demanded|::EXPR_KIND_INDEXED
                         symbol_metas,
                         static_args,
@@ -675,7 +675,7 @@ machine scan_expr_type_domains(
                         zero_epoch_counter,
                         scratch_zero_types
                     ),
-                5u8 ->
+                |demanded|::ExprKindTag::Borrow ->
                     scan_expr_type_domains( // |demanded|::EXPR_KIND_BORROW
                         symbol_metas,
                         static_args,
@@ -717,7 +717,7 @@ machine scan_expr_type_domains(
                         zero_epoch_counter,
                         scratch_zero_types
                     ),
-                9u8 ->
+                |demanded|::ExprKindTag::Block ->
                     scan_expr_type_domains( // |demanded|::EXPR_KIND_BLOCK
                         symbol_metas,
                         static_args,
@@ -759,7 +759,7 @@ machine scan_expr_type_domains(
                         zero_epoch_counter,
                         scratch_zero_types
                     ),
-                6u8 -> { // |demanded|::EXPR_KIND_CALL
+                |demanded|::ExprKindTag::Call -> { // |demanded|::EXPR_KIND_CALL
                     match |domain_classification|::is_access_borrow_or_vocab_call(symbol_metas, node.symbol) {
                         true -> {
                             |type_domains|::scan_call_static_bindings(
@@ -891,7 +891,7 @@ machine scan_expr_type_domains(
                         false -> {}
                     };
                 },
-                7u8 -> { // |demanded|::EXPR_KIND_STRUCT_LITERAL
+                |demanded|::ExprKindTag::StructLiteral -> { // |demanded|::EXPR_KIND_STRUCT_LITERAL
                     |demanded|::scan_type_domains(
                         symbol_metas,
                         static_args,
@@ -918,7 +918,7 @@ machine scan_expr_type_domains(
                         scratch_type_frames
                     );
                 },
-                8u8 -> { // |demanded|::EXPR_KIND_ZERO_VALUE
+                |demanded|::ExprKindTag::ZeroValue -> { // |demanded|::EXPR_KIND_ZERO_VALUE
                     |data_domains|::scan_zeroed_type_domains(
                         symbol_metas,
                         static_args,
@@ -949,7 +949,15 @@ machine scan_expr_type_domains(
                         scratch_zero_types
                     );
                 },
-                _ -> {}
+                |demanded|::ExprKindTag::Other -> {},
+                |demanded|::ExprKindTag::Match -> {},
+                |demanded|::ExprKindTag::SavedSubject -> {},
+                |demanded|::ExprKindTag::ArrayLiteral -> {},
+                |demanded|::ExprKindTag::Atomic -> {},
+                |demanded|::ExprKindTag::Binary -> {},
+                |demanded|::ExprKindTag::Unary -> {},
+                |demanded|::ExprKindTag::Range -> {},
+                |demanded|::ExprKindTag::TypeExpression -> {}
             }
         }
     }

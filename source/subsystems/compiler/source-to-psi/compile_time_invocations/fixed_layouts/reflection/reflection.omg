@@ -561,7 +561,7 @@ machine zero_u8_prefix(
             buf[slot_index] = 0u8;
             zero_u8_prefix(buf, limit, slot_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

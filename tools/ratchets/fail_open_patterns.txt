@@ -156,8 +156,6 @@
 1 source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/binding.rs
 1 source-rust/subsystems/interpreter/memory/custody/affine_frontier.rs
 1 source-rust/subsystems/interpreter/memory/references/origin_backings.rs
-2 source/subsystems/compiler/source-to-psi/driver/source_batch/entry/entry_plan.omg
-1 source/subsystems/compiler/source-to-psi/driver/source_batch/entry/test_entry.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/import_qualifiers.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/expressions/operators/field_conditions.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/expressions/operators_and_postfix/operators_and_postfix.omg

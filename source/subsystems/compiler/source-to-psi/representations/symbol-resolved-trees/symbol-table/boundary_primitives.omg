@@ -149,6 +149,66 @@ machine index_operation(
     }
 }
 
+machine index_sealed_intrinsic(
+    bindings: @mutable Bindings,
+    file: u8,
+    name: @[u8],
+    symbol: u32
+) {
+    let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
+    match op.found {
+        false -> {},
+        true ->
+            match op.intrinsic.tag == |sealed|::SI_HOSTED_PRIMITIVE && op.intrinsic.sub == |sealed|::HOSTED_OP_PROCESS_EXIT {
+                true -> {
+                    bindings.process_exit.primitive = symbol;
+                },
+                false ->
+                    match op.intrinsic.tag == |sealed|::SI_ALPHA_PRIMITIVE && op.intrinsic.sub == |sealed|::ALPHA_OP_CONSOLE_READ_BYTE {
+                        true -> {
+                            bindings.read_byte.primitive = symbol;
+                        },
+                        false ->
+                            match op.intrinsic.tag == |sealed|::SI_ALPHA_PRIMITIVE && op.intrinsic.sub == |sealed|::ALPHA_OP_CONSOLE_WRITE_BYTE {
+                                true -> {
+                                    bindings.write_byte.primitive = symbol;
+                                },
+                                false -> {}
+                            }
+                    }
+            }
+    };
+}
+
+machine index_core_service(
+    bindings: @mutable Bindings,
+    classified: |vocabulary|::CoreVocabularyResult,
+    symbol: u32
+) {
+    match classified.found {
+        false -> {},
+        true ->
+            match classified.vocab.tag == |vocabulary|::CV_PROCESS_EXIT_SERVICE {
+                true -> {
+                    bindings.process_exit.service = symbol;
+                },
+                false ->
+                    match classified.vocab.tag == |vocabulary|::CV_STANDARD_INPUT_SERVICE {
+                        true -> {
+                            bindings.read_byte.service = symbol;
+                        },
+                        false ->
+                            match classified.vocab.tag == |vocabulary|::CV_STANDARD_OUTPUT_SERVICE {
+                                true -> {
+                                    bindings.write_byte.service = symbol;
+                                },
+                                false -> {}
+                            }
+                    }
+            }
+    };
+}
+
 // Called only for an authenticated bundled page. The service declaration
 // does not grant its capability or select a provider.
 public machine index(
@@ -159,6 +219,7 @@ public machine index(
 ) -> |vocabulary|::CoreVocabularyResult {
     let classified: |vocabulary|::CoreVocabularyResult = |vocabulary|::core_vocabulary_classify_bundled(file, name);
     match file == |files|::BF_CORE_RESIDENT {
+<<<<<<< Updated upstream
         true -> index_resident(bindings, file, name, symbol),
         false ->
             match file == |files|::BF_CORE_EACH {
@@ -206,6 +267,20 @@ public machine index(
                                 false -> {}
                             };
                         }
+=======
+        true -> {
+            index_resident(bindings, file, name, symbol);
+        },
+        false ->
+            match file == |files|::BF_CORE_EACH {
+                true -> {
+                    index_each(bindings, file, name, symbol);
+                },
+                false ->
+                    match file == |files|::BF_CORE_PROCESS_EXIT_NATIVE || file == |files|::BF_CORE_ALPHA_PRIMITIVES {
+                        true -> index_sealed_intrinsic(bindings, file, name, symbol),
+                        false -> index_core_service(bindings, classified, symbol)
+>>>>>>> Stashed changes
                     }
             }
     };

@@ -555,20 +555,22 @@ public machine clear_expression_rows(
     )
         requires index <= limit && limit <= rows.length
         terminates by limit - index {
-        transition {
-            limit >= 4u64 && index <= limit - 4u64 -> {
+        transition (limit >= 4u64 && index <= limit - 4u64) {
+    true -> {
                 rows[index] = 0u32;
                 rows[index + 1u64] = 0u32;
                 rows[index + 2u64] = 0u32;
                 rows[index + 3u64] = 0u32;
                 clear_u32_prefix(rows, index + 4u64, limit)
             },
-            index < limit -> {
+    false -> { transition (index < limit) {
+    true -> {
                 rows[index] = 0u32;
                 clear_u32_prefix(rows, index + 1u64, limit)
             },
-            _ -> {}
-        }
+    false -> {}
+} }
+}
     }
 
     machine clear_u8_prefix(
@@ -578,20 +580,22 @@ public machine clear_expression_rows(
     )
         requires index <= limit && limit <= rows.length
         terminates by limit - index {
-        transition {
-            limit >= 4u64 && index <= limit - 4u64 -> {
+        transition (limit >= 4u64 && index <= limit - 4u64) {
+    true -> {
                 rows[index] = 0u8;
                 rows[index + 1u64] = 0u8;
                 rows[index + 2u64] = 0u8;
                 rows[index + 3u64] = 0u8;
                 clear_u8_prefix(rows, index + 4u64, limit)
             },
-            index < limit -> {
+    false -> { transition (index < limit) {
+    true -> {
                 rows[index] = 0u8;
                 clear_u8_prefix(rows, index + 1u64, limit)
             },
-            _ -> {}
-        }
+    false -> {}
+} }
+}
     }
 }
 

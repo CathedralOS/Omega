@@ -76,8 +76,18 @@ public machine check(
                         _ -> mismatch(typed, application.alias)
                     }
                 },
-                _ -> {}
-            }
+    |refs|::TypeReferenceNode::Unit -> {},
+    |refs|::TypeReferenceNode::Callable { .. } -> {},
+    |refs|::TypeReferenceNode::Constrained { .. } -> {},
+    |refs|::TypeReferenceNode::Named { .. } -> {},
+    |refs|::TypeReferenceNode::StaticSelection { .. } -> {},
+    |refs|::TypeReferenceNode::ConstructorCarrier { .. } -> {},
+    |refs|::TypeReferenceNode::SomeOpening { .. } -> {},
+    |refs|::TypeReferenceNode::Reference { .. } -> {},
+    |refs|::TypeReferenceNode::Slice { .. } -> {},
+    |refs|::TypeReferenceNode::ConstExpression { .. } -> {},
+    |refs|::TypeReferenceNode::FixedArray { .. } -> {}
+}
         }
     }
 }
@@ -569,18 +579,19 @@ machine ceilings(
                 true -> name_id(source, table, roots.members[path - 1]),
                 false -> 0
             };
-            match {
-                clause.path.count != 0 && |symbols|::find_child_by_name_and_kind(table, operation.owner, key, |symbols|::KIND_STATE) == 0 ->
-                    mismatch(typed, operation.name),
-                clause.path.count == 0 || operation.key == key -> {
+            match (clause.path.count != 0 && |symbols|::find_child_by_name_and_kind(table, operation.owner, key, |symbols|::KIND_STATE) == 0) {
+    true -> mismatch(typed, operation.name),
+    false -> match (clause.path.count == 0 || operation.key == key) {
+    true -> {
                     let limit: Effects = Effects {
                         blocks: clause.block_modality,
                         suspends: clause.suspend_modality
                     };
                     check_axes(@roots.clauses, clause.clauses, operation, actual, limit, clause.clauses.count, typed)
                 },
-                _ -> {}
-            };
+    false -> {}
+}
+};
             ceilings(source, roots, table, refinements, operation, actual, remaining - 1, typed)
         }
     }

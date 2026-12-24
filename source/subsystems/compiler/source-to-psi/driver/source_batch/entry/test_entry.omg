@@ -435,8 +435,17 @@ machine walk(
                         }
                     }
                 },
-                _ -> true
-            };
+    |parser|::Root::Data { .. } -> true,
+    |parser|::Root::Measure { .. } -> true,
+    |parser|::Root::Mathematical { .. } -> true,
+    |parser|::Root::Domain { .. } -> true,
+    |parser|::Root::Constant { .. } -> true,
+    |parser|::Root::Conformance { .. } -> true,
+    |parser|::Root::Trait { .. } -> true,
+    |parser|::Root::Capability { .. } -> true,
+    |parser|::Root::Package { .. } -> true,
+    |parser|::Root::Use { .. } -> true
+};
             transition accepted {
                 false -> false,
                 true -> walk(source, roots, binding, table, typed, prepared, fact_values, expr_types, expr_const, program, output, index + 1)

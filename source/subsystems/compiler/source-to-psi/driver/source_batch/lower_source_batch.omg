@@ -131,8 +131,17 @@ machine collect_predicate_summaries(
                         false -> {}
                     };
                 },
-                _ -> {}
-            };
+    |parser|::Root::Data { .. } -> {},
+    |parser|::Root::Measure { .. } -> {},
+    |parser|::Root::Mathematical { .. } -> {},
+    |parser|::Root::Domain { .. } -> {},
+    |parser|::Root::Constant { .. } -> {},
+    |parser|::Root::Conformance { .. } -> {},
+    |parser|::Root::Trait { .. } -> {},
+    |parser|::Root::Capability { .. } -> {},
+    |parser|::Root::Package { .. } -> {},
+    |parser|::Root::Use { .. } -> {}
+};
             collect_predicate_summaries(roots, symbols, resolved, typed, prepared, program, index + 1u64)
         }
     }
@@ -228,8 +237,8 @@ machine emit(
                             };
                             let supported_carrier: bool8 = carrier_kind == |tside|::TY_KIND_INT || carrier_kind == |tside|::TY_KIND_BOOL || carrier_kind == |tside|::TY_KIND_ARRAY
                                 || carrier_kind == |tside|::TY_KIND_DATA || carrier_kind == |tside|::TY_KIND_GENERIC_INSTANCE;
-                            match {
-                                supported_carrier && predicate.indices.count == 0 && declaration.requires_facts.count > 0 && predicate.subject != 0 -> {
+                            match (supported_carrier && predicate.indices.count == 0 && declaration.requires_facts.count > 0 && predicate.subject != 0) {
+    true -> {
                                     |lpir|::set_domain_bounds(
                                         program,
                                         symbol,
@@ -251,9 +260,11 @@ machine emit(
                                         program
                                     );
                                 },
-                                inherited.complete -> |lpir|::set_domain_bounds(program, symbol, inherited),
-                                _ -> {}
-                            };
+    false -> match (inherited.complete) {
+    true -> |lpir|::set_domain_bounds(program, symbol, inherited),
+    false -> {}
+}
+};
                         },
                         false -> {}
                     };
@@ -361,8 +372,22 @@ machine emit(
                         }
                     }
                 },
-                _ -> {}
-            };
+    (Pass::Records, |parser|::Root::Measure { .. }) -> {},
+    (Pass::Records, |parser|::Root::Mathematical { .. }) -> {},
+    (Pass::Records, |parser|::Root::Constant { .. }) -> {},
+    (Pass::Records, |parser|::Root::Conformance { .. }) -> {},
+    (Pass::Records, |parser|::Root::Capability { .. }) -> {},
+    (Pass::Records, |parser|::Root::Package { .. }) -> {},
+    (Pass::Records, |parser|::Root::Use { .. }) -> {},
+    (Pass::Machines, |parser|::Root::Data { .. }) -> {},
+    (Pass::Machines, |parser|::Root::Measure { .. }) -> {},
+    (Pass::Machines, |parser|::Root::Mathematical { .. }) -> {},
+    (Pass::Machines, |parser|::Root::Domain { .. }) -> {},
+    (Pass::Machines, |parser|::Root::Constant { .. }) -> {},
+    (Pass::Machines, |parser|::Root::Capability { .. }) -> {},
+    (Pass::Machines, |parser|::Root::Package { .. }) -> {},
+    (Pass::Machines, |parser|::Root::Use { .. }) -> {}
+};
             emit(pass, source, decoded, roots, symbols, resolved, typed, prepared, values, program, index + 1)
         }
     }
@@ -533,9 +558,10 @@ machine emit(
                 clauses.start.arena_index == 0u32 || pos == 0u64 || pos >(roots.clauses.used as u64) -> {},
                 _ -> {
                     let cslot: u64 = pos - 1u64;
-                    match {
-                        cslot >= roots.clauses.items.length -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
-                        roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Crashes -> {
+                    match (cslot >= roots.clauses.items.length) {
+    true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+    false -> match (roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Crashes) {
+    true -> {
                             let clause: |machine_decl|::OperationalClause = roots.clauses.items[cslot];
                             let position: u64 = program.boundary_crash_count;
                             match clause.kind {
@@ -561,8 +587,8 @@ machine emit(
                                 _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member)
                             };
                         },
-                        roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Ensures && roots.clauses.items[cslot].facts.count > 0u32 ->
-                            |parameter_bounds|::lower(
+    false -> match (roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Ensures && roots.clauses.items[cslot].facts.count > 0u32) {
+    true -> |parameter_bounds|::lower(
                                 @roots.tables,
                                 resolved,
                                 typed,
@@ -572,8 +598,10 @@ machine emit(
                                 |parameter_bounds|::Target::Boundary { member: member, return_type: ret_ty, parameters: parameters },
                                 program
                             ),
-                        _ -> {}
-                    };
+    false -> {}
+}
+}
+};
                     lower_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, parameters, clauses, idx + 1u32, program)
                 }
             }
@@ -747,8 +775,8 @@ machine emit(
                                     }
                                 };
                             },
-                            _ -> {}
-                        };
+    |machine_decl|::ConformanceMember::Selection { .. } -> {}
+};
                         lower_conformance_members(source, decoded, roots, resolved, typed, prepared, declaration, owner, values, program, offset + 1)
                     }
                 }

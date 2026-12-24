@@ -399,8 +399,8 @@ machine scan_type_domains_loop(
                                     )
                             };
                             mutable next_stack: u64 = after_aliases;
-                            match node.kind {
-                                1u8 -> { // |demanded|::TYPE_KIND_CONSTRAINED
+                            match |demanded|::decode_type_kind(node.kind) {
+                                |demanded|::TypeKindTag::Constrained -> { // |demanded|::TYPE_KIND_CONSTRAINED
                                     let layout_storage: bool8 = |demanded|::is_layout_storage_type(symbol_metas, type_nodes, node.base_type);
                                     match node.constraints_start <= constraint_domains.length && node.constraints_length <= constraint_domains.length - node.constraints_start {
                                         true -> {
@@ -437,7 +437,7 @@ machine scan_type_domains_loop(
                                         false -> {}
                                     };
                                 },
-                                2u8 -> { // |demanded|::TYPE_KIND_REFERENCE
+                                |demanded|::TypeKindTag::Reference -> { // |demanded|::TYPE_KIND_REFERENCE
                                     match unwrap_reference && next_stack < pending_frames.length {
                                         true -> {
                                             pending_frames[next_stack] = |demanded|::TypeScanFrame {
@@ -449,7 +449,7 @@ machine scan_type_domains_loop(
                                         false -> {}
                                     };
                                 },
-                                3u8 -> { // |demanded|::TYPE_KIND_NAMED
+                                |demanded|::TypeKindTag::Named -> { // |demanded|::TYPE_KIND_NAMED
                                     match !frame.only_scalar_or_layout {
                                         true -> {
                                             |demanded|::demand_domain(
@@ -481,7 +481,7 @@ machine scan_type_domains_loop(
                                         false -> {}
                                     };
                                 },
-                                4u8 -> { // |demanded|::TYPE_KIND_GENERIC
+                                |demanded|::TypeKindTag::Generic -> { // |demanded|::TYPE_KIND_GENERIC
                                     match !frame.only_scalar_or_layout {
                                         true -> {
                                             |demanded|::demand_domain(
@@ -535,7 +535,7 @@ machine scan_type_domains_loop(
                                         }
                                     };
                                 },
-                                5u8 -> { // |demanded|::TYPE_KIND_FIXED_ARRAY
+                                |demanded|::TypeKindTag::FixedArray -> { // |demanded|::TYPE_KIND_FIXED_ARRAY
                                     match !frame.only_scalar_or_layout && next_stack < pending_frames.length {
                                         true -> {
                                             pending_frames[next_stack] = |demanded|::TypeScanFrame { type_handle: node.base_type, only_scalar_or_layout: false };
@@ -544,7 +544,7 @@ machine scan_type_domains_loop(
                                         false -> {}
                                     };
                                 },
-                                6u8 -> { // |demanded|::TYPE_KIND_SLICE
+                                |demanded|::TypeKindTag::Slice -> { // |demanded|::TYPE_KIND_SLICE
                                     match !frame.only_scalar_or_layout && next_stack < pending_frames.length {
                                         true -> {
                                             pending_frames[next_stack] = |demanded|::TypeScanFrame { type_handle: node.base_type, only_scalar_or_layout: false };
@@ -553,7 +553,7 @@ machine scan_type_domains_loop(
                                         false -> {}
                                     };
                                 },
-                                _ -> {}
+                                |demanded|::TypeKindTag::Other -> {}
                             };
                             let clamped_stack: u64 = |demand_storage|::clamp_u64(next_stack, pending_frames.length);
                             scan_type_domains_loop(
