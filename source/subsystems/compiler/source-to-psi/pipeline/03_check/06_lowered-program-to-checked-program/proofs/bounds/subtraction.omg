@@ -1,6 +1,7 @@
 // Compare the operands of an exact subtraction without changing the
 // checker's facts. The range proof consumes the remaining possible orders.
 use proofs/bounds/collection_bounds.omg;
+use proofs/bounds/record_limits.omg as records;
 use proofs/bounds/argument_order.omg;
 use entry_guards.omg as guards;
 use proofs/bounds/branch_bounds.omg as bounds;
@@ -72,7 +73,9 @@ machine order(
                         inst.arg_a,
                         lhs,
                         |bounds|::stable_local(program, inst.arg_a),
-                        a
+                        a,
+                        branches,
+                        dominators
                     ));
                     let rhs_sub_minuend: u32 = match !is_signed && rhs > 0u32 && (rhs as u64) <= program.insts.length && ((rhs - 1u32) as u64) < verdict.exact_arithmetic_proved.length
                             && verdict.exact_arithmetic_proved[(rhs - 1u32) as u64] && program.insts[(rhs - 1u32) as u64].op == |ir|::OP_SUB && (program.insts[(rhs - 1u32) as u64].imm_u64 == 0u64
@@ -98,7 +101,9 @@ machine order(
                         inst.arg_a,
                         lhs,
                         |bounds|::stable_local(program, inst.arg_a),
-                        a
+                        a,
+                        branches,
+                        dominators
                     ) || (a.length && inst.type_id == |types|::TYPE_U64 && |order_proof|::at_most(
                         program,
                         machine_idx,
@@ -398,6 +403,7 @@ machine scan_call_result_field_bounds(
     callee_slot: u64,
     callee: |ir|::LoweredMachine,
     call: |ir|::LoweredInst,
+    producer: u32,
     field_offset: u32,
     upper_same_call: bool8,
     upper_field_offset: u32,
@@ -405,6 +411,8 @@ machine scan_call_result_field_bounds(
     upper_init: u32,
     upper_local: u32,
     upper_subject: Subject,
+    branches: @[|bounds|::Branch],
+    dominators: @|check_workspace|::Dominators,
     index: u64,
     limit: u64
 ) -> bool8
@@ -414,7 +422,16 @@ machine scan_call_result_field_bounds(
         true -> false,
         false -> {
             let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
-            let header_ok: bool8 = row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field_offset
+            let guard_ok: bool8 = row.guard_field == 0u32 || |records|::bool_field_branch_holds(
+                program,
+                branches,
+                @dominators.positive,
+                @dominators.negative,
+                producer,
+                row.guard_field,
+                true
+            );
+            let header_ok: bool8 = guard_ok && row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field_offset
                 && !row.has_index && row.suffix_depth == 0u64 && row.upper && (!row.lower || !row.strict) && row.endpoint == 0u64;
             let via_param: bool8 = header_ok && row.result_peer == 0u32 && row.value_param != 0u32 && call_upper_param_matches(
                 program,
@@ -438,6 +455,7 @@ machine scan_call_result_field_bounds(
                         callee_slot,
                         callee,
                         call,
+                        producer,
                         field_offset,
                         upper_same_call,
                         upper_field_offset,
@@ -445,6 +463,8 @@ machine scan_call_result_field_bounds(
                         upper_init,
                         upper_local,
                         upper_subject,
+                        branches,
+                        dominators,
                         index + 1u64,
                         limit
                     )
@@ -461,7 +481,9 @@ machine call_result_field_at_most_upper(
     upper_raw: u32,
     upper_init: u32,
     upper_local: u32,
-    upper_subject: Subject
+    upper_subject: Subject,
+    branches: @[|bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
 ) -> bool8 {
     let producer: u32 = field_call_producer(program, field_val, carrier);
     let pid: u64 = producer as u64;
@@ -497,6 +519,7 @@ machine call_result_field_at_most_upper(
                                 callee_slot,
                                 callee,
                                 call,
+                                producer,
                                 field_offset,
                                 upper_same_call,
                                 upper_field_offset,
@@ -504,6 +527,8 @@ machine call_result_field_at_most_upper(
                                 upper_init,
                                 upper_local,
                                 upper_subject,
+                                branches,
+                                dominators,
                                 0u64,
                                 limit
                             )
@@ -554,7 +579,9 @@ machine direct_value_at_most_upper(
     upper_raw: u32,
     upper_init: u32,
     upper_local: u32,
-    upper_subject: Subject
+    upper_subject: Subject,
+    branches: @[|bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
 ) -> bool8 {
     let id: u64 = value as u64;
     transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
@@ -575,7 +602,7 @@ machine direct_value_at_most_upper(
                 upper_init,
                 upper_local,
                 upper_subject
-            ) || call_result_field_at_most_upper(program, facts, carrier, init, upper_raw, upper_init, upper_local, upper_subject)
+            ) || call_result_field_at_most_upper(program, facts, carrier, init, upper_raw, upper_init, upper_local, upper_subject, branches, dominators)
         }
     }
 }
@@ -669,7 +696,9 @@ machine block_param_at_most_upper(
     upper_raw: u32,
     upper_init: u32,
     upper_local: u32,
-    upper_subject: Subject
+    upper_subject: Subject,
+    branches: @[|bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
 ) -> bool8 {
     let owner: u64 = (machine_idx as u64) -| 1u64;
     let id: u64 = param_val as u64;
@@ -691,6 +720,8 @@ machine block_param_at_most_upper(
                 upper_init,
                 upper_local,
                 upper_subject,
+                branches,
+                dominators,
                 @mutable stack,
                 1u64,
                 16u64
@@ -709,6 +740,8 @@ machine block_param_at_most_upper(
         upper_init: u32,
         upper_local: u32,
         upper_subject: Subject,
+        branches: @[|bounds|::Branch],
+        dominators: @|check_workspace|::Dominators,
         stack: @mutable [u32; 16],
         count: u64,
         budget: u64
@@ -721,7 +754,19 @@ machine block_param_at_most_upper(
             _ -> {
                 let top_slot: u64 = count - 1u64;
                 let cur: u32 = stack[top_slot];
-                transition direct_value_at_most_upper(program, facts, verdict, carrier, cur, upper_raw, upper_init, upper_local, upper_subject) {
+                transition direct_value_at_most_upper(
+                        program,
+                        facts,
+                        verdict,
+                        carrier,
+                        cur,
+                        upper_raw,
+                        upper_init,
+                        upper_local,
+                        upper_subject,
+                        branches,
+                        dominators
+                    ) {
                     true ->
                         drain(
                             program,
@@ -734,6 +779,8 @@ machine block_param_at_most_upper(
                             upper_init,
                             upper_local,
                             upper_subject,
+                            branches,
+                            dominators,
                             stack,
                             top_slot,
                             budget - 1u64
@@ -755,6 +802,8 @@ machine block_param_at_most_upper(
                                     upper_init,
                                     upper_local,
                                     upper_subject,
+                                    branches,
+                                    dominators,
                                     stack,
                                     next_count,
                                     budget - 1u64
@@ -781,14 +830,42 @@ machine value_at_most_upper(
     upper_raw: u32,
     upper_init: u32,
     upper_local: u32,
-    upper_subject: Subject
+    upper_subject: Subject,
+    branches: @[|bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
 ) -> bool8 {
-    let direct: bool8 = direct_value_at_most_upper(program, facts, verdict, carrier, value, upper_raw, upper_init, upper_local, upper_subject);
+    let direct: bool8 = direct_value_at_most_upper(
+        program,
+        facts,
+        verdict,
+        carrier,
+        value,
+        upper_raw,
+        upper_init,
+        upper_local,
+        upper_subject,
+        branches,
+        dominators
+    );
     transition direct {
         true -> true,
         false -> {
             let init: u32 = |bounds|::unique_immutable_init(program, value);
-            block_param_at_most_upper(program, facts, workspace, verdict, machine_idx, carrier, init, upper_raw, upper_init, upper_local, upper_subject)
+            block_param_at_most_upper(
+                program,
+                facts,
+                workspace,
+                verdict,
+                machine_idx,
+                carrier,
+                init,
+                upper_raw,
+                upper_init,
+                upper_local,
+                upper_subject,
+                branches,
+                dominators
+            )
         }
     }
 }

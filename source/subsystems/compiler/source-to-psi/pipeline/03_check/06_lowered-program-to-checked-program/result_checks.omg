@@ -1,5 +1,6 @@
 use call_preconditions.omg;
 use proofs/bounds/result_field_limit.omg;
+use proofs/bounds/record_limits.omg as records;
 use proofs/bounds/parameter_order.omg as order_proof;
 use proofs/bounds/branch_bounds.omg;
 use result_lifetimes.omg;
@@ -2140,6 +2141,12 @@ machine proves_ensures_guards(
 
 // Discharge field postconditions at every normal return. Indexed paths
 // retain their existing equality and constant-bound interpretation.
+data GuardWork [copy] {
+    id: u32;
+    block_idx: u32;
+    block_local: u64;
+}
+
 machine proves_ensures_field_bounds(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -2158,6 +2165,272 @@ machine proves_ensures_field_bounds(
     transition machine_idx == 0u32 || owner >= program.machines.length {
         true -> false,
         false -> check_all(program, facts, owner, block_idx, block_local_slot, blk, workspace, verdict, 0u64, limit)
+    }
+
+    machine callee_proves_guard_false(
+        program: @|lpir|::LoweredProgram,
+        callee_slot: u64,
+        guard_field: u32,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= |lpir|::MAX_ENSURES_FIELD_BOUNDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let row: |lpir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+                let ok: bool8 = row.guard_field == 0u32 && row.owner == callee_slot && row.param_local == 0u32 && row.result_peer == 0u32 && row.prefix_depth == 1u64
+                    && row.prefix_offsets[0] == guard_field -| 1u32 && !row.has_index && row.suffix_depth == 0u64 && row.value_param == 0u32 && !row.value_param_is_length
+                    && row.upper && !row.strict && row.endpoint == 0u64;
+                transition ok {
+                    true -> true,
+                    false -> callee_proves_guard_false(program, callee_slot, guard_field, index + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine guard_value_is_false(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        raw_val: u32,
+        block_local: u64,
+        guard_field: u32
+    ) -> bool8 {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, raw_val);
+        let val: u32 = match unwrapped != 0u32 {
+            true -> unwrapped,
+            false -> raw_val
+        };
+        let slot: u64 = (val as u64) -| 1u64;
+        transition val == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) || guard_field == 0u32 {
+            true -> false,
+            false -> {
+                let inst: |lpir|::LoweredInst = program.insts[slot];
+                let by_ctor: bool8 = match inst.op == |lpir|::OP_STRUCT_INIT {
+                    false -> false,
+                    true -> {
+                        let foff: u64 = (guard_field - 1u32) as u64;
+                        let arg_pos: u64 = (inst.arg_a as u64) +| foff;
+                        match foff < (inst.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
+                            false -> false,
+                            true -> {
+                                let arg_id: u32 = program.args[arg_pos];
+                                let arg_slot: u64 = (arg_id as u64) -| 1u64;
+                                match arg_id > 0u32 && arg_slot < |cverdict|::MAX_CHECKED_VALUES {
+                                    false -> false,
+                                    true -> {
+                                        let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, arg_slot);
+                                        iv.known && iv.minimum == 0i128 && iv.maximum == 0i128
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                let by_call: bool8 = match !by_ctor && inst.op == |lpir|::OP_CALL {
+                    false -> false,
+                    true -> {
+                        let cid: u64 = |lpir|::find_machine_by_spec(program, inst.arg_a) as u64;
+                        let bound_limit: u64 = match program.ensures_field_bound_count <= |lpir|::MAX_ENSURES_FIELD_BOUNDS {
+                            true -> program.ensures_field_bound_count,
+                            false -> |lpir|::MAX_ENSURES_FIELD_BOUNDS
+                        };
+                        cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length && cid <= program.residual_ensures.length
+                            && !program.residual_ensures[cid - 1u64] && callee_proves_guard_false(program, cid - 1u64, guard_field, 0u64, bound_limit)
+                    }
+                };
+                let by_branch: bool8 = !by_ctor && !by_call && block_local < workspace.dominators.length && |records|::bool_field_branch_holds(
+                    program,
+                    @workspace.branches[..],
+                    @workspace.dominators[block_local].positive,
+                    @workspace.dominators[block_local].negative,
+                    raw_val,
+                    guard_field,
+                    false
+                );
+                by_ctor || by_call || by_branch
+            }
+        }
+    }
+
+    machine push_guard_inputs(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        owner_row: |lpir|::LoweredMachine,
+        block: u64,
+        id: u64,
+        pending: @mutable [GuardWork],
+        count: u64,
+        incoming: u64
+    ) -> u64
+        requires block > 0u64 && block <= |check_workspace|::MAX_MACHINE_BLOCKS
+        requires incoming <= |check_workspace|::MAX_MACHINE_EDGES
+        terminates by |check_workspace|::MAX_MACHINE_EDGES - incoming {
+        let edge: u64 = workspace.pred_offsets[block - 1u64] +| incoming;
+        let end: u64 = workspace.pred_offsets[block];
+        transition {
+            edge == end -> count,
+            incoming == |check_workspace|::MAX_MACHINE_EDGES || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length ->
+                0u64,
+            _ -> {
+                let source: u64 = workspace.pred_sources[edge];
+                let slot: u64 = (owner_row.block_start as u64) +| source;
+                transition source < (owner_row.block_count as u64) && source < |check_workspace|::MAX_MACHINE_BLOCKS && workspace.block_checked[source]
+                        && slot < program.blocks.length {
+                    false -> 0u64,
+                    true -> {
+                        let jump: |lpir|::LoweredBlock = program.blocks[slot];
+                        transition {
+                            jump.terminator_kind != |lpir|::TERM_JUMP || (jump.term_target_true as u64) != (owner_row.block_start as u64) +| block -> 0u64,
+                            !workspace.normal_exit[source] -> push_guard_inputs(program, workspace, owner_row, block, id, pending, count, incoming + 1u64),
+                            count >= pending.length || jump.term_val_a == 0u32 || (jump.term_val_a as u64) >= id -> 0u64,
+                            _ -> {
+                                pending[count] = GuardWork {
+                                    id: jump.term_val_a,
+                                    block_idx: (slot + 1u64) as u32,
+                                    block_local: source
+                                };
+                                push_guard_inputs(program, workspace, owner_row, block, id, pending, count + 1u64, incoming + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine proves_leaf_unguarded(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        owner: u64,
+        block_idx: u32,
+        block_local_slot: u64,
+        val: u32,
+        bound: |lpir|::EnsuresFieldBound,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool8
+        requires owner < program.machines.length {
+        mutable sub: |lpir|::EnsuresFieldBound = bound;
+        sub.guard_field = 0u32;
+        match {
+            sub.result_peer != 0 || (sub.value_param != 0 && sub.upper) ->
+                |result_field_limit|::proves(program, facts, workspace, verdict, sub, block_idx, block_local_slot, val),
+            sub.value_param != 0 && sub.lower && !sub.upper ->
+                !sub.value_param_is_length && |result_field_limit|::proves_lower(program, facts, workspace, verdict, sub, block_idx, val),
+            _ ->
+                !sub.value_param_is_length && (proves_result_bound(program, block_idx, val, sub, verdict) || |result_field_limit|::proves(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    sub,
+                    block_idx,
+                    block_local_slot,
+                    val
+                ))
+        }
+    }
+
+    machine proves_guarded(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        owner: u64,
+        block_idx: u32,
+        block_local_slot: u64,
+        ret_val: u32,
+        bound: |lpir|::EnsuresFieldBound,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool8
+        requires owner < program.machines.length {
+        transition ret_val == 0u32 || bound.param_local != 0u32 || bound.guard_field == 0u32 {
+            true -> false,
+            false -> {
+                mutable pending: [GuardWork; |check_workspace|::MAX_MACHINE_EDGES];
+                pending[0] = GuardWork {
+                    id: ret_val,
+                    block_idx: block_idx,
+                    block_local: block_local_slot
+                };
+                visit_guarded(
+                    program,
+                    facts,
+                    owner,
+                    program.machines[owner],
+                    bound,
+                    workspace,
+                    verdict,
+                    @mutable pending[..],
+                    1u64,
+                    |check_workspace|::MAX_MACHINE_EDGES
+                )
+            }
+        }
+    }
+
+    machine visit_guarded(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        owner: u64,
+        owner_row: |lpir|::LoweredMachine,
+        bound: |lpir|::EnsuresFieldBound,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        pending: @mutable [GuardWork],
+        count: u64,
+        remaining: u64
+    ) -> bool8
+        requires owner < program.machines.length
+        terminates by remaining {
+        transition {
+            count == 0u64 -> true,
+            remaining == 0u64 || count > pending.length -> false,
+            _ -> {
+                let slot: u64 = count - 1u64;
+                let item: GuardWork = pending[slot];
+                let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, item.id);
+                let id: u64 = match unwrapped != 0u32 {
+                    true -> unwrapped as u64,
+                    false -> item.id as u64
+                };
+                transition id == 0u64 || id > program.insts.length || id >(program.inst_count as u64) || !|check_workspace|::inst_slot_in_window(
+                        workspace,
+                        id - 1u64
+                    ) {
+                    true -> false,
+                    false -> {
+                        let inst: |lpir|::LoweredInst = program.insts[id - 1u64];
+                        transition inst.op == |lpir|::OP_BLOCK_PARAM {
+                            true -> {
+                                let def_block: u64 = |check_workspace|::val_def_block_at(workspace, id - 1u64) as u64;
+                                transition def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                    false -> false,
+                                    true -> {
+                                        let next: u64 = push_guard_inputs(program, workspace, owner_row, def_block, id, pending, slot, 0u64);
+                                        transition next > slot {
+                                            true -> visit_guarded(program, facts, owner, owner_row, bound, workspace, verdict, pending, next, remaining - 1u64),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            },
+                            false -> {
+                                let ok: bool8 = guard_value_is_false(program, workspace, verdict, item.id, item.block_local, bound.guard_field)
+                                    || proves_leaf_unguarded(program, facts, owner, item.block_idx, item.block_local, item.id, bound, workspace, verdict);
+                                transition ok {
+                                    true -> visit_guarded(program, facts, owner, owner_row, bound, workspace, verdict, pending, slot, remaining - 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine check_all(
@@ -2180,10 +2453,11 @@ machine proves_ensures_field_bounds(
                 let bound: |lpir|::EnsuresFieldBound = program.ensures_field_bounds[index];
                 let proved: bool8 = match {
                     bound.owner != owner -> true,
+                    bound.guard_field != 0u32 -> proves_guarded(program, facts, owner, block_idx, block_local_slot, blk.term_val_a, bound, workspace, verdict),
                     bound.result_peer != 0 || (bound.value_param != 0 && bound.upper) ->
                         |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local_slot, blk.term_val_a),
                     bound.value_param != 0 && bound.lower && !bound.upper ->
-                        !bound.value_param_is_length && |result_field_limit|::proves_lower(program, workspace, bound, block_idx, blk.term_val_a),
+                        !bound.value_param_is_length && |result_field_limit|::proves_lower(program, facts, workspace, verdict, bound, block_idx, blk.term_val_a),
                     _ ->
                         !bound.value_param_is_length && (proves_one(program, owner, block_idx, blk, bound, verdict) || |result_field_limit|::proves(
                             program,

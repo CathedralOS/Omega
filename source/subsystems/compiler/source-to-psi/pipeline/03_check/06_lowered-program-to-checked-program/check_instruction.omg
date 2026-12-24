@@ -2462,6 +2462,7 @@ machine check_instruction(
                                 program,
                                 workspace,
                                 verdict,
+                                block_local_slot,
                                 inst_id,
                                 |cverdict|::value_range_at(verdict, inst_slot)
                             );

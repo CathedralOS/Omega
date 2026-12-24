@@ -1086,21 +1086,21 @@ public machine admits(
                     facts,
                     call,
                     lower,
-                    upper
+                    upper,
+                    branches,
+                    positive,
+                    negative
                 )) || (upper_prefix == 0 && guard.carrier == |types|::TYPE_U64 && lower.field != 0 && upper.field != 0 && lower.local == upper.local
-                    && !lower.is_length && !upper.is_length && (call_result_record_peer_order_holds(program, facts, call, lower, upper) || record_peer_order_holds(
+                    && !lower.is_length && !upper.is_length && (call_result_record_peer_order_holds(
                     program,
                     facts,
-                    history,
-                    verdict,
-                    caller_machine_idx,
                     call,
                     lower,
                     upper,
                     branches,
                     positive,
                     negative
-                ))),
+                ) || record_peer_order_holds(program, facts, history, verdict, caller_machine_idx, call, lower, upper, branches, positive, negative))),
             |ir|::ScalarGuard::LengthBound { value, collection } if collection.field == 0 ->
                 guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && (|result_field_limit|::argument_bound(
                     program,
@@ -4146,11 +4146,15 @@ machine scan_call_result_field_direct(
     facts: @|types|::LoweredTypes,
     callee_slot: u64,
     prev_call: |ir|::LoweredInst,
+    producer: u32,
     field: u32,
     upper_val: u32,
     upper_is_length: bool8,
     upper_same_call: bool8,
     upper_field: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
     index: u64,
     limit: u64
 ) -> bool8
@@ -4160,11 +4164,23 @@ machine scan_call_result_field_direct(
         true -> false,
         false -> {
             let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
-            let arg: u32 = |record_limits|::result_bound_argument(program, prev_call, callee_slot, field, row);
+            let guard_ok: bool8 = row.guard_field == 0u32 || |record_limits|::bool_field_branch_holds(
+                program,
+                branches,
+                positive,
+                negative,
+                producer,
+                row.guard_field,
+                true
+            );
+            let arg: u32 = match guard_ok {
+                true -> |record_limits|::result_bound_argument_any(program, prev_call, callee_slot, field, row),
+                false -> 0u32
+            };
             let via_param: bool8 = arg != 0u32 && call_result_field_matches_upper(program, facts, arg, row.value_param_is_length, upper_val, upper_is_length);
-            let via_peer_direct: bool8 = !upper_is_length && upper_same_call && row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64
-                && row.prefix_offsets[0] == field && !row.has_index && row.suffix_depth == 0u64 && row.upper && !row.lower && !row.strict && row.value_param == 0u32
-                && !row.value_param_is_length && row.result_peer != 0u32 && row.result_peer - 1u32 == upper_field;
+            let via_peer_direct: bool8 = guard_ok && !upper_is_length && upper_same_call && row.owner == callee_slot && row.param_local == 0u32
+                && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field && !row.has_index && row.suffix_depth == 0u64 && row.upper && !row.lower
+                && !row.strict && row.value_param == 0u32 && !row.value_param_is_length && row.result_peer != 0u32 && row.result_peer - 1u32 == upper_field;
             transition via_param || via_peer_direct {
                 true -> true,
                 false ->
@@ -4173,11 +4189,15 @@ machine scan_call_result_field_direct(
                         facts,
                         callee_slot,
                         prev_call,
+                        producer,
                         field,
                         upper_val,
                         upper_is_length,
                         upper_same_call,
                         upper_field,
+                        branches,
+                        positive,
+                        negative,
                         index + 1u64,
                         limit
                     )
@@ -4191,11 +4211,15 @@ machine scan_call_result_field_peer(
     facts: @|types|::LoweredTypes,
     callee_slot: u64,
     prev_call: |ir|::LoweredInst,
+    producer: u32,
     field: u32,
     upper_val: u32,
     upper_is_length: bool8,
     upper_same_call: bool8,
     upper_field: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
     index: u64,
     limit: u64
 ) -> bool8
@@ -4205,7 +4229,16 @@ machine scan_call_result_field_peer(
         true -> false,
         false -> {
             let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
-            let is_peer_row: bool8 = row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field
+            let guard_ok: bool8 = row.guard_field == 0u32 || |record_limits|::bool_field_branch_holds(
+                program,
+                branches,
+                positive,
+                negative,
+                producer,
+                row.guard_field,
+                true
+            );
+            let is_peer_row: bool8 = guard_ok && row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field
                 && !row.has_index && row.suffix_depth == 0u64 && row.upper && !row.lower && !row.strict && row.value_param == 0u32 && !row.value_param_is_length
                 && row.result_peer != 0u32 && row.result_peer - 1u32 != field;
             let matched: bool8 = is_peer_row && scan_call_result_field_direct(
@@ -4213,11 +4246,15 @@ machine scan_call_result_field_peer(
                 facts,
                 callee_slot,
                 prev_call,
+                producer,
                 row.result_peer - 1u32,
                 upper_val,
                 upper_is_length,
                 upper_same_call,
                 upper_field,
+                branches,
+                positive,
+                negative,
                 0u64,
                 limit
             );
@@ -4229,11 +4266,15 @@ machine scan_call_result_field_peer(
                         facts,
                         callee_slot,
                         prev_call,
+                        producer,
                         field,
                         upper_val,
                         upper_is_length,
                         upper_same_call,
                         upper_field,
+                        branches,
+                        positive,
+                        negative,
                         index + 1u64,
                         limit
                     )
@@ -4247,7 +4288,10 @@ public machine call_result_field_values_ordered(
     facts: @|types|::LoweredTypes,
     lower_val: u32,
     upper_val: u32,
-    upper_is_length: bool8
+    upper_is_length: bool8,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
 ) -> bool8 {
     let lower_init: u32 = |bounds|::unique_immutable_init(program, lower_val);
     let producer: u32 = |record_limits|::result_projection(program, lower_init);
@@ -4281,11 +4325,15 @@ public machine call_result_field_values_ordered(
                                 facts,
                                 callee_slot,
                                 prev_call,
+                                producer,
                                 field,
                                 upper_val,
                                 upper_is_length,
                                 upper_same_call,
                                 upper_field,
+                                branches,
+                                positive,
+                                negative,
                                 0u64,
                                 limit
                             ) || scan_call_result_field_peer(
@@ -4293,11 +4341,15 @@ public machine call_result_field_values_ordered(
                                 facts,
                                 callee_slot,
                                 prev_call,
+                                producer,
                                 field,
                                 upper_val,
                                 upper_is_length,
                                 upper_same_call,
                                 upper_field,
+                                branches,
+                                positive,
+                                negative,
                                 0u64,
                                 limit
                             )
@@ -4314,9 +4366,12 @@ machine call_result_field_order_holds(
     facts: @|types|::LoweredTypes,
     call: |ir|::LoweredInst,
     lower: |ir|::GuardSubject,
-    upper: |ir|::GuardSubject
+    upper: |ir|::GuardSubject,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
 ) -> bool8 {
-    call_result_field_values_ordered(program, facts, actual(program, call, lower), actual(program, call, upper), upper.is_length)
+    call_result_field_values_ordered(program, facts, actual(program, call, lower), actual(program, call, upper), upper.is_length, branches, positive, negative)
 }
 
 machine call_result_record_peer_order_holds(
@@ -4324,7 +4379,10 @@ machine call_result_record_peer_order_holds(
     facts: @|types|::LoweredTypes,
     call: |ir|::LoweredInst,
     lower: |ir|::GuardSubject,
-    upper: |ir|::GuardSubject
+    upper: |ir|::GuardSubject,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
 ) -> bool8 {
     let rec_arg: u32 = actual(program, call, lower);
     let producer: u32 = |bounds|::unique_immutable_init(program, rec_arg);
@@ -4348,14 +4406,34 @@ machine call_result_record_peer_order_holds(
                 facts,
                 callee_slot,
                 prev_call,
+                producer,
                 lower.field - 1u32,
                 0u32,
                 false,
                 true,
                 upper.field - 1u32,
+                branches,
+                positive,
+                negative,
                 0u64,
                 limit
-            ) || scan_call_result_field_peer(program, facts, callee_slot, prev_call, lower.field - 1u32, 0u32, false, true, upper.field - 1u32, 0u64, limit))
+            ) || scan_call_result_field_peer(
+                program,
+                facts,
+                callee_slot,
+                prev_call,
+                producer,
+                lower.field - 1u32,
+                0u32,
+                false,
+                true,
+                upper.field - 1u32,
+                branches,
+                positive,
+                negative,
+                0u64,
+                limit
+            ))
         }
     }
 }

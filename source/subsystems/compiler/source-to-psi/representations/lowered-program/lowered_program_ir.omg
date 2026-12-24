@@ -786,6 +786,9 @@ public data EnsuresFieldBound [copy] {
     upper: bool8;
     strict: bool8;
     endpoint: u64;
+    // Nonzero one-based boolean field offset of `result` for guarded postconditions
+    // (`ensures !result.<guard_field> || <bound>`). Zero means unconditional.
+    guard_field: u32;
 }
 
 // Pure single-parameter boolean predicate machine summaries used to expand
