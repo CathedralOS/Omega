@@ -20,7 +20,6 @@ public const STATUS_RESULT_PLACEMENT_MISMATCH: u32 = 10u32;
 public const STATUS_UNKNOWN_ORIGIN_KIND: u32 = 11u32;
 public const STATUS_PARAMETER_CAPACITY_EXCEEDED: u32 = 12u32;
 
-public const MAX_NORMALIZED_PARAMETERS: u64 = 256u64;
 const MAX_U32: u32 = 4294967295u32;
 
 public data CallingShapeRow [copy] {
@@ -458,29 +457,6 @@ public machine validate_calling_telescopes_and_native_parameters_with_scratch(
                     }
                 }
             }
-        }
-    }
-}
-
-public machine validate_calling_telescopes_and_native_parameters(
-    header: CallingPlanHeaderCheck,
-    semantic_parameters: @[CallingSemanticFormalRow],
-    shape_parameter_roots: @[u64],
-    native_parameters: @[CallingNativeParameterRow],
-    shapes: @[CallingShapeRow]
-) -> u32 {
-    match native_parameters.length > MAX_NORMALIZED_PARAMETERS || semantic_parameters.length > MAX_NORMALIZED_PARAMETERS {
-        true -> STATUS_PARAMETER_CAPACITY_EXCEEDED,
-        _ -> {
-            mutable counts: [u64; 256];
-            validate_calling_telescopes_and_native_parameters_with_scratch(
-                header,
-                semantic_parameters,
-                shape_parameter_roots,
-                native_parameters,
-                shapes,
-                @mutable counts[..]
-            )
         }
     }
 }

@@ -1772,34 +1772,36 @@ public machine test_membership_framing_owner_labels_and_topology(
         depth: 0u64
     };
 
+    mutable work_stack: [|tem|::WorkFrame; 16];
+
     // Valid framed name: `conformance-caller-binder` with in-graph package owner.
     let cb_ok: @[u8] = "25:conformance-caller-binder72:package:11111111111111111111111111111111111111111111111111111111111111114:Item";
-    assert_true(|tem|::validate_framed_name(@mutable st, @allowed[..], cb_ok) == |tem|::MEM_OK);
+    assert_true(|tem|::validate_framed_name_with_scratch(@mutable st, @allowed[..], cb_ok, @mutable work_stack[..]) == |tem|::MEM_OK);
     assert_true(st.depth == 0u64);
 
     // Out-of-graph package owner -> MEM_ERR_UNKNOWN_PACKAGE.
     let cb_unknown: @[u8] = "25:conformance-caller-binder72:package:22222222222222222222222222222222222222222222222222222222222222224:Item";
-    assert_true(|tem|::validate_framed_name(@mutable st, @allowed[..], cb_unknown) == |tem|::MEM_ERR_UNKNOWN_PACKAGE);
+    assert_true(|tem|::validate_framed_name_with_scratch(@mutable st, @allowed[..], cb_unknown, @mutable work_stack[..]) == |tem|::MEM_ERR_UNKNOWN_PACKAGE);
 
     // Valid `callback-static-parameter` and invalid leading-zero ordinal.
-    assert_true(|tem|::validate_framed_name(@mutable st, @allowed[..], "25:callback-static-parameter4:Host1:0") == |tem|::MEM_OK);
-    assert_true(|tem|::validate_framed_name(@mutable st, @allowed[..], "25:callback-static-parameter4:Host2:01") == |tem|::MEM_ERR_MALFORMED_IDENTITY);
+    assert_true(|tem|::validate_framed_name_with_scratch(@mutable st, @allowed[..], "25:callback-static-parameter4:Host1:0", @mutable work_stack[..]) == |tem|::MEM_OK);
+    assert_true(|tem|::validate_framed_name_with_scratch(@mutable st, @allowed[..], "25:callback-static-parameter4:Host2:01", @mutable work_stack[..]) == |tem|::MEM_ERR_MALFORMED_IDENTITY);
 
     // Valid `conformance-callable` with one parameter and `result-none`.
     // `9:parameter` (11) + `3:u32` (5) + `1:x` (3) = 19 bytes.
     let cc_ok: @[u8] = "20:conformance-callable1:a1:b1:c1:d19:9:parameter3:u321:x14:11:result-none";
-    assert_true(|tem|::validate_framed_name(@mutable st, @allowed[..], cc_ok) == |tem|::MEM_OK);
+    assert_true(|tem|::validate_framed_name_with_scratch(@mutable st, @allowed[..], cc_ok, @mutable work_stack[..]) == |tem|::MEM_OK);
 
     // Valid topologies: `named`, `binder:0`, `reference`, `generic`, `constrained` with `compiler-domain`.
-    assert_true(|tem|::validate_topology(@mutable st, @allowed[..], "named") == |tem|::MEM_OK);
-    assert_true(|tem|::validate_topology(@mutable st, @allowed[..], "binder:0") == |tem|::MEM_OK);
-    assert_true(|tem|::validate_topology(@mutable st, @allowed[..], "9:reference6:elided5:named") == |tem|::MEM_OK);
-    assert_true(|tem|::validate_topology(@mutable st, @allowed[..], "7:generic5:named8:binder:1") == |tem|::MEM_OK);
+    assert_true(|tem|::validate_topology_with_scratch(@mutable st, @allowed[..], "named", @mutable work_stack[..]) == |tem|::MEM_OK);
+    assert_true(|tem|::validate_topology_with_scratch(@mutable st, @allowed[..], "binder:0", @mutable work_stack[..]) == |tem|::MEM_OK);
+    assert_true(|tem|::validate_topology_with_scratch(@mutable st, @allowed[..], "9:reference6:elided5:named", @mutable work_stack[..]) == |tem|::MEM_OK);
+    assert_true(|tem|::validate_topology_with_scratch(@mutable st, @allowed[..], "7:generic5:named8:binder:1", @mutable work_stack[..]) == |tem|::MEM_OK);
     // Constrained with compiler-domain("core", "NonZero") applied to `named`:
     // label = `15:compiler-domain4:core7:NonZero` (18 + 6 + 9 = 33 bytes)
     // constraint = `33:15:compiler-domain4:core7:NonZero5:named` (3 + 33 + 7 = 43 bytes)
     let topo_constrained: @[u8] = "11:constrained5:named43:33:15:compiler-domain4:core7:NonZero5:named";
-    assert_true(|tem|::validate_topology(@mutable st, @allowed[..], topo_constrained) == |tem|::MEM_OK);
+    assert_true(|tem|::validate_topology_with_scratch(@mutable st, @allowed[..], topo_constrained, @mutable work_stack[..]) == |tem|::MEM_OK);
 
     // Excerpt window bounds check (stopped at 300 in 600-byte identity -> 108..364).
     let win: |tem|::ExcerptWindow = |tem|::compute_malformed_excerpt_window(600u64, true, 300u64);
@@ -2080,14 +2082,15 @@ public machine test_membership_worklist_with_scratch_exceeds_128_frames(
     mutable big_stack: [|tem|::WorkFrame; 136];
     assert_true(|ee|::ev_dir_validate_topology_with_scratch(@mutable st_ok, @allowed[..], @buf[topo_start..2560], @mutable big_stack[..]) == |tem|::MEM_OK);
 
-    // Legacy 128-frame wrapper and empty scratch fail closed with MEM_ERR_NESTING_LIMIT.
-    mutable st_legacy: |tem|::MembershipState = |tem|::MembershipState {
+    // Undersized 128-frame scratch and empty scratch fail closed with MEM_ERR_NESTING_LIMIT.
+    mutable st_short: |tem|::MembershipState = |tem|::MembershipState {
         limits: lim,
         owned_bytes: 0u64,
         identity_nodes: 0u64,
         depth: 0u64
     };
-    assert_true(|tem|::validate_topology(@mutable st_legacy, @allowed[..], @buf[topo_start..2560]) == |tem|::MEM_ERR_NESTING_LIMIT);
+    mutable short_stack: [|tem|::WorkFrame; 128];
+    assert_true(|tem|::validate_topology_with_scratch(@mutable st_short, @allowed[..], @buf[topo_start..2560], @mutable short_stack[..]) == |tem|::MEM_ERR_NESTING_LIMIT);
 
     mutable st_empty: |tem|::MembershipState = |tem|::MembershipState {
         limits: lim,

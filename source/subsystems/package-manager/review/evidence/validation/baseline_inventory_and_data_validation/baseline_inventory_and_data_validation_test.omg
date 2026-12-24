@@ -54,10 +54,11 @@ public machine test_unbound_params_and_omitted_callback_ordinals()
     ];
     require_ok(|bidv|::validate_unused_generic_unbound_params(@pool[..], @empty_name[..]) == |bidv|::BIDV_ERR_EMPTY);
 
-    // Inline 16-slot stack buffer collection for omitted callback ordinals.
+    // Caller-owned slice collection for omitted callback ordinals.
     let binders: [u32; 3] = [2u32, 5u32, 9u32];
-    let ord: |bidv|::OmittedOrdinalsResult = |bidv|::collect_omitted_callback_ordinals(@binders[..]);
-    require_ok(ord.status == |bidv|::BIDV_OK && ord.count == 3u64 && ord.ordinals[0u64] == 2u64 && ord.ordinals[1u64] == 5u64 && ord.ordinals[2u64] == 9u64);
+    mutable ord_buf: [u64; 3];
+    let ord: |bidv|::OmittedOrdinalsSliceResult = |bidv|::collect_omitted_callback_ordinals_into(@binders[..], @mutable ord_buf[..]);
+    require_ok(ord.status == |bidv|::BIDV_OK && ord.count == 3u64 && ord_buf[0u64] == 2u64 && ord_buf[1u64] == 5u64 && ord_buf[2u64] == 9u64);
 }
 
 public machine test_data_coordinates_and_provider_plan_lookup()

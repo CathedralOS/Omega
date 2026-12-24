@@ -633,9 +633,52 @@ public machine test_structural_requirements_and_contract_validation()
         }
     ];
 
-    assert_true(|rce|::validate_structural_boolean(@booleans[0u64..3u64], @scalars[0u64..4u64], @segments[0u64..2u64], 0u64, 2u64, 0u64) == |rce|::STRUCT_VALID_OK);
-    assert_true(|rce|::validate_structural_boolean(@booleans[0u64..3u64], @scalars[0u64..4u64], @segments[0u64..2u64], 1u64, 2u64, 0u64) == |rce|::STRUCT_ERR_PRIVATE_LOCAL);
-    assert_true(|rce|::validate_structural_boolean(@booleans[0u64..3u64], @scalars[0u64..4u64], @segments[0u64..2u64], 2u64, 2u64, 0u64) == |rce|::STRUCT_ERR_PRIVATE_RUNTIME_INDEX);
+    mutable b_nodes: [u64; 16];
+    mutable b_depths: [u64; 16];
+    mutable s_nodes: [u64; 16];
+    mutable s_depths: [u64; 16];
+    assert_true(|rce|::validate_structural_boolean_with_scratch(
+        @booleans[0u64..3u64],
+        @scalars[0u64..4u64],
+        @segments[0u64..2u64],
+        0u64,
+        2u64,
+        0u64,
+        @mutable b_nodes[..],
+        @mutable b_depths[..],
+        @mutable s_nodes[..],
+        @mutable s_depths[..],
+        512u64,
+        512u64
+    ) == |rce|::STRUCT_VALID_OK);
+    assert_true(|rce|::validate_structural_boolean_with_scratch(
+        @booleans[0u64..3u64],
+        @scalars[0u64..4u64],
+        @segments[0u64..2u64],
+        1u64,
+        2u64,
+        0u64,
+        @mutable b_nodes[..],
+        @mutable b_depths[..],
+        @mutable s_nodes[..],
+        @mutable s_depths[..],
+        512u64,
+        512u64
+    ) == |rce|::STRUCT_ERR_PRIVATE_LOCAL);
+    assert_true(|rce|::validate_structural_boolean_with_scratch(
+        @booleans[0u64..3u64],
+        @scalars[0u64..4u64],
+        @segments[0u64..2u64],
+        2u64,
+        2u64,
+        0u64,
+        @mutable b_nodes[..],
+        @mutable b_depths[..],
+        @mutable s_nodes[..],
+        @mutable s_depths[..],
+        512u64,
+        512u64
+    ) == |rce|::STRUCT_ERR_PRIVATE_RUNTIME_INDEX);
 
     // Contract validation & proposition binder checking.
     let scope_binders: [|rce|::ScopeStaticBinderRecord; 2] = [
@@ -805,8 +848,9 @@ public machine test_wired_review_evidence_subpackages()
     // 13. validation/baseline_inventory_and_data_validation
     let cb_ordinals: [u32; 2] = [0u32, 2u32];
     let cb_empty: [u32; 0] = [];
-    assert_true(|ee|::ev_val_inventory_omitted_callback_count(@cb_ordinals[..]) == 2u64);
-    assert_true(|ee|::ev_val_inventory_omitted_callback_count(@cb_empty[..]) == 0u64);
+    mutable cb_out: [u64; 2];
+    assert_true(|ee|::ev_val_inventory_omitted_callback_count(@cb_ordinals[..], @mutable cb_out[..]) == 2u64);
+    assert_true(|ee|::ev_val_inventory_omitted_callback_count(@cb_empty[..], @mutable cb_out[..]) == 0u64);
 
     // 14. validation/provider-and-calling-checks
     let norm_part: [u32; 3] = [0u32, 1u32, 1u32];
@@ -980,8 +1024,17 @@ public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_
         @mutable s_depths[..],
         4096u64
     ) == |rce|::STRUCT_VALID_OK);
-    // Legacy 512-step wrapper, undersized stack (5 < 11), and empty scratch fail closed.
-    assert_true(|rce|::validate_structural_scalar(@scalars[..], @empty_segs[..], 0u64, 1u64, 0u64) == |rce|::STRUCT_ERR_NESTING_LIMIT);
+    // Undersized step budget (512 < 2047), undersized stack (5 < 11), and empty scratch fail closed.
+    assert_true(|ee|::ev_dir_validate_structural_scalar_with_scratch(
+        @scalars[..],
+        @empty_segs[..],
+        0u64,
+        1u64,
+        0u64,
+        @mutable s_nodes[..],
+        @mutable s_depths[..],
+        512u64
+    ) == |rce|::STRUCT_ERR_NESTING_LIMIT);
     mutable short_nodes: [u64; 5];
     mutable short_depths: [u64; 5];
     assert_true(|ee|::ev_dir_validate_structural_scalar_with_scratch(
@@ -1049,9 +1102,35 @@ public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_
         64u64,
         4096u64
     ) == |rce|::STRUCT_VALID_OK);
-    // Legacy wrapper and empty bool/scalar scratch fail closed.
-    assert_true(|rce|::validate_structural_boolean(@bools[..], @scalars[..], @empty_segs[..], 0u64, 1u64, 0u64) == |rce|::STRUCT_ERR_NESTING_LIMIT);
-    assert_true(|rce|::validate_structural_boolean(@bools[..], @scalars[..], @empty_segs[..], 11u64, 1u64, 0u64) == |rce|::STRUCT_ERR_NESTING_LIMIT);
+    // Undersized step budgets (512 < 2047) and empty bool/scalar scratch fail closed.
+    assert_true(|ee|::ev_dir_validate_structural_boolean_with_scratch(
+        @bools[..],
+        @scalars[..],
+        @empty_segs[..],
+        0u64,
+        1u64,
+        0u64,
+        @mutable b_nodes[..],
+        @mutable b_depths[..],
+        @mutable s_nodes[..],
+        @mutable s_depths[..],
+        512u64,
+        512u64
+    ) == |rce|::STRUCT_ERR_NESTING_LIMIT);
+    assert_true(|ee|::ev_dir_validate_structural_boolean_with_scratch(
+        @bools[..],
+        @scalars[..],
+        @empty_segs[..],
+        11u64,
+        1u64,
+        0u64,
+        @mutable b_nodes[..],
+        @mutable b_depths[..],
+        @mutable s_nodes[..],
+        @mutable s_depths[..],
+        512u64,
+        512u64
+    ) == |rce|::STRUCT_ERR_NESTING_LIMIT);
     assert_true(|ee|::ev_dir_validate_structural_boolean_with_scratch(
         @bools[..],
         @scalars[..],

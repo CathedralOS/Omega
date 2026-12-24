@@ -1828,17 +1828,6 @@ machine run_membership_worklist_with_scratch(
     }
 }
 
-machine run_membership_worklist(
-    st: @mutable MembershipState,
-    allowed: @[[u8; 32]],
-    input: @[u8],
-    initial_kind: u8
-) -> u8
-    reaches none {
-    mutable stack: [WorkFrame; 128];
-    run_membership_worklist_with_scratch(st, allowed, input, initial_kind, @mutable stack[..])
-}
-
 // Mirrors `membership.rs::Visitor::visit_name` with caller-supplied worklist scratch.
 public machine validate_framed_name_with_scratch(
     st: @mutable MembershipState,
@@ -1853,19 +1842,6 @@ public machine validate_framed_name_with_scratch(
     }
 }
 
-// Mirrors `membership.rs::Visitor::visit_name`.
-public machine validate_framed_name(
-    st: @mutable MembershipState,
-    allowed: @[[u8; 32]],
-    name: @[u8]
-) -> u8
-    reaches none {
-    match name.length > MAX_IDENTITY_BYTES {
-        true -> MEM_ERR_INVALID_POLICY,
-        false -> run_membership_worklist(st, allowed, name, FRAME_NAME)
-    }
-}
-
 // Mirrors `membership.rs::Visitor::topology` and `constraint` with caller-supplied worklist scratch.
 public machine validate_topology_with_scratch(
     st: @mutable MembershipState,
@@ -1877,19 +1853,6 @@ public machine validate_topology_with_scratch(
     match topology.length > MAX_IDENTITY_BYTES {
         true -> MEM_ERR_INVALID_POLICY,
         false -> run_membership_worklist_with_scratch(st, allowed, topology, FRAME_TOPO, stack)
-    }
-}
-
-// Mirrors `membership.rs::Visitor::topology` and `constraint`.
-public machine validate_topology(
-    st: @mutable MembershipState,
-    allowed: @[[u8; 32]],
-    topology: @[u8]
-) -> u8
-    reaches none {
-    match topology.length > MAX_IDENTITY_BYTES {
-        true -> MEM_ERR_INVALID_POLICY,
-        false -> run_membership_worklist(st, allowed, topology, FRAME_TOPO)
     }
 }
 

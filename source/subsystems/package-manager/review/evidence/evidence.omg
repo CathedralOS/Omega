@@ -168,9 +168,10 @@ public machine ev_val_baseline_headers_ok(
 }
 
 public machine ev_val_inventory_omitted_callback_count(
-    ordinals: @[u32]
+    ordinals: @[u32],
+    out: @mutable [u64]
 ) -> u64 {
-    let res: |val_inv|::OmittedOrdinalsResult = |val_inv|::collect_omitted_callback_ordinals(ordinals);
+    let res: |val_inv|::OmittedOrdinalsSliceResult = |val_inv|::collect_omitted_callback_ordinals_into(ordinals, out);
     res.count
 }
 
