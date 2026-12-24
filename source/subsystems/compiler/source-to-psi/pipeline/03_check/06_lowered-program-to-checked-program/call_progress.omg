@@ -952,9 +952,116 @@ machine compare_with_dominators(
                 let grows: |branch_bounds|::Order = |branch_bounds|::relative(@workspace.branches[..], @guard.positive, @guard.negative, cur_op, next_op);
                 let fits_upper: |branch_bounds|::Order = |branch_bounds|::relative(@workspace.branches[..], @guard.positive, @guard.negative, next_op, up_op);
                 let next_le_upper: bool8 = !fits_upper.greater && (fits_upper.less || fits_upper.equal);
-                match same_upper && grows.less && !grows.equal && !grows.greater && (source.positive_distance || next_le_upper) {
+                let by_grows: bool8 = same_upper && grows.less && !grows.equal && !grows.greater && (source.positive_distance || next_le_upper);
+                let by_sub_branch: bool8 = !by_grows && same_upper && !source.upper_is_length && branch_sub_distance_decreases(
+                    workspace,
+                    program,
+                    verdict,
+                    @guard.positive,
+                    @guard.negative,
+                    source,
+                    arg_val
+                );
+                match by_grows || by_sub_branch {
                     true -> Comparison::Decreasing,
                     false -> Comparison::Unknown
+                }
+            }
+        }
+    }
+
+    machine branch_sub_distance_decreases(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        program: @|ir|::LoweredProgram,
+        verdict: @|checked|::CheckedProgramVerdict,
+        positive: @|branch_bounds|::BlockSet,
+        negative: @|branch_bounds|::BlockSet,
+        source: Rank,
+        arg_val: u32
+    ) -> bool8 {
+        let raw_limit: u64 = match positive.limit > negative.limit {
+            true -> positive.limit,
+            false -> negative.limit
+        };
+        let capped: u64 = match raw_limit <= workspace.branches.length {
+            true -> raw_limit,
+            false -> workspace.branches.length
+        };
+        scan(workspace, program, verdict, positive, negative, source, arg_val, 0u64, capped)
+
+        machine same_subtrahend(
+            program: @|ir|::LoweredProgram,
+            observed: u32,
+            expected: u32
+        ) -> bool8 {
+            let obs_local: u32 = |branch_bounds|::stable_local(program, observed);
+            let exp_local: u32 = |branch_bounds|::stable_local(program, expected);
+            observed != 0u32 && expected != 0u32 && (observed == expected || (obs_local != 0u32 && obs_local == exp_local))
+        }
+
+        machine is_rank_diff(
+            program: @|ir|::LoweredProgram,
+            verdict: @|checked|::CheckedProgramVerdict,
+            source: Rank,
+            val: u32,
+            expected_subtrahend: u32,
+            expected_local: u32
+        ) -> bool8 {
+            let u: u32 = |branch_bounds|::unique_immutable_init(program, val);
+            let id: u64 = u as u64;
+            transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+                true -> false,
+                false -> {
+                    let slot: u64 = id - 1u64;
+                    let row: |ir|::LoweredInst = program.insts[slot];
+                    let policy_ok: bool8 = match source.bounded_distance {
+                        true -> row.imm_u64 == 2u64,
+                        false -> row.imm_u64 == 0u64 && slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot]
+                    };
+                    let up_ok: bool8 = |branch_bounds|::stable_local(program, row.arg_a) == source.upper_local;
+                    let sub_ok: bool8 = match expected_local != 0u32 {
+                        true -> |branch_bounds|::stable_local(program, row.arg_b) == expected_local,
+                        false -> same_subtrahend(program, row.arg_b, expected_subtrahend)
+                    };
+                    row.op == |ir|::OP_SUB && row.type_id == source.carrier && policy_ok && up_ok && sub_ok
+                }
+            }
+        }
+
+        machine scan(
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            program: @|ir|::LoweredProgram,
+            verdict: @|checked|::CheckedProgramVerdict,
+            positive: @|branch_bounds|::BlockSet,
+            negative: @|branch_bounds|::BlockSet,
+            source: Rank,
+            arg_val: u32,
+            slot: u64,
+            capped: u64
+        ) -> bool8
+            requires slot <= capped && capped <= workspace.branches.length
+            terminates by capped - slot {
+            transition slot >= capped {
+                true -> false,
+                false -> {
+                    let yes: bool8 = |branch_bounds|::has_block(positive, slot);
+                    let no: bool8 = |branch_bounds|::has_block(negative, slot);
+                    let br: |branch_bounds|::Branch = workspace.branches[slot];
+                    let ord: |branch_bounds|::Order = |branch_bounds|::order(br.op, yes, true);
+                    let fwd: bool8 = yes != no && ord.less && !ord.equal && !ord.greater && is_rank_diff(program, verdict, source, br.left_value, arg_val, 0u32)
+                        && is_rank_diff(program, verdict, source, br.right_value, 0u32, source.local);
+                    let rev: bool8 = yes != no && ord.greater && !ord.equal && !ord.less && is_rank_diff(
+                        program,
+                        verdict,
+                        source,
+                        br.right_value,
+                        arg_val,
+                        0u32
+                    ) && is_rank_diff(program, verdict, source, br.left_value, 0u32, source.local);
+                    transition fwd || rev {
+                        true -> true,
+                        false -> scan(workspace, program, verdict, positive, negative, source, arg_val, slot + 1u64, capped)
+                    }
                 }
             }
         }

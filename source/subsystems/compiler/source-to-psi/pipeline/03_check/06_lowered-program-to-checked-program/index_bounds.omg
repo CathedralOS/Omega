@@ -555,6 +555,81 @@ machine has_comparison_to_length(
     }
 }
 
+machine push_index_phi_arms(
+    program: @|lpir|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    row: |lpir|::LoweredMachine,
+    pid: u64,
+    edge: u64,
+    end: u64,
+    stack: @mutable [u32; 16],
+    count: u64,
+    pushed_any: bool8
+) -> u64
+    requires edge <= end && end <= workspace.pred_sources.length && count <= stack.length
+    terminates by end - edge {
+    transition edge == end {
+        true ->
+            match pushed_any {
+                true -> count,
+                false -> 0u64
+            },
+        false -> {
+            let source: u64 = workspace.pred_sources[edge];
+            let slot: u64 = (row.block_start as u64) +| source;
+            transition {
+                source >= (row.block_count as u64) || source >= workspace.normal_exit.length || slot >= program.blocks.length -> 0u64,
+                !workspace.normal_exit[source] -> push_index_phi_arms(program, workspace, row, pid, edge + 1u64, end, stack, count, pushed_any),
+                _ -> {
+                    let jump: |lpir|::LoweredBlock = program.blocks[slot];
+                    let val_id: u64 = jump.term_val_a as u64;
+                    transition jump.terminator_kind != |lpir|::TERM_JUMP || val_id == 0u64 || val_id >= pid || val_id > program.insts.length || val_id >(program.inst_count as u64)
+                            || count >= stack.length {
+                        true -> 0u64,
+                        false -> {
+                            stack[count] = jump.term_val_a;
+                            push_index_phi_arms(program, workspace, row, pid, edge + 1u64, end, stack, count + 1u64, true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expand_index_phi(
+    program: @|lpir|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    row: |lpir|::LoweredMachine,
+    rid: u64,
+    stack: @mutable [u32; 16],
+    top_slot: u64
+) -> u64
+    requires top_slot <= stack.length {
+    transition rid == 0u64 || rid > program.insts.length || rid > workspace.val_def_block.length || rid >(program.inst_count as u64) || program.insts[rid - 1u64].op != |lpir|::OP_BLOCK_PARAM {
+        true -> 0u64,
+        false -> {
+            let id_slot: u64 = rid - 1u64;
+            let tag: u64 = workspace.val_def_block[id_slot] as u64;
+            let join: u64 = (row.block_start as u64) +| tag;
+            let join_slot: u64 = join -| 1u64;
+            let previous: u64 = tag -| 1u64;
+            transition tag == 0u64 || tag >(row.block_count as u64) || tag >= workspace.pred_offsets.length || previous >= workspace.pred_offsets.length
+                    || join == 0u64 || join > program.blocks.length || join == (row.entry_block as u64) || (program.blocks[join_slot].inst_start as u64) != id_slot {
+                true -> 0u64,
+                false -> {
+                    let start: u64 = workspace.pred_offsets[previous];
+                    let end: u64 = workspace.pred_offsets[tag];
+                    transition start >= end || end > workspace.pred_sources.length {
+                        true -> 0u64,
+                        false -> push_index_phi_arms(program, workspace, row, rid, start, end, stack, top_slot, false)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine index_proved_below_length(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -582,7 +657,140 @@ machine index_proved_below_length(
                 },
                 idx_inst.op == |lpir|::OP_CALL ->
                     call_result_below_length(program, facts, machine_idx, block_idx, workspace, verdict, collection_val, idx_inst, idx_range),
+                idx_inst.op == |lpir|::OP_BLOCK_PARAM ->
+                    block_param_below_length(program, facts, machine_idx, block_idx, workspace, verdict, collection_val, resolved_idx, length_positive),
                 _ -> false
+            }
+        }
+    }
+
+    machine block_param_below_length(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_idx: u32,
+        block_idx: u32,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        collection_val: u32,
+        param_val: u32,
+        length_positive: bool8
+    ) -> bool8 {
+        let owner: u64 = (machine_idx as u64) -| 1u64;
+        transition machine_idx == 0u32 || machine_idx > program.machine_count || owner >= program.machines.length {
+            true -> false,
+            false -> {
+                mutable stack: [u32; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+                stack[0] = param_val;
+                drain(
+                    program,
+                    facts,
+                    machine_idx,
+                    block_idx,
+                    workspace,
+                    verdict,
+                    program.machines[owner],
+                    collection_val,
+                    length_positive,
+                    @mutable stack,
+                    1u64,
+                    16u64
+                )
+            }
+        }
+
+        machine leaf_below(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            machine_idx: u32,
+            block_idx: u32,
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            collection_val: u32,
+            resolved: u32,
+            length_positive: bool8
+        ) -> bool8 {
+            let slot: u64 = (resolved as u64) -| 1u64;
+            transition resolved == 0u32 || slot >= |lpir|::MAX_LOWERED_INSTS || slot >= |cverdict|::MAX_CHECKED_VALUES {
+                true -> false,
+                false -> {
+                    let inst: |lpir|::LoweredInst = program.insts[slot];
+                    let rng: |cverdict|::Interval = verdict.ranges[slot];
+                    let rhs_id: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, inst.arg_b));
+                    transition {
+                        inst.op == |lpir|::OP_SUB -> below_extent(program, facts, workspace, verdict, machine_idx, block_idx, collection_val, resolved, false),
+                        length_positive && inst.op == |lpir|::OP_MOD && verdict.exact_arithmetic_proved[slot] && rng.known && rng.minimum >= 0i128 && rhs_id > 0u32 && ((rhs_id - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS -> {
+                            let rhs_inst: |lpir|::LoweredInst = program.insts[(rhs_id - 1u32) as u64];
+                            rhs_inst.op == |lpir|::OP_COLLECTION_LENGTH && same_extent(program, facts, workspace, rhs_inst.arg_a, collection_val)
+                        },
+                        inst.op == |lpir|::OP_CALL ->
+                            call_result_below_length(program, facts, machine_idx, block_idx, workspace, verdict, collection_val, inst, rng),
+                        _ -> false
+                    }
+                }
+            }
+        }
+
+        machine drain(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            machine_idx: u32,
+            block_idx: u32,
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            row: |lpir|::LoweredMachine,
+            collection_val: u32,
+            length_positive: bool8,
+            stack: @mutable [u32; 16],
+            count: u64,
+            budget: u64
+        ) -> bool8
+            requires count <= stack.length
+            terminates by budget {
+            transition {
+                count == 0u64 -> true,
+                budget == 0u64 -> false,
+                _ -> {
+                    let top_slot: u64 = count - 1u64;
+                    let resolved: u32 = resolve_midpoint_init(program, block_idx, stack[top_slot]);
+                    transition leaf_below(program, facts, machine_idx, block_idx, workspace, verdict, collection_val, resolved, length_positive) {
+                        true ->
+                            drain(
+                                program,
+                                facts,
+                                machine_idx,
+                                block_idx,
+                                workspace,
+                                verdict,
+                                row,
+                                collection_val,
+                                length_positive,
+                                stack,
+                                top_slot,
+                                budget - 1u64
+                            ),
+                        false -> {
+                            let next_count: u64 = expand_index_phi(program, workspace, row, resolved as u64, stack, top_slot);
+                            transition next_count > top_slot && next_count <= stack.length {
+                                false -> false,
+                                true ->
+                                    drain(
+                                        program,
+                                        facts,
+                                        machine_idx,
+                                        block_idx,
+                                        workspace,
+                                        verdict,
+                                        row,
+                                        collection_val,
+                                        length_positive,
+                                        stack,
+                                        next_count,
+                                        budget - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
