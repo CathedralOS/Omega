@@ -538,6 +538,75 @@ public machine intern_long(
     }
 }
 
+// Bulk-copy the unit source into `pool.bytes` so `retain_spellings` can record
+// direct `Occurrence { start, offset: start, length }` entries without hashing,
+// probing `bucket_slots`, or deduplicating per token. `spelling()` and
+// `occurrence_at()` remain byte-for-byte identical.
+public machine copy_source_bytes(
+    pool: @mutable StringPool,
+    source: @[u8]
+) -> bool8 {
+    let size: u64 = source.length;
+    transition pool.used != 0u64 || pool.count != 0u64 || size > BYTE_CAPACITY {
+        true -> false,
+        false -> {
+            copy_source_words(@mutable pool.bytes[0u64..size], source, 0u64);
+            pool.used = size;
+            true
+        }
+    }
+
+    machine copy_source_words(
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && source.length == destination.length && source.length <= BYTE_CAPACITY
+        terminates by source.length - index {
+        transition {
+            source.length - index >= 16u64 -> {
+                |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+                |byte_obs|::store_u64_le(destination, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
+                copy_source_words(destination, source, index + 16u64)
+            },
+            source.length - index >= 8u64 -> {
+                |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+                copy_source_words(destination, source, index + 8u64)
+            },
+            index < source.length -> {
+                destination[index] = source[index];
+                copy_source_words(destination, source, index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine record_direct_at(
+    pool: @mutable StringPool,
+    slot: u64,
+    start: u32,
+    length: u32
+) -> bool8 {
+    transition slot >= CAPACITY {
+        true -> false,
+        false -> {
+            pool.entries[slot] = Occurrence { start: start, offset: start, length: length, previous: 0u32 };
+            true
+        }
+    }
+}
+
+public machine finish_direct(
+    pool: @mutable StringPool,
+    count: u64,
+    last_start: u32
+)
+    requires count <= CAPACITY {
+    pool.count = count;
+    pool.last_start = last_start;
+}
+
 public machine intern(
     pool: @mutable StringPool,
     start: u32,

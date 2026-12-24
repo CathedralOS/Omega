@@ -674,10 +674,88 @@ machine retain_spellings(
     transition token_len <= |tokens|::COMPACT_MAX_TOKENS {
         false -> false,
         true ->
-            match index < token_len {
-                false -> index == token_len,
-                true -> retain_spellings_loop(source, stream, token_len, index, stream.starts[index], pool, @SPELLING_TOKEN_CLASS)
+            match {
+                index >= token_len -> index == token_len,
+                index == 0u64 && |string_pool|::copy_source_bytes(pool, source) ->
+                    retain_spellings_direct(source, stream, token_len, 0u64, stream.starts[0u64], 0u64, 0u32, pool, @SPELLING_TOKEN_CLASS),
+                _ -> retain_spellings_loop(source, stream, token_len, index, stream.starts[index], pool, @SPELLING_TOKEN_CLASS)
             }
+    }
+
+    machine retain_spellings_direct(
+        source: @[u8],
+        stream: @|tokens|::CompactTokenStream,
+        token_len: u64,
+        index: u64,
+        start_u32: u32,
+        slot: u64,
+        last_start: u32,
+        pool: @mutable |string_pool|::StringPool,
+        classes: @[u8; 256]
+    ) -> bool8
+        requires token_len <= |tokens|::COMPACT_MAX_TOKENS && index <= |tokens|::COMPACT_MAX_TOKENS && slot <= 204800u64
+        terminates by |tokens|::COMPACT_MAX_TOKENS - index {
+        transition index >= token_len {
+            true -> {
+                |string_pool|::finish_direct(pool, slot, last_start);
+                index == token_len
+            },
+            false -> {
+                let code: u8 = stream.kinds[index];
+                let kind_class: u8 = classes[code as u64];
+                let next_index: u64 = index + 1u64;
+                let end_u32: u32 = stream.starts[next_index];
+                let start: u64 = start_u32 as u64;
+                let end: u64 = end_u32 as u64;
+                transition {
+                    start >= end || end > source.length -> false,
+                    kind_class == 0u8 -> retain_spellings_direct(source, stream, token_len, next_index, end_u32, slot, last_start, pool, classes),
+                    kind_class == 3u8 -> {
+                        let first: u32 = match {
+                            code < |tokens|::FLOAT_BASE || index == 0u64 || start_u32 == 0u32 -> start_u32,
+                            stream.kinds[index - 1u64] == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS && stream.starts[index - 1u64] == start_u32 - 1u32 ->
+                                start_u32 - 1u32,
+                            _ -> start_u32
+                        };
+                        transition {
+                            first >= end_u32 || (slot > 0u64 && last_start >= first) || slot >= 204800u64 -> false,
+                            !|string_pool|::record_direct_at(pool, slot, first, end_u32 -% first) -> false,
+                            _ -> retain_spellings_direct(source, stream, token_len, next_index, end_u32, slot + 1u64, first, pool, classes)
+                        }
+                    },
+                    _ -> {
+                        let next_class: u8 = match next_index < token_len {
+                            true -> classes[stream.kinds[next_index] as u64],
+                            false -> 0u8
+                        };
+                        transition next_class == 1u8 || next_class == 2u8 {
+                            false -> {
+                                transition {
+                                    slot >= 204800u64 || (slot > 0u64 && last_start >= start_u32) -> false,
+                                    !|string_pool|::record_direct_at(pool, slot, start_u32, end_u32 -% start_u32) -> false,
+                                    _ -> retain_spellings_direct(source, stream, token_len, next_index, end_u32, slot + 1u64, start_u32, pool, classes)
+                                }
+                            },
+                            true -> {
+                                let next: u64 = path_limit(stream, next_index, end_u32, classes);
+                                transition {
+                                    next <= index || next > token_len -> false,
+                                    _ -> {
+                                        let limit_u32: u32 = stream.starts[next];
+                                        let limit: u64 = limit_u32 as u64;
+                                        transition {
+                                            limit < end || limit > source.length || (slot > 0u64 && last_start >= start_u32) || slot >= 204800u64 -> false,
+                                            !|string_pool|::record_direct_at(pool, slot, start_u32, limit_u32 -% start_u32) -> false,
+                                            _ -> retain_spellings_direct(source, stream, token_len, next, limit_u32, slot + 1u64, start_u32, pool, classes)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine retain_spellings_loop(
