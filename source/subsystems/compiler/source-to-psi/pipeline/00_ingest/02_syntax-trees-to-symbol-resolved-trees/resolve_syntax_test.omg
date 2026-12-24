@@ -3191,3 +3191,128 @@ public machine test_statement_span_cursor_handles_over_worklist_cap_and_rejects_
         }
     }
 }
+
+public trait NestedGenericStateResolveTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_nested_generic_state_call_resolves_static_args_twins()
+    satisfies NestedGenericStateResolveTests::run
+    crashes? Trap {
+    // "outer inner u8 plain"
+    //  0..5  6..11 12..14 15..20
+    let source: @[u8] = "outer inner u8 plain";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let outer_name: u32 = |rside|::intern_name(@mutable resolved.names, "outer");
+    let inner_name: u32 = |rside|::intern_name(@mutable resolved.names, "inner");
+    let plain_name: u32 = |rside|::intern_name(@mutable resolved.names, "plain");
+    let u8_name: u32 = |rside|::intern_name(@mutable resolved.names, "u8");
+    let outer_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, outer_name, true, 0u32, 0u64, 5u64);
+    let inner_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, outer_sym, inner_name, false, 1u32, 6u64, 11u64);
+    let plain_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, outer_sym, plain_name, false, 2u32, 15u64, 20u64);
+    let u8_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_BUILTIN_TYPE, |rside|::ROOT_SYMBOL, u8_name, true, 3u32, 12u64, 14u64);
+    match inner_sym > 0u32 && (inner_sym as u64) <= |rside|::MAX_SYMBOLS {
+        true -> {
+            resolved.type_parameters[(inner_sym - 1u32) as u64] = make_span(0u64, 1u64);
+            resolved.generic_binders[(inner_sym - 1u32) as u64] = |rside|::GenericBinders { plain_types: true, .. };
+        },
+        false -> require_ok(false)
+    };
+
+    // Static argument 0: Name `u8`
+    tables.expressions.path_members[0] = make_ident(12u64, 14u64);
+    tables.expressions.path_count = 1u32;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name {
+        path: make_span(0u64, 1u64),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.static_count = 1u32;
+    // Expr 0: callee `inner`
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(6u64, 11u64),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
+    // Expr 1: `inner::<u8>()`
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(0u64),
+                machine_arguments: make_span(0u64, 1u64),
+                ..
+            }
+        )
+    };
+    // Expr 2: callee `plain` (non-generic nested state)
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(15u64, 20u64),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
+    // Expr 3: `plain::<u8>()`
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
+        slot: |exprs|::store_call(
+            @mutable tables.expressions,
+            |exprs|::TableCallExpression {
+                callee: make_handle(2u64),
+                machine_arguments: make_span(0u64, 1u64),
+                ..
+            }
+        )
+    };
+    tables.expressions.count = 4u64;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
+    tables.statements.count = 1u32;
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handle_count = 1u32;
+
+    mutable signatures: |machines|::MachinePage;
+    mutable parameters: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+
+    // Positive twin: nested generic `KIND_STATE` call resolves callee + `resolved.static_syms[0] == u8_sym`.
+    let decl_ok: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 1u64), .. };
+    |resolver|::resolve_machine_body(
+        source,
+        @tables,
+        @signatures,
+        @parameters,
+        @clauses,
+        @tables.expressions.path_members[0..0],
+        decl_ok,
+        outer_sym,
+        @mutable resolved
+    );
+    require_ok(|resolver|::is_ok(@resolved) && resolved.expr_syms[1] == inner_sym && resolved.static_syms[0] == u8_sym);
+
+    // Negative twin: non-generic nested `KIND_STATE` does NOT resolve `static_syms[0]`.
+    resolved.static_syms[0] = |rside|::SYMBOL_NONE;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(3u64) };
+    |resolver|::resolve_machine_body(
+        source,
+        @tables,
+        @signatures,
+        @parameters,
+        @clauses,
+        @tables.expressions.path_members[0..0],
+        decl_ok,
+        outer_sym,
+        @mutable resolved
+    );
+    require_ok(plain_sym != |rside|::SYMBOL_NONE && resolved.static_syms[0] == |rside|::SYMBOL_NONE);
+}

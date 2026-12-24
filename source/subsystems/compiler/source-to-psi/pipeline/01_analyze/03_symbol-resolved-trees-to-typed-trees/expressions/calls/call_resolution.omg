@@ -661,9 +661,16 @@ machine direct_signature(
         typed,
         symbol
     ) != |tside|::TYPE_NONE;
+    let is_nested_generic_state: bool8 = match owner > 0u64 && owner <= |rside|::MAX_SYMBOLS && resolved.symbol_kind[owner - 1u64] == |rside|::KIND_STATE {
+        false -> false,
+        true -> {
+            let parent: u64 = resolved.symbol_parent[owner - 1u64] as u64;
+            parent > 0u64 && parent <= |rside|::MAX_SYMBOLS && (resolved.symbol_kind[parent - 1u64] == |rside|::KIND_MACHINE || resolved.symbol_kind[parent - 1u64] == |rside|::KIND_STATE)
+        }
+    };
     transition {
         owner == 0 || owner > |rside|::MAX_SYMBOLS -> raw,
-        (resolved.symbol_kind[owner - 1] != |rside|::KIND_MACHINE && !is_boundary_req) || resolved.type_parameters[owner - 1].count == 0 || |rside|::overloaded(resolved, symbol) ->
+        (resolved.symbol_kind[owner - 1] != |rside|::KIND_MACHINE && !is_boundary_req && !is_nested_generic_state) || resolved.type_parameters[owner - 1].count == 0 || |rside|::overloaded(resolved, symbol) ->
             raw,
         !is_sealed_prim && !is_boundary_req && !resolved.generic_binders[owner - 1].plain_types && args.count > 0 && (args.count != resolved.type_parameters[owner - 1].count || !has_value_index(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) -> {
             lower_static_type_refs(tables, resolved, args, typed);

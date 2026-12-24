@@ -8224,3 +8224,121 @@ public machine test_statement_span_cursor_handles_over_worklist_cap_and_rejects_
         }
     }
 }
+
+public trait NestedGenericStateCallTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_nested_generic_state_direct_signature_twins()
+    satisfies NestedGenericStateCallTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let outer_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "copy_range"),
+        true,
+        0u32,
+        0u64,
+        10u64
+    );
+    let inner_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_STATE,
+        outer_sym,
+        |rside|::intern_name(@mutable resolved.names, "copy_elements"),
+        false,
+        1u32,
+        11u64,
+        24u64
+    );
+    let item_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_GENERIC_PARAM,
+        inner_sym,
+        |rside|::intern_name(@mutable resolved.names, "Item"),
+        false,
+        0u32,
+        25u64,
+        29u64
+    );
+    let u8_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_TYPE,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "u8"),
+        true,
+        2u32,
+        30u64,
+        32u64
+    );
+    match inner_sym > 0u32 && (inner_sym as u64) <= resolved.type_parameters.length {
+        true -> {
+            resolved.type_parameters[(inner_sym - 1u32) as u64] = make_span(0u64, 1u64);
+            resolved.generic_binders[(inner_sym - 1u32) as u64] = |rside|::GenericBinders { plain_types: true, .. };
+        },
+        false -> require_ok(false)
+    };
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: make_ident(25u64, 29u64),
+        kind: |decl|::TypeParameterKind::Type,
+        ..
+    };
+    tables.generics.type_count = 1u32;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let item_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, item_sym, 0u32, 0u32);
+    let sig_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, item_ty);
+    let raw_sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, sig_start, 1u32, item_ty);
+    |type_declarations|::set_sym_type(@mutable typed, item_sym, item_ty);
+    |type_declarations|::set_sym_type(@mutable typed, inner_sym, raw_sig);
+    |type_declarations|::set_sym_type(@mutable typed, u8_sym, |tside|::TYPE_U8);
+
+    tables.expressions.path_members[0] = make_ident(30u64, 32u64);
+    tables.expressions.path_count = 1u32;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name {
+        path: make_span(0u64, 1u64),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.static_count = 1u32;
+    resolved.static_syms[0] = u8_sym;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: make_span(0u64, 1u64),
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            |ids|::ident_missing(),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
+    tables.expressions.count = 2u64;
+    resolved.expr_syms[0] = inner_sym;
+    typed.expr_types[0] = raw_sig;
+    let call_node: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        callee: make_handle(0u64),
+        machine_arguments: make_span(0u64, 1u64),
+        ..
+    };
+
+    // Positive twin: nested generic `KIND_STATE` instantiates `Item -> u8`.
+    let applied_sig: u32 = |calls|::direct_signature(@tables, @resolved, call_node, inner_sym, |tside|::TYPE_U8, 1u64, 0u64, 10u64, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && applied_sig != raw_sig && |tside|::type_data_c(@typed.pool, applied_sig) == |tside|::TYPE_U8);
+
+    // Negative twin: supplying 2 static arguments for 1 generic parameter refuses ARITY_MISMATCH.
+    let bad_call: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        callee: make_handle(0u64),
+        machine_arguments: make_span(0u64, 2u64),
+        ..
+    };
+    let bad_sig: u32 = |calls|::direct_signature(@tables, @resolved, bad_call, inner_sym, |tside|::TYPE_U8, 1u64, 0u64, 10u64, @mutable typed);
+    require_ok(bad_sig == |tside|::TYPE_NONE && typed.refusal.kind == |tside|::TYPE_REFUSAL_ARITY_MISMATCH);
+}
