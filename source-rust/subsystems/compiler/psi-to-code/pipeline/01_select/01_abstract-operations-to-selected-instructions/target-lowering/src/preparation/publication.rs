@@ -307,7 +307,7 @@ fn capture_source_publication_with_sources(
         .map_err(str::to_owned)
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn verify_source_publication(
     plan: &AbstractOperationPlan,
     facts: &NativePublicationFacts,

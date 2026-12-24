@@ -37,16 +37,13 @@ pub(crate) fn instruction_from_row(
         id,
         kind,
         constraint: key,
-        operands: (selected_instructions::SelectedOperands::from_row_and_registers(
+        operands: selected_instructions::SelectedOperands::from_row_and_registers(
             &row.operands,
             registers,
-        ))
-        .into(),
-        implicit_uses: (selected_instructions::RegisterUnitList::from_slice(&row.implicit_uses))
-            .into(),
-        implicit_defs: (selected_instructions::RegisterUnitList::from_slice(&row.implicit_defs))
-            .into(),
-        clobbers: (selected_instructions::RegisterUnitList::from_slice(&row.clobbers)).into(),
+        ),
+        implicit_uses: selected_instructions::RegisterUnitList::from_slice(&row.implicit_uses),
+        implicit_defs: selected_instructions::RegisterUnitList::from_slice(&row.implicit_defs),
+        clobbers: selected_instructions::RegisterUnitList::from_slice(&row.clobbers),
         provenance,
     })
 }
