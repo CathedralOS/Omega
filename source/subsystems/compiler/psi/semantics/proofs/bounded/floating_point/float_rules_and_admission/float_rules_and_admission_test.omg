@@ -1,7 +1,7 @@
 use egraph_hashcons.omg as egh;
 use ieee_order_chains.omg as ioc;
 use meaning_union_and_admission.omg as mua;
-use float_rules_and_admission_entrypoints.omg as entry;
+use float_rules_and_admission.omg as entry;
 
 public trait FloatRulesAndAdmissionTests {
     machine run()

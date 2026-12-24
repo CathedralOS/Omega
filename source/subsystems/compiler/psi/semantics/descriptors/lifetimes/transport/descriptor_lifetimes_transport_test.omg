@@ -1,7 +1,7 @@
 use authority_transport.omg as at;
 use flat_interner_and_overflow.omg as fio;
 use loc_set_and_arrivals.omg as lsa;
-use transport_entrypoints.omg as entry;
+use transport.omg as entry;
 
 public trait DescriptorLifetimesTransportTests {
     machine run()

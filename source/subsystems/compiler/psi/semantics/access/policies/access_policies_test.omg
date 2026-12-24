@@ -2,7 +2,7 @@
 
 use access_policies.omg as ap;
 use domain_issuance.omg as iss;
-use access_policies_entrypoints.omg as ep;
+use policies.omg as ep;
 
 public trait PsiSemanticsAccessPoliciesTests {
     machine run()

@@ -1,6 +1,6 @@
 use bitwise_prefix_image.omg as bpi;
 use quotient_remainder_bounds.omg as qrb;
-use affine_and_quotient_bounds_entrypoints.omg as entrypoints;
+use affine_and_quotient_bounds.omg as entrypoints;
 
 public trait AffineAndQuotientBoundsTests {
     machine run()

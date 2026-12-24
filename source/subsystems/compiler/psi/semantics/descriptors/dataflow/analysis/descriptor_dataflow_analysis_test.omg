@@ -1,6 +1,6 @@
 use storage_and_results.omg as sr;
 use flow_and_invocations.omg as fi;
-use descriptor_dataflow_analysis_entrypoints.omg as ep;
+use analysis.omg as ep;
 
 public trait DescriptorDataflowAnalysisTests {
     machine run()

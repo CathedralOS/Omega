@@ -2,7 +2,7 @@
 
 use predicates.omg as preds;
 use scalar_contracts.omg as sc;
-use payload_contracts_entrypoints.omg as entrypoints;
+use contracts.omg as entrypoints;
 
 public trait PsiSemanticsPayloadContractsTests {
     machine run()

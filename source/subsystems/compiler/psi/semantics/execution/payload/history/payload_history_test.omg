@@ -1,6 +1,5 @@
 use history.omg as hist;
 use contract_at_cut.omg as cut;
-use payload_history_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsPayloadHistoryTests {
     machine run()
@@ -180,9 +179,9 @@ public machine test_wired_all_payload_history_entrypoints()
         is_read_only_boundary_call: false,
         all_providers_effectless: false
     };
-    assert_true(|entrypoints|::payload_history_classify_call_write_effect(q) == |cut|::EFFECT_EXACT_WRITES);
-    assert_true(!|entrypoints|::payload_history_should_skip_derivation(false, false, false));
+    assert_true(|cut|::classify_call_write_effect(q) == |cut|::EFFECT_EXACT_WRITES);
+    assert_true(!|cut|::should_skip_derivation(false, false, false));
 
-    let slot: |hist|::ContractSlot = |entrypoints|::payload_history_empty_slot();
+    let slot: |hist|::ContractSlot = |hist|::empty_slot();
     assert_true(!slot.present);
 }

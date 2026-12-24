@@ -1,7 +1,7 @@
 use copies_and_result.omg as cr;
 use flat_result_cases_and_equivalents.omg as frc;
 use zeroed_subtree.omg as zs;
-use case_flow_entrypoints.omg as entry;
+use case_flow.omg as entry;
 
 public trait DescriptorDataflowCaseFlowTests {
     machine run()

@@ -1,6 +1,6 @@
 use resolution_and_expansion.omg as re;
 use read_slot_and_backing.omg as rsb;
-use storage_resolution_entrypoints.omg as ep;
+use storage_resolution.omg as ep;
 
 public trait DescriptorDataflowStorageResolutionTests {
     machine run()

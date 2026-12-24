@@ -1,6 +1,6 @@
 use case_set_and_survival.omg as cs;
 use destination_overlap_index.omg as doi;
-use case_flow_core_entrypoints.omg as ep;
+use case_flow_core.omg as ep;
 
 public trait DescriptorDataflowCaseFlowCoreTests {
     machine run()

@@ -1,7 +1,7 @@
 use affine_truth_bounds.omg as atb;
 use modular_normal_form.omg as mnf;
 use polynomial_normal_form.omg as pnf;
-use integer_bounds_and_open_terms_entrypoints.omg as entry;
+use integer_bounds_and_open_terms.omg as entry;
 
 public trait IntegerBoundsAndOpenTermsTests {
     machine run()

@@ -1,6 +1,6 @@
 use equality_transitivity.omg as et;
 use math_relation_normalization.omg as mrn;
-use equality_and_normalization_entrypoints.omg as entrypoints;
+use equality_and_normalization.omg as entrypoints;
 
 public trait EqualityAndNormalizationTests {
     machine run()

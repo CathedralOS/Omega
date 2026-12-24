@@ -2,7 +2,7 @@
 
 use boundary.omg as bnd;
 use prepared_owner.omg as po;
-use boundary_invocations_entrypoints.omg as ep;
+use boundary_invocations.omg as ep;
 
 public trait PsiSemanticsBoundaryInvocationsTests {
     machine run()

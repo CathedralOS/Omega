@@ -1,6 +1,6 @@
 use bitwise_decider.omg as bd;
 use additive_automaton.omg as aa;
-use kernel_word_deciders_entrypoints.omg as entrypoints;
+use kernel_word_deciders.omg as entrypoints;
 
 public trait KernelWordDecidersTests {
     machine run()

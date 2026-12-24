@@ -1,7 +1,7 @@
 use alias_and_slots.omg as al;
 use root_destinations.omg as rd;
 use write_frame_policy.omg as wf;
-use state_write_frames_entrypoints.omg as entry;
+use state_write_frames.omg as entry;
 
 public trait DescriptorDataflowStateWriteFramesTests {
     machine run()

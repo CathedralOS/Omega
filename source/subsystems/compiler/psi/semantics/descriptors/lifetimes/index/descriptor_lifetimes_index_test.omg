@@ -1,6 +1,6 @@
 use structural_type_index.omg as sti;
 use step_index_and_reborrow.omg as sir;
-use descriptor_lifetimes_index_entrypoints.omg as ep;
+use index.omg as ep;
 
 public trait DescriptorLifetimesIndexTests {
     machine run()
@@ -234,18 +234,7 @@ public machine test_disjoint_location_paths()
     satisfies DescriptorLifetimesIndexTests::run
     crashes? Trap {
     let segments: [u64; 12] = [
-        0u64,
-        2u64,
-        4u64,
-        6u64,
-        8u64,
-        10u64,
-        0u64,
-        2u64,
-        4u64,
-        6u64,
-        8u64,
-        11u64
+        0u64, 2u64, 4u64, 6u64, 8u64, 10u64, 0u64, 2u64, 4u64, 6u64, 8u64, 11u64
     ];
     let left: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 0u64, end: 6u64 };
     let right: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 6u64, end: 12u64 };

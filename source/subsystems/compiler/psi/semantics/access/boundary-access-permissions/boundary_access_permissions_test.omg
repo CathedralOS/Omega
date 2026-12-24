@@ -1,7 +1,7 @@
 use boundary_access_rules.omg as bar;
 use operation_permission_checks.omg as opc;
 use isolated_exposure_and_tables.omg as iet;
-use boundary_access_permissions_entrypoints.omg as entry;
+use boundary_access_permissions.omg as entry;
 
 public trait BoundaryAccessPermissionsTests {
     machine run()
