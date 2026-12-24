@@ -13,8 +13,8 @@ pub(super) struct MachineCallerDescription {
     pub(super) remaining: usize, // Byte budget for copied identity fragments.
     pub(super) applications: usize, // Nesting depth inside static applications.
     pub(super) argument: u32, // Ordinal of the active top-level static argument.
-    pub(super) root_names: Vec<Option<String>>, // Top-level names for slots 0..3 (machine, entry, signature).
-    pub(super) static_arguments: Vec<String>,   // Static argument identities at ordinal >= 3.
+    pub(super) root_names: Vec<Option<std::sync::Arc<str>>>, // Top-level names for slots 0..3 (machine, entry, signature).
+    pub(super) static_arguments: Vec<std::sync::Arc<str>>, // Static argument identities at ordinal >= 3.
     pub(super) machine: Vec<CallerNominal>, // Nominal owner(s) extracted for the machine declaration.
     pub(super) entry: Vec<CallerNominal>,   // Nominal owner(s) extracted for the entry declaration.
 }
@@ -89,7 +89,7 @@ impl TypeIdentityPackageOwnerVisitor for MachineCallerDescription {
                 .remaining
                 .checked_sub(identity.len())
                 .ok_or(TypeIdentityVisitError::ResourceLimitExceeded)?;
-            self.static_arguments.push(identity.to_owned());
+            self.static_arguments.push(std::sync::Arc::from(identity));
         }
         Ok(())
     }
@@ -106,7 +106,7 @@ impl TypeIdentityPackageOwnerVisitor for MachineCallerDescription {
                 .remaining
                 .checked_sub(name.len())
                 .ok_or(TypeIdentityVisitError::ResourceLimitExceeded)?;
-            *row = Some(name.to_owned());
+            *row = Some(std::sync::Arc::from(name));
         }
         Ok(())
     }
@@ -264,12 +264,12 @@ pub(super) fn machine_caller_application_matches(
     for (argument, parameter) in arguments.iter().zip(&application.telescope) {
         match parameter {
             terminal_psi::ClosedReachParameter::Type { argument: expected } => {
-                if argument != expected {
+                if argument.as_ref() != expected.as_str() {
                     return Ok(false);
                 }
             }
             terminal_psi::ClosedReachParameter::Const { argument: expected } => {
-                if expected.index_identity().as_deref() != Some(argument.as_str()) {
+                if expected.index_identity().as_deref() != Some(argument.as_ref()) {
                     return Ok(false);
                 }
             }

@@ -262,15 +262,10 @@
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/mismatch.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/dataflow.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/invocations/callable_values/terminal/terminal.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/callable_refinement.rs
-10 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/closed_conformances.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/evidence_calls/evidence_calls.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/invocations/synchronous_calls/synchronous_calls.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/references/reference_ends.rs
 3 source-rust/subsystems/compiler/psi/semantics/src/scalars/conditions/scalar_qualifications.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/caller_matching.rs
-6 source-rust/subsystems/compiler/psi/semantics/src/supply/logical_providers/logical_providers.rs
+5 source-rust/subsystems/compiler/psi/semantics/src/supply/logical_providers/logical_providers.rs
 1 source-rust/subsystems/compiler/psi/semantics/work/src/lib.rs
 6 source-rust/subsystems/compiler/psi/types/quotients.rs
 24 source-rust/subsystems/compiler/psi/types/reflection/nodes.rs

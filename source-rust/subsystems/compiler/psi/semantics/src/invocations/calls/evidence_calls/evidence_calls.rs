@@ -38,7 +38,7 @@ use terminal_psi::{
 
 #[derive(Clone)]
 enum ArgumentValue {
-    Closed(String),
+    Closed(std::sync::Arc<str>),
     Scalar(PayloadScalarObservation),
 }
 
@@ -534,7 +534,11 @@ fn observe_arguments(
     subjects.iter().enumerate().map(|(index, subject)| {
         if subject.argument_position() as usize != index { return Err("evidence argument subjects are not complete and positional"); }
         match subject {
-            EvidenceArgumentSubject::Closed { .. } => Ok(ArgumentValue::Closed(public_arguments[index].clone())),
+            EvidenceArgumentSubject::Closed { .. } => {
+                Ok(ArgumentValue::Closed(std::sync::Arc::from(
+                    public_arguments[index].as_str(),
+                )))
+            }
             EvidenceArgumentSubject::Unknown { .. } => Err("evidence argument has no retained typed subject"),
             EvidenceArgumentSubject::Result { .. } => {
                 let (operation, _) = actual.ok_or("an invocation input cannot refer to its result")?;

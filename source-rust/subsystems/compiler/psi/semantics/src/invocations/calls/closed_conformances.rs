@@ -6,16 +6,16 @@ use terminal_psi::{
 };
 
 struct HostedProcessExitIdentities {
-    primitive: String,
-    primitive_entry: String,
-    primitive_semantic: String,
-    primitive_callable: String,
-    requirement_owner: String,
-    requirement_member: String,
-    requirement_semantic: String,
-    requirement_callable: String,
-    parameter: String,
-    result: String,
+    primitive: std::sync::Arc<str>,
+    primitive_entry: std::sync::Arc<str>,
+    primitive_semantic: std::sync::Arc<str>,
+    primitive_callable: std::sync::Arc<str>,
+    requirement_owner: std::sync::Arc<str>,
+    requirement_member: std::sync::Arc<str>,
+    requirement_semantic: std::sync::Arc<str>,
+    requirement_callable: std::sync::Arc<str>,
+    parameter: std::sync::Arc<str>,
+    result: std::sync::Arc<str>,
 }
 
 fn hosted_process_exit_identities() -> &'static HostedProcessExitIdentities {
@@ -88,25 +88,29 @@ fn hosted_process_exit_identities() -> &'static HostedProcessExitIdentities {
         let primitive_callable = callable(primitive);
         let requirement_callable = callable(requirement_member);
         HostedProcessExitIdentities {
-            primitive: exact_nominal(&core_revision::PROCESS_EXIT_NATIVE, primitive),
+            primitive: exact_nominal(&core_revision::PROCESS_EXIT_NATIVE, primitive).into(),
             primitive_entry: exact_nominal(
                 &core_revision::PROCESS_EXIT_NATIVE,
                 &format!("{}::entry", primitive),
-            ),
+            )
+            .into(),
             primitive_semantic: format!(
                 "toolchain::{}",
                 callable_declaration_path(primitive, &primitive_callable)
-            ),
-            primitive_callable,
-            requirement_owner: exact_nominal(&core_revision::PROCESS_EXIT, requirement),
-            requirement_member: exact_nominal(&core_revision::PROCESS_EXIT, requirement_member),
+            )
+            .into(),
+            primitive_callable: primitive_callable.into(),
+            requirement_owner: exact_nominal(&core_revision::PROCESS_EXIT, requirement).into(),
+            requirement_member: exact_nominal(&core_revision::PROCESS_EXIT, requirement_member)
+                .into(),
             requirement_semantic: format!(
                 "toolchain::{}",
                 callable_declaration_path(requirement_member, &requirement_callable)
-            ),
-            requirement_callable,
-            parameter,
-            result: result_type,
+            )
+            .into(),
+            requirement_callable: requirement_callable.into(),
+            parameter: parameter.into(),
+            result: result_type.into(),
         }
     })
 }
@@ -146,26 +150,26 @@ pub fn hosted_primitive_requirement(
     let actual_owner = module.identities.text(boundary.owner.identity());
     if boundary.id == requirement
         || boundary.kind != BoundaryRequirementKind::Machine
-        || actual_owner != Some(expected.primitive.as_str())
+        || actual_owner != Some(expected.primitive.as_ref())
         || module.identities.text(canonical.owner.identity())
-            != Some(expected.requirement_owner.as_str())
+            != Some(expected.requirement_owner.as_ref())
         || module.identities.text(checked.source.state.identity())
-            != Some(expected.primitive_entry.as_str())
+            != Some(expected.primitive_entry.as_ref())
         || module.identities.text(checked.source.semantic_declaration)
-            != Some(expected.primitive_semantic.as_str())
+            != Some(expected.primitive_semantic.as_ref())
         || module.identities.text(checked.source.callable)
-            != Some(expected.primitive_callable.as_str())
+            != Some(expected.primitive_callable.as_ref())
         || boundary.identity != checked.source.callable
         || module
             .identities
             .text(canonical_source.source.state.identity())
-            != Some(expected.requirement_member.as_str())
+            != Some(expected.requirement_member.as_ref())
         || module
             .identities
             .text(canonical_source.source.semantic_declaration)
-            != Some(expected.requirement_semantic.as_str())
+            != Some(expected.requirement_semantic.as_ref())
         || module.identities.text(canonical_source.source.callable)
-            != Some(expected.requirement_callable.as_str())
+            != Some(expected.requirement_callable.as_ref())
         || canonical.identity != canonical_source.source.callable
         || checked.source.parameter_types.len() != 1
         || checked
@@ -173,8 +177,8 @@ pub fn hosted_primitive_requirement(
             .parameter_types
             .first()
             .and_then(|identity| module.identities.text(*identity))
-            != Some(expected.parameter.as_str())
-        || module.identities.text(checked.source.result_type) != Some(expected.result.as_str())
+            != Some(expected.parameter.as_ref())
+        || module.identities.text(checked.source.result_type) != Some(expected.result.as_ref())
         || canonical.kind != BoundaryRequirementKind::Trait
         || canonical_source.execution != CheckedBoundaryExecution::Provider
         || checked.source.callable == canonical_source.source.callable
