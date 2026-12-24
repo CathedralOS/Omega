@@ -992,7 +992,11 @@ impl<'input> SideTableTyper<'input> {
                 .get(src.0 as u32, name)
                 .copied()
                 .flatten(),
-            None => self.data_symbols_by_name.get(0, name).copied().flatten(),
+            None => self
+                .data_symbols_by_name
+                .get(GLOBAL_DATA_NAME_SCOPE, name)
+                .copied()
+                .flatten(),
         }
     }
 

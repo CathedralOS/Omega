@@ -2,6 +2,3 @@
 # source-rust/subsystems/. Counts may only fall: append into a recycled ZII
 # Arena<T> with (start, len) ranges, linked indices, or CSR edge arrays.
 # Written by `./target/release/xtask check-rules --update-vec-insert`.
-1 source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/src/side_table/declarations/declarations.rs
-1 source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/src/side_table/side_table.rs
-1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/context/domains_and_queries.rs
