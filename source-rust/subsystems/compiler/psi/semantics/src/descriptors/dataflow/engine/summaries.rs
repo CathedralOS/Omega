@@ -634,6 +634,12 @@ impl<'a> DescriptorDataflow<'a> {
     /// After a local cache miss, adopt a published summary only if the entire
     /// call chain is available and fits within the remaining depth budget.
     fn adopted_summary(&mut self, identity: MachineId, depth: usize) -> Option<Arc<Summary>> {
+        if self
+            .call_inputs
+            .is_some_and(|inputs| inputs.machine == identity)
+        {
+            return None;
+        }
         let shared = self.shared?;
         let entry = shared.get(identity)?;
         if entry
@@ -687,6 +693,12 @@ impl<'a> DescriptorDataflow<'a> {
             .or_else(|| deferred.pop()?.split_last())
         {
             pending = siblings;
+            if self
+                .call_inputs
+                .is_some_and(|inputs| inputs.machine == machine)
+            {
+                return None;
+            }
             let Err(slot) = staged.binary_search_by_key(&machine, |(key, _)| *key) else {
                 continue;
             };
@@ -719,6 +731,9 @@ impl<'a> DescriptorDataflow<'a> {
         computed_states: bool,
         depth: usize,
     ) {
+        if self.call_inputs.is_some() {
+            return;
+        }
         let Some(shared) = self.shared else {
             return;
         };
@@ -1294,6 +1309,14 @@ impl<'a> DescriptorDataflow<'a> {
         self.summaries.insert(identity, Some(summary.clone()));
         Some((summary, true))
     }
+    pub(crate) fn symbolic_origin_pub(
+        &self,
+        machine: &DescriptorMachine,
+        origin: Origin,
+    ) -> Option<DescriptorSourceOrigin> {
+        self.symbolic_origin(machine, origin)
+    }
+
     fn symbolic_origin(
         &self,
         machine: &DescriptorMachine,

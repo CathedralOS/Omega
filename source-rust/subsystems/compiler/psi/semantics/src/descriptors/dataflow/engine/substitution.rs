@@ -217,6 +217,7 @@ impl<'a> DescriptorDataflow<'a> {
             self.slot_kind,
         );
         specialized.follows_current_returns = self.follows_current_returns;
+        specialized.shared = self.shared;
         specialized.call_inputs = Some(&inputs);
         let Some(checked) = specialized.summary(callee, depth) else {
             return general;

@@ -206,11 +206,17 @@ pub(super) fn walk(
                 }
             }
         }
-        let required = machine
-            .structural_places
-            .binary_search_by_key(&parameter.place, |place| place.id)
+        let required = index(parameter.place.get())
             .ok()
-            .map(|position| &machine.structural_places[position])
+            .and_then(|slot| machine.structural_places.get(slot))
+            .filter(|place| place.id == parameter.place)
+            .or_else(|| {
+                machine
+                    .structural_places
+                    .binary_search_by_key(&parameter.place, |place| place.id)
+                    .ok()
+                    .map(|position| &machine.structural_places[position])
+            })
             .zip(
                 types
                     .get(index(parameter.structural_type.get())?)

@@ -36,6 +36,20 @@ impl<'a> DescriptorAnalysis<'a> {
             .fixed_byte_view_extent(self.dataflow.types, root_type)
     }
 
+    pub(crate) fn prepare_backing_state<'s>(
+        &'s mut self,
+        identity: MachineId,
+    ) -> Option<BackingSession<'s, 'a>> {
+        self.dataflow.prepare_states(identity)?;
+        let machine = self.dataflow.machine(identity)?;
+        let prepared = self.dataflow.snapshots.get(&identity)?.ready()?;
+        Some(BackingSession {
+            analysis: self,
+            machine,
+            prepared,
+        })
+    }
+
     pub fn symbolic_source_origins(
         &mut self,
         identity: MachineId,
@@ -546,5 +560,155 @@ impl<'a> DescriptorAnalysis<'a> {
                 }
             }
         })
+    }
+}
+
+/// Machine-scoped session for `reference_backing_uses` that prepares descriptor
+/// snapshots once per machine and reuses caller-owned path/origin scratch buffers
+/// across every `(position, input, slot)` query without repeated snapshot lookups,
+/// `DescriptorReadDepth::at` rebuilds, or per-slot `Vec` allocations.
+pub(crate) struct BackingSession<'a, 'b> {
+    analysis: &'a DescriptorAnalysis<'b>,
+    machine: &'a DescriptorMachine,
+    prepared: &'a super::super::engine::PreparedStates,
+}
+
+impl<'a, 'b> BackingSession<'a, 'b> {
+    pub(crate) fn state_at(&self, position: DescriptorPosition) -> Option<BackingState<'a, 'b>> {
+        let state = self.prepared.state_at(&position)?;
+        let depth = DescriptorReadDepth::at(self.machine, state, None);
+        Some(BackingState {
+            analysis: self.analysis,
+            machine: self.machine,
+            state,
+            depth,
+        })
+    }
+}
+
+pub(crate) struct BackingState<'a, 'b> {
+    analysis: &'a DescriptorAnalysis<'b>,
+    machine: &'a DescriptorMachine,
+    state: &'a State,
+    depth: DescriptorReadDepth<'a>,
+}
+
+impl<'a, 'b> BackingState<'a, 'b> {
+    pub(crate) fn case_is_impossible(
+        &self,
+        root: PlaceId,
+        subject_path: &[DescriptorPathSegment],
+        case: semantic_vocabulary::StructuralCaseId,
+        subject_buf: &mut Vec<DescriptorPathSegment>,
+    ) -> bool {
+        subject_buf.clear();
+        subject_buf.extend_from_slice(subject_path);
+        let path = std::mem::take(subject_buf);
+        let predicate = crate::descriptor_results::DescriptorCasePredicate {
+            subject: DescriptorLocation { root, path }.into(),
+            case,
+        };
+        let impossible = super::case_flow::membership(
+            &self.analysis.dataflow,
+            self.machine,
+            self.state,
+            &predicate,
+        ) == FlowFeasibility::ProvedImpossible;
+        match predicate.subject {
+            crate::descriptor_lifetimes::DescriptorFlowSource::Location(exact) => {
+                *subject_buf = exact.path;
+            }
+            crate::descriptor_lifetimes::DescriptorFlowSource::Contents(_)
+            | crate::descriptor_lifetimes::DescriptorFlowSource::Unavailable(_) => {}
+        }
+        impossible
+    }
+
+    /// Appends backing root places for `slot` at this snapshot without
+    /// allocating per-slot `Vec<DescriptorSourceOrigin>`. Returns `Ok(true)` if
+    /// resolved via symbolic origins or direct referent location, `Ok(false)` if
+    /// caller must fall back to `captured_storage_family`, or `Err(())` if a
+    /// resolved referent root is outside `machine.place_types`.
+    pub(crate) fn collect_slot_roots(
+        &self,
+        graph_id: MachineId,
+        local_formations: &[(semantic_vocabulary::OperationId, PlaceId)],
+        slot_buf: &mut DescriptorLocation,
+        origins_buf: &mut Vec<DescriptorSourceOrigin>,
+        position_roots: &mut Vec<PlaceId>,
+    ) -> Result<bool, ()> {
+        let dataflow = &self.analysis.dataflow;
+        if let Some(raw_origins) =
+            dataflow.read_with_depth(self.machine, self.state, slot_buf, &self.depth)
+        {
+            origins_buf.clear();
+            let mut all_symbolic = true;
+            for origin in raw_origins {
+                match dataflow.symbolic_origin_pub(self.machine, origin) {
+                    Some(symbolic) => origins_buf.push(symbolic),
+                    None => {
+                        all_symbolic = false;
+                        break;
+                    }
+                }
+            }
+            if all_symbolic {
+                while let Some(origin) = origins_buf.pop() {
+                    match origin {
+                        DescriptorSourceOrigin::Provider(provider) => {
+                            origins_buf.extend(
+                                provider
+                                    .lifetime_dependencies
+                                    .into_iter()
+                                    .map(|debt| debt.origin),
+                            );
+                        }
+                        DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                            source,
+                            ..
+                        }) => position_roots.push(source),
+                        DescriptorSourceOrigin::OwnerBacking(held) => {
+                            origins_buf.push(*held.owner);
+                        }
+                        DescriptorSourceOrigin::IncomingSlot(source) => {
+                            position_roots.push(source.root);
+                        }
+                        DescriptorSourceOrigin::IncomingContents { query, .. } => {
+                            position_roots.push(query.root);
+                        }
+                        DescriptorSourceOrigin::Backing(
+                            DescriptorCallOrigin::AccessFormation {
+                                machine,
+                                operation,
+                                place,
+                                ..
+                            },
+                        ) if machine == graph_id => {
+                            position_roots.push(place);
+                            if let Ok(pos) = local_formations
+                                .binary_search_by_key(&operation, |(op_id, _)| *op_id)
+                            {
+                                position_roots.push(local_formations[pos].1);
+                            }
+                        }
+                        DescriptorSourceOrigin::Backing(_) => {}
+                    }
+                }
+                return Ok(true);
+            }
+        }
+        slot_buf.path.push(DescriptorPathSegment::Referent);
+        let resolved = dataflow
+            .resolve_storage_with_depth(self.machine, self.state, slot_buf, &self.depth)
+            .and_then(|res| res.into_local_coordinate());
+        if let Some(source) = resolved {
+            slot_buf.path.pop();
+            if !self.machine.place_types.contains_key(&source.root) {
+                return Err(());
+            }
+            position_roots.push(source.root);
+            return Ok(true);
+        }
+        Ok(false)
     }
 }

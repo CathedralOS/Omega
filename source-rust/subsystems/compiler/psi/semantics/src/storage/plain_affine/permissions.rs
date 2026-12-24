@@ -296,8 +296,8 @@ pub(super) fn prepare_disposition_sparse(
                     requirement_obligations: Vec::new(),
                 };
                 crate::nominal_cleanup::owned_target(
-                    types.iter(),
-                    module.machines.iter(),
+                    std::iter::once(&types[raw]),
+                    module.machine(cleanup_machine).into_iter(),
                     &cleanup,
                 )
                 .map_err(Error::malformed)?;
@@ -417,8 +417,8 @@ pub(super) fn prepare_disposition(
                     requirement_obligations: Vec::new(),
                 };
                 crate::nominal_cleanup::owned_target(
-                    types.iter(),
-                    module.machines.iter(),
+                    std::iter::once(&types[raw]),
+                    module.machine(cleanup_machine).into_iter(),
                     &cleanup,
                 )
                 .map_err(Error::malformed)?;
