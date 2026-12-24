@@ -698,7 +698,7 @@ public data BoundaryResultRange [copy] {
 // sorted boundary symbols until the artifact assigns service IDs.
 public const MAX_SERVICE_REACH: u64 = 32;
 public const MAX_SERVICE_CLOSURES: u64 = 128;
-public const MAX_SERVICE_ROW_SLOTS: u64 = 2048u64;
+public const MAX_SERVICE_ROW_SLOTS: u64 = 8192u64;
 public const SERVICE_ROW_SLAB_CAPACITY: u64 = MAX_SERVICE_ROW_SLOTS * MAX_SERVICE_REACH;
 public const SERVICE_ROW_CAPACITY: u64 = MAX_LOWERED_MACHINES * MAX_SERVICE_REACH;
 public data ServiceRows {
@@ -854,10 +854,10 @@ public data SparseCallableBoundTable {
     values: [CallableBound; MAX_SPARSE_CALLABLE_BOUNDS];
 }
 
-public const MAX_SPARSE_LOCAL_ENTRY_RANGES: u64 = 16384u64;
-public const SPARSE_LOCAL_ENTRY_RANGE_BUCKETS: u64 = 32768u64;
-public const MAX_SPARSE_LOCAL_RESTORATIONS: u64 = 4096u64;
-public const SPARSE_LOCAL_RESTORATION_BUCKETS: u64 = 8192u64;
+public const MAX_SPARSE_LOCAL_ENTRY_RANGES: u64 = 32768u64;
+public const SPARSE_LOCAL_ENTRY_RANGE_BUCKETS: u64 = 65536u64;
+public const MAX_SPARSE_LOCAL_RESTORATIONS: u64 = 8192u64;
+public const SPARSE_LOCAL_RESTORATION_BUCKETS: u64 = 16384u64;
 
 public data SparseLocalEntryRangeTable {
     count: u64;
