@@ -602,7 +602,9 @@ machine identity(
                         machine_arguments: |rel|::PageHandleSpan { start: carrier, count: 1 },
                         ..
                     };
-                    workspace.parsed.roots.tables.expressions.nodes[slot] = |exprs|::ExpressionNode::Call { value: call };
+                    workspace.parsed.roots.tables.expressions.nodes[slot] = |exprs|::ExpressionNode::Call {
+                        slot: |exprs|::store_call(@mutable workspace.parsed.roots.tables.expressions, call)
+                    };
                     let core: u32 = workspace.resolved.first_fixed_core;
                     let symbol: u32 = core +| (|builtin|::CORE_IDENTITY as u32);
                     workspace.resolved.expr_syms[slot] = symbol;

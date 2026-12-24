@@ -142,9 +142,9 @@ machine component(
                 false -> 0,
                 true ->
                     match tables.expressions.nodes[id - 1] {
-                        |exprs|::ExpressionNode::Member { value } ->
-                            match typed.member_fields[id - 1] == 0 && subject.ty == |tside|::TYPE_U64 {
-                                true -> value.receiver.arena_index as u64,
+                        |exprs|::ExpressionNode::Member { slot as member_slot } ->
+                            match (member_slot as u64) < tables.expressions.member_expressions.length && typed.member_fields[id - 1] == 0 && subject.ty == |tside|::TYPE_U64 {
+                                true -> tables.expressions.member_expressions[member_slot as u64].receiver.arena_index as u64,
                                 false -> 0
                             },
                         _ -> id
@@ -169,9 +169,10 @@ machine component(
             false -> 0u64,
             true ->
                 match tables.expressions.nodes[id - 1] {
-                    |exprs|::ExpressionNode::Integer { value,.. } ->
-                        match !value.is_large && !value.negative {
-                            true -> value.magnitude,
+                    |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                        match (int_slot as u64) < tables.expressions.integer_expressions.length && !tables.expressions.integer_expressions[int_slot as u64].value.is_large
+                                && !tables.expressions.integer_expressions[int_slot as u64].value.negative {
+                            true -> tables.expressions.integer_expressions[int_slot as u64].value.magnitude,
                             false -> 0u64
                         },
                     _ -> 0u64
@@ -358,8 +359,19 @@ machine component(
             field != 0 -> endpoint.local,
             member && left_slot < tables.expressions.nodes.length ->
                 match tables.expressions.nodes[left_slot] {
-                    |exprs|::ExpressionNode::Member { value } ->
-                        name_local(tables, resolved, declaration, program, first_local, value.receiver.arena_index as u64),
+                    |exprs|::ExpressionNode::Member { slot as member_slot } ->
+                        match (member_slot as u64) < tables.expressions.member_expressions.length {
+                            true ->
+                                name_local(
+                                    tables,
+                                    resolved,
+                                    declaration,
+                                    program,
+                                    first_local,
+                                    tables.expressions.member_expressions[member_slot as u64].receiver.arena_index as u64
+                                ),
+                            false -> 0
+                        },
                     _ -> 0
                 },
             _ -> name_local(tables, resolved, declaration, program, first_local, left_id)
@@ -415,7 +427,9 @@ machine is_integer_literal(
         false -> false,
         true ->
             match tables.expressions.nodes[id - 1] {
-                |exprs|::ExpressionNode::Integer { value,.. } -> !value.is_large && !value.negative,
+                |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                    (int_slot as u64) < tables.expressions.integer_expressions.length && !tables.expressions.integer_expressions[int_slot as u64].value.is_large
+                        && !tables.expressions.integer_expressions[int_slot as u64].value.negative,
                 _ -> false
             }
     }
@@ -664,7 +678,12 @@ machine operand(
                         kind == 0 || kind == |tside|::TY_KIND_REFERENCE -> Operand { .. },
                         _ ->
                             match tables.expressions.nodes[index - 1] {
-                                |exprs|::ExpressionNode::Integer { value,.. } -> Operand { handle: handle, ty: ty, anonymous: !value.has_landing },
+                                |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                                    Operand {
+                                        handle: handle,
+                                        ty: ty,
+                                        anonymous: (int_slot as u64) < tables.expressions.integer_expressions.length && !tables.expressions.integer_expressions[int_slot as u64].value.has_landing
+                                    },
                                 _ -> Operand { handle: handle, ty: ty, .. }
                             }
                     }
@@ -801,8 +820,12 @@ machine inspect(
                 role in InputRole::CastSource && |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> unsupported,
                 _ ->
                     match tables.expressions.nodes[index - 1] {
-                        |exprs|::ExpressionNode::Integer { value,.. } ->
-                            match fits(@typed.pool, value, ty) {
+                        |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                            match (int_slot as u64) < tables.expressions.integer_expressions.length && fits(
+                                    @typed.pool,
+                                    tables.expressions.integer_expressions[int_slot as u64].value,
+                                    ty
+                                ) {
                                 true -> Step { .. },
                                 false -> unsupported
                             },
@@ -831,10 +854,13 @@ machine inspect(
                                     }
                             }
                         },
-                        |exprs|::ExpressionNode::Cast { expression } ->
+                        |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
                             Step {
                                 children: 1,
-                                first: Pending { handle: expression.value, expected: ty },
+                                first: Pending {
+                                    handle: |exprs|::cast_at(@tables.expressions, cast_slot).value,
+                                    expected: ty
+                                },
                                 first_role: InputRole::CastSource,
                                 ..
                             },

@@ -1427,7 +1427,8 @@ machine check_truth_argument(
     check(end > 0 && end <= work.parsed.roots.tables.expressions.nodes.length && end <= work.typed.call_targets.length);
     check(work.typed.call_targets[end - 1] != 0);
     match work.parsed.roots.tables.expressions.nodes[end - 1] {
-        |expressions|::ExpressionNode::Call { value } -> {
+        |expressions|::ExpressionNode::Call { slot as call_slot } -> {
+            let value: |expressions|::TableCallExpression = |expressions|::call_at(@work.parsed.roots.tables.expressions, call_slot);
             let first: u64 = value.arguments.start.arena_index as u64;
             check(value.arguments.count > 0 && first > 0 && first <= work.parsed.roots.tables.expressions.expression_handles.length);
             let argument: u64 = work.parsed.roots.tables.expressions.expression_handles[first - 1].arena_index as u64;

@@ -530,8 +530,8 @@ machine callee(
             let item: |values|::ExpressionNode = roots.tables.expressions.nodes[index - 1];
             let selected: u32 = table.expr_syms[index - 1];
             transition item {
-                |values|::ExpressionNode::Call { value } -> {
-                    let name: u64 = value.callee.arena_index as u64;
+                |values|::ExpressionNode::Call { slot as call_slot } -> {
+                    let name: u64 = |values|::call_at(@roots.tables.expressions, call_slot).callee.arena_index as u64;
                     transition {
                         selected != 0 -> selected,
                         name > 0 && name <= table.expr_syms.length -> table.expr_syms[name - 1],

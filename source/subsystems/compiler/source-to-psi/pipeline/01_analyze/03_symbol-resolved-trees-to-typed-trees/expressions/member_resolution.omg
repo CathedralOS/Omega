@@ -131,7 +131,8 @@ machine atomic_call_return_type(
         false -> |tside|::TYPE_NONE,
         true ->
             match tables.expressions.nodes[idx - 1u64] {
-                |exprs|::ExpressionNode::Member { value } -> {
+                |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
+                    let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
                     let raw_recv: u32 = |queries|::get_expr_type(typed, value.receiver);
                     let recv: u32 = |tside|::reference_carrier(@typed.pool, raw_recv);
                     let recv_kind: u8 = |tside|::type_kind(@typed.pool, recv);

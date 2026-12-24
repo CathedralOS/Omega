@@ -261,9 +261,9 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
             assert_true(table.path_members[0].source_span.span.start == 1u64 && table.path_members[0].source_span.span.end == 6u64);
             assert_true(
                 match table.nodes[1] {
-                    |values|::ExpressionNode::Name { name, members,.. } ->
-                        name.source_span.span.start == 1u64 && name.source_span.span.end == 6u64 && members.count == 1u32 && members.start.arena_index == 1u32
-                            && members.start.generation == 3u32,
+                    |values|::ExpressionNode::Name { members, extra } ->
+                        |values|::name_identifier(@table, members, extra).source_span.span.start == 1u64 && |values|::name_identifier(@table, members, extra).source_span.span.end == 6u64
+                            && members.count == 1u32 && members.start.arena_index == 1u32 && members.start.generation == 3u32,
                     _ -> false
                 }
             );

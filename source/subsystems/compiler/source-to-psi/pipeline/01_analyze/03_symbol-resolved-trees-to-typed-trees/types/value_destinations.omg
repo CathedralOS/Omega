@@ -58,18 +58,15 @@ machine case_destination_type(
                 arity > 0 && !empty_case(typed, variant, expected) -> actual,
                 _ -> {
                     let implicit: bool8 = match tables.expressions.nodes[index - 1] {
-                        |exprs|::ExpressionNode::Name { members, application,.. } ->
-                            members.count > 1 && application.member.arena_index == 0 && !|exprs|::has_application(application) && empty_case(
-                                typed,
-                                variant,
-                                expected
-                            ),
-                        |exprs|::ExpressionNode::StructLiteral { value } ->
-                            value.application_type.arena_index == 0 && (arity == 0 || value.fields.count == 0) && ((variant as u64) == owner || |tside|::case_matches_subject(
-                                typed,
-                                variant,
-                                expected
-                            )),
+                        |exprs|::ExpressionNode::Name { members, extra } ->
+                            members.count > 1 && |exprs|::name_application(@tables.expressions, extra).member.arena_index == 0 && !|exprs|::has_application(|exprs|::name_application(
+                                @tables.expressions,
+                                extra
+                            )) && empty_case(typed, variant, expected),
+                        |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } ->
+                            (lit_slot as u64) < tables.expressions.struct_literals.length && tables.expressions.struct_literals[lit_slot as u64].application_type.arena_index == 0
+                                && (arity == 0 || tables.expressions.struct_literals[lit_slot as u64].fields.count == 0) && ((variant as u64) == owner
+                                || |tside|::case_matches_subject(typed, variant, expected)),
                         _ -> false
                     };
                     transition implicit {
@@ -267,7 +264,8 @@ machine reject_destination(
                 actual
             );
             let explicit: bool8 = match expressions.nodes[row] {
-                |exprs|::ExpressionNode::Integer { value,.. } -> value.has_landing,
+                |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                    (int_slot as u64) < expressions.integer_expressions.length && expressions.integer_expressions[int_slot as u64].value.has_landing,
                 _ -> false
             };
             typed.refusal.evidence = match {
@@ -371,8 +369,8 @@ machine array_destination_type(
                             false -> {
                                 let actual: u32 = case_destination_type(tables, resolved, tables.expressions.expression_handles[base + offset], element, typed);
                                 let valid: bool8 = match tables.expressions.nodes[row] {
-                                    |exprs|::ExpressionNode::Integer { value,.. } -> {
-                                        let literal: |numbers|::IntegerLiteral = value;
+                                    |exprs|::ExpressionNode::Integer { slot as int_slot } -> {
+                                        let literal: |numbers|::IntegerLiteral = |exprs|::integer_at(@tables.expressions, int_slot).value;
                                         |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_INT && integer.width > 0 && (actual == element
                                             || (actual == |tside|::TYPE_UNTYPED_INT && !literal.has_landing)) && integer_fits(literal, integer)
                                     },
@@ -595,8 +593,10 @@ machine indexed_type(
                 let slot: u64 = id - 1;
                 let actual: u32 = typed.expr_types[slot];
                 let valid: bool8 = match tables.expressions.nodes[slot] {
-                    |exprs|::ExpressionNode::Integer { value,.. } ->
-                        !value.negative && !value.is_large && (actual == |tside|::TYPE_U64 || (actual == |tside|::TYPE_UNTYPED_INT && !value.has_landing)),
+                    |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                        (int_slot as u64) < tables.expressions.integer_expressions.length && !tables.expressions.integer_expressions[int_slot as u64].value.negative
+                            && !tables.expressions.integer_expressions[int_slot as u64].value.is_large && (actual == |tside|::TYPE_U64 || (actual == |tside|::TYPE_UNTYPED_INT
+                            && !tables.expressions.integer_expressions[int_slot as u64].value.has_landing)),
                     _ ->
                         actual == |tside|::TYPE_UNTYPED_INT || (|tside|::type_kind(@typed.pool, actual) == |tside|::TY_KIND_INT && |tside|::type_data_b(
                             @typed.pool,

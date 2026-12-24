@@ -95,7 +95,8 @@ public machine retain_description(
                 handle.generation != generation || id == 0 || id > table.count || id > table.nodes.length || id > table.spans.length -> empty,
                 _ ->
                     match table.nodes[id - 1] {
-                        |exprs|::ExpressionNode::Name { members, application,.. } -> {
+                        |exprs|::ExpressionNode::Name { members, extra } -> {
+                            let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(table, extra);
                             let written: |rel|::SyntaxSourceSpan = table.spans[id - 1];
                             let target: |rel|::SyntaxSourceSpan = site.target.source_span;
                             transition {

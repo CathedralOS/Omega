@@ -543,8 +543,16 @@ machine check_callback_premises(
         node: |exprs|::ExpressionNode
     ) -> bool8 {
         match node {
-            |exprs|::ExpressionNode::Call { value } ->
-                covers_memberships(roots, resolved, requirement, declaration, value.arguments, clauses, declaration.clauses.count),
+            |exprs|::ExpressionNode::Call { slot as call_slot } ->
+                (call_slot as u64) < roots.tables.expressions.call_expressions.length && covers_memberships(
+                    roots,
+                    resolved,
+                    requirement,
+                    declaration,
+                    roots.tables.expressions.call_expressions[call_slot as u64].arguments,
+                    clauses,
+                    declaration.clauses.count
+                ),
             _ -> false
         }
     }

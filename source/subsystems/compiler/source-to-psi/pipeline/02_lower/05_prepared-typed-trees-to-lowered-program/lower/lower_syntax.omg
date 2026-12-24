@@ -98,12 +98,14 @@ const SPAN_BLOCK: u8 = 30u8;
 const WORK_PREPARED_AGGREGATE: u8 = 31u8;
 
 machine nested_suspend(
+    expressions: @|exprs|::ExpressionTable,
     kind: u8,
     node: |exprs|::ExpressionNode
 ) -> bool8 {
     match node {
-        |exprs|::ExpressionNode::Call { value } ->
-            kind != WORK_SUSPENSION_ROOT && value.operational_acknowledgement.origin == |semantics|::ACK_ORIGIN_SOURCE && value.operational_acknowledgement.suspend_modality != |semantics|::MODALITY_NEVER,
+        |exprs|::ExpressionNode::Call { slot as call_slot } ->
+            kind != WORK_SUSPENSION_ROOT && (call_slot as u64) < expressions.call_expressions.length && expressions.call_expressions[call_slot as u64].operational_acknowledgement.origin == |semantics|::ACK_ORIGIN_SOURCE
+                && expressions.call_expressions[call_slot as u64].operational_acknowledgement.suspend_modality != |semantics|::MODALITY_NEVER,
         _ -> false
     }
 }
@@ -1137,7 +1139,7 @@ machine append_mixed_value_arguments(
                     true -> |rel|::PageHandleSpan { .. },
                     false ->
                         match tables.expressions.nodes[cid - 1u64] {
-                            |exprs|::ExpressionNode::Name { application,.. } -> application.arguments,
+                            |exprs|::ExpressionNode::Name { extra,.. } -> |exprs|::name_application(@tables.expressions, extra).arguments,
                             _ -> |rel|::PageHandleSpan { .. }
                         }
                 }
@@ -2185,7 +2187,8 @@ machine atomic_op_code(
         false -> 0u32,
         true ->
             match tables.expressions.nodes[idx - 1u64] {
-                |exprs|::ExpressionNode::Member { value } -> {
+                |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
+                    let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
                     let raw_recv: u32 = get_expr_type(typed, value.receiver);
                     let recv: u32 = |tside|::reference_carrier(@typed.pool, raw_recv);
                     let recv_kind: u8 = |tside|::type_kind(@typed.pool, recv);
@@ -2225,7 +2228,7 @@ machine atomic_call_receiver(
         false -> |rel|::PageHandle { .. },
         true ->
             match tables.expressions.nodes[idx - 1u64] {
-                |exprs|::ExpressionNode::Member { value } -> value.receiver,
+                |exprs|::ExpressionNode::Member { slot as member_slot } -> |exprs|::member_at(@tables.expressions, member_slot).receiver,
                 _ -> |rel|::PageHandle { .. }
             }
     }
@@ -3409,8 +3412,8 @@ machine specialized_result(
             match slot < tables.expressions.nodes.length {
                 true ->
                     match tables.expressions.nodes[slot] {
-                        |exprs|::ExpressionNode::Call { value } -> {
-                            let callee_idx: u64 = value.callee.arena_index as u64;
+                        |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                            let callee_idx: u64 = |exprs|::call_at(@tables.expressions, call_slot).callee.arena_index as u64;
                             match callee_idx > 0u64 && callee_idx <= resolved.expr_syms.length {
                                 true -> resolved.expr_syms[callee_idx - 1u64],
                                 false -> |rside|::SYMBOL_NONE
@@ -3492,8 +3495,9 @@ machine finish_lower_expr(
                     let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
                     let ready: bool8 = match node {
                         |exprs|::ExpressionNode::Cast { .. } -> false,
-                        |exprs|::ExpressionNode::Integer { value,.. } ->
-                            !|numbers|::needs_integer128(value) && (folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT),
+                        |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                            (int_slot as u64) < tables.expressions.integer_expressions.length && !|numbers|::needs_integer128(tables.expressions.integer_expressions[int_slot as u64].value)
+                                && (folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT),
                         _ ->
                             folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT || folded.kind == |pside|::CONST_BOOL || folded.kind == |pside|::CONST_INTEGER128
                     };
@@ -3501,8 +3505,16 @@ machine finish_lower_expr(
                         true -> emit_const_value(program, block_id, expr_ty, folded),
                         false -> {
                             match node {
-                                |exprs|::ExpressionNode::Float { spelling } ->
-                                    emit_float_literal(source, spelling, expr_ty, span_start, span_end, block_id, program),
+                                |exprs|::ExpressionNode::Float { slot as float_slot } ->
+                                    emit_float_literal(
+                                        source,
+                                        |exprs|::float_at(@tables.expressions, float_slot),
+                                        expr_ty,
+                                        span_start,
+                                        span_end,
+                                        block_id,
+                                        program
+                                    ),
                                 |exprs|::ExpressionNode::ZeroValue { .. } -> {
                                     let zero_scalar: u32 = scalar_zero(typed, expr_ty, block_id, program);
                                     let zero_kind: u8 = |tside|::type_kind(@typed.pool, expr_ty);
@@ -3518,14 +3530,16 @@ machine finish_lower_expr(
                                 },
                                 // Stage 04 leaves only wide literals in source form. The
                                 // syntax magnitude alone loses the sign and skips landing.
-                                |exprs|::ExpressionNode::Integer { value, digits,.. } ->
-                                    match folded.kind == |pside|::CONST_NONE && |numbers|::needs_integer128(value) {
-                                        true -> emit_integer128(source, digits, value, typed, expr_ty, block_id, program),
+                                |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < tables.expressions.integer_expressions.length -> {
+                                    let entry: @|exprs|::TableIntegerExpression = @tables.expressions.integer_expressions[int_slot as u64];
+                                    match folded.kind == |pside|::CONST_NONE && |numbers|::needs_integer128(entry.value) {
+                                        true -> emit_integer128(source, entry.digits, entry.value, typed, expr_ty, block_id, program),
                                         false -> {
                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0);
                                             |lpir|::VALUE_NONE
                                         }
-                                    },
+                                    }
+                                },
                                 |exprs|::ExpressionNode::String { byte_start, byte_end } -> {
                                     let start: u64 = byte_start as u64;
                                     let end: u64 = byte_end as u64;
@@ -3560,7 +3574,8 @@ machine finish_lower_expr(
                                         }
                                     }
                                 },
-                                |exprs|::ExpressionNode::Name { name, members,.. } -> {
+                                |exprs|::ExpressionNode::Name { members, extra } -> {
+                                    let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
                                     let sym: u32 = resolved.expr_syms[slot];
                                     let is_builtin_ordering_sym: bool8 = sym == |rside|::SYMBOL_NONE || (sym > 0u32 && ((sym - 1u32) as u64) < |rside|::MAX_SYMBOLS
                                         && resolved.symbol_kind[(sym - 1u32) as u64] == |rside|::KIND_CONSTANT && resolved.symbol_decl_index[(sym - 1u32) as u64] == |rside|::NO_ROOT_DECLARATION);
@@ -3799,7 +3814,8 @@ machine finish_lower_expr(
                                         }
                                     }
                                 },
-                                |exprs|::ExpressionNode::Cast { expression } -> {
+                                |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
+                                    let expression: @|exprs|::TableCastExpression = @tables.expressions.cast_expressions[cast_slot as u64];
                                     let src_val: u32 = get_expr_val(val_map, expression.value);
                                     let is_domain_add: bool8 = |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD;
                                     let dom_sym: u32 = match is_domain_add && slot < typed.membership_domains.length {
@@ -3812,7 +3828,8 @@ machine finish_lower_expr(
                                     };
                                     |casts|::emit(resolved, typed, program, block_id, expr_ty, instance, src_val, dom_sym, arity, span_start, span_end)
                                 },
-                                |exprs|::ExpressionNode::Member { value } -> {
+                                |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
+                                    let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
                                     let recv_val: u32 = projection_receiver(program, resolved, val_map, value.receiver);
                                     let ty: u32 = |tside|::reference_carrier(@typed.pool, get_expr_type(typed, value.receiver));
                                     let kind: u8 = |tside|::type_kind(@typed.pool, ty);
@@ -3828,7 +3845,8 @@ machine finish_lower_expr(
                                         }
                                     }
                                 },
-                                |exprs|::ExpressionNode::StructLiteral { value } -> {
+                                |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } if (lit_slot as u64) < tables.expressions.struct_literals.length -> {
+                                    let value: @|exprs|::TableStructLiteral = @tables.expressions.struct_literals[lit_slot as u64];
                                     let constructor: u32 = resolved.expr_syms[slot];
                                     emit_literal(
                                         source,
@@ -3859,7 +3877,8 @@ machine finish_lower_expr(
                                         }
                                     }
                                 },
-                                |exprs|::ExpressionNode::Call { value } -> {
+                                |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
+                                    let value: @|exprs|::TableCallExpression = @tables.expressions.call_expressions[call_slot as u64];
                                     let target: |pside|::CallTarget = selected_target(prepared, val_map.owner_spec, slot);
                                     let installed: |sealed|::SealedIntrinsicResult = installed_target(resolved, prepared, target);
                                     match target {
@@ -3941,7 +3960,7 @@ machine finish_lower_expr(
                                                     let is_value_call: bool8 = target in |pside|::CallTarget::Value;
                                                     let ind_sig: u32 = match target {
                                                         |pside|::CallTarget::Value { signature,.. } -> instance_type(@val_map.substitutions, signature, program),
-                                                        _ -> indirect_callable_machine_type(typed, value, val_map, program)
+                                                        _ -> indirect_callable_machine_type(typed, $value, val_map, program)
                                                     };
                                                     match {
                                                         !is_value_call && atomic_op != 0u32 -> {
@@ -4108,7 +4127,7 @@ machine finish_lower_expr(
                                                                 typed,
                                                                 prepared,
                                                                 operation,
-                                                                value,
+                                                                $value,
                                                                 block_id,
                                                                 local_start,
                                                                 program
@@ -4675,7 +4694,11 @@ machine expand_assign_target(
                 true -> {
                     let target_node: |exprs|::ExpressionNode = tables.expressions.nodes[target_slot];
                     match target_node {
-                        |exprs|::ExpressionNode::Member { value } -> push_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, program),
+                        |exprs|::ExpressionNode::Member { slot as member_slot } ->
+                            match (member_slot as u64) < tables.expressions.member_expressions.length {
+                                true -> push_work(stack, WORK_EXPR_EXPAND, tables.expressions.member_expressions[member_slot as u64].receiver, 0u32, program),
+                                false -> {}
+                            },
                         |exprs|::ExpressionNode::Indexed { expression } -> {
                             push_work(stack, WORK_EXPR_EXPAND, expression.index, 0u32, program);
                             push_work(stack, WORK_EXPR_EXPAND, expression.collection, 0u32, program);
@@ -4720,7 +4743,8 @@ machine emit_assign_store(
                     let before: u32 = program.inst_count;
                     let target_node: |exprs|::ExpressionNode = tables.expressions.nodes[target_slot];
                     match target_node {
-                        |exprs|::ExpressionNode::Member { value } -> {
+                        |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
+                            let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
                             let recv_type: u32 = get_expr_type(typed, value.receiver);
                             match is_shared_reference_type(typed, recv_type) {
                                 true -> {
@@ -5220,7 +5244,7 @@ machine drain_lower_worklist(
                                     match {
                                         slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= |pside|::MAX_PREPARED_EXPRS || slot >= tables.expressions.spans.length || slot >= typed.expr_types.length ->
                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
-                                        nested_suspend(work.kind, tables.expressions.nodes[slot]) ->
+                                        nested_suspend(@tables.expressions, work.kind, tables.expressions.nodes[slot]) ->
                                             |lpir|::record_refusal(
                                                 program,
                                                 |lpir|::LOWER_REFUSAL_SUSPENSION_POSITION,
@@ -5240,7 +5264,8 @@ machine drain_lower_worklist(
                                             let folded: |pside|::ConstValue = prepared.expr_const[slot];
                                             let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
                                             match node {
-                                                |exprs|::ExpressionNode::Membership { expression } -> {
+                                                |exprs|::ExpressionNode::Membership { slot as mem_slot } if (mem_slot as u64) < tables.expressions.membership_expressions.length -> {
+                                                    let expression: @|exprs|::TableMembershipExpression = @tables.expressions.membership_expressions[mem_slot as u64];
                                                     let domain: u32 = typed.membership_domains[slot];
                                                     let target: u32 = match domain != 0 {
                                                         true -> domain,
@@ -5310,12 +5335,12 @@ machine drain_lower_worklist(
                                                             ),
                                                         false -> push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program)
                                                     },
-                                                |exprs|::ExpressionNode::Cast { expression } ->
+                                                |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
                                                     expand_cast(
                                                         typed,
                                                         @val_map.substitutions,
                                                         work.handle,
-                                                        expression,
+                                                        |exprs|::cast_at(@tables.expressions, cast_slot),
                                                         tables.expressions.spans[slot].span,
                                                         stack,
                                                         program
@@ -5335,8 +5360,8 @@ machine drain_lower_worklist(
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.operand, 0u32, program),
                                                                 |exprs|::ExpressionNode::Borrow { expression } ->
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.target, 0u32, program),
-                                                                |exprs|::ExpressionNode::Call { value as payload } -> {
-                                                                    let value: |exprs|::TableCallExpression = payload;
+                                                                |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                                                                    let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
                                                                     let arguments: |rel|::PageHandleSpan = value.arguments;
                                                                     let callee: |rel|::PageHandle = value.callee;
                                                                     match prepared.calls[slot].target {
@@ -5422,10 +5447,30 @@ machine drain_lower_worklist(
                                                                         stack,
                                                                         program
                                                                     ),
-                                                                |exprs|::ExpressionNode::Member { value } ->
-                                                                    push_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, program),
-                                                                |exprs|::ExpressionNode::StructLiteral { value } ->
-                                                                    push_span(stack, SPAN_FIELDS, value.fields, tables.expressions.fields.length, program),
+                                                                |exprs|::ExpressionNode::Member { slot as member_slot } ->
+                                                                    match (member_slot as u64) < tables.expressions.member_expressions.length {
+                                                                        true ->
+                                                                            push_work(
+                                                                                stack,
+                                                                                WORK_EXPR_EXPAND,
+                                                                                tables.expressions.member_expressions[member_slot as u64].receiver,
+                                                                                0u32,
+                                                                                program
+                                                                            ),
+                                                                        false -> {}
+                                                                    },
+                                                                |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } ->
+                                                                    match (lit_slot as u64) < tables.expressions.struct_literals.length {
+                                                                        true ->
+                                                                            push_span(
+                                                                                stack,
+                                                                                SPAN_FIELDS,
+                                                                                tables.expressions.struct_literals[lit_slot as u64].fields,
+                                                                                tables.expressions.fields.length,
+                                                                                program
+                                                                            ),
+                                                                        false -> {}
+                                                                    },
                                                                 |exprs|::ExpressionNode::ArrayLiteral { elements } ->
                                                                     push_span(
                                                                         stack,

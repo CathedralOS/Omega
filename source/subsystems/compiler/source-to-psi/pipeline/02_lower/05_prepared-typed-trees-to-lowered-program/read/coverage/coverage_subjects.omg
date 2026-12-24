@@ -52,10 +52,12 @@ machine same_atom(
                         }
                     }
                 },
-                |exprs|::ExpressionNode::Integer { value,.. } ->
+                |exprs|::ExpressionNode::Integer { slot as a_slot } ->
                     match other {
-                        |exprs|::ExpressionNode::Integer { value as n,.. } ->
-                            !value.is_large && !n.is_large && value.negative == n.negative && value.magnitude == n.magnitude,
+                        |exprs|::ExpressionNode::Integer { slot as b_slot } ->
+                            (a_slot as u64) < table.integer_expressions.length && (b_slot as u64) < table.integer_expressions.length && !table.integer_expressions[a_slot as u64].value.is_large
+                                && !table.integer_expressions[b_slot as u64].value.is_large && table.integer_expressions[a_slot as u64].value.negative == table.integer_expressions[b_slot as u64].value.negative
+                                && table.integer_expressions[a_slot as u64].value.magnitude == table.integer_expressions[b_slot as u64].value.magnitude,
                         _ -> false
                     },
                 _ -> false
@@ -83,12 +85,21 @@ machine same_path(
         _ -> {
             let other: |exprs|::ExpressionNode = table.nodes[b];
             transition table.nodes[a] {
-                |exprs|::ExpressionNode::Member { value } -> {
+                |exprs|::ExpressionNode::Member { slot as a_slot } -> {
                     let field: u32 = typed.member_fields[a];
                     transition other {
-                        |exprs|::ExpressionNode::Member { value as member } -> {
-                            transition field != 0 && field == typed.member_fields[b] {
-                                true -> same_path(table, resolved, typed, value.receiver, member.receiver, fuel - 1),
+                        |exprs|::ExpressionNode::Member { slot as b_slot } -> {
+                            transition (a_slot as u64) < table.member_expressions.length && (b_slot as u64) < table.member_expressions.length
+                                    && field != 0 && field == typed.member_fields[b] {
+                                true ->
+                                    same_path(
+                                        table,
+                                        resolved,
+                                        typed,
+                                        table.member_expressions[a_slot as u64].receiver,
+                                        table.member_expressions[b_slot as u64].receiver,
+                                        fuel - 1
+                                    ),
                                 false -> false
                             }
                         },

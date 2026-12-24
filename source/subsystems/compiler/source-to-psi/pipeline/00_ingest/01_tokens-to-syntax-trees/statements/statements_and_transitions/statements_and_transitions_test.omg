@@ -62,11 +62,13 @@ public machine test_record_let_projects_from_the_shared_subject()
     assert_true(|entry|::bind_pattern_let(@mutable tables, 0, 2, |relocation|::PageHandle { .. }, subject, |relocation|::SyntaxSourceSpan { .. }));
     assert_true(tables.expressions.count == 3);
     match tables.expressions.nodes[1] {
-        |values|::ExpressionNode::Member { value } -> assert_true(value.record_projection && value.receiver.arena_index == subject.arena_index),
+        |values|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length ->
+            assert_true(tables.expressions.member_expressions[member_slot as u64].record_projection && tables.expressions.member_expressions[member_slot as u64].receiver.arena_index == subject.arena_index),
         _ -> assert_true(false)
     };
     match tables.expressions.nodes[2] {
-        |values|::ExpressionNode::Member { value } -> assert_true(value.record_projection && value.receiver.arena_index == subject.arena_index),
+        |values|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length ->
+            assert_true(tables.expressions.member_expressions[member_slot as u64].record_projection && tables.expressions.member_expressions[member_slot as u64].receiver.arena_index == subject.arena_index),
         _ -> assert_true(false)
     }
 }
@@ -706,12 +708,12 @@ public machine test_target_copy_rejects_stale_cyclic_and_new_handles()
     assert_true(|compound|::copy_target_with_scratch(@mutable table, second, @mutable stack[..]) in |compound|::CopyResult::NotPlace);
     assert_true(table.count == 2);
     table.nodes[1] = |values|::ExpressionNode::Member {
-        value: |values|::TableMemberExpression { receiver: second, .. }
+        slot: |values|::store_member(@mutable table, |values|::TableMemberExpression { receiver: second,.. })
     };
     assert_true(|compound|::copy_target_with_scratch(@mutable table, second, @mutable stack[..]) in |compound|::CopyResult::NotPlace);
     let stale: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1, generation: 6 };
     table.nodes[1] = |values|::ExpressionNode::Member {
-        value: |values|::TableMemberExpression { receiver: stale, .. }
+        slot: |values|::store_member(@mutable table, |values|::TableMemberExpression { receiver: stale,.. })
     };
     assert_true(|compound|::copy_target_with_scratch(@mutable table, second, @mutable stack[..]) in |compound|::CopyResult::NotPlace);
     table.count = table.nodes.length;
@@ -870,20 +872,23 @@ public machine test_statements_and_transitions_entrypoints_wiring()
 }
 
 machine fill_135_member_chain(
-    nodes: @mutable [|values|::ExpressionNode],
+    exprs: @mutable |values|::ExpressionTable,
     index: u64
 )
-    requires nodes.length >= 136u64 && index <= 135u64
+    requires index <= 135u64
     terminates by 135u64 - index {
     transition index < 135u64 {
         true -> {
-            nodes[index + 1u64] = |values|::ExpressionNode::Member {
-                value: |values|::TableMemberExpression {
-                    receiver: |relocation|::PageHandle { arena_index: (index + 1u64) as u32, generation: 1u32 },
-                    ..
-                }
+            exprs.nodes[index + 1u64] = |values|::ExpressionNode::Member {
+                slot: |values|::store_member(
+                    exprs,
+                    |values|::TableMemberExpression {
+                        receiver: |relocation|::PageHandle { arena_index: (index + 1u64) as u32, generation: 1u32 },
+                        ..
+                    }
+                )
             };
-            fill_135_member_chain(nodes, index + 1u64)
+            fill_135_member_chain(exprs, index + 1u64)
         },
         false -> {}
     }
@@ -894,7 +899,7 @@ public machine test_copy_target_with_scratch_above_128_depth()
     crashes? Trap {
     mutable exprs: |values|::ExpressionTable;
     exprs.nodes[0u64] = |values|::ExpressionNode::Name { .. };
-    fill_135_member_chain(@mutable exprs.nodes[..], 0u64);
+    fill_135_member_chain(@mutable exprs, 0u64);
     exprs.count = 136u64;
     let target: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 136u32, generation: 1u32 };
 

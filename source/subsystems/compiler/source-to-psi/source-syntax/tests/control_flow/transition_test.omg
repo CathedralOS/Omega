@@ -81,7 +81,8 @@ public machine test_terminal_acknowledgements_preserve_named_and_parenthesized_c
     )
         crashes? Trap {
         match expression_node(table, |flow|::target_expression(target)) {
-            |values|::ExpressionNode::Call { value } -> {
+            |values|::ExpressionNode::Call { slot as call_slot } -> {
+                let value: |values|::TableCallExpression = |values|::call_at(table, call_slot);
                 check(value.operational_acknowledgement.suspend_modality == suspend);
                 check(value.operational_acknowledgement.block_modality == block);
                 check(value.evidence_arguments.count == 1);
@@ -398,7 +399,8 @@ machine positional_projection(
 )
     crashes? Trap {
     match expression_node(table, read) {
-        |values|::ExpressionNode::Member { value } -> {
+        |values|::ExpressionNode::Member { slot as member_slot } -> {
+            let value: |values|::TableMemberExpression = |values|::member_at(table, member_slot);
             check(value.member.owned_len == 0 && value.selector.tag == |semantics|::PATTERN_SELECTOR_POSITION && value.selector.position == position);
             match expression_node(table, value.receiver) {
                 |values|::ExpressionNode::SavedSubject { value as saved } -> check(saved.capture.arena_index == capture && saved.pattern_head.arena_index == 0),
@@ -472,8 +474,8 @@ public machine test_named_transition_fields_and_tuple_scope()
     };
     check(file.roots.tables.expressions.match_fields[1].action in |values|::MatchFieldAction::Waive);
     check(file.roots.tables.statements.dispatches.arms[0].guard in |flow|::TransitionGuardNode::Always);
-    projection(file.roots.tables.expressions.nodes[3], 3u32, 70);
-    projection(file.roots.tables.expressions.nodes[4], 3u32, 70);
+    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[3], 3u32, 70);
+    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[4], 3u32, 70);
     check(file.roots.tables.expressions.nodes[5] in |values|::ExpressionNode::Name);
 
     // The second field test reads `ready` from the outer scope. The guard and target see both projections.
@@ -487,7 +489,8 @@ public machine test_named_transition_fields_and_tuple_scope()
         }
     };
     match expression_node(@file.roots.tables.expressions, expected) {
-        |values|::ExpressionNode::Name { name,.. } -> check(name.source_span.span.start == 88),
+        |values|::ExpressionNode::Name { members, extra } ->
+            check(|values|::name_identifier(@file.roots.tables.expressions, members, extra).source_span.span.start == 88),
         _ -> {
             crash Trap;
         }
@@ -502,26 +505,28 @@ public machine test_named_transition_fields_and_tuple_scope()
         |values|::ExpressionNode::Binary { expression } -> {
             check(expression.operator in |values|::BinaryOperator::Equal);
             check(expression.right.arena_index == expected.arena_index);
-            projection(expression_node(@file.roots.tables.expressions, expression.left), 7u32, 80);
+            projection(@file.roots.tables.expressions, expression_node(@file.roots.tables.expressions, expression.left), 7u32, 80);
         },
         _ -> {
             crash Trap;
         }
     };
-    projection(file.roots.tables.expressions.nodes[9], 4u32, 63);
-    projection(file.roots.tables.expressions.nodes[10], 7u32, 95);
+    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[9], 4u32, 63);
+    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[10], 7u32, 95);
 
     check(|syntax|::parse_text("machine choose() { transition result { |outcomes|::Outcome::Success -> accepted } } use outcomes.omg;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.qualifiers.used == 1 && file.roots.tables.expressions.match_field_count == 0);
 
     machine projection(
+        table: @|values|::ExpressionTable,
         node: |values|::ExpressionNode,
         saved: u32,
         offset: u64
     )
         crashes? Trap {
         match node {
-            |values|::ExpressionNode::Member { value } -> {
+            |values|::ExpressionNode::Member { slot as member_slot } -> {
+                let value: |values|::TableMemberExpression = |values|::member_at(table, member_slot);
                 check(value.receiver.arena_index == saved && value.member.source_span.span.start == offset);
             },
             _ -> {
@@ -800,7 +805,8 @@ public machine test_applied_transition_heads_share_match_carriers()
         }
     };
     match file.roots.tables.expressions.nodes[1] {
-        |values|::ExpressionNode::Name { members, application,.. } -> check(members.count == 3 && !|values|::has_application(application)),
+        |values|::ExpressionNode::Name { members, extra } ->
+            check(members.count == 3 && !|values|::has_application(|values|::name_application(@file.roots.tables.expressions, extra))),
         _ -> {
             crash Trap;
         }

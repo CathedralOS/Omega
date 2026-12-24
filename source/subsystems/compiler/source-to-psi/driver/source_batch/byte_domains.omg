@@ -31,7 +31,18 @@ public machine predicate(
             match roots.clauses.facts[start - 1] {
                 |machines|::ProofFact::Expression { value } ->
                     match node(@roots.tables.expressions, value, generation) {
-                        |values|::ExpressionNode::Call { value as call } -> observation(source, roots, @roots.tables.expressions, call, generation),
+                        |values|::ExpressionNode::Call { slot as call_slot } ->
+                            match (call_slot as u64) < roots.tables.expressions.call_expressions.length {
+                                true ->
+                                    observation(
+                                        source,
+                                        roots,
+                                        @roots.tables.expressions,
+                                        roots.tables.expressions.call_expressions[call_slot as u64],
+                                        generation
+                                    ),
+                                false -> 0
+                            },
                         _ -> 0
                     },
                 _ -> 0
@@ -67,12 +78,14 @@ machine observation(
         !whole_subject(source, page, page.expression_handles[start - 1], generation) -> 0,
         _ ->
             match node(page, call.callee, generation) {
-                |values|::ExpressionNode::Name { name, members, application } ->
-                    match members.count == 1 && members.start.generation == generation && name.source_gen == generation && !|values|::has_application(application)
-                            && application.member.arena_index == 0 {
-                        true -> imported_observer(source, roots, |calling|::text(source, name), generation, 0),
+                |values|::ExpressionNode::Name { members, extra } -> {
+                    let application: |values|::StaticSymbolApplication = |values|::name_application(page, extra);
+                    match members.count == 1 && members.start.generation == generation && |values|::name_identifier(page, members, extra).source_gen == generation
+                            && !|values|::has_application(application) && application.member.arena_index == 0 {
+                        true -> imported_observer(source, roots, |calling|::text(source, |values|::name_identifier(page, members, extra)), generation, 0),
                         false -> 0
-                    },
+                    }
+                },
                 _ -> 0
             }
     }
@@ -94,9 +107,14 @@ machine whole_subject(
                         _ -> false
                     };
                     match node(page, view.collection, generation) {
-                        |values|::ExpressionNode::Name { name, members, application } ->
-                            whole && members.count <= 1 && name.source_gen == generation && !|values|::has_application(application) && application.member.arena_index == 0
-                                && |keywords|::lexeme_equals(|calling|::text(source, name), "self"),
+                        |values|::ExpressionNode::Name { members, extra } ->
+                            whole && members.count <= 1 && |values|::name_identifier(page, members, extra).source_gen == generation && !|values|::has_application(|values|::name_application(
+                                page,
+                                extra
+                            )) && |values|::name_application(page, extra).member.arena_index == 0 && |keywords|::lexeme_equals(
+                                |calling|::text(source, |values|::name_identifier(page, members, extra)),
+                                "self"
+                            ),
                         _ -> false
                     }
                 },

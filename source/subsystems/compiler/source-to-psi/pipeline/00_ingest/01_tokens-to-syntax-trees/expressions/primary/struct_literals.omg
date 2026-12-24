@@ -131,19 +131,26 @@ public machine close_literal(
                     let fields_span: |rel|::PageHandleSpan = |values|::appended_span(table.field_count, generation, count);
                     table.field_count = (used + count) as u32;
                     table.pending_fields = frame.field_base;
-                    table.nodes[expr_slot] = |values|::ExpressionNode::StructLiteral {
-                        value: |values|::TableStructLiteral {
+                    let lit_slot: u32 = |values|::store_struct_literal(
+                        table,
+                        |values|::TableStructLiteral {
                             zero_omitted_fields: omitted,
                             application_type: frame.application_type,
                             constructor_name: frame.constructor_name,
                             fields: fields_span
                         }
-                    };
-                    table.spans[expr_slot] = location;
-                    table.count = expr_slot + 1u64;
-                    |rel|::PageHandle {
-                        arena_index: (expr_slot + 1u64) as u32,
-                        generation: generation
+                    );
+                    transition lit_slot == 4294967295u32 {
+                        true -> |rel|::PageHandle { .. },
+                        false -> {
+                            table.nodes[expr_slot] = |values|::ExpressionNode::StructLiteral { slot: lit_slot };
+                            table.spans[expr_slot] = location;
+                            table.count = expr_slot + 1u64;
+                            |rel|::PageHandle {
+                                arena_index: (expr_slot + 1u64) as u32,
+                                generation: generation
+                            }
+                        }
                     }
                 }
             }

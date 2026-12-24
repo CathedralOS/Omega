@@ -235,8 +235,8 @@ public machine literals_into(
                     false -> false,
                     true -> {
                         transition table.nodes[id - 1u64] {
-                            |exprs|::ExpressionNode::Integer { value,.. } -> {
-                                transition value.has_landing {
+                            |exprs|::ExpressionNode::Integer { slot as int_slot } -> {
+                                transition (int_slot as u64) < table.integer_expressions.length && table.integer_expressions[int_slot as u64].value.has_landing {
                                     true -> false,
                                     false -> visit(table, pending, top - 1u64, fuel - 1u64)
                                 }
@@ -274,7 +274,8 @@ machine subject_field(
             let ty: u32 = typed.expr_types[id - 1];
             let unsigned: bool8 = ty == |side|::TYPE_U8 || ty == |side|::TYPE_U16 || ty == |side|::TYPE_U32 || ty == |side|::TYPE_U64 || ty == |side|::TYPE_ADDRESS;
             match tables.expressions.nodes[id - 1] {
-                |exprs|::ExpressionNode::Member { value } -> {
+                |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
+                    let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
                     let root: u64 = value.receiver.arena_index as u64;
                     match unsigned && typed.member_fields[id - 1] != 0 && root > 0 && root <= resolved.expr_syms.length {
                         false -> false,

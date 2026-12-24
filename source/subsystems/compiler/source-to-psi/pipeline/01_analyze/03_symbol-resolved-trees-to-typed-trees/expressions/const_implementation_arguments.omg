@@ -245,9 +245,11 @@ public machine same_value(
                             },
                         _ -> false
                     },
-                |exprs|::ExpressionNode::StructLiteral { value } ->
+                |exprs|::ExpressionNode::StructLiteral { slot as left_slot } if (left_slot as u64) < tables.expressions.struct_literals.length ->
                     match tables.expressions.nodes[right - 1] {
-                        |exprs|::ExpressionNode::StructLiteral { value as actual } -> {
+                        |exprs|::ExpressionNode::StructLiteral { slot as right_slot } if (right_slot as u64) < tables.expressions.struct_literals.length -> {
+                            let value: @|exprs|::TableStructLiteral = @tables.expressions.struct_literals[left_slot as u64];
+                            let actual: @|exprs|::TableStructLiteral = @tables.expressions.struct_literals[right_slot as u64];
                             let owner: u32 = |types|::type_data_a(@typed.pool, carrier);
                             |types|::type_kind(@typed.pool, carrier) == |types|::TY_KIND_DATA && owner != 0 && left <= resolved.expr_syms.length
                                 && right <= resolved.expr_syms.length && resolved.expr_syms[left - 1] == owner && resolved.expr_syms[right - 1] == owner
@@ -468,14 +470,18 @@ machine scalar(
                                     }
                                 }
                             },
-                            |exprs|::ExpressionNode::Integer { value,.. } ->
+                            |exprs|::ExpressionNode::Integer { slot as left_slot } if (left_slot as u64) < tables.expressions.integer_expressions.length ->
                                 match tables.expressions.nodes[right - 1] {
-                                    |exprs|::ExpressionNode::Integer { value as actual,.. } ->
-                                        match |types|::is_int_type(@typed.pool, carrier) && !value.is_large && !actual.is_large && !value.has_landing
-                                                && !actual.has_landing && value.negative == actual.negative && value.magnitude == actual.magnitude {
+                                    |exprs|::ExpressionNode::Integer { slot as right_slot } if (right_slot as u64) < tables.expressions.integer_expressions.length -> {
+                                        let left_int: @|exprs|::TableIntegerExpression = @tables.expressions.integer_expressions[left_slot as u64];
+                                        let right_int: @|exprs|::TableIntegerExpression = @tables.expressions.integer_expressions[right_slot as u64];
+                                        match |types|::is_int_type(@typed.pool, carrier) && !left_int.value.is_large && !right_int.value.is_large
+                                                && !left_int.value.has_landing && !right_int.value.has_landing && left_int.value.negative == right_int.value.negative
+                                                && left_int.value.magnitude == right_int.value.magnitude {
                                             true -> count - 1,
                                             false -> count
-                                        },
+                                        }
+                                    },
                                     _ -> count
                                 },
                             |exprs|::ExpressionNode::Binary { expression } ->

@@ -36,7 +36,8 @@ machine erased_application(
                 |tside|::type_kind(@typed.pool, result) != |tside|::TY_KIND_GENERIC_INSTANCE -> false,
                 _ ->
                     match tables.expressions.nodes[row - 1] {
-                        |exprs|::ExpressionNode::Call { value } -> {
+                        |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                            let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
                             let parameters: |rel|::PageHandleSpan = resolved.type_parameters[parent];
                             let start: u64 = |queries|::expr_span_start(tables, handle);
                             let end: u64 = |queries|::expr_span_end(tables, handle);
@@ -161,7 +162,8 @@ machine proof_application(
             let slot: u64 = index - 1;
             let symbol: u32 = resolved.expr_syms[slot];
             match tables.expressions.nodes[slot] {
-                |exprs|::ExpressionNode::Call { value } -> {
+                |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                    let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
                     let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
                     match {
                         |type_declarations|::lookup_symbol_kind(resolved, symbol) != |rside|::KIND_MATHEMATICAL_DEFINITION -> false,

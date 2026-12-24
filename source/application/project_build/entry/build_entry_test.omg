@@ -132,11 +132,14 @@ public machine test_successor_capture_uses_the_literal_field_on_its_own_page()
     tables.expressions.field_count = 1;
     tables.expressions.nodes[0] = |values|::ExpressionNode::String { byte_start: 9, byte_end: 20 };
     tables.expressions.nodes[1] = |values|::ExpressionNode::StructLiteral {
-        value: |values|::TableStructLiteral {
-            constructor_name: make_source_ident(0, 30),
-            fields: make_handle_span(1, 1),
-            ..
-        }
+        slot: |values|::store_struct_literal(
+            @mutable tables.expressions,
+            |values|::TableStructLiteral {
+                constructor_name: make_source_ident(0, 30),
+                fields: make_handle_span(1, 1),
+                ..
+            }
+        )
     };
     tables.expressions.fields[0] = |values|::TableStructLiteralField { name: make_source_ident(31, 36), value: make_handle(1), .. };
     match |entry|::successor_literal(source, decoded, @tables.expressions, 1, 1) {
@@ -151,9 +154,13 @@ public machine test_successor_capture_uses_the_literal_field_on_its_own_page()
     require_true(|entry|::successor_literal(source, decoded, @tables.expressions, 1, 1) in |entry|::SuccessorLiteral::Absent);
     tables.expressions.fields[0].name = make_source_ident(31, 36);
     tables.expressions.nodes[0] = |values|::ExpressionNode::Name {
-        name: make_source_ident(37, 42),
         members: make_handle_span(0, 0),
-        application: |values|::StaticSymbolApplication { .. }
+        extra: |values|::store_name_extra(
+            @mutable tables.expressions,
+            make_source_ident(37, 42),
+            make_handle_span(0, 0),
+            |values|::StaticSymbolApplication { .. }
+        )
     };
     require_true(|entry|::successor_literal(source, decoded, @tables.expressions, 1, 1) in |entry|::SuccessorLiteral::Absent);
 }

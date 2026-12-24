@@ -693,7 +693,7 @@ public machine test_plan_requires_the_executed_build_operand()
     call.arguments.count = 3;
     expressions.count = 4;
     expressions.handle_count = 3;
-    expressions.nodes[0] = |values|::ExpressionNode::Call { value: call };
+    expressions.nodes[0] = |values|::ExpressionNode::Call { slot: |values|::store_call(@mutable expressions, call) };
     expressions.nodes[1] = |values|::ExpressionNode::Name { .. };
     expressions.nodes[2] = |values|::ExpressionNode::Name { .. };
     expressions.nodes[3] = |values|::ExpressionNode::Name { .. };
@@ -731,7 +731,7 @@ public machine test_plan_requires_the_executed_build_operand()
     roots.rows[1].end = 28;
     call.target.source_span.span.start = 24;
     call.target.source_span.span.end = 28;
-    expressions.nodes[4] = |values|::ExpressionNode::Call { value: call };
+    expressions.nodes[4] = |values|::ExpressionNode::Call { slot: |values|::store_call(@mutable expressions, call) };
     expressions.count = 5;
     roots.count = 2;
     let repeated: |local|::PlanResult = plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test);

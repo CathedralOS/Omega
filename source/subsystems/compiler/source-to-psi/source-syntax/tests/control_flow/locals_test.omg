@@ -188,7 +188,8 @@ public machine test_proof_output_selectors_keep_the_call_and_both_lanes()
     match call_index > 0 && call_index <= file.roots.tables.expressions.nodes.length {
         true ->
             match file.roots.tables.expressions.nodes[call_index - 1] {
-                |values|::ExpressionNode::Call { value } -> check(value.evidence_arguments.count == 1),
+                |values|::ExpressionNode::Call { slot as call_slot } ->
+                    check(|values|::call_at(@file.roots.tables.expressions, call_slot).evidence_arguments.count == 1),
                 _ -> check(false)
             },
         false -> check(false)
@@ -302,16 +303,18 @@ public machine test_positional_binding_captures_computed_subject_once()
     check(binding(file.roots.tables.statements.statements[3]).name.source_span.span.start == 25);
     check(binding(file.roots.tables.statements.statements[5]).pattern_fields.start.arena_index == 5);
     check(file.roots.tables.expressions.spans[5].span.start == 25);
-    projection(file.roots.tables.expressions.nodes[4], 0u32);
-    projection(file.roots.tables.expressions.nodes[5], 2u32);
+    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[4], 0u32);
+    projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[5], 2u32);
 
     machine projection(
+        table: @|values|::ExpressionTable,
         node: |values|::ExpressionNode,
         position: u32
     )
         crashes? Trap {
         match node {
-            |values|::ExpressionNode::Member { value } -> {
+            |values|::ExpressionNode::Member { slot as member_slot } -> {
+                let value: |values|::TableMemberExpression = |values|::member_at(table, member_slot);
                 check(value.receiver.arena_index == 4 && value.member.owned_len == 0);
                 check(value.selector.tag == |semantics|::PATTERN_SELECTOR_POSITION && value.selector.position == position);
             },
@@ -348,7 +351,8 @@ public machine test_named_binding_keeps_type_and_projects_the_original_member()
     check(binding(file.roots.tables.statements.statements[1]).name.source_span.span.start == 41);
     check(binding(file.roots.tables.statements.statements[2]).name.source_span.span.start == 52);
     match file.roots.tables.expressions.nodes[2] {
-        |values|::ExpressionNode::Member { value } -> {
+        |values|::ExpressionNode::Member { slot as member_slot } -> {
+            let value: |values|::TableMemberExpression = |values|::member_at(@file.roots.tables.expressions, member_slot);
             check(value.receiver.arena_index == 2 && value.member.source_span.span.start == 36);
             check(value.selector.tag == |semantics|::PATTERN_SELECTOR_NAME);
         },

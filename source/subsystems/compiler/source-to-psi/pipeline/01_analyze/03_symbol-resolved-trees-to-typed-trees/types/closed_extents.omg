@@ -93,7 +93,10 @@ public machine evaluate_bound(
         !accepts(types, id - 1, carrier_id) -> |tside|::IndexValue::Unknown,
         _ ->
             match page.nodes[id - 1] {
-                |exprs|::ExpressionNode::Integer { value,.. } if fits(value, width) -> |tside|::IndexValue::Literal { value: value.magnitude },
+                |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < page.integer_expressions.length && fits(page.integer_expressions[int_slot as u64].value, width) ->
+                    |tside|::IndexValue::Literal {
+                        value: page.integer_expressions[int_slot as u64].value.magnitude
+                    },
                 |exprs|::ExpressionNode::Binary { .. } ->
                     evaluate_binary(page, id, root.generation, types, carrier_id, width, bindings, kinds, carriers, values),
                 _ -> |tside|::IndexValue::Unknown
@@ -217,9 +220,9 @@ machine mark(
                             }
                     }
                 },
-                |exprs|::ExpressionNode::Integer { value,.. } if fits(value, work.width) -> {
-                    work.landed[id - 1] = value.has_landing;
-                    work.values[id - 1] = value.magnitude;
+                |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < page.integer_expressions.length && fits(page.integer_expressions[int_slot as u64].value, work.width) -> {
+                    work.landed[id - 1] = page.integer_expressions[int_slot as u64].value.has_landing;
+                    work.values[id - 1] = page.integer_expressions[int_slot as u64].value.magnitude;
                     mark(page, bindings, kinds, carriers, values, generation, id - 1, first, work)
                 },
                 _ -> 0

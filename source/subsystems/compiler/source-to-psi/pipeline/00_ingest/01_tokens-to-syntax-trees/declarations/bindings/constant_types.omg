@@ -56,22 +56,26 @@ public machine initializer_shown_type(
         true -> {
             let node: |values|::ExpressionNode = tables.expressions.nodes[index - 1];
             transition node {
-                |values|::ExpressionNode::Cast { expression } -> {
+                |values|::ExpressionNode::Cast { slot } -> {
+                    let expression: |values|::TableCastExpression = |values|::cast_at(@tables.expressions, slot);
                     transition expression.semantic_domain.name.path.count == 0 {
                         true -> Result::Parsed { value: expression.target_type },
                         false -> needs_typing()
                     }
                 },
                 |values|::ExpressionNode::Boolean { .. } -> needs_typing(),
-                |values|::ExpressionNode::Integer { value as literal, digits, spelling_end } -> {
-                    let end: u64 = spelling_end;
+                |values|::ExpressionNode::Integer { slot } -> {
+                    let entry: |values|::TableIntegerExpression = |values|::integer_at(@tables.expressions, slot);
+                    let end: u64 = entry.spelling_end;
                     transition {
-                        !literal.has_landing -> Result::Anonymous,
-                        digits.end < end && end <= source.length -> named(@mutable tables.type_references, value.generation, region, @source[digits.end..end]),
+                        !entry.value.has_landing -> Result::Anonymous,
+                        entry.digits.end < end && end <= source.length ->
+                            named(@mutable tables.type_references, value.generation, region, @source[entry.digits.end..end]),
                         _ -> Result::Incomplete
                     }
                 },
-                |values|::ExpressionNode::Float { spelling } -> {
+                |values|::ExpressionNode::Float { slot } -> {
+                    let spelling: |floats|::FloatSpelling = |values|::float_at(@tables.expressions, slot);
                     transition |floats|::landing(@spelling, @tables.text, source) {
                         |floats|::FloatLanding::Invalid -> Result::Incomplete,
                         |floats|::FloatLanding::Anonymous -> Result::Anonymous,
@@ -107,8 +111,14 @@ machine wholly_anonymous(
         false -> {
             let node: |values|::ExpressionNode = tables.expressions.nodes[index];
             let anonymous: bool8 = match node {
-                |values|::ExpressionNode::Integer { value,.. } -> !value.has_landing,
-                |values|::ExpressionNode::Float { spelling } -> |floats|::landing(@spelling, @tables.text, source) in |floats|::FloatLanding::Anonymous,
+                |values|::ExpressionNode::Integer { slot } ->
+                    (slot as u64) < tables.expressions.integer_expressions.length && !tables.expressions.integer_expressions[slot as u64].value.has_landing,
+                |values|::ExpressionNode::Float { slot } ->
+                    (slot as u64) < tables.expressions.float_spellings.length && (|floats|::landing(
+                        @tables.expressions.float_spellings[slot as u64],
+                        @tables.text,
+                        source
+                    ) in |floats|::FloatLanding::Anonymous),
                 |values|::ExpressionNode::Unary { .. } -> true,
                 |values|::ExpressionNode::Binary { .. } -> true,
                 _ -> false

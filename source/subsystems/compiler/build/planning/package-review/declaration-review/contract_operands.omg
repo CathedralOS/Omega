@@ -260,6 +260,8 @@ machine literal(
 
 machine inspect(
     node: |syntax|::ExpressionNode,
+    calls: @[|syntax|::TableCallExpression],
+    integers: @[|syntax|::TableIntegerExpression],
     binding: Resolution,
     generation: u32,
     arguments: @[|page|::PageHandle],
@@ -268,8 +270,16 @@ machine inspect(
     match node {
         |syntax|::ExpressionNode::Name { .. } -> bound(binding),
         |syntax|::ExpressionNode::Member { .. } -> bound(binding),
-        |syntax|::ExpressionNode::Call { value } -> intrinsic(value, binding, generation, arguments, work),
-        |syntax|::ExpressionNode::Integer { value,.. } -> literal(value),
+        |syntax|::ExpressionNode::Call { slot as call_slot } ->
+            match (call_slot as u64) < calls.length {
+                true -> intrinsic(calls[call_slot as u64], binding, generation, arguments, work),
+                false -> failed()
+            },
+        |syntax|::ExpressionNode::Integer { slot as int_slot } ->
+            match (int_slot as u64) < integers.length {
+                true -> literal(integers[int_slot as u64].value),
+                false -> failed()
+            },
         |syntax|::ExpressionNode::Boolean { .. } -> Read::Done { operand: Operand::Boolean },
         |syntax|::ExpressionNode::Binary { expression } ->
             match binding {
@@ -319,6 +329,8 @@ machine clear(
 // Parent links stay in scratch, so shared expressions never restart a walk.
 machine walk(
     nodes: @[|syntax|::ExpressionNode],
+    calls: @[|syntax|::TableCallExpression],
+    integers: @[|syntax|::TableIntegerExpression],
     arguments: @[|page|::PageHandle],
     bindings: @[Resolution],
     generation: u32,
@@ -332,14 +344,14 @@ machine walk(
         steps == 0u128 || current >= nodes.length -> Operand::Unavailable,
         _ -> {
             work[current].active = true;
-            let action: Read = inspect(nodes[current], bindings[current], generation, arguments, @work[..]);
+            let action: Read = inspect(nodes[current], calls, integers, bindings[current], generation, arguments, @work[..]);
             match action {
                 Read::Need { index } ->
                     match index < work.length {
                         false -> Operand::Unavailable,
                         true -> {
                             work[index].parent = current;
-                            walk(nodes, arguments, bindings, generation, work, index, steps - 1u128)
+                            walk(nodes, calls, integers, arguments, bindings, generation, work, index, steps - 1u128)
                         }
                     },
                 Read::Done { operand } ->
@@ -350,7 +362,7 @@ machine walk(
                             work[current] = Work { complete: true, operand: operand, .. };
                             match parent == nodes.length {
                                 true -> operand,
-                                false -> walk(nodes, arguments, bindings, generation, work, parent, steps - 1u128)
+                                false -> walk(nodes, calls, integers, arguments, bindings, generation, work, parent, steps - 1u128)
                             }
                         }
                     }
@@ -361,6 +373,8 @@ machine walk(
 
 public machine review_operand(
     nodes: @[|syntax|::ExpressionNode],
+    calls: @[|syntax|::TableCallExpression],
+    integers: @[|syntax|::TableIntegerExpression],
     arguments: @[|page|::PageHandle],
     bindings: @[Resolution],
     generation: u32,
@@ -376,7 +390,7 @@ public machine review_operand(
                 true -> {
                     clear(work, nodes.length);
                     work[index].parent = nodes.length;
-                    walk(nodes, arguments, bindings, generation, @mutable work[..nodes.length], index, 3u128 * (nodes.length as u128))
+                    walk(nodes, calls, integers, arguments, bindings, generation, @mutable work[..nodes.length], index, 3u128 * (nodes.length as u128))
                 }
             }
         }

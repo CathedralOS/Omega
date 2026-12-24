@@ -130,7 +130,8 @@ public machine test_domain_refinement_keeps_parent_before_written_facts()
         _ -> check(false)
     };
     match file.roots.tables.expressions.nodes[0] {
-        |values|::ExpressionNode::Name { name, members,.. } -> {
+        |values|::ExpressionNode::Name { members, extra } -> {
+            let name: |ids|::Identifier = |values|::name_identifier(@file.roots.tables.expressions, members, extra);
             check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_len == 4);
             check(members.start.arena_index == 4 && members.count == 1);
             check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[..4], "self"));

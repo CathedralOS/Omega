@@ -746,13 +746,15 @@ public machine test_policy_cast_retains_the_selected_domain()
     typed.membership_domains[1] = 7;
     typed.membership_domains[2] = 7;
     let qualified: u32 = match add {
-        |values|::ExpressionNode::Cast { expression } -> |policy_casts|::account(tables, expression, |types|::TYPE_U64, 1, 0, text.length, @mutable typed),
+        |values|::ExpressionNode::Cast { slot as cast_slot } ->
+            |policy_casts|::account(tables, |values|::cast_at(@tables.expressions, cast_slot), |types|::TYPE_U64, 1, 0, text.length, @mutable typed),
         _ -> 0
     };
     check(|types|::type_kind(@typed.pool, qualified) == |types|::TY_KIND_POLICY_INTEGER);
     check(|types|::type_data_a(@typed.pool, qualified) == |types|::TYPE_U64 && |types|::type_data_b(@typed.pool, qualified) == 7);
     match remove {
-        |values|::ExpressionNode::Cast { expression } -> {
+        |values|::ExpressionNode::Cast { slot as cast_slot } -> {
+            let expression: |values|::TableCastExpression = |values|::cast_at(@tables.expressions, cast_slot);
             check(|policy_casts|::account(tables, expression, qualified, 2, 0, text.length, @mutable typed) == |types|::TYPE_U64);
             typed.membership_domains[2] = 8;
             check(|policy_casts|::account(tables, expression, qualified, 2, 0, text.length, @mutable typed) == |types|::TYPE_NONE);

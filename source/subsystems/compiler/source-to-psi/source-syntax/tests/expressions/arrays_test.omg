@@ -63,8 +63,9 @@ public machine test_nested_lengths_and_slice_handles()
     check(file.roots.tables.type_references.nodes[3] in |types|::TypeReferenceNode::Slice);
     check(file.roots.tables.type_references.nodes[4] in |types|::TypeReferenceNode::Reference);
     match file.roots.tables.expressions.nodes[0] {
-        |values|::ExpressionNode::Integer { value, digits,.. } -> {
-            check(value.has_landing && value.magnitude == 16 && digits.end >= digits.start && digits.end - digits.start == 3);
+        |values|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < file.roots.tables.expressions.integer_expressions.length -> {
+            let entry: @|values|::TableIntegerExpression = @file.roots.tables.expressions.integer_expressions[int_slot as u64];
+            check(entry.value.has_landing && entry.value.magnitude == 16 && entry.digits.end >= entry.digits.start && entry.digits.end - entry.digits.start == 3);
         },
         _ -> {
             crash Trap;
@@ -119,8 +120,9 @@ public machine test_expression_lengths_and_table_reuse()
         }
     };
     match file.roots.tables.expressions.nodes[1] {
-        |values|::ExpressionNode::Integer { value, digits,.. } -> {
-            check(value.is_large && digits.start == 37 && digits.end == 57);
+        |values|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < file.roots.tables.expressions.integer_expressions.length -> {
+            let entry: @|values|::TableIntegerExpression = @file.roots.tables.expressions.integer_expressions[int_slot as u64];
+            check(entry.value.is_large && entry.digits.start == 37 && entry.digits.end == 57);
         },
         _ -> {
             crash Trap;

@@ -88,7 +88,15 @@ machine descend(
                 collection: |rel|::PageHandle { arena_index: 0, generation: 0 }
             };
             transition node {
-                |values|::ExpressionNode::Member { value } -> Step::Descend { current: value.receiver, indexing: false, depth: depth + 1 },
+                |values|::ExpressionNode::Member { slot } ->
+                    match (slot as u64) < table.member_expressions.length {
+                        true -> Step::Descend {
+                                current: table.member_expressions[slot as u64].receiver,
+                                indexing: false,
+                                depth: depth + 1
+                            },
+                        false -> Step::Stop { result: CopyResult::NotPlace }
+                    },
                 |values|::ExpressionNode::Indexed { expression } -> {
                     transition indexing {
                         true -> Step::Stop { result: CopyResult::NotPlace },
@@ -99,8 +107,8 @@ machine descend(
                             }
                     }
                 },
-                |values|::ExpressionNode::Name { application,.. } -> {
-                    transition |values|::has_application(application) {
+                |values|::ExpressionNode::Name { extra,.. } -> {
+                    transition extra > 0u32 && |values|::has_application(|values|::name_application(table, extra)) {
                         true -> Step::Stop { result: CopyResult::NotPlace },
                         false -> emit(table, current, node, depth)
                     }
@@ -132,10 +140,14 @@ machine ascend(
                 false -> Step::Stop { result: CopyResult::NotPlace },
                 true -> {
                     transition table.nodes[index - 1] {
-                        |values|::ExpressionNode::Member { value } -> {
-                            mutable member: |values|::TableMemberExpression = value;
+                        |values|::ExpressionNode::Member { slot } -> {
+                            mutable member: |values|::TableMemberExpression = |values|::member_at(table, slot);
                             member.receiver = copied;
-                            emit(table, frame.original, |values|::ExpressionNode::Member { value: member }, depth - 1)
+                            let next_slot: u32 = |values|::store_member(table, member);
+                            transition (slot as u64) >= table.member_expressions.length || next_slot == 4294967295u32 {
+                                true -> Step::Stop { result: CopyResult::NotPlace },
+                                false -> emit(table, frame.original, |values|::ExpressionNode::Member { slot: next_slot }, depth - 1)
+                            }
                         },
                         |values|::ExpressionNode::Indexed { expression } -> {
                             transition frame.collection.arena_index == 0 {

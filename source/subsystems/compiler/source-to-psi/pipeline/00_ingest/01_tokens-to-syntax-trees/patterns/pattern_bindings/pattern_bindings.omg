@@ -279,8 +279,7 @@ public machine binding_name(
                     table.path_members[slot as u64] = member;
                     table.path_count = slot + 1u32;
                     let members: |relocation|::PageHandleSpan = |values|::appended_span(slot, generation, 1u64);
-                    let head: |values|::ExpressionNode = |values|::ExpressionNode::Name { name: member, members: members, .. };
-                    |values|::insert(table, generation, member.source_span, head)
+                    |values|::insert_name(table, generation, member.source_span, member, members, |values|::StaticSymbolApplication { .. })
                 }
             }
         }

@@ -156,7 +156,7 @@ public machine test_nested_lookup_tables_share_the_pending_list()
     check(file.roots.tables.expressions.count == 516 && file.roots.tables.expressions.handle_count == 514);
     check(file.roots.tables.expressions.path_count == 514);
     match file.roots.tables.expressions.nodes[515] {
-        |values|::ExpressionNode::Name { members,.. } -> {
+        |values|::ExpressionNode::Name { members, extra } -> {
             check(members.start.arena_index == 513 && members.start.generation == 1 && members.count == 2);
             check(file.roots.tables.expressions.path_members[513].source_span.span.end == source.length - 2);
         },

@@ -41,8 +41,18 @@ public machine retain_case(
             let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
             let variant: u32 = resolved.expr_syms[slot];
             transition node {
-                |exprs|::ExpressionNode::Membership { expression } ->
-                    (expression.value.arena_index as u64) <= slot && retain_membership(tables, resolved, typed, expression, variant, owner, subject, program),
+                |exprs|::ExpressionNode::Membership { slot as mem_slot } ->
+                    (mem_slot as u64) < tables.expressions.membership_expressions.length && (tables.expressions.membership_expressions[mem_slot as u64].value.arena_index as u64) <= slot
+                        && retain_membership(
+                        tables,
+                        resolved,
+                        typed,
+                        tables.expressions.membership_expressions[mem_slot as u64],
+                        variant,
+                        owner,
+                        subject,
+                        program
+                    ),
                 _ -> false
             }
         }
@@ -66,7 +76,8 @@ public machine case_symbol(
             let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
             let variant: u32 = resolved.expr_syms[slot];
             transition node {
-                |exprs|::ExpressionNode::Membership { expression } -> {
+                |exprs|::ExpressionNode::Membership { slot as mem_slot } if (mem_slot as u64) < tables.expressions.membership_expressions.length -> {
+                    let expression: @|exprs|::TableMembershipExpression = @tables.expressions.membership_expressions[mem_slot as u64];
                     let id: u64 = expression.value.arena_index as u64;
                     transition {
                         expression.domain_arguments.count != 0 || expression.value.generation != tables.text.sources[0].generation -> 0u32,
@@ -135,7 +146,8 @@ public machine projection(
                         _ -> resolved.symbol_parent[(symbol - 1) as u64] == bound.owner && append(resolved, prepared, symbol, bound)
                     }
                 },
-                |exprs|::ExpressionNode::Member { value } -> {
+                |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
+                    let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
                     let receiver: u64 = value.receiver.arena_index as u64;
                     transition receiver > 0 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append(
                             resolved,
@@ -170,7 +182,8 @@ public machine result_projection(
             let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
             transition node {
                 |exprs|::ExpressionNode::Name { .. } -> machine_sym != 0 && resolved.result_owner[slot] == machine_sym && bound.depth > 0,
-                |exprs|::ExpressionNode::Member { value } -> {
+                |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
+                    let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
                     let receiver: u64 = value.receiver.arena_index as u64;
                     transition receiver > 0 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append(
                             resolved,
@@ -281,7 +294,8 @@ public machine param_projection(
                         }
                     }
                 },
-                |exprs|::ExpressionNode::Member { value } -> {
+                |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
+                    let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
                     let receiver: u64 = value.receiver.arena_index as u64;
                     transition receiver > 0u64 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append_param_offset(
                             resolved,

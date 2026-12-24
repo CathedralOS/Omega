@@ -33,7 +33,8 @@ public machine test_nested_constructor_fields_and_spans()
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 7 && file.roots.tables.expressions.field_count == 4);
     match file.roots.tables.expressions.nodes[3] {
-        |values|::ExpressionNode::StructLiteral { value } -> {
+        |values|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
+            let value: |values|::TableStructLiteral = |values|::struct_literal_at(@file.roots.tables.expressions, lit_slot);
             check(value.zero_omitted_fields && value.fields.start.arena_index == 1 && value.fields.count == 1);
             check(value.fields.start.generation == 1 && value.application_type.arena_index == 0);
             check(file.roots.tables.expressions.spans[3].span.start == 34 && file.roots.tables.expressions.spans[3].span.end == 48);
@@ -43,7 +44,8 @@ public machine test_nested_constructor_fields_and_spans()
         }
     };
     match file.roots.tables.expressions.nodes[5] {
-        |values|::ExpressionNode::StructLiteral { value } -> {
+        |values|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
+            let value: |values|::TableStructLiteral = |values|::struct_literal_at(@file.roots.tables.expressions, lit_slot);
             check(!value.zero_omitted_fields && value.fields.start.arena_index == 2 && value.fields.count == 3);
             check(value.constructor_name.source_span.span.start == 18 && value.constructor_name.source_span.span.end == 22);
             check(file.roots.tables.expressions.spans[5].span.start == 18 && file.roots.tables.expressions.spans[5].span.end == 56);
@@ -57,7 +59,8 @@ public machine test_nested_constructor_fields_and_spans()
     check(file.roots.tables.expressions.fields[2].name.source_span.span.start == 31 && file.roots.tables.expressions.fields[2].value.arena_index == 4);
     check(file.roots.tables.expressions.fields[3].name.source_span.span.start == 50 && file.roots.tables.expressions.fields[3].value.arena_index == 5);
     match file.roots.tables.expressions.nodes[6] {
-        |values|::ExpressionNode::StructLiteral { value } -> {
+        |values|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
+            let value: |values|::TableStructLiteral = |values|::struct_literal_at(@file.roots.tables.expressions, lit_slot);
             check(value.fields.start.arena_index == 0 && value.fields.count == 0 && !value.zero_omitted_fields);
         },
         _ -> {
@@ -74,7 +77,8 @@ public machine test_constructor_paths_share_qualified_spelling()
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.path_text.owned_len == 0);
     match file.roots.tables.expressions.nodes[0] {
-        |values|::ExpressionNode::StructLiteral { value } -> {
+        |values|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
+            let value: |values|::TableStructLiteral = |values|::struct_literal_at(@file.roots.tables.expressions, lit_slot);
             let name: |ids|::Identifier = value.constructor_name;
             check(name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && name.source_gen == 1);
             check(name.source_span.span.start == 14 && name.source_span.span.end == 36);
@@ -91,7 +95,8 @@ public machine test_constructor_paths_share_qualified_spelling()
     let head: |ids|::Identifier = file.roots.tables.expressions.path_members[2];
     check(head.kind == |ids|::IDENT_KIND_OWNED && head.owned_start == 4 && head.owned_len == 15);
     match file.roots.tables.expressions.nodes[1] {
-        |values|::ExpressionNode::StructLiteral { value } -> {
+        |values|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
+            let value: |values|::TableStructLiteral = |values|::struct_literal_at(@file.roots.tables.expressions, lit_slot);
             let name: |ids|::Identifier = value.constructor_name;
             check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_start == head.owned_start && name.owned_len == 28);
             check(name.source_span.span.start == 22 && name.source_span.span.end == 58);
@@ -191,7 +196,8 @@ public machine test_applied_constructor_keeps_each_owner()
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.field_count == 1);
     let carrier: u64 = match file.roots.tables.expressions.nodes[1] {
-        |values|::ExpressionNode::StructLiteral { value } -> {
+        |values|::ExpressionNode::StructLiteral { slot as lit_slot } -> {
+            let value: |values|::TableStructLiteral = |values|::struct_literal_at(@file.roots.tables.expressions, lit_slot);
             check(value.constructor_name.source_span.span.start == 13 && value.constructor_name.source_span.span.end == 50);
             check(value.constructor_name.kind == |ids|::IDENT_KIND_OWNED && value.constructor_name.owned_len == 21);
             check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..21], "Envelope::Body::Value"));

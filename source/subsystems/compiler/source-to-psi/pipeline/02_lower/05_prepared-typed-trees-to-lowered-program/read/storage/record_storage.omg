@@ -96,7 +96,8 @@ machine default_application(
                 0,
             _ ->
                 match tables.expressions.nodes[name - 1] {
-                    |exprs|::ExpressionNode::Name { members, application,.. } -> {
+                    |exprs|::ExpressionNode::Name { members, extra } -> {
+                        let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                         let value: u64 = prepared.expr_const[index - 1].u64_val;
                         let argument: u32 = |types|::find_type(
                             @typed.pool,

@@ -48,7 +48,8 @@ machine plain_integer_at_depth(
         false -> false,
         true ->
             match tables.expressions.nodes[index - 1] {
-                |exprs|::ExpressionNode::Integer { value,.. } -> index_depth == 0 && value.has_landing,
+                |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                    index_depth == 0 && (int_slot as u64) < tables.expressions.integer_expressions.length && tables.expressions.integer_expressions[int_slot as u64].value.has_landing,
                 |exprs|::ExpressionNode::Name { .. } ->
                     (index_depth == 0 && index <= resolved.result_owner.length && resolved.result_owner[index - 1] != 0) || plain_binding_at_depth(
                         tables,
@@ -69,14 +70,9 @@ machine plain_integer_at_depth(
                         && typed.expr_types[index - 1] == |tside|::TYPE_U64) || plain_field_at_depth(tables, resolved, operand, typed, index_depth),
                 |exprs|::ExpressionNode::Indexed { expression } ->
                     plain_integer_at_depth(tables, resolved, parameters, expression.collection, typed, address_operation, index_depth + 1, remaining - 1),
-                |exprs|::ExpressionNode::Cast { expression } ->
-                    index_depth == 0 && !|semantics|::cast_form_has_entry(expression.form) && plain_type_at_depth(
-                        tables,
-                        resolved,
-                        expression.target_type,
-                        0u64,
-                        16u64
-                    ),
+                |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
+                    index_depth == 0 && (cast_slot as u64) < tables.expressions.cast_expressions.length && !|semantics|::cast_form_has_entry(tables.expressions.cast_expressions[cast_slot as u64].form)
+                        && plain_type_at_depth(tables, resolved, tables.expressions.cast_expressions[cast_slot as u64].target_type, 0u64, 16u64),
                 |exprs|::ExpressionNode::Unary { expression } ->
                     match expression.operator {
                         |exprs|::UnaryOperator::BitwiseNot ->
@@ -313,7 +309,9 @@ public machine address(
             id == 0 || id > tables.expressions.nodes.length || id > tables.expressions.count || id > typed.expr_types.length -> false,
             _ ->
                 match tables.expressions.nodes[id - 1] {
-                    |exprs|::ExpressionNode::Integer { value,.. } -> !value.has_landing && !value.negative && !value.is_large,
+                    |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                        (int_slot as u64) < tables.expressions.integer_expressions.length && !tables.expressions.integer_expressions[int_slot as u64].value.has_landing
+                            && !tables.expressions.integer_expressions[int_slot as u64].value.negative && !tables.expressions.integer_expressions[int_slot as u64].value.is_large,
                     _ -> false
                 }
         }

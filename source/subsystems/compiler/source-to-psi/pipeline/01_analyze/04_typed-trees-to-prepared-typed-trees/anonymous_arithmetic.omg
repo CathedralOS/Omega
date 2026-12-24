@@ -191,21 +191,23 @@ machine enter_slice(
         typed.expr_types[index - 1] != |types|::TYPE_UNTYPED_INT -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
         _ ->
             match page.nodes[index - 1] {
-                |exprs|::ExpressionNode::Integer { value,.. } ->
+                |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < page.integer_expressions.length -> {
+                    let entry: @|exprs|::TableIntegerExpression = @page.integer_expressions[int_slot as u64];
                     match {
-                        value.has_landing -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
-                        value.is_large -> |prep|::PREP_REFUSAL_CONST_OVERFLOW,
+                        entry.value.has_landing -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
+                        entry.value.is_large -> |prep|::PREP_REFUSAL_CONST_OVERFLOW,
                         _ -> {
-                            let magnitude: |bn|::BigInt = |bn|::bi_from_u64(value.magnitude);
+                            let magnitude: |bn|::BigInt = |bn|::bi_from_u64(entry.value.magnitude);
                             $value_ref = |bn|::br_from_bigint(
-                                match value.negative {
+                                match entry.value.negative {
                                     true -> |bn|::bi_negate(magnitude),
                                     false -> magnitude
                                 }
                             );
                             |prep|::PREP_REFUSAL_NONE
                         }
-                    },
+                    }
+                },
                 |exprs|::ExpressionNode::Binary { expression } ->
                     match {
                         // A selected operator has to be specialized before folding.

@@ -286,8 +286,8 @@ public machine test_static_call_keeps_boolean_values_distinct_from_names()
             match call_index > 0 && call_index <= tables.expressions.nodes.length {
                 true -> {
                     match tables.expressions.nodes[call_index - 1] {
-                        |values|::ExpressionNode::Call { value } ->
-                            assert_true(value.machine_arguments.start.arena_index == 1 && value.machine_arguments.count == 3),
+                        |values|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length ->
+                            assert_true(tables.expressions.call_expressions[call_slot as u64].machine_arguments.start.arena_index == 1 && tables.expressions.call_expressions[call_slot as u64].machine_arguments.count == 3),
                         _ -> assert_true(false)
                     }
                 },

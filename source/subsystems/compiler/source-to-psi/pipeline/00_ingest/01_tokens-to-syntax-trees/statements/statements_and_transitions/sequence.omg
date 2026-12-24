@@ -1782,13 +1782,12 @@ machine retired_root_receiver(
         false -> empty_span,
         true -> {
             transition table.nodes[id - 1] {
-                |values|::ExpressionNode::Call { value } -> {
+                |values|::ExpressionNode::Call { slot } -> {
+                    let value: |values|::TableCallExpression = |values|::call_at(table, slot);
                     let receiver: u64 = value.receiver.arena_index as u64;
                     let target: |spans|::SyntaxSpan = value.target.source_span.span;
-                    transition !value.target_is_static && target.start <= target.end && target.end <= source.length && |keywords|::lexeme_equals(
-                            @source[target.start..target.end],
-                            "bind"
-                        ) {
+                    transition (slot as u64) < table.call_expressions.length && !value.target_is_static && target.start <= target.end && target.end <= source.length
+                            && |keywords|::lexeme_equals(@source[target.start..target.end], "bind") {
                         true -> root_member(source, table, receiver, target),
                         false -> empty_span
                     }
@@ -1810,9 +1809,12 @@ machine root_member(
         false -> empty_span,
         true -> {
             transition table.nodes[receiver - 1] {
-                |values|::ExpressionNode::Member { value } -> {
-                    let span: |spans|::SyntaxSpan = value.member.source_span.span;
-                    transition span.start <= span.end && span.end <= source.length && |keywords|::lexeme_equals(@source[span.start..span.end], "roots") {
+                |values|::ExpressionNode::Member { slot } -> {
+                    let span: |spans|::SyntaxSpan = |values|::member_at(table, slot).member.source_span.span;
+                    transition (slot as u64) < table.member_expressions.length && span.start <= span.end && span.end <= source.length && |keywords|::lexeme_equals(
+                            @source[span.start..span.end],
+                            "roots"
+                        ) {
                         true -> target,
                         false -> empty_span
                     }

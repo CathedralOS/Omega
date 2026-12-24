@@ -32,11 +32,13 @@ public machine operand(
             false -> outer,
             true -> {
                 match table.nodes[id - 1] {
-                    |exprs|::ExpressionNode::Cast { expression } ->
-                        match |semantics|::cast_form_has_entry(expression.form) && expression.value.arena_index < current.arena_index {
-                            true -> walk(table, outer, expression.value),
+                    |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < table.cast_expressions.length -> {
+                        let inner: |spans|::PageHandle = table.cast_expressions[cast_slot as u64].value;
+                        match |semantics|::cast_form_has_entry(table.cast_expressions[cast_slot as u64].form) && inner.arena_index < current.arena_index {
+                            true -> walk(table, outer, inner),
                             false -> outer
-                        },
+                        }
+                    },
                     |exprs|::ExpressionNode::StructLiteral { .. } -> current,
                     _ -> outer
                 }
@@ -56,7 +58,8 @@ public machine byte_operand(
         false -> outer,
         true ->
             match table.nodes[id - 1] {
-                |exprs|::ExpressionNode::Cast { expression } -> {
+                |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < table.cast_expressions.length -> {
+                    let expression: @|exprs|::TableCastExpression = @table.cast_expressions[cast_slot as u64];
                     let at: u64 = expression.value.arena_index as u64;
                     transition |semantics|::cast_form_has_entry(expression.form) && expression.value.generation == outer.generation && at > 0
                             && at < id && quoted(table, at) {
@@ -97,7 +100,8 @@ public machine byte_field(
         typed.byte_field_domains[field - 1] == 0 || resolved.expr_syms[id - 1] != typed.byte_field_domains[field - 1] -> false,
         _ ->
             match tables.expressions.nodes[id - 1] {
-                |exprs|::ExpressionNode::Cast { expression } -> {
+                |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
+                    let expression: @|exprs|::TableCastExpression = @tables.expressions.cast_expressions[cast_slot as u64];
                     let entry: |semantics|::CastEntry = expression.form.entry;
                     let target: u64 = expression.target_type.arena_index as u64;
                     transition {
@@ -146,7 +150,8 @@ machine typed_domain_entry_cast(
         true -> false,
         false ->
             match tables.expressions.nodes[id - 1] {
-                |exprs|::ExpressionNode::Cast { expression } -> {
+                |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
+                    let expression: @|exprs|::TableCastExpression = @tables.expressions.cast_expressions[cast_slot as u64];
                     let entry: |semantics|::CastEntry = expression.form.entry;
                     |semantics|::cast_form_has_entry(expression.form) && entry.first && !entry.after_carrier && !entry.slice_element && entry.kind == |semantics|::CAST_ENTRY_ADD
                         && expression.semantic_domain.arguments.count == 0 && expression.target_type.generation == generation
@@ -363,7 +368,8 @@ machine collect(
             false,
         _ -> {
             match tables.expressions.nodes[id - 1] {
-                |exprs|::ExpressionNode::Cast { expression } -> {
+                |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
+                    let expression: @|exprs|::TableCastExpression = @tables.expressions.cast_expressions[cast_slot as u64];
                     let entry: |semantics|::CastEntry = expression.form.entry;
                     let target: u64 = expression.target_type.arena_index as u64;
                     let handle: u32 = domain_handle(source, @tables.type_references, resolved, expression.semantic_domain, carrier, typed);
@@ -438,7 +444,8 @@ machine publish(
                 id == 0 || id > table.nodes.length || id > typed.membership_domains.length || id > typed.expr_types.length -> false,
                 _ -> {
                     match table.nodes[id - 1] {
-                        |exprs|::ExpressionNode::Cast { expression } -> {
+                        |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < table.cast_expressions.length -> {
+                            let expression: @|exprs|::TableCastExpression = @table.cast_expressions[cast_slot as u64];
                             let target: u64 = expression.target_type.arena_index as u64;
                             match (site.atom_id as u64) < domains.length && land_target(typed, target, carrier) {
                                 false -> false,

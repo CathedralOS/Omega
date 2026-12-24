@@ -788,11 +788,13 @@ machine value_argument(
         },
         _ ->
             match tables.expressions.nodes[id - 1] {
-                |exprs|::ExpressionNode::Integer { value,.. } ->
-                    match |closed_extents|::unsigned_extent(value) {
-                        true -> |tside|::intern_u64_argument(@mutable typed.pool, value.magnitude),
+                |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < tables.expressions.integer_expressions.length -> {
+                    let entry: @|exprs|::TableIntegerExpression = @tables.expressions.integer_expressions[int_slot as u64];
+                    match |closed_extents|::unsigned_extent(entry.value) {
+                        true -> |tside|::intern_u64_argument(@mutable typed.pool, entry.value.magnitude),
                         false -> |tside|::TYPE_UNIT
-                    },
+                    }
+                },
                 _ -> |tside|::TYPE_UNIT
             }
     }
@@ -3366,7 +3368,8 @@ public machine type_mathematical_definition(
             _ -> {
                 let actual: u32 = match tables.expressions.nodes[index - 1] {
                     |exprs|::ExpressionNode::Boolean { .. } -> |tside|::TYPE_BOOL,
-                    |exprs|::ExpressionNode::Name { members, application,.. } -> {
+                    |exprs|::ExpressionNode::Name { members, extra } -> {
+                        let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                         let symbol: u32 = resolved.expr_syms[index - 1];
                         let slot: u64 = match symbol == 0 {
                             true -> resolved.symbol_parent.length,
@@ -3932,7 +3935,8 @@ machine constant_extent(
         true ->
             match tables.expressions.nodes[slot] {
                 |exprs|::ExpressionNode::Name { .. } -> read_name(tables, resolved, typed, root, ty, width, false),
-                |exprs|::ExpressionNode::Cast { expression } -> {
+                |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
+                    let expression: @|exprs|::TableCastExpression = @tables.expressions.cast_expressions[cast_slot as u64];
                     let target: u64 = (expression.target_type.arena_index as u64) -| 1;
                     transition expression.form.tag == |semantics|::CAST_FORM_VALUE && expression.target_type.arena_index > 0 && expression.target_type.generation == root.generation
                             && expression.value.generation == root.generation && target < tables.type_references.count && target < tables.type_references.nodes.length

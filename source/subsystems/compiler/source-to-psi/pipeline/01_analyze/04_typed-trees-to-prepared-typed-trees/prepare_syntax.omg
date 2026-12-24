@@ -2642,10 +2642,11 @@ machine forwarded_callback(
                 0,
             _ ->
                 match tables.expressions.nodes[slot - 1] {
-                    |exprs|::ExpressionNode::Call { value } -> {
+                    |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
+                        let value: @|exprs|::TableCallExpression = @tables.expressions.call_expressions[call_slot as u64];
                         let binder: u32 = name(tables, resolved, value.callee);
                         match |static_args|::caller_binder(resolved, owner, binder) && value.receiver.arena_index == 0 && value.evidence_arguments.count == 0
-                                && written_arguments(tables, @value).count == 0 && parameters(tables, resolved, owner, value.arguments, value.arguments.count) {
+                                && written_arguments(tables, value).count == 0 && parameters(tables, resolved, owner, value.arguments, value.arguments.count) {
                             true -> binder,
                             false -> 0
                         }
@@ -2807,12 +2808,14 @@ machine written_arguments(
         call.machine_arguments.count != 0 || head == 0 || head > tables.expressions.count || head > tables.expressions.nodes.length -> call.machine_arguments,
         _ ->
             match tables.expressions.nodes[head - 1] {
-                |exprs|::ExpressionNode::Name { application,.. } ->
+                |exprs|::ExpressionNode::Name { extra,.. } -> {
+                    let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                     match application.member.arena_index == 0 && application.lifetime_arguments.count == 0 && application.arguments.count != 0
                             && call.callee.generation == tables.text.sources[0].generation && application.arguments.start.generation == call.callee.generation {
                         true -> application.arguments,
                         false -> call.machine_arguments
-                    },
+                    }
+                },
                 _ -> call.machine_arguments
             }
     }
@@ -4049,7 +4052,10 @@ machine finish_prep_expr(
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 true -> {
                     let evaluated: |pside|::ConstValue = match tables.expressions.nodes[expr_slot] {
-                        |exprs|::ExpressionNode::Integer { value, digits,.. } ->
+                        |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < tables.expressions.integer_expressions.length -> {
+                            let entry: @|exprs|::TableIntegerExpression = @tables.expressions.integer_expressions[int_slot as u64];
+                            let value: |numbers|::IntegerLiteral = entry.value;
+                            let digits: |rel|::SyntaxSpan = entry.digits;
                             match {
                                 // Keep a runtime 128-bit literal in its source-backed form until
                                 // Stage 05 can read both words; fold const declarations with the
@@ -4078,10 +4084,12 @@ machine finish_prep_expr(
                                         prepared
                                     ),
                                 _ -> |pside|::const_uint(value.magnitude)
-                            },
+                            }
+                        },
                         |exprs|::ExpressionNode::Boolean { value } -> |pside|::const_bool(value),
                         |exprs|::ExpressionNode::Float { .. } -> |pside|::const_float(),
-                        |exprs|::ExpressionNode::StructLiteral { value } if constant_children(@tables.expressions, SPAN_FIELDS, value.fields, value.fields.count, prepared) -> {
+                        |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } if (lit_slot as u64) < tables.expressions.struct_literals.length && constant_children(@tables.expressions, SPAN_FIELDS, tables.expressions.struct_literals[lit_slot as u64].fields, tables.expressions.struct_literals[lit_slot as u64].fields.count, prepared) -> {
+                            let value: @|exprs|::TableStructLiteral = @tables.expressions.struct_literals[lit_slot as u64];
                             let owner: u32 = |tside|::type_data_a(@typed.pool, typed.expr_types[expr_slot]);
                             match require_const && owner != 0 && !|tside|::is_variant(typed, resolved.expr_syms[expr_slot]) && |pside|::get_sym_field_count(
                                     prepared,
@@ -4248,7 +4256,8 @@ machine finish_prep_expr(
                                 }
                             }
                         },
-                        |exprs|::ExpressionNode::Cast { expression } -> {
+                        |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
+                            let expression: @|exprs|::TableCastExpression = @tables.expressions.cast_expressions[cast_slot as u64];
                             let has_entry: bool8 = |semantics|::cast_form_has_entry(expression.form);
                             let adding: bool8 = has_entry && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD;
                             match !adding && !require_const && |pside|::get_expr_const_kind(prepared, expression.value.arena_index) == |pside|::CONST_NONE {
@@ -4269,7 +4278,7 @@ machine finish_prep_expr(
                                         false -> |pside|::get_expr_const(prepared, expression.value.arena_index)
                                     };
                                     match {
-                                        (adding && expression.semantic_domain.arguments.count > 0 && domain_has_facts && (!needs_proof || !valid_indexed_entry(tables, resolved, typed, prepared, domain, expression))) || (require_const && needs_proof) ->
+                                        (adding && expression.semantic_domain.arguments.count > 0 && domain_has_facts && (!needs_proof || !valid_indexed_entry(tables, resolved, typed, prepared, domain, $expression))) || (require_const && needs_proof) ->
                                             |pside|::record_refusal(
                                                 prepared,
                                                 |pside|::PREP_REFUSAL_DOMAIN_APPLICATION,
@@ -4308,7 +4317,8 @@ machine finish_prep_expr(
                                 }
                             }
                         },
-                        |exprs|::ExpressionNode::Membership { expression } -> {
+                        |exprs|::ExpressionNode::Membership { slot as mem_slot } if (mem_slot as u64) < tables.expressions.membership_expressions.length -> {
+                            let expression: @|exprs|::TableMembershipExpression = @tables.expressions.membership_expressions[mem_slot as u64];
                             let domain_sym: u32 = typed.membership_domains[expr_slot];
                             match domain_sym != |rside|::SYMBOL_NONE {
                                 true -> {
@@ -4331,7 +4341,8 @@ machine finish_prep_expr(
                             };
                             |pside|::const_none()
                         },
-                        |exprs|::ExpressionNode::Call { value } -> {
+                        |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
+                            let value: @|exprs|::TableCallExpression = @tables.expressions.call_expressions[call_slot as u64];
                             let span_start: u64 = expr_span_start(tables, expr_slot);
                             let span_end: u64 = expr_span_end(tables, expr_slot);
                             match {
@@ -4353,7 +4364,7 @@ machine finish_prep_expr(
                                             callee: value.callee,
                                             receiver: value.receiver,
                                             target_is_static: value.target_is_static,
-                                            machine_arguments: written_arguments(tables, @value),
+                                            machine_arguments: written_arguments(tables, value),
                                             arguments: value.arguments,
                                             arity: value.arguments.count,
                                             lifetime_count: value.lifetime_arguments.count,
@@ -4833,7 +4844,8 @@ machine expand_rank_input(
                         true -> push_work(WORK_EXPR_FINISH, handle, true, prepared),
                         false -> {}
                     },
-                |exprs|::ExpressionNode::Cast { expression } -> {
+                |exprs|::ExpressionNode::Cast { slot as cast_slot } -> {
+                    let expression: |exprs|::TableCastExpression = |exprs|::cast_at(@tables.expressions, cast_slot);
                     push_item(
                         |pside|::PreparedWorkItem {
                             kind: WORK_RANK_INPUT,
@@ -5187,10 +5199,12 @@ machine push_fast_body_expr(
                                 }
                             };
                         },
-                        |exprs|::ExpressionNode::Integer { value,.. } ->
-                            match !value.is_large && !value.negative && (!value.has_landing || fits_integer_suffix(value)) {
+                        |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+                            match (int_slot as u64) < tables.expressions.integer_expressions.length && !tables.expressions.integer_expressions[int_slot as u64].value.is_large
+                                    && !tables.expressions.integer_expressions[int_slot as u64].value.negative && (!tables.expressions.integer_expressions[int_slot as u64].value.has_landing
+                                    || fits_integer_suffix(tables.expressions.integer_expressions[int_slot as u64].value)) {
                                 true -> {
-                                    prepared.expr_const[expr_slot] = |pside|::const_uint(value.magnitude);
+                                    prepared.expr_const[expr_slot] = |pside|::const_uint(tables.expressions.integer_expressions[int_slot as u64].value.magnitude);
                                 },
                                 false -> push_work(WORK_EXPR_EXPAND, handle, false, prepared)
                             },
@@ -5252,10 +5266,12 @@ machine expand_expr_node_work(
     let fast_body: bool8 = !work.require_const && work.destination_symbol == 0u32;
     match tables.expressions.nodes[expr_slot] {
         |exprs|::ExpressionNode::Name { .. } -> expand_name_expr(tables, resolved, initializers, work, expr_slot, fast_body, prepared),
-        |exprs|::ExpressionNode::Integer { value,.. } ->
-            match fast_body && !value.is_large && !value.negative && (!value.has_landing || fits_integer_suffix(value)) {
+        |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+            match fast_body && (int_slot as u64) < tables.expressions.integer_expressions.length && !tables.expressions.integer_expressions[int_slot as u64].value.is_large
+                    && !tables.expressions.integer_expressions[int_slot as u64].value.negative && (!tables.expressions.integer_expressions[int_slot as u64].value.has_landing
+                    || fits_integer_suffix(tables.expressions.integer_expressions[int_slot as u64].value)) {
                 true -> {
-                    prepared.expr_const[expr_slot] = |pside|::const_uint(value.magnitude);
+                    prepared.expr_const[expr_slot] = |pside|::const_uint(tables.expressions.integer_expressions[int_slot as u64].value.magnitude);
                 },
                 false -> push_finish(work, prepared)
             },
@@ -5280,7 +5296,8 @@ machine expand_expr_node_work(
                 },
                 false -> push_finish(work, prepared)
             },
-        |exprs|::ExpressionNode::Member { value } -> {
+        |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
+            let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
             match fast_body {
                 true -> push_fast_body_expr(tables, resolved, value.receiver, prepared),
                 false -> {
@@ -5369,7 +5386,8 @@ machine expand_expr_node_work(
                 }
             };
         },
-        |exprs|::ExpressionNode::Cast { expression } -> {
+        |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
+            let expression: @|exprs|::TableCastExpression = @tables.expressions.cast_expressions[cast_slot as u64];
             let adding_entry: bool8 = |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD;
             match fast_body && !adding_entry {
                 true -> push_finish_fast(WORK_FINISH_CAST_FAST, work, expression.value.arena_index, 0u32, prepared),
@@ -5381,7 +5399,7 @@ machine expand_expr_node_work(
                 false -> {}
             };
             let operand: u64 = expression.value.arena_index as u64;
-            match integer_landing(typed, expr_slot, expression) && operand != 0 && operand <= typed.expr_types.length && typed.expr_types[operand - 1] == |tside|::TYPE_UNTYPED_INT
+            match integer_landing(typed, expr_slot, $expression) && operand != 0 && operand <= typed.expr_types.length && typed.expr_types[operand - 1] == |tside|::TYPE_UNTYPED_INT
                     && operand <= tables.expressions.nodes.length && tables.expressions.nodes[operand - 1] in |exprs|::ExpressionNode::Binary {
                 true -> |anonymous_arithmetic|::prepare(@tables.expressions, typed, expression.value, true, prepared),
                 false ->
@@ -5391,14 +5409,17 @@ machine expand_expr_node_work(
                     }
             };
         },
-        |exprs|::ExpressionNode::Call { value } -> expand_call_expr(caller, tables, resolved, typed, expr_slot, work, @value, prepared),
-        |exprs|::ExpressionNode::Membership { expression } -> {
+        |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length ->
+            expand_call_expr(caller, tables, resolved, typed, expr_slot, work, @tables.expressions.call_expressions[call_slot as u64], prepared),
+        |exprs|::ExpressionNode::Membership { slot as mem_slot } if (mem_slot as u64) < tables.expressions.membership_expressions.length -> {
+            let expression: @|exprs|::TableMembershipExpression = @tables.expressions.membership_expressions[mem_slot as u64];
             push_finish(work, prepared);
             let indices: |rel|::PageHandleSpan = expression.domain_arguments;
             push_domain_indices(tables, typed, indices.start.arena_index, indices.count, prepared);
             push_fast_body_expr(tables, resolved, expression.value, prepared);
         },
-        |exprs|::ExpressionNode::StructLiteral { value } -> {
+        |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } if (lit_slot as u64) < tables.expressions.struct_literals.length -> {
+            let value: @|exprs|::TableStructLiteral = @tables.expressions.struct_literals[lit_slot as u64];
             match fast_body && value.fields.count > 0u32 {
                 true -> push_finish_fast(WORK_FINISH_STRUCT_FAST, work, value.fields.start.arena_index, value.fields.count, prepared),
                 false -> push_finish(work, prepared)
@@ -6420,13 +6441,14 @@ machine prepare_proof_subjects(
                     false,
                 _ ->
                     match tables.expressions.nodes[index - 1] {
-                        |exprs|::ExpressionNode::Call { value as call } -> {
+                        |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
+                            let call: @|exprs|::TableCallExpression = @tables.expressions.call_expressions[call_slot as u64];
                             let used: u64 = tables.expressions.handle_count as u64;
                             transition {
                                 used > tables.expressions.expression_handles.length || (call.arguments.count > 0 && call.arguments.start.generation != value.generation) || call.receiver.arena_index != 0 || call.evidence_arguments.count != 0 || call.lifetime_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
                                     false,
                                 owner == first + (|builtin|::CORE_TYPE as u64) && identity.found && target == first +| identity.ordinal ->
-                                    subjects(tables, resolved, typed, value.generation, target, @call, prepared),
+                                    subjects(tables, resolved, typed, value.generation, target, call, prepared),
                                 owner == first + (|builtin|::CORE_STRICT as u64) && call.machine_arguments.count == 0 -> {
                                     push_span(SPAN_EXPRESSIONS, call.arguments, used, false, prepared);
                                     true

@@ -223,7 +223,8 @@ public machine install(
         transition index < limit {
             true -> {
                 let keep_going: bool8 = match table.nodes[index] {
-                    |values|::ExpressionNode::Name { members, application,.. } -> {
+                    |values|::ExpressionNode::Name { members, extra } -> {
+                        let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
                         let include_last: bool8 = |values|::has_application(application) || application.member.arena_index != 0;
                         match members.count > 1u32 || (members.count == 1u32 && include_last) {
                             true -> {
@@ -233,7 +234,11 @@ public machine install(
                             false -> true
                         }
                     },
-                    |values|::ExpressionNode::Integer { value, digits, spelling_end } -> {
+                    |values|::ExpressionNode::Integer { slot as int_slot } -> {
+                        let entry: |values|::TableIntegerExpression = |values|::integer_at(table, int_slot);
+                        let value: |numbers|::IntegerLiteral = entry.value;
+                        let digits: |rel|::SyntaxSpan = entry.digits;
+                        let spelling_end: u64 = entry.spelling_end;
                         let suffix: u64 = digits.end;
                         match value.has_landing && value.landing.landed_type.kind == |numbers|::LANDED_FIXED && suffix < spelling_end && spelling_end <= source.length {
                             true -> {
@@ -347,11 +352,13 @@ public machine literal_application(
                             true -> {
                                 let literal: |values|::ExpressionNode = tables.expressions.nodes[slot - 1];
                                 match literal {
-                                    |values|::ExpressionNode::Integer { value,.. } ->
+                                    |values|::ExpressionNode::Integer { slot as int_slot } -> {
+                                        let value: |numbers|::IntegerLiteral = |values|::integer_at(@tables.expressions, int_slot).value;
                                         match value.has_landing {
                                             true -> 0,
                                             false -> |numbers|::int_lit_value_u64(value).value
-                                        },
+                                        }
+                                    },
                                     _ -> 0
                                 }
                             }

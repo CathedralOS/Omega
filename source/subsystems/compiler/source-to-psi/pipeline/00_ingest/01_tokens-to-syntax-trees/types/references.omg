@@ -546,8 +546,8 @@ machine classify_argument(
                 index == 0 || index > table.nodes.length || (next != GREATER && next != |input|::PUNCT_COMMA) -> ArgumentResult::Rejected,
                 _ -> {
                     transition table.nodes[index - 1] {
-                        |values|::ExpressionNode::Name { application,.. } -> {
-                            transition |values|::has_application(application) {
+                        |values|::ExpressionNode::Name { extra,.. } -> {
+                            transition extra > 0u32 && |values|::has_application(|values|::name_application(table, extra)) {
                                 true -> ArgumentResult::Applied { handle: handle, rest: rest },
                                 false -> ArgumentResult::Name { rest: rest }
                             }
@@ -1053,13 +1053,22 @@ machine fixed_array(
                     next.constant_position = cursor.constant_position;
                     let node: |values|::ExpressionNode = tables.expressions.nodes[index - 1];
                     transition node {
-                        |values|::ExpressionNode::Name { name, application,.. } -> {
-                            transition |values|::has_application(application) {
+                        |values|::ExpressionNode::Name { members, extra } -> {
+                            transition extra > 0u32 && |values|::has_application(|values|::name_application(@tables.expressions, extra)) {
                                 true -> array_expression(stack, @mutable tables.type_references, element, handle, next),
-                                false -> emit_array(stack, element, |types|::FixedArrayLength::ConstParameter { name: name }, next)
+                                false ->
+                                    emit_array(
+                                        stack,
+                                        element,
+                                        |types|::FixedArrayLength::ConstParameter {
+                                            name: |values|::name_identifier(@tables.expressions, members, extra)
+                                        },
+                                        next
+                                    )
                             }
                         },
-                        |values|::ExpressionNode::Integer { value, digits,.. } -> {
+                        |values|::ExpressionNode::Integer { slot } -> {
+                            let value: |numbers|::IntegerLiteral = |values|::integer_at(@tables.expressions, slot).value;
                             transition value.radix == |numbers|::RADIX_DECIMAL && !value.is_large && !value.negative {
                                 true -> emit_array(stack, element, |types|::FixedArrayLength::Literal { value: value.magnitude }, next),
                                 false -> array_expression(stack, @mutable tables.type_references, element, handle, next)
@@ -2156,8 +2165,12 @@ machine finish_call_value(
                     Step::Stop { result: TypeResult::Incomplete },
                 _ -> {
                     transition tables.expressions.nodes[index - 1] {
-                        |values|::ExpressionNode::Integer { value, digits,.. } -> {
-                            let argument: |values|::StaticMachineArgument = |values|::StaticMachineArgument::ConstLiteral { value: value, digits: digits };
+                        |values|::ExpressionNode::Integer { slot } -> {
+                            let entry: |values|::TableIntegerExpression = |values|::integer_at(@tables.expressions, slot);
+                            let argument: |values|::StaticMachineArgument = |values|::StaticMachineArgument::ConstLiteral {
+                                value: entry.value,
+                                digits: entry.digits
+                            };
                             transition stack.frames[depth - 1] {
                                 TypeFrame::StaticType { base,.. } -> {
                                     let target: StaticTarget = stack.static_targets[depth - 1];

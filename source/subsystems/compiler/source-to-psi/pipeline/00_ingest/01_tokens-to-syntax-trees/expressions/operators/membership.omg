@@ -108,7 +108,7 @@ public machine publish(
                     },
                 _ -> |rel|::SyntaxSourceSpan { .. }
             };
-            let right: |rel|::PageHandle = |values|::insert(table, generation, location, |values|::ExpressionNode::Membership { expression: test.node });
+            let right: |rel|::PageHandle = |values|::insert_membership(table, generation, location, test.node);
             let value: |rel|::PageHandle = match right.arena_index == 0 || (test.connector in |patterns|::MembershipConnector::None) {
                 true -> right,
                 false -> {

@@ -39,7 +39,11 @@ public machine mark(
                 match slot_1 > 0u64 && slot_1 <= table.count && slot_1 <= table.nodes.length {
                     true ->
                         match table.nodes[slot_1 - 1u64] {
-                            |values|::ExpressionNode::Call { value } -> mark_call(source, table, value, rows),
+                            |values|::ExpressionNode::Call { slot } ->
+                                match (slot as u64) < table.call_expressions.length {
+                                    true -> mark_call(source, table, table.call_expressions[slot as u64], rows),
+                                    false -> {}
+                                },
                             _ -> {}
                         },
                     false -> {}
@@ -62,7 +66,11 @@ public machine mark(
             true -> {
                 let node: |values|::ExpressionNode = table.nodes[remaining - 1];
                 match node {
-                    |values|::ExpressionNode::Call { value } -> mark_call(source, table, value, rows),
+                    |values|::ExpressionNode::Call { slot } ->
+                        match (slot as u64) < table.call_expressions.length {
+                            true -> mark_call(source, table, table.call_expressions[slot as u64], rows),
+                            false -> {}
+                        },
                     _ -> {}
                 };
                 visit(source, table, rows, remaining - 1)
@@ -90,10 +98,18 @@ machine mark_call(
             let operation: |ops|::BuildOperationResult = |ops|::build_op_from_call_target(@source[span.start..span.end]);
             let tests: bool8 = |ops|::build_op_uses_tests_facet(operation.op);
             let receiver: bool8 = match table.nodes[at - 1] {
-                |values|::ExpressionNode::Member { value } -> tests && call.arguments.count == 0 && |roots|::named(source, value.member, "tests"),
-                |values|::ExpressionNode::Name { name, members, application } ->
-                    !tests && call.target_is_static && members.count == 1 && !|values|::has_application(application) && application.member.arena_index == 0
-                        && |roots|::named(source, name, "Build"),
+                |values|::ExpressionNode::Member { slot } ->
+                    tests && call.arguments.count == 0 && (slot as u64) < table.member_expressions.length && |roots|::named(
+                        source,
+                        table.member_expressions[slot as u64].member,
+                        "tests"
+                    ),
+                |values|::ExpressionNode::Name { members, extra } ->
+                    !tests && call.target_is_static && members.count == 1 && extra == 0u32 && |roots|::named(
+                        source,
+                        |values|::name_identifier(table, members, extra),
+                        "Build"
+                    ),
                 _ -> false
             };
             match operation.found && receiver {
