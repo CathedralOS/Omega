@@ -1,7 +1,7 @@
 // Test-only schema and calling policy shared by codec and saved-application tests.
 use {psi_publication_records}/published_entry.omg as publication;
 use publication/canonical_publish.omg as canon;
-use publication/sections/program_interfaces.omg as interfaces;
+use publication/sections/entries/program_interfaces.omg as interfaces;
 use publication/providers/calling_policy_requests.omg as policies;
 use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;

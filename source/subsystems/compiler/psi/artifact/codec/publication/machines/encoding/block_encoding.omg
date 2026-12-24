@@ -1,4 +1,4 @@
-use publication/machines/recursive_calls.omg;
+use publication/machines/graph/recursive_calls.omg;
 use {wire}/codec_bytes.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
@@ -7,11 +7,11 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
 use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
 use publication/canonical_publish.omg as canon;
-use publication/machines/machine_graph.omg;
-use publication/machines/operand_paths.omg;
-use publication/machines/operation_encoding.omg;
-use publication/sections/publication_lists.omg;
-use publication/machines/structural_arguments.omg;
+use publication/machines/graph/machine_graph.omg;
+use publication/machines/encoding/operand_paths.omg;
+use publication/machines/encoding/operation_encoding.omg;
+use publication/sections/tables/publication_lists.omg;
+use publication/machines/checks/structural_arguments.omg;
 
 // Declaration order follows machines, then checked boundaries. IDs
 // can be sparse and not every boundary supplies a proof declaration.

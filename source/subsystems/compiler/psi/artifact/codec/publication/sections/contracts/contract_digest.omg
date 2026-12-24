@@ -1,6 +1,6 @@
 use {psi_types_portable_propositions}/integer_comparisons.omg as comparison;
 use integer_evidence.omg as evidence;
-use publication/sections/side_table_contract.omg as side_table;
+use publication/sections/contracts/side_table_contract.omg as side_table;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
 use {psi_callable_encoding}/contracts.omg as contract;
@@ -13,8 +13,8 @@ use {psi_wire_block_wire}/block_wire.omg as bwire;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
 use publication/canonical_publish.omg as canon;
 use publication/identities/identity_table.omg;
-use publication/machines/machine_graph.omg;
-use publication/sections/publication_lists.omg;
+use publication/machines/graph/machine_graph.omg;
+use publication/sections/tables/publication_lists.omg;
 
 // Rust's inferred_published_write_frames retains the conservative
 // ceiling for trapping integers and opaque boundary calls. The wire

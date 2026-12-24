@@ -1,13 +1,13 @@
 use {wire}/codec_bytes.omg;
-use publication/sections/program_interfaces.omg as interfaces;
+use publication/sections/entries/program_interfaces.omg as interfaces;
 use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
 use {psi_callable_encoding}/contracts.omg as contract;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use publication/canonical_publish.omg as canon;
-use publication/sections/contract_digest.omg;
-use publication/machines/machine_graph.omg;
-use publication/sections/publication_lists.omg;
+use publication/sections/contracts/contract_digest.omg;
+use publication/machines/graph/machine_graph.omg;
+use publication/sections/tables/publication_lists.omg;
 
 // Machines form the proof-plan prefix. A checked boundary contributes
 // a declaration and a callable header, but never a body or plan entry.

@@ -6,7 +6,7 @@ use {psi_declaration_encoding}/wire.omg as decl_wire;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as sreach;
 use publication/canonical_publish.omg as canon;
-use publication/sections/publication_lists.omg;
+use publication/sections/tables/publication_lists.omg;
 
 machine write_services(
     input: @|canon|::CanonicalPublishInput,

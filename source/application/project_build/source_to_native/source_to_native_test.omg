@@ -14,7 +14,7 @@ use {psi_artifact_codec}/inspection/inspection_records.omg as records;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publisher;
-use {psi_artifact_codec}/publication/sections/entry_signatures.omg as signatures;
+use {psi_artifact_codec}/publication/sections/entries/entry_signatures.omg as signatures;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as service_wire;
 use {compiler_facade_installed_entry}/entry_candidates.omg as installed;
 use {psi_artifact_codec}/tests/fixtures/entry/program.omg as entry_fixture;

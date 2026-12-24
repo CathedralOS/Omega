@@ -1,7 +1,7 @@
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
 use publication/canonical_publish.omg as canon;
-use publication/machines/machine_graph.omg;
+use publication/machines/graph/machine_graph.omg;
 
 machine find_machine_block_by_id(
     input: @|canon|::CanonicalPublishInput,

@@ -3,10 +3,10 @@ use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use publication/canonical_publish.omg as canon;
-use publication/sections/contract_checks.omg;
-use publication/machines/machine_graph.omg;
-use publication/machines/rank_checks.omg;
-use publication/machines/structural_checks.omg;
+use publication/sections/contracts/contract_checks.omg;
+use publication/machines/graph/machine_graph.omg;
+use publication/machines/checks/rank_checks.omg;
+use publication/machines/checks/structural_checks.omg;
 
 machine validate_machine_effects_and_ranks(
     input: @|canon|::CanonicalPublishInput,
