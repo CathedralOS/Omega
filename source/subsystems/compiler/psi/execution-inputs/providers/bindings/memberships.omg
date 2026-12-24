@@ -110,7 +110,7 @@ machine clear_u8_slice(
             buf[i] = 0u8;
             clear_u8_slice(buf, i + 1u64, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -141,12 +141,12 @@ machine find_required_domain_slice(
                     true ->
                         match seen {
                             true -> FindResult { found: true, ambiguous: true, index: found_idx },
-                            _ -> scan(domains, count, carrier, semantic_domain, i + 1u64, true, i)
+                            false -> scan(domains, count, carrier, semantic_domain, i + 1u64, true, i)
                         },
-                    _ -> scan(domains, count, carrier, semantic_domain, i + 1u64, seen, found_idx)
+                    false -> scan(domains, count, carrier, semantic_domain, i + 1u64, seen, found_idx)
                 }
             },
-            _ -> FindResult { found: seen, ambiguous: false, index: found_idx }
+            false -> FindResult { found: seen, ambiguous: false, index: found_idx }
         }
     }
 }
@@ -170,7 +170,7 @@ public machine has_valid_required_closure_slice(
     let root: StructuralDomainEntry = domains[root_idx];
     match !root.has_required_memberships || root.required_count > MAX_REQUIRED_PARENTS {
         true -> false,
-        _ -> {
+        false -> {
             clear_u8_slice(visited, 0u64, domain_count);
             visited[root_idx] = 1u8;
             stack_idx[0u64] = root_idx;
@@ -199,20 +199,20 @@ public machine has_valid_required_closure_slice(
             true ->
                 match steps_remaining == 0u64 {
                     true -> false,
-                    _ -> {
+                    false -> {
                         let frame: u64 = top - 1u64;
                         let cur: u64 = stack_idx[frame];
                         let p: u64 = stack_child[frame];
                         match cur < domain_count {
                             false -> false,
-                            _ -> {
+                            true -> {
                                 let row: StructuralDomainEntry = domains[cur];
                                 match p >= row.required_count || p >= MAX_REQUIRED_PARENTS {
                                     true -> {
                                         visited[cur] = 2u8;
                                         dfs_loop(domains, domain_count, visited, stack_idx, stack_child, frame, steps_remaining - 1u64)
                                     },
-                                    _ -> {
+                                    false -> {
                                         stack_child[frame] = p + 1u64;
                                         let parent: FindResult = find_required_domain_slice(
                                             domains,
@@ -222,7 +222,7 @@ public machine has_valid_required_closure_slice(
                                         );
                                         match parent.found && !parent.ambiguous && parent.index < domain_count {
                                             false -> false,
-                                            _ -> {
+                                            true -> {
                                                 let state: u8 = visited[parent.index];
                                                 match state {
                                                     2u8 -> dfs_loop(domains, domain_count, visited, stack_idx, stack_child, top, steps_remaining - 1u64),
@@ -232,7 +232,7 @@ public machine has_valid_required_closure_slice(
                                                         match !prow.has_required_memberships || prow.required_count > MAX_REQUIRED_PARENTS || top >= stack_idx.length
                                                                 || top >= stack_child.length {
                                                             true -> false,
-                                                            _ -> {
+                                                            false -> {
                                                                 visited[parent.index] = 1u8;
                                                                 stack_idx[top] = parent.index;
                                                                 stack_child[top] = 0u64;
@@ -257,7 +257,7 @@ public machine has_valid_required_closure_slice(
                         }
                     }
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -268,7 +268,7 @@ machine route_is_valid(
 ) -> bool8 {
     match route.declaration_is_invocation_local || route.route_is_invocation_local {
         true -> false,
-        _ ->
+        false ->
             |prov|::identity_tables_same_nonempty(ids, route.declaration_identity, ids, route.declaration_identity) && |prov|::identity_tables_same_nonempty(
                 ids,
                 route.route_identity,
@@ -302,13 +302,13 @@ machine same_establishment_routes(
 ) -> bool8 {
     match source.has_establishment_routes != target.has_establishment_routes {
         true -> false,
-        _ ->
+        false ->
             match !source.has_establishment_routes {
                 true -> true,
-                _ ->
+                false ->
                     match source.route_count != target.route_count || source.route_count > MAX_ROUTES {
                         true -> false,
-                        _ -> {
+                        false -> {
                             mutable used: [bool8; 4];
                             match_routes(left_ids, source, right_ids, target, @mutable used[..], 0u64)
                         }
@@ -331,14 +331,14 @@ machine same_establishment_routes(
                 let s_route: EstablishmentRouteEntry = source.routes[i];
                 match route_is_valid(left_ids, s_route) {
                     false -> false,
-                    _ ->
+                    true ->
                         match find_and_mark(left_ids, s_route, right_ids, target, used, 0u64) {
                             false -> false,
-                            _ -> match_routes(left_ids, source, right_ids, target, used, i + 1u64)
+                            true -> match_routes(left_ids, source, right_ids, target, used, i + 1u64)
                         }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -360,10 +360,10 @@ machine same_establishment_routes(
                         used[j] = true;
                         true
                     },
-                    _ -> find_and_mark(left_ids, s_route, right_ids, target, used, j + 1u64)
+                    false -> find_and_mark(left_ids, s_route, right_ids, target, used, j + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -381,7 +381,7 @@ public machine same_domain_definition_slice(
         && source.has_content_projection == target.has_content_projection && (!source.has_content_projection || source.content_projection_hash == target.content_projection_hash);
     match !basic_ok {
         true -> false,
-        _ -> {
+        false -> {
             let names_ok: bool8 = |prov|::identity_tables_same_nonempty(left_ids, source.identity, right_ids, target.identity) && |prov|::identity_tables_same_nonempty(
                 left_ids,
                 source.carrier_identity,
@@ -390,7 +390,7 @@ public machine same_domain_definition_slice(
             );
             match !names_ok {
                 true -> false,
-                _ -> same_establishment_routes(left_ids, source, right_ids, target)
+                false -> same_establishment_routes(left_ids, source, right_ids, target)
             }
         }
     }
@@ -428,7 +428,7 @@ public machine same_domain_slice(
     let t_root: StructuralDomainEntry = right_domains[target_idx];
     match !same_domain_definition_slice(left_ids, s_root, right_ids, t_root) {
         true -> false,
-        _ ->
+        false ->
             match !has_valid_required_closure_slice(left_domains, left_count, source_idx, visited_scratch, stack_idx_scratch, stack_child_scratch, max_steps)
                     || !has_valid_required_closure_slice(
                     right_domains,
@@ -440,7 +440,7 @@ public machine same_domain_slice(
                     max_steps
                 ) {
                 true -> false,
-                _ -> {
+                false -> {
                     pending_scratch[0u64] = IndexPair { source_idx: source_idx, target_idx: target_idx };
                     work_loop(left_ids, left_domains, left_count, right_ids, right_domains, right_count, pending_scratch, 1u64, paired_scratch, 0u64, max_steps)
                 }
@@ -465,15 +465,15 @@ public machine same_domain_slice(
                     true ->
                         match p.source_id != s_id || p.target_id != t_id {
                             true -> 2u8,
-                            _ -> pair_status(paired, paired_count, s_id, t_id, i + 1u64, true)
+                            false -> pair_status(paired, paired_count, s_id, t_id, i + 1u64, true)
                         },
-                    _ -> pair_status(paired, paired_count, s_id, t_id, i + 1u64, found_exact)
+                    false -> pair_status(paired, paired_count, s_id, t_id, i + 1u64, found_exact)
                 }
             },
-            _ ->
+            false ->
                 match found_exact {
                     true -> 1u8,
-                    _ -> 0u8
+                    false -> 0u8
                 }
         }
     }
@@ -502,7 +502,7 @@ public machine same_domain_slice(
                             true ->
                                 match seen {
                                     true -> FindResult { found: true, ambiguous: true, index: found_idx },
-                                    _ ->
+                                    false ->
                                         find_matching_target_parent(
                                             left_ids,
                                             source_parent,
@@ -515,13 +515,14 @@ public machine same_domain_slice(
                                             cand.index
                                         )
                                 },
-                            _ -> find_matching_target_parent(left_ids, source_parent, right_ids, right_domains, right_count, target, j + 1u64, seen, found_idx)
+                            false ->
+                                find_matching_target_parent(left_ids, source_parent, right_ids, right_domains, right_count, target, j + 1u64, seen, found_idx)
                         }
                     },
-                    _ -> find_matching_target_parent(left_ids, source_parent, right_ids, right_domains, right_count, target, j + 1u64, seen, found_idx)
+                    false -> find_matching_target_parent(left_ids, source_parent, right_ids, right_domains, right_count, target, j + 1u64, seen, found_idx)
                 }
             },
-            _ -> FindResult { found: seen, ambiguous: false, index: found_idx }
+            false -> FindResult { found: seen, ambiguous: false, index: found_idx }
         }
     }
 
@@ -550,7 +551,7 @@ public machine same_domain_slice(
                 let sp: FindResult = find_required_domain_slice(left_domains, left_count, source.carrier, source.required_semantic_domains[p]);
                 match sp.found && !sp.ambiguous && sp.index < left_count {
                     false -> PushParentsResult { ok: false, count: pending_count },
-                    _ -> {
+                    true -> {
                         let source_parent: StructuralDomainEntry = left_domains[sp.index];
                         let tp: FindResult = find_matching_target_parent(
                             left_ids,
@@ -565,7 +566,7 @@ public machine same_domain_slice(
                         );
                         match tp.found && !tp.ambiguous && tp.index < right_count && pending_count < pending.length {
                             false -> PushParentsResult { ok: false, count: pending_count },
-                            _ -> {
+                            true -> {
                                 pending[pending_count] = IndexPair { source_idx: sp.index, target_idx: tp.index };
                                 push_parents(
                                     left_ids,
@@ -585,7 +586,7 @@ public machine same_domain_slice(
                     }
                 }
             },
-            _ -> PushParentsResult { ok: true, count: pending_count }
+            false -> PushParentsResult { ok: true, count: pending_count }
         }
     }
 
@@ -608,18 +609,18 @@ public machine same_domain_slice(
             true ->
                 match steps_remaining == 0u64 {
                     true -> false,
-                    _ -> {
+                    false -> {
                         let next_pending: u64 = pending_count - 1u64;
                         let item: IndexPair = pending[next_pending];
                         match item.source_idx < left_count && item.target_idx < right_count {
                             false -> false,
-                            _ -> {
+                            true -> {
                                 let s: StructuralDomainEntry = left_domains[item.source_idx];
                                 let t: StructuralDomainEntry = right_domains[item.target_idx];
                                 let status: u8 = pair_status(@paired[..], paired_count, s.id, t.id, 0u64, false);
                                 match status == 2u8 {
                                     true -> false,
-                                    _ ->
+                                    false ->
                                         match status == 1u8 {
                                             true ->
                                                 work_loop(
@@ -635,7 +636,7 @@ public machine same_domain_slice(
                                                     paired_count,
                                                     steps_remaining - 1u64
                                                 ),
-                                            _ ->
+                                            false ->
                                                 match same_domain_definition_slice(left_ids, s, right_ids, t) && s.has_required_memberships && t.has_required_memberships
                                                         && paired_count < paired.length {
                                                     false -> false,
@@ -659,7 +660,7 @@ public machine same_domain_slice(
                                                                 );
                                                                 match !pushed.ok || pushed.count > pending.length {
                                                                     true -> false,
-                                                                    _ ->
+                                                                    false ->
                                                                         work_loop(
                                                                             left_ids,
                                                                             left_domains,
@@ -684,7 +685,7 @@ public machine same_domain_slice(
                         }
                     }
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -742,21 +743,21 @@ public machine admit_memberships_slice(
             );
             match res.status != MEM_OK {
                 true -> res,
-                _ ->
+                false ->
                     match source_required.length == 0u64 && target_required.length == 0u64 {
                         true -> res,
-                        _ -> {
+                        false -> {
                             let mapped_ok: bool8 = map_required(source_required, @dst[0u64..res.binding_count], mapped_scratch, 0u64);
                             match !mapped_ok {
                                 true -> AdmitMembershipsResult { status: MEM_ERR_THEORIES_DIFFER, binding_count: 0u64 },
-                                _ -> {
+                                false -> {
                                     match source_required.length > 1u64 && !is_sorted_u32(@mapped_scratch[..], source_required.length, 1u64) {
                                         true -> sort_u32_heapsort(mapped_scratch, source_required.length),
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     match u32_slices_equal(@mapped_scratch[0u64..source_required.length], target_required, 0u64) {
                                         true -> res,
-                                        _ -> AdmitMembershipsResult { status: MEM_ERR_REQUIREMENTS_DIFFER, binding_count: 0u64 }
+                                        false -> AdmitMembershipsResult { status: MEM_ERR_REQUIREMENTS_DIFFER, binding_count: 0u64 }
                                     }
                                 }
                             }
@@ -819,7 +820,7 @@ public machine admit_memberships_slice(
                     true ->
                         match seen {
                             true -> FindResult { found: true, ambiguous: true, index: found_idx },
-                            _ ->
+                            false ->
                                 find_target_match(
                                     source_ids,
                                     source_domains,
@@ -840,7 +841,7 @@ public machine admit_memberships_slice(
                                     j
                                 )
                         },
-                    _ ->
+                    false ->
                         find_target_match(
                             source_ids,
                             source_domains,
@@ -862,7 +863,7 @@ public machine admit_memberships_slice(
                         )
                 }
             },
-            _ -> FindResult { found: seen, ambiguous: false, index: found_idx }
+            false -> FindResult { found: seen, ambiguous: false, index: found_idx }
         }
     }
 
@@ -924,7 +925,7 @@ public machine admit_memberships_slice(
                             i + 1u64,
                             written
                         ),
-                    _ -> {
+                    true -> {
                         let m: FindResult = find_target_match(
                             source_ids,
                             source_domains,
@@ -946,12 +947,12 @@ public machine admit_memberships_slice(
                         );
                         match m.ambiguous {
                             true -> AdmitMembershipsResult { status: MEM_ERR_AMBIGUOUS_THEORY, binding_count: 0u64 },
-                            _ ->
+                            false ->
                                 match m.found && m.index < dst_count {
                                     true ->
                                         match written < dst.length {
                                             false -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 },
-                                            _ -> {
+                                            true -> {
                                                 dst[written] = |comp|::MembershipMapEntry {
                                                     input_index: input_index,
                                                     source_domain: src_row.id,
@@ -979,7 +980,7 @@ public machine admit_memberships_slice(
                                                 )
                                             }
                                         },
-                                    _ ->
+                                    false ->
                                         collect_bindings(
                                             source_ids,
                                             source_domains,
@@ -1005,7 +1006,7 @@ public machine admit_memberships_slice(
                     }
                 }
             },
-            _ -> AdmitMembershipsResult { status: MEM_OK, binding_count: written }
+            false -> AdmitMembershipsResult { status: MEM_OK, binding_count: written }
         }
     }
 
@@ -1020,9 +1021,9 @@ public machine admit_memberships_slice(
             true ->
                 match bindings[i].source_domain == source_domain {
                     true -> |comp|::OptDomainId { found: true, domain: bindings[i].target_domain },
-                    _ -> lookup_binding(bindings, source_domain, i + 1u64)
+                    false -> lookup_binding(bindings, source_domain, i + 1u64)
                 },
-            _ -> |comp|::OptDomainId { found: false, domain: 0u32 }
+            false -> |comp|::OptDomainId { found: false, domain: 0u32 }
         }
     }
 
@@ -1039,13 +1040,13 @@ public machine admit_memberships_slice(
                 let hit: |comp|::OptDomainId = lookup_binding(bindings, source_required[i], 0u64);
                 match !hit.found {
                     true -> false,
-                    _ -> {
+                    false -> {
                         mapped[i] = hit.domain;
                         map_required(source_required, bindings, mapped, i + 1u64)
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1060,9 +1061,9 @@ public machine admit_memberships_slice(
             true ->
                 match xs[i - 1u64] > xs[i] {
                     true -> false,
-                    _ -> is_sorted_u32(xs, n, i + 1u64)
+                    false -> is_sorted_u32(xs, n, i + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1163,14 +1164,14 @@ public machine admit_memberships_slice(
         terminates by a.length - i {
         match a.length != b.length {
             true -> false,
-            _ -> {
+            false -> {
                 transition i < a.length {
                     true ->
                         match a[i] == b[i] {
                             true -> u32_slices_equal(a, b, i + 1u64),
-                            _ -> false
+                            false -> false
                         },
-                    _ -> true
+                    false -> true
                 }
             }
         }
@@ -1199,7 +1200,7 @@ public machine admit_input_memberships_slice(
 ) -> AdmitMembershipsResult {
     match required_params.length != supplied_params.length {
         true -> AdmitMembershipsResult { status: MEM_ERR_INPUT_ARITY_MISMATCH, binding_count: 0u64 },
-        _ ->
+        false ->
             loop_params(
                 receiver_ids,
                 receiver_domains,
@@ -1283,7 +1284,7 @@ public machine admit_input_memberships_slice(
                         );
                         match step.status != MEM_OK {
                             true -> step,
-                            _ ->
+                            false ->
                                 match step.binding_count <= out.length - total {
                                     true ->
                                         loop_params(
@@ -1308,13 +1309,13 @@ public machine admit_input_memberships_slice(
                                             idx + 1u64,
                                             total + step.binding_count
                                         ),
-                                    _ -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 }
+                                    false -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 }
                                 }
                         }
                     }
                 }
             },
-            _ -> AdmitMembershipsResult { status: MEM_OK, binding_count: total }
+            false -> AdmitMembershipsResult { status: MEM_OK, binding_count: total }
         }
     }
 }
@@ -1341,10 +1342,10 @@ public machine admit_result_memberships_slice(
 ) -> AdmitMembershipsResult {
     match supplied.kind == RESULT_UNIT && required.kind == RESULT_UNIT {
         true -> AdmitMembershipsResult { status: MEM_OK, binding_count: 0u64 },
-        _ ->
+        false ->
             match supplied.kind == RESULT_SCALAR && required.kind == RESULT_SCALAR && supplied.scalar_contract_hash == required.scalar_contract_hash {
                 true -> AdmitMembershipsResult { status: MEM_OK, binding_count: 0u64 },
-                _ ->
+                false ->
                     match supplied.kind == RESULT_STRUCTURAL && required.kind == RESULT_STRUCTURAL {
                         true ->
                             match supplied.has_projected_qualifications || required.has_projected_qualifications {
@@ -1352,7 +1353,7 @@ public machine admit_result_memberships_slice(
                                         status: MEM_ERR_PROJECTED_RESULT_TRANSFER,
                                         binding_count: 0u64
                                     },
-                                _ ->
+                                false ->
                                     match supplied.qualification_start > supplied_quals.length || supplied.qualification_len > supplied_quals.length - supplied.qualification_start
                                             || required.qualification_start > required_quals.length || required.qualification_len > required_quals.length - required.qualification_start {
                                         true -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 },
@@ -1384,7 +1385,7 @@ public machine admit_result_memberships_slice(
                                         }
                                     }
                             },
-                        _ -> AdmitMembershipsResult { status: MEM_ERR_RESULT_KIND_MISMATCH, binding_count: 0u64 }
+                        false -> AdmitMembershipsResult { status: MEM_ERR_RESULT_KIND_MISMATCH, binding_count: 0u64 }
                     }
             }
     }

@@ -66,13 +66,13 @@ machine validate_init_inputs(
 ) -> u8 {
     match (has_target && artifact_hash != target_terminal_hash) || custody_hash != provider_custody_hash {
         true -> OBS_ERR_ARTIFACT_MISMATCH,
-        _ ->
+        false ->
             match has_folded_target && (!has_target || target_hash != folded_target_hash || !provider_folded_has_target || provider_folded_target_hash != folded_target_hash) {
                 true -> OBS_ERR_FOLDED_TARGET_MISMATCH,
-                _ ->
+                false ->
                     match has_target != has_target_layout {
                         true -> OBS_ERR_LAYOUT_DISAGREE,
-                        _ -> OBS_OK
+                        false -> OBS_OK
                     }
             }
     }
@@ -113,10 +113,10 @@ public machine init_observations(
     );
     match check_status != OBS_OK {
         true -> check_status,
-        _ ->
+        false ->
             match app_count > out_apps.length || app_count > out_inherited_has_value.length || app_count > out_inherited_value.length || app_count > out_reexecuted.length {
                 true -> OBS_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     out_header.artifact_hash = artifact_hash;
                     out_header.custody_hash = custody_hash;
                     out_header.has_target = has_target;
@@ -164,7 +164,7 @@ public machine init_observations(
                 out_reexecuted[app_index] = false;
                 clear_apps(out_apps, out_inherited_has_value, out_inherited_value, out_reexecuted, app_count, app_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -180,10 +180,10 @@ public machine configure_entry_result_span(
 ) -> u8 {
     match app_idx < apps.length {
         false -> OBS_ERR_UNKNOWN_APPLICATION,
-        _ ->
+        true ->
             match result_start > pool_len || result_cap > pool_len - result_start {
                 true -> OBS_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     apps[app_idx].result_start = result_start;
                     apps[app_idx].result_cap = result_cap;
                     apps[app_idx].result_count = 0u64;
@@ -204,10 +204,10 @@ public machine configure_uniform_entry_result_spans(
 ) -> u8 {
     match app_count > apps.length {
         true -> OBS_ERR_CAPACITY,
-        _ ->
+        false ->
             match can_fit(app_count, per_app_cap, pool_len, 0u64, 0u64) {
                 false -> OBS_ERR_CAPACITY,
-                _ -> {
+                true -> {
                     assign_spans(apps, app_count, per_app_cap, pool_len, 0u64, 0u64);
                     OBS_OK
                 }
@@ -227,9 +227,9 @@ public machine configure_uniform_entry_result_spans(
             true ->
                 match per_app_cap > pool_len - cursor {
                     true -> false,
-                    _ -> can_fit(app_count, per_app_cap, pool_len, app_index + 1u64, cursor + per_app_cap)
+                    false -> can_fit(app_count, per_app_cap, pool_len, app_index + 1u64, cursor + per_app_cap)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -252,9 +252,9 @@ public machine configure_uniform_entry_result_spans(
                         apps[app_index].result_count = 0u64;
                         assign_spans(apps, app_count, per_app_cap, pool_len, app_index + 1u64, cursor + per_app_cap)
                     },
-                    _ -> {}
+                    false -> {}
                 },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -267,10 +267,10 @@ public machine set_target_carriers(
 ) -> u8 {
     match header.has_inherited && (header.has_carrier_layout != has_carriers || (has_carriers && header.carrier_layout_hash != carrier_layout_hash)) {
         true -> OBS_ERR_CARRIER_CHANGED,
-        _ ->
+        false ->
             match has_carriers && !header.has_target {
                 true -> OBS_ERR_CARRIER_NEEDS_TARGET,
-                _ -> {
+                false -> {
                     header.has_carrier_layout = has_carriers;
                     header.carrier_layout_hash = carrier_layout_hash;
                     OBS_OK
@@ -287,15 +287,15 @@ public machine set_invocation_roots(
 ) -> u8 {
     match header.has_inherited {
         true -> OBS_ERR_INHERITED_SCOPE_LOCKED,
-        _ ->
+        false ->
             match roots.length == 0u64 {
                 true -> OBS_ERR_EMPTY_ROOTS,
-                _ -> {
+                false -> {
                     header.root_count = 0u64;
                     let rc: u8 = append_unique(header, roots_buf, roots, 0u64);
                     match rc != OBS_OK {
                         true -> rc,
-                        _ -> {
+                        false -> {
                             header.condition_scope = |cond|::SCOPE_INVOCATION;
                             OBS_OK
                         }
@@ -317,14 +317,14 @@ public machine set_invocation_roots(
                 let root_id: u64 = roots[root_index];
                 let count: u64 = match header.root_count <= roots_buf.length {
                     true -> header.root_count,
-                    _ -> roots_buf.length
+                    false -> roots_buf.length
                 };
                 match |cond|::contains_u64(@roots_buf[0u64..count], root_id) {
                     true -> append_unique(header, roots_buf, roots, root_index + 1u64),
-                    _ ->
+                    false ->
                         match count < roots_buf.length {
                             false -> OBS_ERR_CAPACITY,
-                            _ -> {
+                            true -> {
                                 roots_buf[count] = root_id;
                                 header.root_count = count + 1u64;
                                 append_unique(header, roots_buf, roots, root_index + 1u64)
@@ -332,7 +332,7 @@ public machine set_invocation_roots(
                         }
                 }
             },
-            _ -> OBS_OK
+            false -> OBS_OK
         }
     }
 }
@@ -345,13 +345,13 @@ public machine set_abi_storage_scope(
 ) -> u8 {
     match header.has_inherited {
         true -> OBS_ERR_INHERITED_SCOPE_LOCKED,
-        _ ->
+        false ->
             match demand_artifact_hash != header.artifact_hash {
                 true -> OBS_ERR_ARTIFACT_MISMATCH,
-                _ ->
+                false ->
                     match !header.has_target || header.target_hash != demand_target_hash {
                         true -> OBS_ERR_ABI_TARGET_MISMATCH,
-                        _ -> {
+                        false -> {
                             header.condition_scope = |cond|::SCOPE_ABI_STORAGE;
                             OBS_OK
                         }
@@ -383,25 +383,25 @@ public machine request_additional_entry_result(
 ) -> u8 {
     match app_idx < header.app_count {
         false -> OBS_ERR_UNKNOWN_APPLICATION,
-        _ ->
+        true ->
             match app_idx < apps.length && app_idx < inherited_has_value.length && app_idx < reexecuted.length {
                 false -> OBS_ERR_CAPACITY,
-                _ -> {
+                true -> {
                     let span_start: u64 = apps[app_idx].result_start;
                     let span_cap: u64 = apps[app_idx].result_cap;
                     let span_count: u64 = apps[app_idx].result_count;
                     match span_start <= entry_results.length && span_cap <= entry_results.length - span_start && span_count <= span_cap {
                         false -> OBS_ERR_CAPACITY,
-                        _ -> {
+                        true -> {
                             let span_end: u64 = span_start + span_count;
                             match span_start <= span_end && span_end <= entry_results.length {
                                 false -> OBS_ERR_CAPACITY,
-                                _ -> {
+                                true -> {
                                     let ext: bool8 = extends_completed_application(header, inherited_has_value, reexecuted, app_idx);
                                     let existing: |sa|::EntryResult = |sa|::find_entry_result(@entry_results[span_start..span_end], needed_value_id);
                                     match !ext || !apps[app_idx].has_value || existing.observed {
                                         true -> OBS_ERR_NO_ADDITIONAL_RESULT,
-                                        _ -> {
+                                        false -> {
                                             apps[app_idx].has_value = false;
                                             OBS_OK
                                         }
@@ -428,16 +428,16 @@ machine validate_application_value(
 ) -> u8 {
     match actual_tag != expected_tag {
         true -> OBS_ERR_CARRIER_MISMATCH,
-        _ ->
+        false ->
             match value < carrier_min || value > carrier_max {
                 true -> OBS_ERR_OUT_OF_CARRIER_RANGE,
-                _ ->
+                false ->
                     match extending && (!inherited_has_value || inherited_value != value) {
                         true -> OBS_ERR_EXTENSION_CHANGED_VALUE,
-                        _ ->
+                        false ->
                             match already_has_value {
                                 true -> OBS_ERR_DUPLICATE_VALUE,
-                                _ -> OBS_OK
+                                false -> OBS_OK
                             }
                     }
             }
@@ -460,10 +460,10 @@ public machine record_application_value(
 ) -> u8 {
     match app_idx < header.app_count {
         false -> OBS_ERR_UNKNOWN_APPLICATION,
-        _ ->
+        true ->
             match app_idx < apps.length && app_idx < inherited_has_value.length && app_idx < inherited_value.length && app_idx < reexecuted.length {
                 false -> OBS_ERR_CAPACITY,
-                _ -> {
+                true -> {
                     let extending: bool8 = extends_completed_application(header, inherited_has_value, @reexecuted[..], app_idx);
                     let status: u8 = validate_application_value(
                         expected_tag,
@@ -478,7 +478,7 @@ public machine record_application_value(
                     );
                     match status != OBS_OK {
                         true -> status,
-                        _ -> {
+                        false -> {
                             apps[app_idx].has_value = true;
                             apps[app_idx].scalar_type_tag = actual_tag;
                             apps[app_idx].int_value = value;
@@ -486,7 +486,7 @@ public machine record_application_value(
                                 true -> {
                                     reexecuted[app_idx] = true;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             OBS_OK
                         }
@@ -511,23 +511,23 @@ public machine record_entry_result_value(
 ) -> u8 {
     match app_idx < header.app_count {
         false -> OBS_ERR_UNKNOWN_APPLICATION,
-        _ ->
+        true ->
             match app_idx < apps.length && app_idx < inherited_has_value.length && app_idx < reexecuted.length {
                 false -> OBS_ERR_CAPACITY,
-                _ ->
+                true ->
                     match actual_tag != expected_tag {
                         true -> OBS_ERR_CARRIER_MISMATCH,
-                        _ -> {
+                        false -> {
                             let span_start: u64 = apps[app_idx].result_start;
                             let span_cap: u64 = apps[app_idx].result_cap;
                             let span_count: u64 = apps[app_idx].result_count;
                             match span_start <= entry_results.length && span_cap <= entry_results.length - span_start && span_count <= span_cap {
                                 false -> OBS_ERR_CAPACITY,
-                                _ -> {
+                                true -> {
                                     let span_end: u64 = span_start + span_count;
                                     match span_start <= span_end && span_end <= entry_results.length {
                                         false -> OBS_ERR_CAPACITY,
-                                        _ -> {
+                                        true -> {
                                             let existing: |sa|::EntryResult = |sa|::find_entry_result(@entry_results[span_start..span_end], result_value_id);
                                             match existing.observed {
                                                 true ->
@@ -535,14 +535,14 @@ public machine record_entry_result_value(
                                                         true ->
                                                             match existing.int_value == value {
                                                                 true -> OBS_OK,
-                                                                _ -> OBS_ERR_EXTENSION_CHANGED_VALUE
+                                                                false -> OBS_ERR_EXTENSION_CHANGED_VALUE
                                                             },
-                                                        _ -> OBS_ERR_DUPLICATE_RESULT
+                                                        false -> OBS_ERR_DUPLICATE_RESULT
                                                     },
-                                                _ ->
+                                                false ->
                                                     match span_count < span_cap && span_end < entry_results.length {
                                                         false -> OBS_ERR_CAPACITY,
-                                                        _ -> {
+                                                        true -> {
                                                             entry_results[span_end] = |sa|::EntryResult {
                                                                 observed: true,
                                                                 result_value_id: result_value_id,
@@ -571,13 +571,13 @@ machine validate_layout_measurement(
 ) -> u8 {
     match semantics_version != LAYOUT_SEMANTICS_VERSION {
         true -> OBS_ERR_BAD_LAYOUT_VERSION,
-        _ ->
+        false ->
             match alignment == 0u64 || (alignment & (alignment - 1u64)) != 0u64 {
                 true -> OBS_ERR_BAD_ALIGNMENT,
-                _ ->
+                false ->
                     match expected_tag != |sa|::SCALAR_TYPE_UNSIGNED_INT && expected_tag != |sa|::SCALAR_TYPE_SIGNED_INT {
                         true -> OBS_ERR_CARRIER_MISMATCH,
-                        _ -> OBS_OK
+                        false -> OBS_OK
                     }
             }
     }
@@ -600,14 +600,14 @@ public machine observe_layout_measurement(
     let check_status: u8 = validate_layout_measurement(semantics_version, alignment, expected_tag);
     match check_status != OBS_OK {
         true -> check_status,
-        _ -> {
+        false -> {
             let measured: u64 = match measure_size {
                 true -> size,
-                _ -> alignment
+                false -> alignment
             };
             match measured > 9223372036854775807u64 {
                 true -> OBS_ERR_OUT_OF_CARRIER_RANGE,
-                _ ->
+                false ->
                     record_application_value(
                         header,
                         apps,
@@ -633,14 +633,14 @@ machine convert_extent(
 ) -> ExtentResult {
     match !has_value {
         true -> ExtentResult { status: OBS_OK, has_value: false, value: 0u64 },
-        _ ->
+        false ->
             match (scalar_type_tag != |sa|::SCALAR_TYPE_SIGNED_INT && scalar_type_tag != |sa|::SCALAR_TYPE_UNSIGNED_INT) || int_value < 0i64 {
                 true -> ExtentResult {
                         status: OBS_ERR_EXTENT_INVALID,
                         has_value: false,
                         value: 0u64
                     },
-                _ -> ExtentResult { status: OBS_OK, has_value: true, value: int_value as u64 }
+                false -> ExtentResult { status: OBS_OK, has_value: true, value: int_value as u64 }
             }
     }
 }
@@ -657,10 +657,10 @@ public machine extent_u64(
                 has_value: false,
                 value: 0u64
             },
-        _ ->
+        true ->
             match app_idx < apps.length {
                 false -> ExtentResult { status: OBS_ERR_CAPACITY, has_value: false, value: 0u64 },
-                _ -> convert_extent(apps[app_idx].has_value, apps[app_idx].scalar_type_tag, apps[app_idx].int_value)
+                true -> convert_extent(apps[app_idx].has_value, apps[app_idx].scalar_type_tag, apps[app_idx].int_value)
             }
     }
 }
@@ -679,16 +679,16 @@ public machine discharge_range_observation(
 ) -> u8 {
     match has_inherited && |cond|::contains_sorted_u64(inherited_ranges, position) {
         true -> OBS_OK,
-        _ ->
+        false ->
             match needs_address_model && !has_address_model {
                 true -> OBS_ERR_ADDRESS_MODEL_MISSING,
-                _ ->
+                false ->
                     match minimum > maximum {
                         true -> OBS_ERR_INVERTED_BOUNDS,
-                        _ ->
+                        false ->
                             match observed_low < minimum || observed_high > maximum {
                                 true -> OBS_ERR_RANGE_OUT_OF_BOUNDS,
-                                _ -> OBS_OK
+                                false -> OBS_OK
                             }
                     }
             }

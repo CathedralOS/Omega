@@ -37,9 +37,9 @@ public machine fingerprint_eq(
             true ->
                 match left[byte_index] == right[byte_index] {
                     true -> loop_eq(left, right, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -76,7 +76,7 @@ public machine fingerprint_format_hex(
                 out[pos + 1u64] = HEX_LOWER[lo];
                 fill_hex(bytes, out, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

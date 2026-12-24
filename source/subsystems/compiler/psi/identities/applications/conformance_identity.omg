@@ -70,7 +70,7 @@ public machine machine_app_commitment_init(
 ) -> bool8 {
     match callable.length == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             |dde|::dde_init(enc, @DOMAIN_MACHINE_APP_V1[..]);
             machine_app_hash_str(enc, callable);
             true
@@ -84,7 +84,7 @@ public machine machine_app_add_type_arg(
 ) -> bool8 {
     match identity.length == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             machine_app_hash_str(enc, identity);
             true
         }
@@ -98,7 +98,7 @@ public machine machine_app_add_const_arg(
 ) -> bool8 {
     match type_name.length == 0u64 || encoding.length == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             machine_app_hash_str(enc, @TAG_CANONICAL_VALUE_V2[..]);
             machine_app_hash_str(enc, type_name);
             machine_app_hash_str(enc, encoding);
@@ -113,7 +113,7 @@ public machine machine_app_add_conformance_arg(
 ) -> bool8 {
     match identity.length == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             machine_app_hash_str(enc, @TAG_IMPLEMENTATION[..]);
             machine_app_hash_str(enc, identity);
             true
@@ -127,7 +127,7 @@ public machine machine_app_add_machine_arg(
 ) -> bool8 {
     match identity.length == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             machine_app_hash_str(enc, @TAG_MACHINE[..]);
             machine_app_hash_str(enc, identity);
             true
@@ -147,7 +147,7 @@ public machine requirement_application_commitment(
         true ->
             match feed_args(enc, args, pool, 0u64) {
                 true -> OptCommitment { ok: true, commitment: |dde|::dde_finish(enc) },
-                _ -> OptCommitment { ok: false, commitment: zero }
+                false -> OptCommitment { ok: false, commitment: zero }
             }
     }
 
@@ -183,12 +183,12 @@ public machine requirement_application_commitment(
                         };
                         match ok {
                             true -> feed_args(enc, args, pool, argument_index + 1u64),
-                            _ -> false
+                            false -> false
                         }
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

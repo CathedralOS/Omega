@@ -40,16 +40,16 @@ public machine is_generated_accessor_boundary_sorted(
 ) -> bool8 {
     match sorted_accessors.length == 0u64 {
         true -> false,
-        _ ->
+        false ->
             match boundary_id > 0u32 {
                 true -> {
                     let probe: u64 = (boundary_id - 1u32) as u64;
                     match probe < sorted_accessors.length && sorted_accessors[probe] == boundary_id {
                         true -> true,
-                        _ -> bsearch_bounded(sorted_accessors, boundary_id)
+                        false -> bsearch_bounded(sorted_accessors, boundary_id)
                     }
                 },
-                _ -> bsearch_bounded(sorted_accessors, boundary_id)
+                false -> bsearch_bounded(sorted_accessors, boundary_id)
             }
     }
 
@@ -61,15 +61,15 @@ public machine is_generated_accessor_boundary_sorted(
         let first: u32 = xs[0u64];
         match target <= first {
             true -> target == first,
-            _ -> {
+            false -> {
                 let last_index: u64 = xs.length - 1u64;
                 let last: u32 = xs[last_index];
                 match target >= last {
                     true -> target == last,
-                    _ ->
+                    false ->
                         match last_index <= 1u64 {
                             true -> false,
-                            _ -> bsearch(xs, target, 1u64, last_index - 1u64)
+                            false -> bsearch(xs, target, 1u64, last_index - 1u64)
                         }
                 }
             }
@@ -98,14 +98,14 @@ public machine is_generated_accessor_boundary_sorted(
                                 let v: u32 = xs[mid];
                                 match v == target {
                                     true -> true,
-                                    _ ->
+                                    false ->
                                         match v < target {
                                             true ->
                                                 match rem >= 1u64 {
                                                     false -> false,
                                                     true -> bsearch(xs, target, mid + 1u64, rem - 1u64)
                                                 },
-                                            _ -> bsearch(xs, target, lo, half)
+                                            false -> bsearch(xs, target, lo, half)
                                         }
                                 }
                             }
@@ -134,9 +134,9 @@ machine find_owner_index(
             true ->
                 match |cp|::callable_eq(os[i].node, target) {
                     true -> i,
-                    _ -> scan(os, target, i + 1u64)
+                    false -> scan(os, target, i + 1u64)
                 },
-            _ -> os.length
+            false -> os.length
         }
     }
 }
@@ -177,13 +177,13 @@ public machine toolchain_boundary_invoked_by_requester_slice(
                         let caller_matches_req: bool8 = o_idx < os.length && os[o_idx].has_package && has_req && os[o_idx].package_id == req_pkg;
                         match caller_unowned || caller_matches_req {
                             true -> true,
-                            _ -> scan_edges(edges, n, os, bnd, has_req, req_pkg, i + 1u64, true)
+                            false -> scan_edges(edges, n, os, bnd, has_req, req_pkg, i + 1u64, true)
                         }
                     },
-                    _ -> scan_edges(edges, n, os, bnd, has_req, req_pkg, i + 1u64, has_caller)
+                    false -> scan_edges(edges, n, os, bnd, has_req, req_pkg, i + 1u64, has_caller)
                 }
             },
-            _ -> !has_caller
+            false -> !has_caller
         }
     }
 }
@@ -203,7 +203,7 @@ public machine prefer_refusal(
 ) -> UnmetServiceCandidate {
     match !prior.valid || (!prior.is_unsafe && candidate.is_unsafe) {
         true -> candidate,
-        _ -> prior
+        false -> prior
     }
 }
 
@@ -238,14 +238,14 @@ public machine check_dependency_gate_slice(
             _ = |cp|::path_table_insert_if_vacant_slice(path_entries, path_count, entry, |cp|::VIA_IMPORT_ROOT, entry);
             _ = |cp|::queue_push_slice(queue_items, queue_tail, entry);
         },
-        _ -> {
+        false -> {
             let e_idx: u64 = find_owner_index(owners, entry);
             match e_idx < owners.length && owners[e_idx].has_package && owners[e_idx].package_id == edge_target_pkg {
                 true -> {
                     _ = |cp|::path_table_insert_if_vacant_slice(path_entries, path_count, entry, |cp|::VIA_IMPORT_ROOT, entry);
                     _ = |cp|::queue_push_slice(queue_items, queue_tail, entry);
                 },
-                _ -> {}
+                false -> {}
             };
             seed_crossings(
                 edges,
@@ -287,7 +287,7 @@ public machine check_dependency_gate_slice(
                 offending_node: entry,
                 offending_service_bit: 0u64
             },
-        _ ->
+        false ->
             match refusal.is_unsafe {
                 true ->
                     match refusal.edge_withheld {
@@ -296,13 +296,14 @@ public machine check_dependency_gate_slice(
                                 offending_node: refusal.callable,
                                 offending_service_bit: refusal.service_bit
                             },
-                        _ -> EdgeCheckResult {
+                        false ->
+                            EdgeCheckResult {
                                 status: DEP_ERR_UNSAFE_PRODUCT,
                                 offending_node: refusal.callable,
                                 offending_service_bit: refusal.service_bit
                             }
                     },
-                _ -> EdgeCheckResult {
+                false -> EdgeCheckResult {
                         status: DEP_ERR_REACH_CEILING,
                         offending_node: refusal.callable,
                         offending_service_bit: refusal.service_bit
@@ -348,12 +349,12 @@ public machine check_dependency_gate_slice(
                                 _ = |cp|::queue_push_slice(queue_items, queue_tail, e.callee);
                                 seed_crossings(edges, n, os, has_req, req_pkg, tgt_pkg, path_entries, path_count, queue_items, queue_tail, i + 1u64)
                             },
-                            _ -> seed_crossings(edges, n, os, has_req, req_pkg, tgt_pkg, path_entries, path_count, queue_items, queue_tail, i + 1u64)
+                            false -> seed_crossings(edges, n, os, has_req, req_pkg, tgt_pkg, path_entries, path_count, queue_items, queue_tail, i + 1u64)
                         },
-                    _ -> seed_crossings(edges, n, os, has_req, req_pkg, tgt_pkg, path_entries, path_count, queue_items, queue_tail, i + 1u64)
+                    false -> seed_crossings(edges, n, os, has_req, req_pkg, tgt_pkg, path_entries, path_count, queue_items, queue_tail, i + 1u64)
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -375,14 +376,14 @@ public machine check_dependency_gate_slice(
                 let m: u64 = 1u64 << (bit as u8);
                 match (total_mask & m) == 0u64 {
                     true -> check_node_services(node, intrinsic_mask, total_mask, has_e, max_reach, enabled_unsafe, unsafe_mask, prior, bit + 1u64),
-                    _ -> {
+                    false -> {
                         let is_u: bool8 = (unsafe_mask & m) != 0u64;
                         let is_i: bool8 = (intrinsic_mask & m) != 0u64;
                         let prod_withheld: bool8 = is_u && (enabled_unsafe & m) == 0u64;
                         let edge_withheld: bool8 = has_e && (max_reach & m) == 0u64;
                         match !prod_withheld && !edge_withheld {
                             true -> check_node_services(node, intrinsic_mask, total_mask, has_e, max_reach, enabled_unsafe, unsafe_mask, prior, bit + 1u64),
-                            _ -> {
+                            false -> {
                                 let cand: UnmetServiceCandidate = UnmetServiceCandidate {
                                     valid: true,
                                     callable: node,
@@ -393,7 +394,7 @@ public machine check_dependency_gate_slice(
                                 };
                                 match names_unsafe_operation(cand) {
                                     true -> cand,
-                                    _ ->
+                                    false ->
                                         check_node_services(
                                             node,
                                             intrinsic_mask,
@@ -411,7 +412,7 @@ public machine check_dependency_gate_slice(
                     }
                 }
             },
-            _ -> prior
+            false -> prior
         }
     }
 
@@ -434,7 +435,7 @@ public machine check_dependency_gate_slice(
                 let o_idx: u64 = find_owner_index(os, node);
                 match o_idx >= os.length {
                     true -> scan_reached_rev(os, rs, idx, has_e, max_reach, enabled_unsafe, unsafe_mask, prior),
-                    _ -> {
+                    false -> {
                         let o: CallablePackageOwner = os[o_idx];
                         let total_mask: u64 = o.intrinsic_unsafe_mask | o.published_services_mask | o.body_services_mask;
                         let next_refusal: UnmetServiceCandidate = check_node_services(
@@ -450,12 +451,12 @@ public machine check_dependency_gate_slice(
                         );
                         match names_unsafe_operation(next_refusal) {
                             true -> next_refusal,
-                            _ -> scan_reached_rev(os, rs, idx, has_e, max_reach, enabled_unsafe, unsafe_mask, next_refusal)
+                            false -> scan_reached_rev(os, rs, idx, has_e, max_reach, enabled_unsafe, unsafe_mask, next_refusal)
                         }
                     }
                 }
             },
-            _ -> prior
+            false -> prior
         }
     }
 }
@@ -494,13 +495,13 @@ machine call_target_origin_gt(
 ) -> bool8 {
     match left.callee.is_boundary != right.callee.is_boundary {
         true -> left.callee.is_boundary,
-        _ ->
+        false ->
             match left.callee.id != right.callee.id {
                 true -> left.callee.id > right.callee.id,
-                _ ->
+                false ->
                     match left.has_origin != right.has_origin {
                         true -> left.has_origin,
-                        _ -> left.origin_id > right.origin_id
+                        false -> left.origin_id > right.origin_id
                     }
             }
     }
@@ -515,14 +516,14 @@ public machine finalize_caller_edges(
 ) -> u64 {
     let limit: u64 = match edge_count <= edges.length {
         true -> edge_count,
-        _ -> edges.length
+        false -> edges.length
     };
     transition limit <= 1u64 {
         true -> limit,
-        _ -> {
+        false -> {
             transition is_sorted_edges(@edges[..], limit, 1u64) {
                 true -> dedup_sorted_edges(edges, limit, 1u64, 1u64),
-                _ -> {
+                false -> {
                     sort_edges_heapsort(edges, limit);
                     dedup_sorted_edges(edges, limit, 1u64, 1u64)
                 }
@@ -541,9 +542,9 @@ public machine finalize_caller_edges(
             true ->
                 match call_target_origin_gt(rows[edge_index - 1u64], rows[edge_index]) {
                     true -> false,
-                    _ -> is_sorted_edges(rows, limit, edge_index + 1u64)
+                    false -> is_sorted_edges(rows, limit, edge_index + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -649,7 +650,7 @@ public machine finalize_caller_edges(
                 let current: CallTargetOriginEdge = rows[read_index];
                 transition call_target_origin_eq(rows[write_index - 1u64], current) {
                     true -> dedup_sorted_edges(rows, limit, read_index + 1u64, write_index),
-                    _ -> {
+                    false -> {
                         rows[write_index] = current;
                         dedup_sorted_edges(rows, limit, read_index + 1u64, write_index + 1u64)
                     }
@@ -667,14 +668,14 @@ public machine normalize_accessor_boundaries(
 ) -> u64 {
     let limit: u64 = match count <= boundaries.length {
         true -> count,
-        _ -> boundaries.length
+        false -> boundaries.length
     };
     transition limit <= 1u64 {
         true -> limit,
-        _ -> {
+        false -> {
             transition is_sorted_u32(@boundaries[..], limit, 1u64) {
                 true -> dedup_sorted_u32(boundaries, limit, 1u64, 1u64),
-                _ -> {
+                false -> {
                     sort_u32_heapsort(boundaries, limit);
                     dedup_sorted_u32(boundaries, limit, 1u64, 1u64)
                 }
@@ -693,9 +694,9 @@ public machine normalize_accessor_boundaries(
             true ->
                 match xs[i - 1u64] > xs[i] {
                     true -> false,
-                    _ -> is_sorted_u32(xs, n, i + 1u64)
+                    false -> is_sorted_u32(xs, n, i + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -801,7 +802,7 @@ public machine normalize_accessor_boundaries(
                 let v: u32 = xs[read];
                 transition xs[write - 1u64] == v {
                     true -> dedup_sorted_u32(xs, n, read + 1u64, write),
-                    _ -> {
+                    false -> {
                         xs[write] = v;
                         dedup_sorted_u32(xs, n, read + 1u64, write + 1u64)
                     }
@@ -820,16 +821,16 @@ public machine lookup_implementation_boundary(
 ) -> u64 {
     match implementations.length == 0u64 {
         true -> 0u64,
-        _ ->
+        false ->
             match boundary_id > 0u32 {
                 true -> {
                     let probe: u64 = (boundary_id - 1u32) as u64;
                     match probe < implementations.length && implementations[probe].boundary_id == boundary_id {
                         true -> probe,
-                        _ -> lookup_fallback(implementations, implementations_sorted, boundary_id)
+                        false -> lookup_fallback(implementations, implementations_sorted, boundary_id)
                     }
                 },
-                _ -> lookup_fallback(implementations, implementations_sorted, boundary_id)
+                false -> lookup_fallback(implementations, implementations_sorted, boundary_id)
             }
     }
 
@@ -846,27 +847,27 @@ public machine lookup_implementation_boundary(
                     true ->
                         match target == first {
                             true -> 0u64,
-                            _ -> rows.length
+                            false -> rows.length
                         },
-                    _ -> {
+                    false -> {
                         let last_index: u64 = rows.length - 1u64;
                         let last: u32 = rows[last_index].boundary_id;
                         match target >= last {
                             true ->
                                 match target == last {
                                     true -> last_index,
-                                    _ -> rows.length
+                                    false -> rows.length
                                 },
-                            _ ->
+                            false ->
                                 match last_index <= 1u64 {
                                     true -> rows.length,
-                                    _ -> bsearch_impl(rows, target, 1u64, last_index - 1u64)
+                                    false -> bsearch_impl(rows, target, 1u64, last_index - 1u64)
                                 }
                         }
                     }
                 }
             },
-            _ -> scan_impl(rows, target, 0u64)
+            false -> scan_impl(rows, target, 0u64)
         }
     }
 
@@ -881,9 +882,9 @@ public machine lookup_implementation_boundary(
             true ->
                 match rows[i].boundary_id == target {
                     true -> i,
-                    _ -> scan_impl(rows, target, i + 1u64)
+                    false -> scan_impl(rows, target, i + 1u64)
                 },
-            _ -> rows.length
+            false -> rows.length
         }
     }
 
@@ -909,14 +910,14 @@ public machine lookup_implementation_boundary(
                                 let v: u32 = rows[mid].boundary_id;
                                 match v == target {
                                     true -> mid,
-                                    _ ->
+                                    false ->
                                         match v < target {
                                             true ->
                                                 match rem >= 1u64 {
                                                     false -> rows.length,
                                                     true -> bsearch_impl(rows, target, mid + 1u64, rem - 1u64)
                                                 },
-                                            _ -> bsearch_impl(rows, target, lo, half)
+                                            false -> bsearch_impl(rows, target, lo, half)
                                         }
                                 }
                             }
@@ -946,9 +947,9 @@ public machine lookup_atom_service(
             true ->
                 match rows[i].atom_tag == target {
                     true -> i,
-                    _ -> scan_atom(rows, target, i + 1u64)
+                    false -> scan_atom(rows, target, i + 1u64)
                 },
-            _ -> rows.length
+            false -> rows.length
         }
     }
 }
@@ -961,20 +962,20 @@ public machine lookup_declaration_header(
 ) -> u64 {
     match declarations.length == 0u64 {
         true -> 0u64,
-        _ -> {
+        false -> {
             let raw: u64 = declaration_id as u64;
             match raw < declarations.length && declarations[raw].declaration_id == declaration_id {
                 true -> raw,
-                _ ->
+                false ->
                     match raw > 0u64 {
                         true -> {
                             let one_based: u64 = raw - 1u64;
                             match one_based < declarations.length && declarations[one_based].declaration_id == declaration_id {
                                 true -> one_based,
-                                _ -> bsearch_decl_bounded(declarations, declaration_id)
+                                false -> bsearch_decl_bounded(declarations, declaration_id)
                             }
                         },
-                        _ -> bsearch_decl_bounded(declarations, declaration_id)
+                        false -> bsearch_decl_bounded(declarations, declaration_id)
                     }
             }
         }
@@ -990,21 +991,21 @@ public machine lookup_declaration_header(
             true ->
                 match target == first {
                     true -> 0u64,
-                    _ -> rows.length
+                    false -> rows.length
                 },
-            _ -> {
+            false -> {
                 let last_index: u64 = rows.length - 1u64;
                 let last: u32 = rows[last_index].declaration_id;
                 match target >= last {
                     true ->
                         match target == last {
                             true -> last_index,
-                            _ -> rows.length
+                            false -> rows.length
                         },
-                    _ ->
+                    false ->
                         match last_index <= 1u64 {
                             true -> rows.length,
-                            _ -> bsearch_decl(rows, target, 1u64, last_index - 1u64)
+                            false -> bsearch_decl(rows, target, 1u64, last_index - 1u64)
                         }
                 }
             }
@@ -1033,14 +1034,14 @@ public machine lookup_declaration_header(
                                 let v: u32 = rows[mid].declaration_id;
                                 match v == target {
                                     true -> mid,
-                                    _ ->
+                                    false ->
                                         match v < target {
                                             true ->
                                                 match rem >= 1u64 {
                                                     false -> rows.length,
                                                     true -> bsearch_decl(rows, target, mid + 1u64, rem - 1u64)
                                                 },
-                                            _ -> bsearch_decl(rows, target, lo, half)
+                                            false -> bsearch_decl(rows, target, lo, half)
                                         }
                                 }
                             }

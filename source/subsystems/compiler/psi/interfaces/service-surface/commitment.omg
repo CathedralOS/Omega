@@ -27,7 +27,7 @@ public machine declared_type_signature(
     mutable zero: [u8; 32];
     match result_type.length == 0u64 {
         true -> DeclaredTypeSignatureResult { ok: false, digest: zero },
-        _ -> {
+        false -> {
             |dde|::dde_init(encoder, @DOMAIN_DECLARED_TYPES[..]);
             |dde|::dde_u64(encoder, parameters.length);
             match hash_parameters(encoder, parameters, parameter_pool, 0u64) {
@@ -61,7 +61,7 @@ public machine declared_type_signature(
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -82,7 +82,7 @@ public machine service_contract_write_package_identity(
             |dde|::dde_byte(encoder, 1u8);
             |dde|::dde_raw(encoder, @digest[..]);
         },
-        _ -> |dde|::dde_byte(encoder, 0u8)
+        false -> |dde|::dde_byte(encoder, 0u8)
     };
 }
 
@@ -91,7 +91,7 @@ machine flag_byte(
 ) -> u8 {
     match flag {
         true -> 1u8,
-        _ -> 0u8
+        false -> 0u8
     }
 }
 

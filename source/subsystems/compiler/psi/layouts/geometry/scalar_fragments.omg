@@ -130,11 +130,11 @@ public machine placement_eq(
         true ->
             match a.kind == PLACEMENT_AT {
                 true -> a.offset == b.offset,
-                _ ->
+                false ->
                     a.offset == b.offset && a.container_width == b.container_width && a.destination_lsb == b.destination_lsb && a.source_lsb == b.source_lsb
                         && a.width == b.width
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -185,7 +185,7 @@ machine unpack_placement(
                 src_lsb: 0u64,
                 width: default_width
             },
-        _ ->
+        false ->
             UnpackedPlacement {
                 container: placement.offset,
                 container_width: placement.container_width,
@@ -292,10 +292,10 @@ public machine private_address_fragment(
                     frag.width
                 ) == MAT_ERR_NONE {
                 true -> PrivateAddressResult { ok: true, fragment: frag },
-                _ -> PrivateAddressResult { ok: false, fragment: empty_scalar_fragment() }
+                false -> PrivateAddressResult { ok: false, fragment: empty_scalar_fragment() }
             }
         },
-        _ -> PrivateAddressResult { ok: false, fragment: empty_scalar_fragment() }
+        false -> PrivateAddressResult { ok: false, fragment: empty_scalar_fragment() }
     }
 }
 
@@ -305,7 +305,7 @@ machine range_greater_than(
 ) -> bool8 {
     match left.start > right.start {
         true -> true,
-        _ -> left.start == right.start && left.stop > right.stop
+        false -> left.start == right.start && left.stop > right.stop
     }
 }
 
@@ -320,9 +320,9 @@ machine ranges_prefix_is_sorted(
         true ->
             match range_greater_than(ranges[range_index], ranges[range_index + 1u64]) {
                 true -> false,
-                _ -> ranges_prefix_is_sorted(ranges, count, range_index + 1u64)
+                false -> ranges_prefix_is_sorted(ranges, count, range_index + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -343,9 +343,9 @@ machine sift_down_ranges(
                         true ->
                             match range_greater_than(ranges[right_child], ranges[left_child]) {
                                 true -> right_child,
-                                _ -> left_child
+                                false -> left_child
                             },
-                        _ -> left_child
+                        false -> left_child
                     };
                     transition best_child > current_index && best_child < end_index && end_index - best_child < end_index - current_index && range_greater_than(
                             ranges[best_child],
@@ -357,13 +357,13 @@ machine sift_down_ranges(
                             ranges[best_child] = swapped_range;
                             sift_down_ranges(ranges, best_child, end_index)
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -377,7 +377,7 @@ machine sort_ranges(
             heapify(ranges, count, count / 2u64);
             extract(ranges, count - 1u64);
         },
-        _ -> {}
+        false -> {}
     }
 
     machine heapify(
@@ -392,7 +392,7 @@ machine sort_ranges(
                 sift_down_ranges(ranges, remaining_roots - 1u64, count);
                 heapify(ranges, count, remaining_roots - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -410,7 +410,7 @@ machine sort_ranges(
                 sift_down_ranges(ranges, 0u64, last_index);
                 extract(ranges, last_index - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -511,10 +511,10 @@ public machine validate_private_callback_placements(
                 sort_ranges(out_destinations, count);
                 transition has_destination_overlap(out_destinations, count, 0u64) {
                     true -> PrivateCallbackResult { error: CB_ERR_DESTINATION_OVERLAP, count: 0u64 },
-                    _ -> PrivateCallbackResult { error: CB_ERR_NONE, count: count }
+                    false -> PrivateCallbackResult { error: CB_ERR_NONE, count: count }
                 }
             },
-            _ -> PrivateCallbackResult { error: coverage_error, count: 0u64 }
+            false -> PrivateCallbackResult { error: coverage_error, count: 0u64 }
         }
     }
 
@@ -532,13 +532,13 @@ public machine validate_private_callback_placements(
                 let current_range: |tag|::ByteRange = sources[range_index];
                 transition current_range.start == covered {
                     true -> check_source_coverage(sources, count, source_bits, range_index + 1u64, current_range.stop),
-                    _ -> CB_ERR_SOURCE_GAP_OR_OVERLAP
+                    false -> CB_ERR_SOURCE_GAP_OR_OVERLAP
                 }
             },
-            _ ->
+            false ->
                 match covered == source_bits {
                     true -> CB_ERR_NONE,
-                    _ -> CB_ERR_INCOMPLETE_COVERAGE
+                    false -> CB_ERR_INCOMPLETE_COVERAGE
                 }
         }
     }
@@ -559,7 +559,7 @@ public machine validate_private_callback_placements(
                     true -> {
                         transition destinations[range_index].stop > destinations[next_index].start {
                             true -> true,
-                            _ -> has_destination_overlap(destinations, count, next_index)
+                            false -> has_destination_overlap(destinations, count, next_index)
                         }
                     }
                 }
@@ -575,7 +575,7 @@ public machine compose_private_callback_placements(
 ) -> ComposeResult {
     transition placements.length <= out_placements.length {
         true -> compose_at(placements, base, out_placements, 0u64),
-        _ -> ComposeResult { error: CB_ERR_SCRATCH_TOO_SMALL, count: 0u64 }
+        false -> ComposeResult { error: CB_ERR_SCRATCH_TOO_SMALL, count: 0u64 }
     }
 
     machine compose_at(
@@ -602,10 +602,10 @@ public machine compose_private_callback_placements(
                         };
                         compose_at(placements, base, out_placements, placement_index + 1u64)
                     },
-                    _ -> ComposeResult { error: CB_ERR_COMPOSED_OFFSET_OVERFLOW, count: 0u64 }
+                    false -> ComposeResult { error: CB_ERR_COMPOSED_OFFSET_OVERFLOW, count: 0u64 }
                 }
             },
-            _ -> ComposeResult { error: CB_ERR_NONE, count: placements.length }
+            false -> ComposeResult { error: CB_ERR_NONE, count: placements.length }
         }
     }
 }

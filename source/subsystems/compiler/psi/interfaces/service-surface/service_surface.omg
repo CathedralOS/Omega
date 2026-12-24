@@ -127,20 +127,20 @@ public machine cmp_bytes(
                 let right_byte: u8 = pool[right_start + byte_index];
                 match left_byte < right_byte {
                     true -> ORD_LESS,
-                    _ ->
+                    false ->
                         match left_byte > right_byte {
                             true -> ORD_GREATER,
-                            _ -> scan(pool, left_start, right_start, left_len, right_len, byte_index + 1u64)
+                            false -> scan(pool, left_start, right_start, left_len, right_len, byte_index + 1u64)
                         }
                 }
             },
-            _ ->
+            false ->
                 match left_len < right_len {
                     true -> ORD_LESS,
-                    _ ->
+                    false ->
                         match left_len > right_len {
                             true -> ORD_GREATER,
-                            _ -> ORD_EQUAL
+                            false -> ORD_EQUAL
                         }
                 }
         }
@@ -153,19 +153,19 @@ public machine cmp_subject(
 ) -> i8 {
     match left.kind < right.kind {
         true -> ORD_LESS,
-        _ ->
+        false ->
             match left.kind > right.kind {
                 true -> ORD_GREATER,
-                _ ->
+                false ->
                     match left.kind == SUBJ_NORMAL_RESULT {
                         true -> ORD_EQUAL,
-                        _ ->
+                        false ->
                             match left.index < right.index {
                                 true -> ORD_LESS,
-                                _ ->
+                                false ->
                                     match left.index > right.index {
                                         true -> ORD_GREATER,
-                                        _ -> ORD_EQUAL
+                                        false -> ORD_EQUAL
                                     }
                             }
                     }
@@ -181,25 +181,25 @@ public machine cmp_segment(
 ) -> i8 {
     match left.kind < right.kind {
         true -> ORD_LESS,
-        _ ->
+        false ->
             match left.kind > right.kind {
                 true -> ORD_GREATER,
-                _ ->
+                false ->
                     match left.kind == SERVICE_SEG_FIXED_INDEX {
                         true ->
                             match left.fixed_index < right.fixed_index {
                                 true -> ORD_LESS,
-                                _ ->
+                                false ->
                                     match left.fixed_index > right.fixed_index {
                                         true -> ORD_GREATER,
-                                        _ -> ORD_EQUAL
+                                        false -> ORD_EQUAL
                                     }
                             },
-                        _ ->
+                        false ->
                             match left.name_start <= names.length && left.name_len <= names.length - left.name_start && right.name_start <= names.length
                                     && right.name_len <= names.length - right.name_start {
                                 true -> cmp_bytes(names, left.name_start, left.name_len, right.name_start, right.name_len),
-                                _ -> ORD_EQUAL
+                                false -> ORD_EQUAL
                             }
                     }
             }
@@ -215,7 +215,7 @@ public machine cmp_membership(
     let subject_order: i8 = cmp_subject(left.subject, right.subject);
     match subject_order != ORD_EQUAL {
         true -> subject_order,
-        _ -> cmp_paths(left, right, segments, names)
+        false -> cmp_paths(left, right, segments, names)
     }
 
     machine cmp_paths(
@@ -249,16 +249,16 @@ public machine cmp_membership(
                 let segment_order: i8 = cmp_segment(segments[left.seg_start + segment_index], segments[right.seg_start + segment_index], names);
                 match segment_order != ORD_EQUAL {
                     true -> segment_order,
-                    _ -> loop_segments(left, right, segments, names, segment_index + 1u64)
+                    false -> loop_segments(left, right, segments, names, segment_index + 1u64)
                 }
             },
-            _ ->
+            false ->
                 match left.seg_len < right.seg_len {
                     true -> ORD_LESS,
-                    _ ->
+                    false ->
                         match left.seg_len > right.seg_len {
                             true -> ORD_GREATER,
-                            _ -> cmp_domains(left, right, names)
+                            false -> cmp_domains(left, right, names)
                         }
                 }
         }
@@ -271,7 +271,7 @@ public machine cmp_membership(
     ) -> i8 {
         match left.domain_start <= names.length && left.domain_len <= names.length - left.domain_start && right.domain_start <= names.length && right.domain_len <= names.length - right.domain_start {
             true -> cmp_bytes(names, left.domain_start, left.domain_len, right.domain_start, right.domain_len),
-            _ -> ORD_EQUAL
+            false -> ORD_EQUAL
         }
     }
 }
@@ -301,16 +301,16 @@ public machine membership_has_exact_identity(
                 let segment: ServiceMembershipSegment = segments[start + segment_index];
                 let segment_ok: bool8 = match segment.kind == SERVICE_SEG_FIXED_INDEX {
                     true -> true,
-                    _ ->
+                    false ->
                         (segment.kind == SERVICE_SEG_FIELD || segment.kind == SERVICE_SEG_CASE) && segment.name_len > 0u64 && segment.name_start <= names.length
                             && segment.name_len <= names.length - segment.name_start
                 };
                 match segment_ok {
                     true -> check_segments(segments, names, start, segment_len, segment_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -347,7 +347,7 @@ public machine validate_domain_membership_entries(
                         let identity_invalid: bool8 = !saw_identity_or_order_error && !membership_has_exact_identity(current_entry, segments, names);
                         let order_invalid: bool8 = match !saw_identity_or_order_error && !identity_invalid && entry_index > 0u64 {
                             true -> cmp_membership(entries[entry_index - 1u64], current_entry, segments, names) != ORD_LESS,
-                            _ -> false
+                            false -> false
                         };
                         scan(
                             entries,
@@ -361,10 +361,10 @@ public machine validate_domain_membership_entries(
                     }
                 }
             },
-            _ ->
+            false ->
                 match saw_identity_or_order_error {
                     true -> VALIDATE_ERR_IDENTITY_OR_ORDER,
-                    _ -> VALIDATE_OK
+                    false -> VALIDATE_OK
                 }
         }
     }
@@ -376,7 +376,7 @@ public machine split_nominated_entry_requirement(
 ) -> OwnerNameSplit {
     match nominated.length < 2u64 {
         true -> OwnerNameSplit { ok: false, owner_end: 0u64, name_start: 0u64 },
-        _ -> scan_back(nominated, nominated.length - 1u64)
+        false -> scan_back(nominated, nominated.length - 1u64)
     }
 
     machine scan_back(
@@ -393,9 +393,9 @@ public machine split_nominated_entry_requirement(
                             owner_end: byte_index - 1u64,
                             name_start: byte_index + 1u64
                         },
-                    _ -> scan_back(text, byte_index - 1u64)
+                    false -> scan_back(text, byte_index - 1u64)
                 },
-            _ -> OwnerNameSplit { ok: false, owner_end: 0u64, name_start: 0u64 }
+            false -> OwnerNameSplit { ok: false, owner_end: 0u64, name_start: 0u64 }
         }
     }
 }
@@ -429,9 +429,9 @@ machine id_span_contains(
             true ->
                 match identity_pool[start + item_index].raw == target.raw {
                     true -> true,
-                    _ -> scan(identity_pool, start, span_len, target, item_index + 1u64)
+                    false -> scan(identity_pool, start, span_len, target, item_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -525,9 +525,9 @@ machine id_span_all_nonempty(
             true ->
                 match receiver_id_is_nonempty(table, identity_pool[start + item_index]) {
                     true -> scan(table, identity_pool, start, span_len, item_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -565,10 +565,10 @@ machine id_span_all_present_in_methods(
                 };
                 match receiver_id_is_nonempty(table, candidate) && present {
                     true -> scan(table, identity_pool, start, span_len, method_requirements, methods_sorted, item_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -584,7 +584,7 @@ machine id_span_strictly_ordered_by_text(
         true -> {
             transition span_len <= 1u64 {
                 true -> true,
-                _ -> scan(table, identity_pool, start, span_len, 1u64)
+                false -> scan(table, identity_pool, start, span_len, 1u64)
             }
         }
     }
@@ -608,11 +608,11 @@ machine id_span_strictly_ordered_by_text(
                     true ->
                         match cmp_bytes(@table.pool[..], left_span.start, left_span.len, right_span.start, right_span.len) == ORD_LESS {
                             true -> scan(table, identity_pool, start, span_len, item_index + 1u64),
-                            _ -> false
+                            false -> false
                         }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -626,7 +626,7 @@ machine id_spans_equal(
 ) -> bool8 {
     transition left_len != right_len {
         true -> false,
-        _ -> {
+        false -> {
             transition left_start <= identity_pool.length && left_len <= identity_pool.length - left_start && right_start <= identity_pool.length
                     && right_len <= identity_pool.length - right_start {
                 false -> false,
@@ -652,9 +652,9 @@ machine id_spans_equal(
             true ->
                 match identity_pool[left_start + item_index].raw == identity_pool[right_start + item_index].raw {
                     true -> scan(identity_pool, left_start, right_start, span_len, item_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -699,7 +699,7 @@ machine cmp_id_spans(
                         }
                 }
             },
-            _ ->
+            false ->
                 match left_len < right_len {
                     true -> ORD_LESS,
                     false ->
@@ -798,7 +798,7 @@ machine root_covers_all_methods(
 ) -> bool8 {
     transition root_req_len != method_requirements.length {
         true -> false,
-        _ -> {
+        false -> {
             transition root_req_start <= identity_pool.length && root_req_len <= identity_pool.length - root_req_start {
                 false -> false,
                 true -> {
@@ -827,10 +827,10 @@ machine root_covers_all_methods(
                 };
                 match covered {
                     true -> scan(method_requirements, root_slice, root_sorted, method_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -864,10 +864,10 @@ machine has_duplicate_earlier_application(
             ) && id_spans_equal(identity_pool, previous.lifetime_start, previous.lifetime_len, current.lifetime_start, current.lifetime_len);
             match same_application {
                 true -> true,
-                _ -> has_duplicate_earlier_application(applications, identity_pool, target_index, candidate_index + 1u64)
+                false -> has_duplicate_earlier_application(applications, identity_pool, target_index, candidate_index + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -884,7 +884,7 @@ public machine validate_receiver_applications(
 ) -> u8 {
     transition applications.length == 0u64 {
         true -> RECEIVER_OK,
-        _ -> {
+        false -> {
             let root: ServiceReceiverApplicationView = applications[0u64];
             let root_package_matches: bool8 = receiver_packages_equal(
                 root.has_trait_package,
@@ -899,14 +899,14 @@ public machine validate_receiver_applications(
             let root_trait_matches: bool8 = match root_trait_span.start <= table.pool.length && root_trait_span.len <= table.pool.length - root_trait_span.start
                     && surface_trait_span.start <= table.pool.length && surface_trait_span.len <= table.pool.length - surface_trait_span.start {
                 true -> cmp_bytes(@table.pool[..], root_trait_span.start, root_trait_span.len, surface_trait_span.start, surface_trait_span.len) == ORD_EQUAL,
-                _ -> false
+                false -> false
             };
             transition !root_package_matches || !root_trait_matches {
                 true -> RECEIVER_ERR_ROOT_OWNER,
-                _ -> {
+                false -> {
                     transition !root_covers_all_methods(method_requirements, identity_pool, root.requirement_start, root.requirement_len) {
                         true -> RECEIVER_ERR_ROOT_REQUIREMENTS,
-                        _ -> {
+                        false -> {
                             let methods_sorted: bool8 = id_slice_is_sorted(method_requirements);
                             validate_each(table, method_requirements, methods_sorted, applications, identity_pool, 0u64, true)
                         }
@@ -938,7 +938,7 @@ public machine validate_receiver_applications(
                 ) && id_span_all_nonempty(table, identity_pool, application.lifetime_start, application.lifetime_len);
                 transition !identities_ok {
                     true -> RECEIVER_ERR_ABSENT_IDENTITY,
-                    _ -> {
+                    false -> {
                         transition !id_span_all_present_in_methods(
                                 table,
                                 identity_pool,
@@ -948,10 +948,10 @@ public machine validate_receiver_applications(
                                 methods_sorted
                             ) {
                             true -> RECEIVER_ERR_FOREIGN_REQUIREMENT,
-                            _ -> {
+                            false -> {
                                 transition !id_span_strictly_ordered_by_text(table, identity_pool, application.requirement_start, application.requirement_len) {
                                     true -> RECEIVER_ERR_UNORDERED_REQUIREMENTS,
-                                    _ -> {
+                                    false -> {
                                         let app_order: i8 = match application_index > 0u64 && applications_strict {
                                             true -> cmp_receiver_application(applications[application_index - 1u64], application, identity_pool),
                                             false -> ORD_GREATER
@@ -975,7 +975,7 @@ public machine validate_receiver_applications(
                                         };
                                         transition is_duplicate {
                                             true -> RECEIVER_ERR_DUPLICATE_APPLICATION,
-                                            _ -> {
+                                            false -> {
                                                 let next_strict: bool8 = match application_index == 0u64 {
                                                     true -> true,
                                                     false -> applications_strict && app_order == ORD_LESS
@@ -998,7 +998,7 @@ public machine validate_receiver_applications(
                     }
                 }
             },
-            _ -> RECEIVER_OK
+            false -> RECEIVER_OK
         }
     }
 }

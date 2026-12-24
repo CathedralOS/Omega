@@ -45,7 +45,7 @@ public machine plan_push_symbols_slice(
             $symbol_count = start + items.length;
             SymSpan { start: start as u32, len: items.length as u32 }
         },
-        _ -> span_empty()
+        false -> span_empty()
     }
 
     machine copy_symbols(
@@ -61,7 +61,7 @@ public machine plan_push_symbols_slice(
                 symbols[start + element_index] = items[element_index];
                 copy_symbols(symbols, items, start, element_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -78,7 +78,7 @@ public machine plan_add_machine_slice(
             $machine_count = machine_index + 1u64;
             machine_index
         },
-        _ -> machines.length
+        false -> machines.length
     }
 }
 
@@ -92,7 +92,7 @@ public machine plan_set_product_selected_slice(
         true -> {
             machines[machine_index].product_selected = selected;
         },
-        _ -> {}
+        false -> {}
     };
 }
 
@@ -108,7 +108,7 @@ public machine plan_add_decl_deps_slice(
             $decl_dep_count = dependency_index + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -121,7 +121,7 @@ machine sym_span_contains(
     let span_length: u64 = symbol_span.len as u64;
     match start <= symbols.length && span_length <= symbols.length - start {
         true -> scan(symbols, start, span_length, target, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine scan(
@@ -137,9 +137,9 @@ machine sym_span_contains(
             true ->
                 match symbols[start + element_index] == target {
                     true -> true,
-                    _ -> scan(symbols, start, span_length, target, element_index + 1u64)
+                    false -> scan(symbols, start, span_length, target, element_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -150,10 +150,10 @@ public machine plan_machines_sorted_by_id_slice(
 ) -> bool8 {
     match machine_count <= machines.length {
         false -> false,
-        _ -> {
+        true -> {
             transition machine_count > 1u64 {
                 true -> check_order(machines, machine_count, 1u64),
-                _ -> true
+                false -> true
             }
         }
     }
@@ -169,9 +169,9 @@ public machine plan_machines_sorted_by_id_slice(
             true ->
                 match machines[machine_index - 1u64].machine_id <= machines[machine_index].machine_id {
                     true -> check_order(machines, count, machine_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -185,17 +185,17 @@ machine lower_bound_plan_machine(
     ensures result <= row_count {
     match row_count == 0u64 {
         true -> 0u64,
-        _ ->
+        false ->
             match symbol <= rows[0u64].machine_id {
                 true -> 0u64,
-                _ -> {
+                false -> {
                     let last_index: u64 = row_count - 1u64;
                     match symbol > rows[last_index].machine_id {
                         true -> row_count,
-                        _ ->
+                        false ->
                             match last_index == 1u64 {
                                 true -> 1u64,
-                                _ -> binary_search(rows, row_count, symbol, 1u64, last_index)
+                                false -> binary_search(rows, row_count, symbol, 1u64, last_index)
                             }
                     }
                 }
@@ -221,13 +221,13 @@ machine lower_bound_plan_machine(
                         let middle_index: u64 = low_index + half_span;
                         match rows[middle_index].machine_id < symbol {
                             true -> binary_search(rows, row_count, symbol, middle_index + 1u64, tail_span - 1u64),
-                            _ -> binary_search(rows, row_count, symbol, low_index, half_span)
+                            false -> binary_search(rows, row_count, symbol, low_index, half_span)
                         }
                     },
-                    _ -> low_index
+                    false -> low_index
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 }
@@ -247,11 +247,11 @@ machine plan_called_machine_idx_slice_with_order(
             let start_index: u64 = lower_bound_plan_machine(machines, machine_count, symbol);
             find_direct_sorted(machines, symbol, machine_count, start_index)
         },
-        _ -> find_direct(machines, symbol, machine_count, 0u64)
+        false -> find_direct(machines, symbol, machine_count, 0u64)
     };
     match direct < machine_count {
         true -> direct,
-        _ -> find_by_state(machines, @symbols[0u64..symbol_count], symbol, machine_count, 0u64)
+        false -> find_by_state(machines, @symbols[0u64..symbol_count], symbol, machine_count, 0u64)
     }
 
     machine find_direct_sorted(
@@ -270,12 +270,12 @@ machine plan_called_machine_idx_slice_with_order(
                     true ->
                         match row.product_selected {
                             true -> machine_index,
-                            _ -> find_direct_sorted(machines, symbol, count, machine_index + 1u64)
+                            false -> find_direct_sorted(machines, symbol, count, machine_index + 1u64)
                         },
-                    _ -> count
+                    false -> count
                 }
             },
-            _ -> count
+            false -> count
         }
     }
 
@@ -293,10 +293,10 @@ machine plan_called_machine_idx_slice_with_order(
                 let row: ProofApplicationMachine = machines[machine_index];
                 match row.product_selected && row.machine_id == symbol {
                     true -> machine_index,
-                    _ -> find_direct(machines, symbol, count, machine_index + 1u64)
+                    false -> find_direct(machines, symbol, count, machine_index + 1u64)
                 }
             },
-            _ -> count
+            false -> count
         }
     }
 
@@ -315,10 +315,10 @@ machine plan_called_machine_idx_slice_with_order(
                 let row: ProofApplicationMachine = machines[machine_index];
                 match row.product_selected && sym_span_contains(active_symbols, row.states, symbol) {
                     true -> machine_index,
-                    _ -> find_by_state(machines, active_symbols, symbol, count, machine_index + 1u64)
+                    false -> find_by_state(machines, active_symbols, symbol, count, machine_index + 1u64)
                 }
             },
-            _ -> count
+            false -> count
         }
     }
 }
@@ -352,10 +352,10 @@ public machine plan_callable_slice(
             let machine_index: u64 = plan_called_machine_idx_slice(machines, machine_count, symbols, symbol_count, symbol);
             match machine_index < machine_count {
                 true -> OptDecl { found: true, decl: machines[machine_index].machine_id },
-                _ -> OptDecl { found: false, decl: 0u32 }
+                false -> OptDecl { found: false, decl: 0u32 }
             }
         },
-        _ -> OptDecl { found: false, decl: 0u32 }
+        false -> OptDecl { found: false, decl: 0u32 }
     }
 }
 
@@ -368,7 +368,7 @@ machine slice_contains_u32(
 ) -> bool8 {
     match item_count <= items.length {
         true -> scan(items, item_count, target, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine scan(
@@ -383,9 +383,9 @@ machine slice_contains_u32(
             true ->
                 match items[element_index] == target {
                     true -> true,
-                    _ -> scan(items, item_count, target, element_index + 1u64)
+                    false -> scan(items, item_count, target, element_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -396,10 +396,10 @@ public machine decl_deps_sorted_by_declaration_slice(
 ) -> bool8 {
     match row_count <= decl_deps.length {
         false -> false,
-        _ -> {
+        true -> {
             transition row_count > 1u64 {
                 true -> check_order(decl_deps, row_count, 1u64),
-                _ -> true
+                false -> true
             }
         }
     }
@@ -415,9 +415,9 @@ public machine decl_deps_sorted_by_declaration_slice(
             true ->
                 match decl_deps[row_index - 1u64].declaration <= decl_deps[row_index].declaration {
                     true -> check_order(decl_deps, row_count, row_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -431,17 +431,17 @@ machine lower_bound_decl_dep_row(
     ensures result <= row_count {
     match row_count == 0u64 {
         true -> 0u64,
-        _ ->
+        false ->
             match declaration <= rows[0u64].declaration {
                 true -> 0u64,
-                _ -> {
+                false -> {
                     let last_index: u64 = row_count - 1u64;
                     match declaration > rows[last_index].declaration {
                         true -> row_count,
-                        _ ->
+                        false ->
                             match last_index == 1u64 {
                                 true -> 1u64,
-                                _ -> binary_search(rows, row_count, declaration, 1u64, last_index)
+                                false -> binary_search(rows, row_count, declaration, 1u64, last_index)
                             }
                     }
                 }
@@ -467,13 +467,13 @@ machine lower_bound_decl_dep_row(
                         let middle_index: u64 = low_index + half_span;
                         match rows[middle_index].declaration < declaration {
                             true -> binary_search(rows, row_count, declaration, middle_index + 1u64, tail_span - 1u64),
-                            _ -> binary_search(rows, row_count, declaration, low_index, half_span)
+                            false -> binary_search(rows, row_count, declaration, low_index, half_span)
                         }
                     },
-                    _ -> low_index
+                    false -> low_index
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 }
@@ -1338,7 +1338,7 @@ public machine graph_push_bindings_slice(
             $binding_count = start + items.length;
             SymSpan { start: start as u32, len: items.length as u32 }
         },
-        _ -> span_empty()
+        false -> span_empty()
     }
 
     machine copy_loop(
@@ -1354,7 +1354,7 @@ public machine graph_push_bindings_slice(
                 bindings[start + binding_index] = items[binding_index];
                 copy_loop(bindings, items, start, binding_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1371,7 +1371,7 @@ public machine graph_push_calls_slice(
             $call_count = start + items.length;
             SymSpan { start: start as u32, len: items.length as u32 }
         },
-        _ -> span_empty()
+        false -> span_empty()
     }
 
     machine copy_loop(
@@ -1387,7 +1387,7 @@ public machine graph_push_calls_slice(
                 calls[start + call_index] = items[call_index];
                 copy_loop(calls, items, start, call_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1404,7 +1404,7 @@ public machine graph_push_cleanup_slice(
             $cleanup_count = start + items.length;
             SymSpan { start: start as u32, len: items.length as u32 }
         },
-        _ -> span_empty()
+        false -> span_empty()
     }
 
     machine copy_loop(
@@ -1420,7 +1420,7 @@ public machine graph_push_cleanup_slice(
                 cleanup[start + cleanup_index] = items[cleanup_index];
                 copy_loop(cleanup, items, start, cleanup_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1437,7 +1437,7 @@ public machine graph_add_machine_slice(
             $machine_count = machine_index + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1447,10 +1447,10 @@ public machine graph_machines_sorted_by_id_slice(
 ) -> bool8 {
     match machine_count <= machines.length {
         false -> false,
-        _ -> {
+        true -> {
             transition machine_count > 1u64 {
                 true -> check_order(machines, machine_count, 1u64),
-                _ -> true
+                false -> true
             }
         }
     }
@@ -1466,9 +1466,9 @@ public machine graph_machines_sorted_by_id_slice(
             true ->
                 match machines[machine_index - 1u64].machine_id <= machines[machine_index].machine_id {
                     true -> check_order(machines, count, machine_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -1482,17 +1482,17 @@ machine lower_bound_graph_machine(
     ensures result <= row_count {
     match row_count == 0u64 {
         true -> 0u64,
-        _ ->
+        false ->
             match machine_id <= rows[0u64].machine_id {
                 true -> 0u64,
-                _ -> {
+                false -> {
                     let last_index: u64 = row_count - 1u64;
                     match machine_id > rows[last_index].machine_id {
                         true -> row_count,
-                        _ ->
+                        false ->
                             match last_index == 1u64 {
                                 true -> 1u64,
-                                _ -> binary_search(rows, row_count, machine_id, 1u64, last_index)
+                                false -> binary_search(rows, row_count, machine_id, 1u64, last_index)
                             }
                     }
                 }
@@ -1518,13 +1518,13 @@ machine lower_bound_graph_machine(
                         let middle_index: u64 = low_index + half_span;
                         match rows[middle_index].machine_id < machine_id {
                             true -> binary_search(rows, row_count, machine_id, middle_index + 1u64, tail_span - 1u64),
-                            _ -> binary_search(rows, row_count, machine_id, low_index, half_span)
+                            false -> binary_search(rows, row_count, machine_id, low_index, half_span)
                         }
                     },
-                    _ -> low_index
+                    false -> low_index
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 }
@@ -1542,10 +1542,10 @@ machine graph_find_machine_slice_with_order(
             let start_index: u64 = lower_bound_graph_machine(machines, machine_count, machine_id);
             match start_index < machine_count && machines[start_index].machine_id == machine_id {
                 true -> start_index,
-                _ -> machine_count
+                false -> machine_count
             }
         },
-        _ -> scan(machines, machine_id, machine_count, 0u64)
+        false -> scan(machines, machine_id, machine_count, 0u64)
     }
 
     machine scan(
@@ -1561,9 +1561,9 @@ machine graph_find_machine_slice_with_order(
             true ->
                 match machines[machine_index].machine_id == machine_id {
                     true -> machine_index,
-                    _ -> scan(machines, machine_id, count, machine_index + 1u64)
+                    false -> scan(machines, machine_id, count, machine_index + 1u64)
                 },
-            _ -> count
+            false -> count
         }
     }
 }
@@ -1623,7 +1623,7 @@ machine clear_u8_slice(
                 dst[idx] = 0u8;
                 loop_clear(dst, count, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1647,7 +1647,7 @@ machine clear_seen_machine_flags(
                 visited_flags[idx] = visited_flags[idx] & FLAG_VISITED_EMPTY;
                 loop_clear(visited_flags, count, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1671,7 +1671,7 @@ machine fill_bound_heads_slice(
                 visited_bound_head[idx] = NO_VISITED_NODE;
                 loop_fill(visited_bound_head, count, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1704,17 +1704,17 @@ machine bindings_equal_slice(
 ) -> bool8 {
     match left_span.len != right_span.len {
         true -> false,
-        _ ->
+        false ->
             match left_span.len == 0u32 || left_span.start == right_span.start {
                 true -> true,
-                _ -> {
+                false -> {
                     mutable stack_left: [SymSpan; 64];
                     mutable stack_right: [SymSpan; 64];
                     stack_left[0] = left_span;
                     stack_right[0] = right_span;
                     let step_budget: u64 = match rt_bindings.length <= MAX_WALK_MEASURE_CAPACITY {
                         true -> rt_bindings.length + 1u64,
-                        _ -> MAX_WALK_MEASURE_CAPACITY
+                        false -> MAX_WALK_MEASURE_CAPACITY
                     };
                     pop_loop(rt_bindings, @mutable stack_left[..], @mutable stack_right[..], 1u64, step_budget)
                 }
@@ -1763,14 +1763,14 @@ machine bindings_equal_slice(
                                             stack_len + 1u64
                                         )
                                     },
-                                    _ -> CompareLevelResult { equal: false, stack_len: 0u64 }
+                                    false -> CompareLevelResult { equal: false, stack_len: 0u64 }
                                 },
-                            _ -> compare_level(rt_bindings, stack_left, stack_right, left_start, right_start, span_length, element_index + 1u64, stack_len)
+                            false -> compare_level(rt_bindings, stack_left, stack_right, left_start, right_start, span_length, element_index + 1u64, stack_len)
                         },
-                    _ -> CompareLevelResult { equal: false, stack_len: 0u64 }
+                    false -> CompareLevelResult { equal: false, stack_len: 0u64 }
                 }
             },
-            _ -> CompareLevelResult { equal: true, stack_len: stack_len }
+            false -> CompareLevelResult { equal: true, stack_len: stack_len }
         }
     }
 
@@ -1808,16 +1808,16 @@ machine bindings_equal_slice(
                                 );
                                 match level_result.equal {
                                     true -> pop_loop(rt_bindings, stack_left, stack_right, level_result.stack_len, remaining_steps - 1u64),
-                                    _ -> false
+                                    false -> false
                                 }
                             },
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> stack_len == 0u64
+            false -> stack_len == 0u64
         }
     }
 }
@@ -1879,12 +1879,12 @@ machine find_binding_in_span_slice(
     ensures result <= rt_bindings.length {
     match binding_span.len == 0u32 {
         true -> rt_bindings.length,
-        _ -> {
+        false -> {
             let start: u64 = binding_span.start as u64;
             let span_length: u64 = binding_span.len as u64;
             match start <= rt_bindings.length && span_length <= rt_bindings.length - start {
                 true -> scan(rt_bindings, start, span_length, parameter, 0u64),
-                _ -> rt_bindings.length
+                false -> rt_bindings.length
             }
         }
     }
@@ -1903,9 +1903,9 @@ machine find_binding_in_span_slice(
             true ->
                 match rt_bindings[start + element_index].parameter == parameter {
                     true -> start + element_index,
-                    _ -> scan(rt_bindings, start, span_length, parameter, element_index + 1u64)
+                    false -> scan(rt_bindings, start, span_length, parameter, element_index + 1u64)
                 },
-            _ -> rt_bindings.length
+            false -> rt_bindings.length
         }
     }
 }
@@ -1922,7 +1922,7 @@ machine resolve_static_bindings_slice(
     let out_start: u64 = header.rt_binding_count;
     match arg_length == 0u64 {
         true -> span_empty(),
-        _ ->
+        false ->
             match rt_bindings.length <= MAX_WALK_MEASURE_CAPACITY && arg_start <= active_graph_bindings.length && arg_length <= active_graph_bindings.length - arg_start
                     && out_start <= rt_bindings.length && arg_length <= rt_bindings.length - out_start && out_start <= 4294967295u64 && arg_length <= 4294967295u64 {
                 true -> {
@@ -1959,7 +1959,7 @@ machine resolve_static_bindings_slice(
                     );
                     root
                 },
-                _ -> {
+                false -> {
                     header.overflow = true;
                     span_empty()
                 }
@@ -2014,7 +2014,7 @@ machine resolve_static_bindings_slice(
                             work_len
                         )
                     },
-                    _ -> {
+                    false -> {
                         rt_bindings[out_start + element_index] = RuntimeBinding {
                             parameter: static_binding.parameter,
                             selected: static_binding.selected,
@@ -2040,7 +2040,7 @@ machine resolve_static_bindings_slice(
                                             work_len + 1u64
                                         )
                                     },
-                                    _ -> {
+                                    false -> {
                                         header.overflow = true;
                                         fill_level(
                                             active_graph_bindings,
@@ -2057,7 +2057,7 @@ machine resolve_static_bindings_slice(
                                         )
                                     }
                                 },
-                            _ ->
+                            false ->
                                 fill_level(
                                     active_graph_bindings,
                                     header,
@@ -2075,7 +2075,7 @@ machine resolve_static_bindings_slice(
                     }
                 }
             },
-            _ -> work_len
+            false -> work_len
         }
     }
 
@@ -2139,12 +2139,12 @@ machine resolve_static_bindings_slice(
                                     next_remaining_capacity,
                                     next_measure
                                 ),
-                            _ -> {
+                            false -> {
                                 header.overflow = true;
                             }
                         }
                     },
-                    _ -> {
+                    false -> {
                         header.overflow = true;
                         let next_measure: u64 = remaining_capacity * step_stride + top_index;
                         match next_measure < measure {
@@ -2160,12 +2160,12 @@ machine resolve_static_bindings_slice(
                                     remaining_capacity,
                                     next_measure
                                 ),
-                            _ -> {}
+                            false -> {}
                         }
                     }
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -2185,17 +2185,17 @@ machine push_unique_call_slice(
                             out_calls[call_count] = symbol;
                             header.call_len = call_count + 1u64;
                         },
-                        _ -> {}
+                        false -> {}
                     },
-                _ ->
+                false ->
                     match !slice_contains_u32(out_calls, out_calls.length, symbol) {
                         true -> {
                             header.overflow = true;
                         },
-                        _ -> {}
+                        false -> {}
                     }
             },
-        _ -> {}
+        false -> {}
     };
 }
 
@@ -2212,14 +2212,14 @@ machine push_unique_machine_slice(
                     out_machines[machine_count] = symbol;
                     header.machine_len = machine_count + 1u64;
                 },
-                _ -> {}
+                false -> {}
             },
-        _ ->
+        false ->
             match !slice_contains_u32(out_machines, out_machines.length, symbol) {
                 true -> {
                     header.overflow = true;
                 },
-                _ -> {}
+                false -> {}
             }
     };
 }
@@ -2235,7 +2235,7 @@ machine push_pending_slice(
             pending[pending_count] = app;
             header.pending_len = pending_count + 1u64;
         },
-        _ -> {
+        false -> {
             header.overflow = true;
         }
     };
@@ -2252,7 +2252,7 @@ machine push_edge_slice(
             out_invocations[edge_count] = edge;
             header.invocation_len = edge_count + 1u64;
         },
-        _ -> {
+        false -> {
             header.overflow = true;
         }
     };
@@ -2263,7 +2263,7 @@ public machine providers_sorted_by_requirement(
 ) -> bool8 {
     transition provider_edges.length > 1u64 {
         true -> check_order(provider_edges, 1u64),
-        _ -> true
+        false -> true
     }
 
     machine check_order(
@@ -2276,9 +2276,9 @@ public machine providers_sorted_by_requirement(
             true ->
                 match provider_edges[edge_index - 1u64].requirement <= provider_edges[edge_index].requirement {
                     true -> check_order(provider_edges, edge_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -2290,17 +2290,17 @@ machine lower_bound_provider_requirement(
     ensures result <= provider_edges.length {
     match provider_edges.length == 0u64 {
         true -> 0u64,
-        _ ->
+        false ->
             match requirement <= provider_edges[0u64].requirement {
                 true -> 0u64,
-                _ -> {
+                false -> {
                     let last_index: u64 = provider_edges.length - 1u64;
                     match requirement > provider_edges[last_index].requirement {
                         true -> provider_edges.length,
-                        _ ->
+                        false ->
                             match last_index == 1u64 {
                                 true -> 1u64,
-                                _ -> binary_search(provider_edges, requirement, 1u64, last_index)
+                                false -> binary_search(provider_edges, requirement, 1u64, last_index)
                             }
                     }
                 }
@@ -2325,13 +2325,13 @@ machine lower_bound_provider_requirement(
                         let middle_index: u64 = low_index + half_span;
                         match provider_edges[middle_index].requirement < requirement {
                             true -> binary_search(provider_edges, requirement, middle_index + 1u64, tail_span - 1u64),
-                            _ -> binary_search(provider_edges, requirement, low_index, half_span)
+                            false -> binary_search(provider_edges, requirement, low_index, half_span)
                         }
                     },
-                    _ -> low_index
+                    false -> low_index
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 }
@@ -2411,10 +2411,10 @@ public machine walk_applications_with_mode_slice(
             );
             match collect_details {
                 true -> normalize_edges(plan_machines, plan_machine_count, active_plan_symbols, header, out_invocations, plan_machines_sorted),
-                _ -> {}
+                false -> {}
             };
         },
-        _ -> {
+        false -> {
             header.overflow = true;
         }
     };
@@ -2437,7 +2437,7 @@ public machine walk_applications_with_mode_slice(
         );
         match machine_index < plan_machine_count {
             true -> OptDecl { found: true, decl: plan_machines[machine_index].machine_id },
-            _ -> OptDecl { found: false, decl: 0u32 }
+            false -> OptDecl { found: false, decl: 0u32 }
         }
     }
 
@@ -2466,7 +2466,7 @@ public machine walk_applications_with_mode_slice(
                         static_delegation: false
                     }
                 ),
-            _ -> {}
+            false -> {}
         };
     }
 
@@ -2504,10 +2504,10 @@ public machine walk_applications_with_mode_slice(
                             emit_provider_target(header, pending, out_invocations, source, call_ordinal, edge.realization, collect_details);
                             scan_sorted(header, pending, out_invocations, source, call_ordinal, provider_edges, candidate, collect_details, edge_index + 1u64)
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             }
         }
     }
@@ -2548,7 +2548,7 @@ public machine walk_applications_with_mode_slice(
                                     requirement_machine.decl,
                                     collect_details
                                 ),
-                            _ -> {}
+                            false -> {}
                         };
                         let state_is_distinct: bool8 = call.state != callee && (!has_distinct_requirement_machine || call.state != requirement_machine.decl);
                         match state_is_distinct {
@@ -2563,7 +2563,7 @@ public machine walk_applications_with_mode_slice(
                                     call.state,
                                     collect_details
                                 ),
-                            _ -> {}
+                            false -> {}
                         };
                         let operator_is_distinct: bool8 = call.operator != callee && (!has_distinct_requirement_machine || call.operator != requirement_machine.decl)
                             && call.operator != call.state;
@@ -2579,10 +2579,10 @@ public machine walk_applications_with_mode_slice(
                                     call.operator,
                                     collect_details
                                 ),
-                            _ -> {}
+                            false -> {}
                         };
                     },
-                    _ ->
+                    false ->
                         scan_linear(
                             header,
                             pending,
@@ -2598,7 +2598,7 @@ public machine walk_applications_with_mode_slice(
                         )
                 }
             },
-            _ -> {}
+            false -> {}
         }
 
         machine scan_linear(
@@ -2623,7 +2623,7 @@ public machine walk_applications_with_mode_slice(
                         || edge.requirement == call.state || edge.requirement == call.operator;
                     match matches_requirement {
                         true -> emit_provider_target(header, pending, out_invocations, source, call_ordinal, edge.realization, collect_details),
-                        _ -> {}
+                        false -> {}
                     };
                     scan_linear(
                         header,
@@ -2639,7 +2639,7 @@ public machine walk_applications_with_mode_slice(
                         edge_index + 1u64
                     )
                 },
-                _ -> {}
+                false -> {}
             }
         }
     }
@@ -2678,7 +2678,7 @@ public machine walk_applications_with_mode_slice(
                         push_unique_call_slice(header, out_calls, call.state);
                         push_unique_call_slice(header, out_calls, call.operator);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 let selected_index: u64 = find_binding_in_span_slice(rt_bindings, app.bindings, call.binder);
                 let static_delegation: bool8 = selected_index < rt_bindings.length;
@@ -2690,7 +2690,7 @@ public machine walk_applications_with_mode_slice(
                             bindings: selected_binding.arg_span
                         }
                     },
-                    _ -> {
+                    false -> {
                         let resolved: SymSpan = resolve_static_bindings_slice(active_graph_bindings, header, rt_bindings, call.arguments, app.bindings);
                         Application { machine_id: call.callee, bindings: resolved }
                     }
@@ -2709,7 +2709,7 @@ public machine walk_applications_with_mode_slice(
                                 static_delegation: static_delegation
                             }
                         ),
-                    _ -> {}
+                    false -> {}
                 };
                 push_pending_slice(header, pending, invoked);
                 emit_providers(
@@ -2749,7 +2749,7 @@ public machine walk_applications_with_mode_slice(
                     call_index + 1u64
                 )
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -2786,7 +2786,7 @@ public machine walk_applications_with_mode_slice(
                                 static_delegation: false
                             }
                         ),
-                    _ -> {}
+                    false -> {}
                 };
                 push_pending_slice(header, pending, target);
                 process_cleanup(
@@ -2801,7 +2801,7 @@ public machine walk_applications_with_mode_slice(
                     cleanup_index + 1u64
                 )
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -2838,12 +2838,12 @@ public machine walk_applications_with_mode_slice(
                                 static_delegation: false
                             }
                         ),
-                    _ -> {}
+                    false -> {}
                 };
                 push_pending_slice(header, pending, target);
                 process_dynamic(active_plan_symbols, header, pending, out_invocations, app, dynamic_start, dynamic_count, collect_details, dynamic_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -2896,7 +2896,7 @@ public machine walk_applications_with_mode_slice(
                         header.pending_len = top_index;
                         match collect_details {
                             true -> push_unique_call_slice(header, out_calls, raw_app.machine_id),
-                            _ -> {}
+                            false -> {}
                         };
                         let machine_index: u64 = plan_called_machine_idx_slice_with_order(
                             plan_machines,
@@ -2944,7 +2944,7 @@ public machine walk_applications_with_mode_slice(
                                                         visited_flags[machine_index] = visited_flags[machine_index] | FLAG_SEEN_MACHINE;
                                                         push_unique_machine_slice(header, out_machines, machine_row.machine_id);
                                                     },
-                                                    _ -> {}
+                                                    false -> {}
                                                 };
                                                 let graph_index: u64 = graph_find_machine_slice_with_order(
                                                     graph_machines,
@@ -2979,7 +2979,7 @@ public machine walk_applications_with_mode_slice(
                                                                     collect_details,
                                                                     0u64
                                                                 ),
-                                                            _ -> {
+                                                            false -> {
                                                                 header.overflow = true;
                                                             }
                                                         };
@@ -2998,7 +2998,7 @@ public machine walk_applications_with_mode_slice(
                                                                     collect_details,
                                                                     0u64
                                                                 ),
-                                                            _ -> {
+                                                            false -> {
                                                                 header.overflow = true;
                                                             }
                                                         };
@@ -3017,12 +3017,12 @@ public machine walk_applications_with_mode_slice(
                                                                     collect_details,
                                                                     0u64
                                                                 ),
-                                                            _ -> {
+                                                            false -> {
                                                                 header.overflow = true;
                                                             }
                                                         };
                                                     },
-                                                    _ -> {}
+                                                    false -> {}
                                                 };
                                                 let next_pending: u64 = header.pending_len;
                                                 match next_pending <= pending.length {
@@ -3059,17 +3059,17 @@ public machine walk_applications_with_mode_slice(
                                                                     next_pending,
                                                                     next_measure
                                                                 ),
-                                                            _ -> {
+                                                            false -> {
                                                                 header.overflow = true;
                                                             }
                                                         }
                                                     },
-                                                    _ -> {
+                                                    false -> {
                                                         header.overflow = true;
                                                     }
                                                 }
                                             },
-                                            _ -> {
+                                            false -> {
                                                 header.overflow = true;
                                                 let next_measure: u64 = remaining_visits * pending_stride + top_index;
                                                 match next_measure < measure {
@@ -3102,11 +3102,11 @@ public machine walk_applications_with_mode_slice(
                                                             top_index,
                                                             next_measure
                                                         ),
-                                                    _ -> {}
+                                                    false -> {}
                                                 }
                                             }
                                         },
-                                    _ -> {
+                                    false -> {
                                         let next_measure: u64 = remaining_visits * pending_stride + top_index;
                                         match next_measure < measure {
                                             true ->
@@ -3138,12 +3138,12 @@ public machine walk_applications_with_mode_slice(
                                                     top_index,
                                                     next_measure
                                                 ),
-                                            _ -> {}
+                                            false -> {}
                                         }
                                     }
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 let next_measure: u64 = remaining_visits * pending_stride + top_index;
                                 match next_measure < measure {
                                     true ->
@@ -3175,15 +3175,15 @@ public machine walk_applications_with_mode_slice(
                                             top_index,
                                             next_measure
                                         ),
-                                    _ -> {}
+                                    false -> {}
                                 }
                             }
                         }
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -3199,7 +3199,7 @@ public machine walk_applications_with_mode_slice(
         let edge_count: u64 = header.invocation_len;
         match edge_count <= out_invocations.length {
             true -> normalize_loop(plan_machines, plan_machine_count, active_plan_symbols, out_invocations, plan_machines_sorted, edge_count, 0u64),
-            _ -> {}
+            false -> {}
         }
 
         machine normalize_loop(
@@ -3221,11 +3221,11 @@ public machine walk_applications_with_mode_slice(
                         true -> {
                             out_invocations[edge_index].target.machine_id = resolved.decl;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     normalize_loop(plan_machines, plan_machine_count, active_plan_symbols, out_invocations, plan_machines_sorted, edge_count, edge_index + 1u64)
                 },
-                _ -> {}
+                false -> {}
             }
         }
     }
@@ -3304,7 +3304,7 @@ machine push_roots_slice(
                 push_pending_slice(header, pending, Application { machine_id: roots[root_index], bindings: span_empty() });
                 loop_roots(header, pending, roots, root_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -3340,10 +3340,10 @@ public machine reachability_run_slice(
     walk_state_init_slice(header, visited_flags, visited_bound_head);
     match has_roots {
         true -> push_roots_slice(header, pending, roots),
-        _ ->
+        false ->
             match selected_product && plan_machine_count <= plan_machines.length {
                 true -> push_selected(plan_machines, plan_machine_count, header, pending, 0u64),
-                _ -> {}
+                false -> {}
             }
     };
     walk_applications_with_mode_slice(
@@ -3387,11 +3387,11 @@ public machine reachability_run_slice(
                 let row: ProofApplicationMachine = plan_machines[machine_index];
                 match row.product_selected {
                     true -> push_pending_slice(header, pending, Application { machine_id: row.machine_id, bindings: span_empty() }),
-                    _ -> {}
+                    false -> {}
                 };
                 push_selected(plan_machines, count, header, pending, machine_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

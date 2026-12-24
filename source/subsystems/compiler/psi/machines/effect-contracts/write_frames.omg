@@ -1048,10 +1048,14 @@ machine contains_mapping(
                 true -> {
                     let middle: u64 = start + half;
                     let mapping: WriteFrameBinderMapping = mappings[middle];
-                    transition {
-                        mapping_less(candidate, mapping) -> contains_mapping(mappings, candidate, start, half),
-                        mapping_less(mapping, candidate) -> contains_mapping(mappings, candidate, middle + 1u64, remaining - 1u64),
-                        _ -> true
+                    transition mapping_less(candidate, mapping) {
+                        true -> contains_mapping(mappings, candidate, start, half),
+                        false -> {
+                            transition mapping_less(mapping, candidate) {
+                                true -> contains_mapping(mappings, candidate, middle + 1u64, remaining - 1u64),
+                                false -> true
+                            }
+                        }
                     }
                 },
                 false -> false

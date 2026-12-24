@@ -63,11 +63,11 @@ machine min_scope_cap(
     ensures result <= a && result <= b && result <= c {
     let ab: u64 = match a <= b {
         true -> a,
-        _ -> b
+        false -> b
     };
     match ab <= c {
         true -> ab,
-        _ -> c
+        false -> c
     }
 }
 
@@ -92,7 +92,7 @@ public machine init_closure(
     match scope_has_target.length == 0u64 || scope_target_hash.length == 0u64 || scope_done.length == 0u64 || range_count > ranges_done.length
             || predicate_count > predicates_done.length || completion_count > completions_done.length {
         true -> COMP_ERR_CAPACITY,
-        _ -> {
+        false -> {
             out_header.artifact_hash = artifact_hash;
             out_header.custody_hash = custody_hash;
             out_header.kind = kind;
@@ -126,7 +126,7 @@ public machine init_closure(
                 flags[flag_index] = false;
                 clear_flags(flags, flag_count, flag_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -142,7 +142,7 @@ public machine add_deployment_scopes(
     let scope_cap: u64 = min_scope_cap(scope_has_target.length, scope_target_hash.length, scope_done.length);
     match scope_cap == 0u64 {
         true -> COMP_ERR_CAPACITY,
-        _ -> {
+        false -> {
             match header.kind == CLOSURE_KIND_INVOCATION || header.kind == CLOSURE_KIND_ABI_STORAGE {
                 true -> {
                     header.scope_count = 1u64;
@@ -152,7 +152,7 @@ public machine add_deployment_scopes(
                     header.has_primary_result = false;
                     header.supplemental_count = 0u64;
                 },
-                _ -> {}
+                false -> {}
             };
             header.kind = CLOSURE_KIND_DEPLOYMENT;
             append_scopes(header, scope_has_target, scope_target_hash, scope_done, extra_target_hashes, 0u64)
@@ -172,9 +172,9 @@ public machine add_deployment_scopes(
             true ->
                 match scope_has_target[scope_index] && scope_target_hash[scope_index] == target_hash {
                     true -> true,
-                    _ -> has_scope(scope_has_target, scope_target_hash, scope_count, target_hash, scope_index + 1u64)
+                    false -> has_scope(scope_has_target, scope_target_hash, scope_count, target_hash, scope_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -194,14 +194,14 @@ public machine add_deployment_scopes(
                 let cap: u64 = min_scope_cap(scope_has_target.length, scope_target_hash.length, scope_done.length);
                 let count: u64 = match header.scope_count <= cap {
                     true -> header.scope_count,
-                    _ -> cap
+                    false -> cap
                 };
                 match has_scope(@scope_has_target[..], @scope_target_hash[..], count, target_hash, 0u64) {
                     true -> append_scopes(header, scope_has_target, scope_target_hash, scope_done, extras, extra_index + 1u64),
-                    _ ->
+                    false ->
                         match count < cap && count < scope_has_target.length && count < scope_target_hash.length && count < scope_done.length {
                             false -> COMP_ERR_CAPACITY,
-                            _ -> {
+                            true -> {
                                 scope_has_target[count] = true;
                                 scope_target_hash[count] = target_hash;
                                 scope_done[count] = false;
@@ -211,7 +211,7 @@ public machine add_deployment_scopes(
                         }
                 }
             },
-            _ -> COMP_OK
+            false -> COMP_OK
         }
     }
 }
@@ -248,14 +248,14 @@ public machine close_closure_scope(
 ) -> u8 {
     match obs_header.artifact_hash != header.artifact_hash {
         true -> COMP_ERR_ARTIFACT_MISMATCH,
-        _ ->
+        false ->
             match !closure_kind_matches_scope(header.kind, obs_header.condition_scope) {
                 true -> COMP_ERR_SCOPE_KIND_MISMATCH,
-                _ -> {
+                false -> {
                     let cap: u64 = min_scope_cap(scope_has_target.length, scope_target_hash.length, scope_done.length);
                     match header.scope_count > cap {
                         true -> COMP_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             let scope_count: u64 = header.scope_count;
                             let scope_index: u64 = find_scope(
                                 scope_has_target,
@@ -267,10 +267,10 @@ public machine close_closure_scope(
                             );
                             match scope_index < scope_count && scope_index < scope_done.length {
                                 false -> COMP_ERR_UNREQUESTED_SCOPE,
-                                _ ->
+                                true ->
                                     match scope_done[scope_index] {
                                         true -> COMP_ERR_DUPLICATE_SCOPE,
-                                        _ -> {
+                                        false -> {
                                             let rc1: u8 = check_unselected_debt(
                                                 obs_header,
                                                 obs_apps,
@@ -281,7 +281,7 @@ public machine close_closure_scope(
                                             );
                                             match rc1 != COMP_OK {
                                                 true -> rc1,
-                                                _ -> {
+                                                false -> {
                                                     let rc2: u8 = check_selected_completions_done(
                                                         obs_header,
                                                         obs_apps,
@@ -291,7 +291,7 @@ public machine close_closure_scope(
                                                     );
                                                     match rc2 != COMP_OK {
                                                         true -> rc2,
-                                                        _ -> {
+                                                        false -> {
                                                             let rc3: u8 = check_unselected_debt(
                                                                 obs_header,
                                                                 obs_apps,
@@ -302,7 +302,7 @@ public machine close_closure_scope(
                                                             );
                                                             match rc3 != COMP_OK {
                                                                 true -> rc3,
-                                                                _ -> {
+                                                                false -> {
                                                                     let rc4: u8 = check_unselected_debt(
                                                                         obs_header,
                                                                         obs_apps,
@@ -313,7 +313,7 @@ public machine close_closure_scope(
                                                                     );
                                                                     match rc4 != COMP_OK {
                                                                         true -> rc4,
-                                                                        _ -> {
+                                                                        false -> {
                                                                             mark_flags(completions_done, selected_completions_sorted, 0u64);
                                                                             mark_flags(ranges_done, selected_ranges_sorted, 0u64);
                                                                             mark_flags(predicates_done, selected_predicates_sorted, 0u64);
@@ -323,12 +323,12 @@ public machine close_closure_scope(
                                                                                 true -> {
                                                                                     header.has_primary_result = true;
                                                                                 },
-                                                                                _ -> {
+                                                                                false -> {
                                                                                     match header.supplemental_count < cap {
                                                                                         true -> {
                                                                                             header.supplemental_count = header.supplemental_count + 1u64;
                                                                                         },
-                                                                                        _ -> {}
+                                                                                        false -> {}
                                                                                     };
                                                                                 }
                                                                             };
@@ -365,9 +365,9 @@ public machine close_closure_scope(
             true ->
                 match scope_has_target[scope_index] == has_target && (!has_target || scope_target_hash[scope_index] == target_hash) {
                     true -> scope_index,
-                    _ -> find_scope(scope_has_target, scope_target_hash, scope_count, has_target, target_hash, scope_index + 1u64)
+                    false -> find_scope(scope_has_target, scope_target_hash, scope_count, has_target, target_hash, scope_index + 1u64)
                 },
-            _ -> scope_count
+            false -> scope_count
         }
     }
 
@@ -395,10 +395,10 @@ public machine close_closure_scope(
                 match row.present && row.subject_kind == |cond|::SUBJECT_APPLICATION && app_has_value(obs_header, obs_apps, row.application_idx)
                         && !|cond|::contains_sorted_u64(selected_sorted, catalog_index) {
                     true -> err_code,
-                    _ -> check_unselected_debt(obs_header, obs_apps, catalog, selected_sorted, err_code, catalog_index + 1u64)
+                    false -> check_unselected_debt(obs_header, obs_apps, catalog, selected_sorted, err_code, catalog_index + 1u64)
                 }
             },
-            _ -> COMP_OK
+            false -> COMP_OK
         }
     }
 
@@ -416,10 +416,10 @@ public machine close_closure_scope(
                 let pos: u64 = selected[selection_index];
                 match pos < catalog.length && catalog[pos].present && app_has_value(obs_header, obs_apps, catalog[pos].application_idx) {
                     false -> COMP_ERR_INCOMPLETE_APPLICATION,
-                    _ -> check_selected_completions_done(obs_header, obs_apps, catalog, selected, selection_index + 1u64)
+                    true -> check_selected_completions_done(obs_header, obs_apps, catalog, selected, selection_index + 1u64)
                 }
             },
-            _ -> COMP_OK
+            false -> COMP_OK
         }
     }
 
@@ -437,11 +437,11 @@ public machine close_closure_scope(
                     true -> {
                         flags[pos] = true;
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 mark_flags(flags, selected, selection_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -463,20 +463,20 @@ public machine finish_closure(
                 product_formation: false,
                 supplemental_count: 0u64
             },
-        _ ->
+        false ->
             match !all_scopes_done(scope_done, header.scope_count, 0u64) {
                 true -> FinishClosureResult {
                         status: COMP_ERR_UNFINISHED_SCOPE,
                         product_formation: false,
                         supplemental_count: 0u64
                     },
-                _ -> {
+                false -> {
                     let is_source: bool8 = header.kind == CLOSURE_KIND_SOURCE;
                     let ok_c: bool8 = check_retained(catalog_completions, completions_done, is_source, 0u64);
                     let ok_r: bool8 = check_retained(catalog_ranges, ranges_done, is_source, 0u64);
                     let ok_p: bool8 = match is_source {
                         true -> check_retained(catalog_predicates, predicates_done, true, 0u64),
-                        _ -> true
+                        false -> true
                     };
                     match !ok_c || !ok_r || !ok_p {
                         true -> FinishClosureResult {
@@ -484,14 +484,14 @@ public machine finish_closure(
                                 product_formation: false,
                                 supplemental_count: 0u64
                             },
-                        _ ->
+                        false ->
                             match !header.has_primary_result {
                                 true -> FinishClosureResult {
                                         status: COMP_ERR_NO_PRIMARY_SCOPE,
                                         product_formation: false,
                                         supplemental_count: 0u64
                                     },
-                                _ ->
+                                false ->
                                     FinishClosureResult {
                                         status: COMP_OK,
                                         product_formation: header.kind != CLOSURE_KIND_INVOCATION && header.kind != CLOSURE_KIND_ABI_STORAGE,
@@ -514,9 +514,9 @@ public machine finish_closure(
             true ->
                 match scope_done[scope_index] {
                     false -> false,
-                    _ -> all_scopes_done(scope_done, scope_count, scope_index + 1u64)
+                    true -> all_scopes_done(scope_done, scope_count, scope_index + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -533,14 +533,14 @@ public machine finish_closure(
                 let row: CatalogConditionRef = catalog[catalog_index];
                 match !row.present {
                     true -> false,
-                    _ ->
+                    false ->
                         match is_source && row.subject_kind != |cond|::SUBJECT_APPLICATION && (catalog_index >= done_flags.length || !done_flags[catalog_index]) {
                             true -> false,
-                            _ -> check_retained(catalog, done_flags, is_source, catalog_index + 1u64)
+                            false -> check_retained(catalog, done_flags, is_source, catalog_index + 1u64)
                         }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -557,23 +557,23 @@ public machine can_restore_completed_scope(
 ) -> u8 {
     match !product_formation {
         true -> COMP_ERR_NOT_PRODUCT_FORMATION,
-        _ ->
+        false ->
             match obs_header.app_count > obs_apps.length {
                 true -> COMP_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     let is_subscope: bool8 = obs_header.condition_scope == |cond|::SCOPE_INVOCATION || obs_header.condition_scope == |cond|::SCOPE_ABI_STORAGE;
                     match obs_header.has_inherited || is_subscope || any_observed(obs_apps, obs_header.app_count, 0u64) {
                         true -> COMP_ERR_NOT_FRESH,
-                        _ ->
+                        false ->
                             match admitted_custody_hash != obs_header.custody_hash {
                                 true -> COMP_ERR_CUSTODY_MISMATCH,
-                                _ ->
+                                false ->
                                     match !has_matching_target {
                                         true -> COMP_ERR_NO_MATCHING_TARGET,
-                                        _ ->
+                                        false ->
                                             match admitted_inputs_hash != obs_inputs_hash {
                                                 true -> COMP_ERR_INPUTS_CHANGED,
-                                                _ -> COMP_OK
+                                                false -> COMP_OK
                                             }
                                     }
                             }
@@ -593,9 +593,9 @@ public machine can_restore_completed_scope(
             true ->
                 match obs_apps[app_index].has_value || obs_apps[app_index].result_count > 0u64 {
                     true -> true,
-                    _ -> any_observed(obs_apps, app_count, app_index + 1u64)
+                    false -> any_observed(obs_apps, app_count, app_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 }

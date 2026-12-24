@@ -52,9 +52,9 @@ public machine path_table_find_slice(
             true ->
                 match callable_eq(entries[i].node, node) {
                     true -> i,
-                    _ -> scan(entries, count, node, i + 1u64)
+                    false -> scan(entries, count, node, i + 1u64)
                 },
-            _ -> count
+            false -> count
         }
     }
 }
@@ -69,14 +69,14 @@ public machine path_table_insert_if_vacant_slice(
     let cur: u64 = $count;
     match cur <= entries.length {
         false -> false,
-        _ -> {
+        true -> {
             let existing: u64 = path_table_find_slice(@entries[..], cur, node);
             match existing < cur {
                 true -> false,
-                _ ->
+                false ->
                     match cur < entries.length {
                         false -> false,
-                        _ -> {
+                        true -> {
                             entries[cur] = PathEntry { node: node, via_kind: via_kind, predecessor: predecessor };
                             $count = cur + 1u64;
                             true
@@ -99,7 +99,7 @@ public machine queue_push_slice(
             $tail = cur_tail + 1u64;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -139,14 +139,14 @@ public machine complete_paths_slice(
                             true -> {
                                 _ = queue_push_slice(queue_items, queue_tail, edge.callee);
                             },
-                            _ -> {}
+                            false -> {}
                         };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 expand_edges(edges, edge_count, current, path_entries, path_count, queue_items, queue_tail, e + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -174,7 +174,7 @@ public machine complete_paths_slice(
                 expand_edges(edges, edge_count, current, path_entries, path_count, queue_items, queue_tail, 0u64);
                 bfs_step(edges, edge_count, path_entries, path_count, queue_items, queue_head, queue_tail, reached, reached_len + 1u64)
             },
-            _ -> reached_len
+            false -> reached_len
         }
     }
 }
@@ -186,7 +186,7 @@ machine reverse_callables(
     requires len <= buf.length {
     match len <= 1u64 {
         true -> {},
-        _ -> swap_loop(buf, 0u64, len - 1u64)
+        false -> swap_loop(buf, 0u64, len - 1u64)
     }
 
     machine swap_loop(
@@ -203,7 +203,7 @@ machine reverse_callables(
                 buf[hi] = tmp;
                 swap_loop(buf, lo + 1u64, hi - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -237,27 +237,27 @@ public machine call_path_slice(
         terminates by out.length - len {
         transition len < out.length {
             false -> len,
-            _ -> {
+            true -> {
                 out[len] = cursor;
                 let next_len: u64 = len + 1u64;
                 let limit: u64 = match in_roots {
                     true -> root_count,
-                    _ -> path_count
+                    false -> path_count
                 };
                 let idx: u64 = match in_roots {
                     true -> path_table_find_slice(root_entries, root_count, cursor),
-                    _ -> path_table_find_slice(path_entries, path_count, cursor)
+                    false -> path_table_find_slice(path_entries, path_count, cursor)
                 };
                 match idx < limit {
                     false -> next_len,
-                    _ -> {
+                    true -> {
                         let entry: PathEntry = match in_roots {
                             true -> root_entries[idx],
-                            _ -> path_entries[idx]
+                            false -> path_entries[idx]
                         };
                         match entry.via_kind == VIA_CALL {
                             true -> walk(path_entries, path_count, root_entries, root_count, in_roots, entry.predecessor, out, next_len),
-                            _ ->
+                            false ->
                                 match entry.via_kind == VIA_IMPORT_REQUESTER {
                                     true ->
                                         match root_count == 0u64 {
@@ -267,11 +267,11 @@ public machine call_path_slice(
                                                         out[next_len] = entry.predecessor;
                                                         next_len + 1u64
                                                     },
-                                                    _ -> next_len
+                                                    false -> next_len
                                                 },
-                                            _ -> walk(path_entries, path_count, root_entries, root_count, true, entry.predecessor, out, next_len)
+                                            false -> walk(path_entries, path_count, root_entries, root_count, true, entry.predecessor, out, next_len)
                                         },
-                                    _ -> next_len
+                                    false -> next_len
                                 }
                         }
                     }
@@ -296,9 +296,9 @@ public machine dense_callable_slot_with_half(
         true ->
             match node.is_boundary {
                 true -> half_cap + raw,
-                _ -> raw
+                false -> raw
             },
-        _ -> total_cap
+        false -> total_cap
     }
 }
 
@@ -320,7 +320,7 @@ public machine dense_path_init_slice(
                 vk[i] = VIA_UNVISITED;
                 zero_kinds(vk, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -341,7 +341,7 @@ public machine dense_path_insert_if_vacant_slice(
         true ->
             match via_kind[slot] != VIA_UNVISITED {
                 true -> false,
-                _ -> {
+                false -> {
                     via_kind[slot] = kind;
                     predecessor[slot] = pred;
                     let cur_pop: u64 = $populated;
@@ -349,12 +349,12 @@ public machine dense_path_insert_if_vacant_slice(
                         true -> {
                             $populated = cur_pop + 1u64;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     true
                 }
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -377,13 +377,13 @@ public machine dense_path_upsert_slice(
                 true -> {
                     $populated = cur_pop + 1u64;
                 },
-                _ -> {}
+                false -> {}
             };
             via_kind[slot] = kind;
             predecessor[slot] = pred;
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -428,14 +428,14 @@ public machine dense_complete_paths_slice(
                             true -> {
                                 _ = queue_push_slice(queue_items, queue_tail, edge.callee);
                             },
-                            _ -> {}
+                            false -> {}
                         };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 expand_edges(edges, edge_count, current, via_kind, predecessor, populated, half_cap, queue_items, queue_tail, e + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -465,7 +465,7 @@ public machine dense_complete_paths_slice(
                 expand_edges(edges, edge_count, current, via_kind, predecessor, populated, half_cap, queue_items, queue_tail, 0u64);
                 bfs_step(edges, edge_count, via_kind, predecessor, populated, half_cap, queue_items, queue_head, queue_tail, reached, reached_len + 1u64)
             },
-            _ -> reached_len
+            false -> reached_len
         }
     }
 }
@@ -509,11 +509,11 @@ public machine dense_complete_paths_csr(
                     true -> {
                         _ = queue_push_slice(queue_items, queue_tail, callee);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 expand_span(edge_callees, idx + 1u64, end, current, via_kind, predecessor, populated, half_cap, queue_items, queue_tail)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -547,10 +547,10 @@ public machine dense_complete_paths_csr(
                         let end: u64 = edge_offsets[slot + 1u64];
                         match start <= end && end <= edge_callees.length {
                             true -> expand_span(edge_callees, start, end, current, via_kind, predecessor, populated, half_cap, queue_items, queue_tail),
-                            _ -> {}
+                            false -> {}
                         };
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 bfs_step(
                     edge_offsets,
@@ -566,7 +566,7 @@ public machine dense_complete_paths_csr(
                     reached_len + 1u64
                 )
             },
-            _ -> reached_len
+            false -> reached_len
         }
     }
 }
@@ -609,22 +609,22 @@ public machine dense_call_path_slice(
                 let next_len: u64 = len + 1u64;
                 let cap: u64 = match in_roots {
                     true -> roots_via.length,
-                    _ -> paths_via.length
+                    false -> paths_via.length
                 };
                 let slot: u64 = dense_callable_slot_with_half(cursor, half_cap, cap);
                 match slot < cap {
                     true -> {
                         let vk: u8 = match in_roots {
                             true -> roots_via[slot],
-                            _ -> paths_via[slot]
+                            false -> paths_via[slot]
                         };
                         let pred: CallableId = match in_roots {
                             true -> roots_pred[slot],
-                            _ -> paths_pred[slot]
+                            false -> paths_pred[slot]
                         };
                         match vk == VIA_CALL {
                             true -> walk(paths_via, paths_pred, roots_via, roots_pred, roots_populated, half_cap, in_roots, pred, buf, next_len),
-                            _ ->
+                            false ->
                                 match vk == VIA_IMPORT_REQUESTER {
                                     true ->
                                         match roots_populated == 0u64 {
@@ -634,18 +634,18 @@ public machine dense_call_path_slice(
                                                         buf[next_len] = pred;
                                                         next_len + 1u64
                                                     },
-                                                    _ -> next_len
+                                                    false -> next_len
                                                 },
-                                            _ -> walk(paths_via, paths_pred, roots_via, roots_pred, roots_populated, half_cap, true, pred, buf, next_len)
+                                            false -> walk(paths_via, paths_pred, roots_via, roots_pred, roots_populated, half_cap, true, pred, buf, next_len)
                                         },
-                                    _ -> next_len
+                                    false -> next_len
                                 }
                         }
                     },
-                    _ -> next_len
+                    false -> next_len
                 }
             },
-            _ -> len
+            false -> len
         }
     }
 }

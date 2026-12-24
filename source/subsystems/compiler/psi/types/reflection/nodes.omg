@@ -155,7 +155,7 @@ public machine schema_push_node_slice(
             hdr.node_count = node_index + 1u64;
             node_index as u32
         },
-        _ -> 0u32
+        false -> 0u32
     }
 }
 
@@ -182,7 +182,7 @@ public machine schema_init_slice(
             _ = schema_push_node_slice(hdr, nodes, node_invalid());
             true
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -199,7 +199,7 @@ public machine schema_push_bytes_slice(
             hdr.bytes_len = start + src.length;
             TextSpan { start: start as u32, len: src.length as u32, some: true }
         },
-        _ -> text_none()
+        false -> text_none()
     }
 
     machine copy(
@@ -216,7 +216,7 @@ public machine schema_push_bytes_slice(
                 bytes[base + byte_index] = src[byte_index];
                 copy(bytes, src, base, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -234,7 +234,7 @@ public machine schema_push_handles_slice(
             hdr.handles_len = start + src.length;
             RangeSpan { start: start as u32, len: src.length as u32 }
         },
-        _ -> range_empty()
+        false -> range_empty()
     }
 
     machine copy_h(
@@ -251,7 +251,7 @@ public machine schema_push_handles_slice(
                 handles[base + handle_index] = src[handle_index];
                 copy_h(handles, src, base, handle_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -269,7 +269,7 @@ public machine schema_push_u64s_slice(
             hdr.u64s_len = start + src.length;
             RangeSpan { start: start as u32, len: src.length as u32 }
         },
-        _ -> range_empty()
+        false -> range_empty()
     }
 
     machine copy_u(
@@ -286,7 +286,7 @@ public machine schema_push_u64s_slice(
                 u64s[base + value_index] = src[value_index];
                 copy_u(u64s, src, base, value_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -318,9 +318,9 @@ machine span_bytes_eq_slice(
         true ->
             match left_start == right_start {
                 true -> true,
-                _ -> cmp(bytes, left_start, right_start, left_length, 0u64)
+                false -> cmp(bytes, left_start, right_start, left_length, 0u64)
             },
-        _ -> false
+        false -> false
     }
 
     machine cmp(
@@ -341,9 +341,9 @@ machine span_bytes_eq_slice(
             true ->
                 match bytes[left_start + byte_index] == bytes[right_start + byte_index] {
                     true -> cmp(bytes, left_start, right_start, byte_count, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -365,7 +365,7 @@ machine span_bytes_cmp_slice(
         true -> {
             match left_start == right_start && left_length == right_length {
                 true -> 1u8,
-                _ -> {
+                false -> {
                     let shared_length: u64 = match left_length <= right_length {
                         true -> left_length,
                         false -> right_length
@@ -374,7 +374,7 @@ machine span_bytes_cmp_slice(
                 }
             }
         },
-        _ -> 3u8
+        false -> 3u8
     }
 
     machine cmp_step(
@@ -401,17 +401,17 @@ machine span_bytes_cmp_slice(
                 let right_byte: u8 = bytes[right_start + byte_index];
                 match left_byte == right_byte {
                     true -> cmp_step(bytes, left_start, left_length, right_start, right_length, shared_length, byte_index + 1u64),
-                    _ ->
+                    false ->
                         match left_byte < right_byte {
                             true -> 0u8,
                             false -> 2u8
                         }
                 }
             },
-            _ ->
+            false ->
                 match left_length == right_length {
                     true -> 1u8,
-                    _ ->
+                    false ->
                         match left_length < right_length {
                             true -> 0u8,
                             false -> 2u8
@@ -433,10 +433,10 @@ machine param_position_cmp_slice(
     let owner_order: u8 = span_bytes_cmp_slice(bytes, bytes_len, left_owner, right_owner);
     match owner_order != 1u8 {
         true -> owner_order,
-        _ ->
+        false ->
             match left_pos == right_pos {
                 true -> 1u8,
-                _ ->
+                false ->
                     match left_pos < right_pos {
                         true -> 0u8,
                         false -> 2u8
@@ -458,17 +458,17 @@ public machine schema_validate_slice(
     let root_index: u64 = hdr.root as u64;
     match hdr.node_count > nodes.length || hdr.bytes_len > bytes.length || hdr.handles_len > handles.length || hdr.u64s_len > u64s_cap {
         true -> SCHEMA_ERR_BAD_ROOT,
-        _ -> {
+        false -> {
             let node_count: u64 = hdr.node_count;
             match root_index == 0u64 || root_index >= node_count || nodes[root_index].kind != NODE_DECLARATION {
                 true -> SCHEMA_ERR_BAD_ROOT,
-                _ -> {
+                false -> {
                     let subj: SchemaNode = nodes[root_index];
                     let dep_bad: bool8 = subj.handles_b.len > 0u32 && (!subj.identity_is_hermetic || subj.text_a.len == 0u32 || !subj.text_f.some
                         || subj.text_f.len == 0u32 || hdr.source_revision.len == 0u32);
                     match dep_bad {
                         true -> SCHEMA_ERR_DEPENDENT_IDENTITY,
-                        _ -> check_nodes(nodes, bytes, hdr.bytes_len, handles, hdr.handles_len, node_count, 0u64, 0u64, subj.handles_b.len as u64)
+                        false -> check_nodes(nodes, bytes, hdr.bytes_len, handles, hdr.handles_len, node_count, 0u64, 0u64, subj.handles_b.len as u64)
                     }
                 }
             }
@@ -498,28 +498,28 @@ public machine schema_validate_slice(
                 };
                 match !kind_ok {
                     true -> SCHEMA_ERR_BAD_MEMBER,
-                    _ -> {
+                    false -> {
                         let next_pc: u64 = match nd.kind == NODE_PARAM_REF {
                             true -> param_cnt + 1u64,
-                            _ -> param_cnt
+                            false -> param_cnt
                         };
                         match nd.kind == NODE_DECLARATION {
                             true -> {
                                 let st: u8 = check_decl_params(nodes, bytes, bytes_len, handles, handles_len, node_count, nd.handles_b);
                                 match st != SCHEMA_OK {
                                     true -> st,
-                                    _ -> check_nodes(nodes, bytes, bytes_len, handles, handles_len, node_count, node_index + 1u64, next_pc, expected_params)
+                                    false -> check_nodes(nodes, bytes, bytes_len, handles, handles_len, node_count, node_index + 1u64, next_pc, expected_params)
                                 }
                             },
-                            _ -> check_nodes(nodes, bytes, bytes_len, handles, handles_len, node_count, node_index + 1u64, next_pc, expected_params)
+                            false -> check_nodes(nodes, bytes, bytes_len, handles, handles_len, node_count, node_index + 1u64, next_pc, expected_params)
                         }
                     }
                 }
             },
-            _ ->
+            false ->
                 match param_cnt == expected_params {
                     true -> SCHEMA_OK,
-                    _ -> SCHEMA_ERR_PARAM_COVERAGE
+                    false -> SCHEMA_ERR_PARAM_COVERAGE
                 }
         }
     }
@@ -539,7 +539,7 @@ public machine schema_validate_slice(
         let len: u64 = refs.len as u64;
         match start <= handles_len && len <= handles_len - start && start <= handles.length && len <= handles.length - start {
             true -> walk(nodes, bytes, bytes_len, handles, node_count, start, len, 0u64, false, text_none(), 0u32, true),
-            _ -> SCHEMA_ERR_BAD_PARAM_BINDER
+            false -> SCHEMA_ERR_BAD_PARAM_BINDER
         }
 
         machine walk(
@@ -569,7 +569,7 @@ public machine schema_validate_slice(
                                 || binder.text_a.len == 0u32 || binder.text_c.len == 0u32 || !span_in_bounds_slice(bytes, bytes_len, binder.text_d);
                             match missing {
                                 true -> SCHEMA_ERR_BAD_PARAM_BINDER,
-                                _ ->
+                                false ->
                                     match !has_previous {
                                         true ->
                                             walk(
@@ -586,7 +586,7 @@ public machine schema_validate_slice(
                                                 binder.declaration_position,
                                                 true
                                             ),
-                                        _ -> {
+                                        false -> {
                                             let order: u8 = param_position_cmp_slice(
                                                 bytes,
                                                 bytes_len,
@@ -597,10 +597,10 @@ public machine schema_validate_slice(
                                             );
                                             match order == 3u8 {
                                                 true -> SCHEMA_ERR_BAD_PARAM_BINDER,
-                                                _ ->
+                                                false ->
                                                     match order == 1u8 {
                                                         true -> SCHEMA_ERR_DUP_PARAM,
-                                                        _ ->
+                                                        false ->
                                                             match strictly_sorted && order == 0u8 {
                                                                 true ->
                                                                     walk(
@@ -617,7 +617,7 @@ public machine schema_validate_slice(
                                                                         binder.declaration_position,
                                                                         true
                                                                     ),
-                                                                _ ->
+                                                                false ->
                                                                     match parameter_index <= handles.length - start && has_dup_param(
                                                                             nodes,
                                                                             bytes,
@@ -631,7 +631,7 @@ public machine schema_validate_slice(
                                                                             0u64
                                                                         ) {
                                                                         true -> SCHEMA_ERR_DUP_PARAM,
-                                                                        _ ->
+                                                                        false ->
                                                                             walk(
                                                                                 nodes,
                                                                                 bytes,
@@ -654,10 +654,10 @@ public machine schema_validate_slice(
                                     }
                             }
                         },
-                        _ -> SCHEMA_ERR_BAD_PARAM_BINDER
+                        false -> SCHEMA_ERR_BAD_PARAM_BINDER
                     }
                 },
-                _ -> SCHEMA_OK
+                false -> SCHEMA_OK
             }
         }
 
@@ -683,12 +683,12 @@ public machine schema_validate_slice(
                         true ->
                             match nodes[prev_h].declaration_position == pos && span_bytes_eq_slice(bytes, bytes_len, nodes[prev_h].text_d, owner) {
                                 true -> true,
-                                _ -> has_dup_param(nodes, bytes, bytes_len, handles, node_count, start, limit, owner, pos, prior_index + 1u64)
+                                false -> has_dup_param(nodes, bytes, bytes_len, handles, node_count, start, limit, owner, pos, prior_index + 1u64)
                             },
-                        _ -> has_dup_param(nodes, bytes, bytes_len, handles, node_count, start, limit, owner, pos, prior_index + 1u64)
+                        false -> has_dup_param(nodes, bytes, bytes_len, handles, node_count, start, limit, owner, pos, prior_index + 1u64)
                     }
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -707,7 +707,7 @@ machine clear_seen_slice(
             seen[idx] = false;
             clear_seen_slice(seen, idx + 1u64, len)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -726,11 +726,11 @@ public machine schema_governed_fields_slice(
     let root_index: u64 = hdr.root as u64;
     match hdr.node_count > nodes.length || hdr.handles_len > handles.length || hdr.node_count > seen.length {
         true -> GovernedFieldsSliceResult { status: SCHEMA_ERR_BAD_ROOT, count: 0u64 },
-        _ -> {
+        false -> {
             let node_count: u64 = hdr.node_count;
             match root_index == 0u64 || root_index >= node_count || nodes[root_index].kind != NODE_DECLARATION {
                 true -> GovernedFieldsSliceResult { status: SCHEMA_ERR_BAD_ROOT, count: 0u64 },
-                _ -> {
+                false -> {
                     clear_seen_slice(seen, 0u64, node_count);
                     let mems: RangeSpan = nodes[root_index].handles_a;
                     let start: u64 = mems.start as u64;
@@ -740,7 +740,7 @@ public machine schema_governed_fields_slice(
                             let st: u8 = walk_members(nodes, handles, hdr.handles_len, node_count, start, len, 0u64, seen, fields_out, @mutable count);
                             GovernedFieldsSliceResult { status: st, count: count }
                         },
-                        _ -> GovernedFieldsSliceResult { status: SCHEMA_ERR_BAD_MEMBER, count: 0u64 }
+                        false -> GovernedFieldsSliceResult { status: SCHEMA_ERR_BAD_MEMBER, count: 0u64 }
                     }
                 }
             }
@@ -758,7 +758,7 @@ public machine schema_governed_fields_slice(
         reaches none {
         match seen[field_slot] {
             true -> SCHEMA_ERR_DUP_FIELD,
-            _ -> {
+            false -> {
                 let field_count: u64 = $count;
                 match field_count < fields_out.length {
                     true -> {
@@ -767,7 +767,7 @@ public machine schema_governed_fields_slice(
                         $count = field_count + 1u64;
                         SCHEMA_OK
                     },
-                    _ -> SCHEMA_ERR_BAD_MEMBER
+                    false -> SCHEMA_ERR_BAD_MEMBER
                 }
             }
         }
@@ -805,10 +805,10 @@ public machine schema_governed_fields_slice(
                                 let st: u8 = push_unique(seen, fields_out, count, member_handle, member_slot);
                                 match st != SCHEMA_OK {
                                     true -> st,
-                                    _ -> walk_members(nodes, handles, handles_len, node_count, start, len, member_index + 1u64, seen, fields_out, count)
+                                    false -> walk_members(nodes, handles, handles_len, node_count, start, len, member_index + 1u64, seen, fields_out, count)
                                 }
                             },
-                            _ ->
+                            false ->
                                 match nd.kind == NODE_CASE {
                                     true -> {
                                         let pstart: u64 = nd.handles_a.start as u64;
@@ -829,7 +829,7 @@ public machine schema_governed_fields_slice(
                                                 );
                                                 match cst != SCHEMA_OK {
                                                     true -> cst,
-                                                    _ ->
+                                                    false ->
                                                         walk_members(
                                                             nodes,
                                                             handles,
@@ -844,17 +844,17 @@ public machine schema_governed_fields_slice(
                                                         )
                                                 }
                                             },
-                                            _ -> SCHEMA_ERR_BAD_MEMBER
+                                            false -> SCHEMA_ERR_BAD_MEMBER
                                         }
                                     },
-                                    _ -> SCHEMA_ERR_BAD_MEMBER
+                                    false -> SCHEMA_ERR_BAD_MEMBER
                                 }
                         }
                     },
-                    _ -> SCHEMA_ERR_BAD_MEMBER
+                    false -> SCHEMA_ERR_BAD_MEMBER
                 }
             },
-            _ -> SCHEMA_OK
+            false -> SCHEMA_OK
         }
     }
 
@@ -881,22 +881,23 @@ public machine schema_governed_fields_slice(
                     true ->
                         match nodes[payload_slot].kind != NODE_FIELD {
                             true -> SCHEMA_ERR_BAD_MEMBER,
-                            _ ->
+                            false ->
                                 match nodes[payload_slot].owner_case != case_h {
                                     true -> SCHEMA_ERR_WRONG_CASE_OWNER,
-                                    _ -> {
+                                    false -> {
                                         let st: u8 = push_unique(seen, fields_out, count, payload_handle, payload_slot);
                                         match st != SCHEMA_OK {
                                             true -> st,
-                                            _ -> walk_payloads(nodes, handles, node_count, case_h, start, len, payload_index + 1u64, seen, fields_out, count)
+                                            false ->
+                                                walk_payloads(nodes, handles, node_count, case_h, start, len, payload_index + 1u64, seen, fields_out, count)
                                         }
                                     }
                                 }
                         },
-                    _ -> SCHEMA_ERR_BAD_MEMBER
+                    false -> SCHEMA_ERR_BAD_MEMBER
                 }
             },
-            _ -> SCHEMA_OK
+            false -> SCHEMA_OK
         }
     }
 }

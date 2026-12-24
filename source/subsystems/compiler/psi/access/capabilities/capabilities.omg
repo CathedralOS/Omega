@@ -140,7 +140,9 @@ public machine structural_access_covers(
         StructuralAccess::MutableBorrow -> {
             transition requested {
                 StructuralAccess::Owned -> false,
-                _ -> true
+                StructuralAccess::SharedBorrow -> true,
+                StructuralAccess::MutableBorrow -> true,
+                StructuralAccess::WriteOnlyBorrow -> true
             }
         },
         StructuralAccess::WriteOnlyBorrow -> {
