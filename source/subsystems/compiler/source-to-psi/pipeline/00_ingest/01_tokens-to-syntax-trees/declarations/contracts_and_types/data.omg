@@ -2,7 +2,7 @@
 // the data keyword and returns the first token belonging to the next item.
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {source_parser_token_input}/literals.omg;
-use {source_parser_expressions}/parse.omg as expressions;
+use {source_parser_expressions}/parse/state.omg as expr_state;
 use {stage01_parameters_and_properties}/requirements.omg;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_machines_and_math_bindings}/clauses/facts.omg;
@@ -453,14 +453,14 @@ machine take_head(
                 |literals|::IntegerResult::Invalid -> {
                     transition code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE {
                         true -> Head::Refused {
-                                error: |expected|::expression_error(stream, number, |expressions|::ExpressionError::InvalidInteger)
+                                error: |expected|::expression_error(stream, number, |expr_state|::ExpressionError::InvalidInteger)
                             },
                         false -> Head::Refused { error: |expected|::expected_identity(stream, number) }
                     }
                 },
                 |literals|::IntegerResult::UnknownSuffix ->
                     Head::Refused {
-                        error: |expected|::expression_error(stream, number, |expressions|::ExpressionError::UnknownIntegerSuffix)
+                        error: |expected|::expression_error(stream, number, |expr_state|::ExpressionError::UnknownIntegerSuffix)
                     }
             }
         },

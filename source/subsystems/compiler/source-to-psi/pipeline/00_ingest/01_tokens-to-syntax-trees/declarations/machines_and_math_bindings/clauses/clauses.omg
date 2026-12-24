@@ -14,7 +14,7 @@ use {syntax_trees_text}/names/machine_declarations.omg as syntax;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {source_parser_expressions}/parse.omg as expressions;
+use {source_parser_expressions}/parse/state.omg as expr_state;
 use clauses/facts.omg;
 use clauses/effects.omg as services;
 use {stage01_types_and_cast_entries}/references.omg as refs;
@@ -85,7 +85,7 @@ public data Result [copy] {
     case Invalid(issue: Issue, site: |input|::SourceSpan);
     case Expected(site: |input|::ParserCursor, code: u8);
     case Type(error: |refs|::TypeError, site: |input|::ParserCursor);
-    case Expression(site: |input|::ParserCursor, error: |expressions|::ExpressionError);
+    case Expression(site: |input|::ParserCursor, error: |expr_state|::ExpressionError);
     case Incomplete;
 }
 
@@ -96,7 +96,7 @@ data Step [copy] {
     case Invalid(issue: Issue, at: |input|::ParserCursor);
     case Expected(site: |input|::ParserCursor, code: u8);
     case Type(error: |refs|::TypeError, site: |input|::ParserCursor);
-    case Expression(site: |input|::ParserCursor, error: |expressions|::ExpressionError);
+    case Expression(site: |input|::ParserCursor, error: |expr_state|::ExpressionError);
     case Identifier(refusal: |input|::ParseRefusal);
     case Incomplete;
 }
@@ -142,16 +142,17 @@ machine after_clause(
                 false -> {}
             };
             match (axis == |syntax|::DELEGATED_AXIS_BLOCKS) {
-    true -> {
+                true -> {
                     following.saw_blocks = true;
                 },
-    false -> match (axis == |syntax|::DELEGATED_AXIS_SUSPENDS) {
-    true -> {
-                    following.saw_suspends = true;
-                },
-    false -> {}
-}
-};
+                false ->
+                    match (axis == |syntax|::DELEGATED_AXIS_SUSPENDS) {
+                        true -> {
+                            following.saw_suspends = true;
+                        },
+                        false -> {}
+                    }
+            };
             following
         },
         |syntax|::ClauseKind::TerminatesQuestion -> context,
@@ -911,11 +912,11 @@ machine same_stack_demand(
                 },
                 |literals|::IntegerResult::Invalid -> Step::Expression {
                         site: number,
-                        error: |expressions|::ExpressionError::InvalidInteger
+                        error: |expr_state|::ExpressionError::InvalidInteger
                     },
                 |literals|::IntegerResult::UnknownSuffix -> Step::Expression {
                         site: number,
-                        error: |expressions|::ExpressionError::UnknownIntegerSuffix
+                        error: |expr_state|::ExpressionError::UnknownIntegerSuffix
                     }
             }
         }
@@ -1038,11 +1039,11 @@ machine parse_delegation_args(
             |facts|::Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
         (page.fact_count as u64) >= page.facts.length || page.fact_count == 4294967295u32 -> |facts|::Result::Incomplete,
         _ -> {
-            transition |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expressions|::Goal::Expression, table, stack) {
-                |expressions|::ExpressionResult::Incomplete -> |facts|::Result::Incomplete,
-                |expressions|::ExpressionResult::Expected { code, site } -> |facts|::Result::Expected { code: code, site: site },
-                |expressions|::ExpressionResult::Refused { error, site } -> |facts|::Result::Expression { error: error, site: site },
-                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+            transition |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expr_state|::Goal::Expression, table, stack) {
+                |expr_state|::ExpressionResult::Incomplete -> |facts|::Result::Incomplete,
+                |expr_state|::ExpressionResult::Expected { code, site } -> |facts|::Result::Expected { code: code, site: site },
+                |expr_state|::ExpressionResult::Refused { error, site } -> |facts|::Result::Expression { error: error, site: site },
+                |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
                     let slot: u64 = page.fact_count as u64;
                     let start_tok: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
                     page.facts[slot] = |syntax|::ProofFact::Expression { value: handle };

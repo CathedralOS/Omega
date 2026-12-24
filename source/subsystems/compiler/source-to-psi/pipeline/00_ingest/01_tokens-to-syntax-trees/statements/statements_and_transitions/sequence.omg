@@ -16,6 +16,7 @@ use compound_assignment.omg as compound;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {source_parser_expressions}/operators/operators.omg;
 use {source_parser_expressions}/patterns/match_arms.omg as arms;
+use {source_parser_expressions}/parse/state.omg as expr_state;
 use {source_parser_expressions}/parse.omg as expressions;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {stage01_contracts}/effects_and_clauses.omg as effects;
@@ -38,7 +39,7 @@ public data Issue [copy] {
     case Pattern(issue: |pattern_fields|::Issue);
     case PatternType(error: |refs|::TypeError);
     case UnknownCause(name: |tokens|::TokenSpan);
-    case Expression(error: |expressions|::ExpressionError);
+    case Expression(error: |expr_state|::ExpressionError);
     case DiscardNonCall;
     case InvalidCompoundTarget;
     case BareArrow;
@@ -460,7 +461,7 @@ machine read_operand(
             }
         },
         false -> {
-            let goal: |expressions|::Goal = stack.parser.expressions.goal;
+            let goal: |expr_state|::Goal = stack.parser.expressions.goal;
             stack.parser.expressions.goal = operand_goal(stack.step_operand.form, goal);
             let status: u8 = |expressions|::parse_expr_fast(
                 source,
@@ -484,11 +485,11 @@ machine finish_fast_operand(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack,
-    goal: |expressions|::Goal,
+    goal: |expr_state|::Goal,
     status: u8
 ) -> u8
     crashes? Trap {
-    transition status == |expressions|::FAST_PARSED && stack.parser.depth == 0u64 {
+    transition status == |expr_state|::FAST_PARSED && stack.parser.depth == 0u64 {
         true -> {
             stack.parser.expressions.goal = goal;
             mutable rest: |input|::ParserCursor = start;
@@ -532,24 +533,24 @@ machine handle_non_parsed_operand_with_goal(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack,
-    goal: |expressions|::Goal,
+    goal: |expr_state|::Goal,
     status: u8
 ) -> u8
     crashes? Trap {
     transition status {
-        |expressions|::FAST_EXPECTED -> {
+        |expr_state|::FAST_EXPECTED -> {
             stack.parser.expressions.goal = goal;
             mutable site: |input|::ParserCursor = start;
             site.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
             set_refused(stack, Issue::Expected { code: stack.parser.expressions.fast_expected_code }, site)
         },
-        |expressions|::FAST_REFUSED -> {
+        |expr_state|::FAST_REFUSED -> {
             stack.parser.expressions.goal = goal;
             mutable site: |input|::ParserCursor = start;
             site.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
             set_refused(stack, Issue::Expression { error: stack.parser.expressions.fast_error }, site)
         },
-        |expressions|::FAST_INCOMPLETE -> {
+        |expr_state|::FAST_INCOMPLETE -> {
             stack.parser.expressions.goal = goal;
             set_incomplete(stack)
         },
@@ -564,15 +565,15 @@ machine handle_operand_handoff(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack,
-    goal: |expressions|::Goal,
+    goal: |expr_state|::Goal,
     status: u8
 ) -> u8
     crashes? Trap {
-    transition status == |expressions|::FAST_HANDOFF && stack.parser.depth == 0u64 && (stack.parser.expressions.handoff in |expressions|::Step::Block) {
+    transition status == |expr_state|::FAST_HANDOFF && stack.parser.depth == 0u64 && (stack.parser.expressions.handoff in |expr_state|::Step::Block) {
         true -> {
             stack.parser.expressions.goal = goal;
             match stack.parser.expressions.handoff {
-                |expressions|::Step::Block { opening, depth } -> {
+                |expr_state|::Step::Block { opening, depth } -> {
                     let resume: Continuation = Continuation::Match {
                         operand: stack.step_operand,
                         root: stack.parser.expressions.base
@@ -584,13 +585,13 @@ machine handle_operand_handoff(
             }
         },
         false -> {
-            let progress: |refs|::Progress = match status == |expressions|::FAST_HANDOFF {
+            let progress: |refs|::Progress = match status == |expr_state|::FAST_HANDOFF {
                 true -> |refs|::statement_operand_handoff(source, stream, generation, table, @mutable stack.parser),
                 false -> {
                     mutable rest: |input|::ParserCursor = start;
                     rest.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
-                    let stop_step: |expressions|::Step = |expressions|::Step::Stop {
-                        result: |expressions|::ExpressionResult::Parsed { handle: stack.parser.expressions.fast_handle, rest: rest }
+                    let stop_step: |expr_state|::Step = |expr_state|::Step::Stop {
+                        result: |expr_state|::ExpressionResult::Parsed { handle: stack.parser.expressions.fast_handle, rest: rest }
                     };
                     |refs|::statement_operand(source, stream, generation, table, @mutable stack.parser, stop_step)
                 }
@@ -605,10 +606,10 @@ machine handle_operand_handoff(
 // match arm still parses ordinary statements, including constructors.
 machine operand_goal(
     form: Assignment,
-    goal: |expressions|::Goal
-) -> |expressions|::Goal {
+    goal: |expr_state|::Goal
+) -> |expr_state|::Goal {
     match form {
-        Assignment::Header { .. } -> |expressions|::Goal::NoStructLiteral { logical: false },
+        Assignment::Header { .. } -> |expr_state|::Goal::NoStructLiteral { logical: false },
         _ -> goal
     }
 }
@@ -656,10 +657,10 @@ machine continue_operand(
         },
         |refs|::Progress::Done { result } -> {
             transition |refs|::expression_result(result) {
-                |expressions|::ExpressionResult::Incomplete -> set_incomplete(stack),
-                |expressions|::ExpressionResult::Expected { code, site } -> set_refused(stack, Issue::Expected { code: code }, site),
-                |expressions|::ExpressionResult::Refused { error, site } -> set_refused(stack, Issue::Expression { error: error }, site),
-                |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+                |expr_state|::ExpressionResult::Incomplete -> set_incomplete(stack),
+                |expr_state|::ExpressionResult::Expected { code, site } -> set_refused(stack, Issue::Expected { code: code }, site),
+                |expr_state|::ExpressionResult::Refused { error, site } -> set_refused(stack, Issue::Expression { error: error }, site),
+                |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
                     transition operand.form {
                         Assignment::Header { frame, header } ->
                             dispatch_step(
@@ -875,7 +876,7 @@ machine resume_match_block(
     rest: |input|::ParserCursor
 ) -> u8
     crashes? Trap {
-    let goal: |expressions|::Goal = stack.parser.expressions.goal;
+    let goal: |expr_state|::Goal = stack.parser.expressions.goal;
     stack.parser.expressions.goal = operand_goal(operand.form, goal);
     let status: u8 = |expressions|::resume_match_fast(
         source,
@@ -947,7 +948,7 @@ machine statement_with_code(
 ) -> u8
     crashes? Trap {
     transition {
-        cursor.pos == cursor.end -> set_refused(stack, Issue::Expression { error: |expressions|::ExpressionError::ExpectedExpression }, cursor),
+        cursor.pos == cursor.end -> set_refused(stack, Issue::Expression { error: |expr_state|::ExpressionError::ExpectedExpression }, cursor),
         !in_block && code == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> set_refused(stack, Issue::BareArrow, cursor),
         cursor.pos >= cursor.end || cursor.end > stream.kinds.length -> set_incomplete(stack),
         // 1-byte keyword dispatch: skips spelling slice and word classification on the most common statements.
@@ -1041,7 +1042,7 @@ machine parse_expression_statement_fast(
         @mutable stack.parser.expressions,
         stack.parser.expressions.base
     );
-    transition status == |expressions|::FAST_PARSED && stack.parser.depth == 0u64 {
+    transition status == |expr_state|::FAST_PARSED && stack.parser.depth == 0u64 {
         true -> {
             mutable rest: |input|::ParserCursor = cursor;
             rest.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
@@ -1081,7 +1082,7 @@ machine finish_fast_expression_statement(
             set_refused(
                 stack,
                 Issue::Expression {
-                    error: |expressions|::ExpressionError::RetiredRootBinding {
+                    error: |expr_state|::ExpressionError::RetiredRootBinding {
                         start: match retired.start <= 4294967295u64 {
                             true -> retired.start as u32,
                             false -> 0u32
@@ -1155,7 +1156,7 @@ machine fast_emit_assign_statement(
         @mutable stack.parser.expressions,
         stack.parser.expressions.base
     );
-    transition rhs_status == |expressions|::FAST_PARSED && stack.parser.depth == 0u64 {
+    transition rhs_status == |expr_state|::FAST_PARSED && stack.parser.depth == 0u64 {
         true -> {
             mutable rhs_rest: |input|::ParserCursor = rhs_start;
             rhs_rest.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
@@ -1347,7 +1348,7 @@ machine fast_init_local(
         relevance: |semantics|::RELEVANCE_RELEVANT,
         ..
     };
-    transition init_status == |expressions|::FAST_PARSED && stack.parser.depth == 0u64 {
+    transition init_status == |expr_state|::FAST_PARSED && stack.parser.depth == 0u64 {
         true -> {
             mutable init_rest: |input|::ParserCursor = init_start;
             init_rest.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
@@ -1651,7 +1652,7 @@ machine expression_statement(
             set_refused(
                 stack,
                 Issue::Expression {
-                    error: |expressions|::ExpressionError::RetiredRootBinding {
+                    error: |expr_state|::ExpressionError::RetiredRootBinding {
                         start: match retired.start <= 4294967295u64 {
                             true -> retired.start as u32,
                             false -> 0u32

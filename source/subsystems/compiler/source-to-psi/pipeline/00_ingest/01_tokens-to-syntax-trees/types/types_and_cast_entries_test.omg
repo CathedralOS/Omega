@@ -1,7 +1,7 @@
 use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/expressions/values.omg;
-use {source_parser_expressions}/parse.omg as expressions;
+use {source_parser_expressions}/parse/state.omg as expr_state;
 use references.omg as refs;
 use arguments/arguments.omg;
 use {syntax_trees_text}/types/types.omg as references;
@@ -278,9 +278,9 @@ public machine test_static_call_keeps_boolean_values_distinct_from_names()
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-    let goal: |expressions|::Goal = |expressions|::Goal::Expression;
+    let goal: |expr_state|::Goal = |expr_state|::Goal::Expression;
     match |refs|::parse_expression_handle(source, @stream, cursor, 7u32, goal, @mutable tables) {
-        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+        |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
             let call_index: u64 = handle.arena_index as u64;
             assert_true(rest.pos == cursor.end && handle.generation == 7);
             match call_index > 0 && call_index <= tables.expressions.nodes.length {
@@ -432,17 +432,10 @@ public machine test_rejected_type_operand_retries_the_name_as_a_comparison()
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-    let result: |expressions|::ExpressionResult = |refs|::parse_expression_handle(
-        source,
-        @stream,
-        cursor,
-        7u32,
-        |expressions|::Goal::Expression,
-        @mutable tables
-    );
+    let result: |expr_state|::ExpressionResult = |refs|::parse_expression_handle(source, @stream, cursor, 7u32, |expr_state|::Goal::Expression, @mutable tables);
     match result {
-        |expressions|::ExpressionResult::Refused { error, site } -> {
-            assert_true(site.pos == 2 && (error in |expressions|::ExpressionError::ExpectedExpression));
+        |expr_state|::ExpressionResult::Refused { error, site } -> {
+            assert_true(site.pos == 2 && (error in |expr_state|::ExpressionError::ExpectedExpression));
         },
         _ -> assert_true(false)
     };
@@ -470,12 +463,12 @@ public machine test_failed_cast_preserves_the_previous_expression()
     let full: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     mutable prefix: |input|::ParserCursor = full;
     prefix.end = 5;
-    let goal: |expressions|::Goal = |expressions|::Goal::Expression;
-    assert_true(|refs|::parse_expression_handle(source, @stream, prefix, 7u32, goal, @mutable tables) in |expressions|::ExpressionResult::Parsed);
-    let result: |expressions|::ExpressionResult = |refs|::parse_expression_handle(source, @stream, full, 7u32, goal, @mutable tables);
+    let goal: |expr_state|::Goal = |expr_state|::Goal::Expression;
+    assert_true(|refs|::parse_expression_handle(source, @stream, prefix, 7u32, goal, @mutable tables) in |expr_state|::ExpressionResult::Parsed);
+    let result: |expr_state|::ExpressionResult = |refs|::parse_expression_handle(source, @stream, full, 7u32, goal, @mutable tables);
     match result {
-        |expressions|::ExpressionResult::Refused { error, site } -> {
-            assert_true(site.pos == full.end && (error in |expressions|::ExpressionError::MissingDomain));
+        |expr_state|::ExpressionResult::Refused { error, site } -> {
+            assert_true(site.pos == full.end && (error in |expr_state|::ExpressionError::MissingDomain));
         },
         _ -> {
             crash Trap;
@@ -536,13 +529,13 @@ public machine test_cast_domain_entry_records_file_qualifier_and_checks_capacity
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-    let goal: |expressions|::Goal = |expressions|::Goal::Expression;
-    assert_true(|refs|::parse_expression_handle(source, @stream, cursor, 7u32, goal, @mutable tables) in |expressions|::ExpressionResult::Parsed);
+    let goal: |expr_state|::Goal = |expr_state|::Goal::Expression;
+    assert_true(|refs|::parse_expression_handle(source, @stream, cursor, 7u32, goal, @mutable tables) in |expr_state|::ExpressionResult::Parsed);
     assert_true(tables.expressions.qualifier_count == 1 && tables.expressions.qualifiers[0].offset == 7 && tables.expressions.qualifiers[0].alias.start == 8
         && tables.expressions.qualifiers[0].alias.end == 14);
     |trees|::clear(@mutable tables);
     tables.expressions.qualifier_count = tables.expressions.qualifiers.length;
-    assert_true(|refs|::parse_expression_handle(source, @stream, cursor, 7u32, goal, @mutable tables) in |expressions|::ExpressionResult::Incomplete);
+    assert_true(|refs|::parse_expression_handle(source, @stream, cursor, 7u32, goal, @mutable tables) in |expr_state|::ExpressionResult::Incomplete);
 }
 
 public machine test_ordinary_generic_and_borrowed_names()

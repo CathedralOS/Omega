@@ -2,7 +2,7 @@
 // arguments share the expression handle page. Nested calls can append
 // their own lists before the enclosing sequence is published.
 use {source_parser_token_input}/token_input.omg as input;
-use {source_parser_expressions}/parse.omg as expressions;
+use {source_parser_expressions}/parse/state.omg as expr_state;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_types_and_cast_entries}/arguments/expression_lists.omg as lists;
 use {source_parser_expressions}/primary/paths.omg;
@@ -18,7 +18,7 @@ use {syntax_trees_text}/storage/relocation.omg as spans;
 public data Result [copy] {
     case Parsed(rest: |input|::ParserCursor);
     case Expected(code: u8, site: |input|::ParserCursor);
-    case Expression(error: |expressions|::ExpressionError, site: |input|::ParserCursor);
+    case Expression(error: |expr_state|::ExpressionError, site: |input|::ParserCursor);
     case MissingSeparator(site: |input|::ParserCursor);
     case Incomplete;
 }
@@ -144,11 +144,11 @@ public machine parse_bounds(
     stack: @mutable |refs|::Stack,
     bounds: @mutable |values|::TableRangeExpression
 ) -> Result {
-    transition |refs|::parse_expression_handle_with_stack(source, stream, first, generation, |expressions|::Goal::NoStructLiteralOrMembership, table, stack) {
-        |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
-        |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
-        |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
-        |expressions|::ExpressionResult::Parsed { handle as start, rest as separator } -> {
+    transition |refs|::parse_expression_handle_with_stack(source, stream, first, generation, |expr_state|::Goal::NoStructLiteralOrMembership, table, stack) {
+        |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
+        |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+        |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+        |expr_state|::ExpressionResult::Parsed { handle as start, rest as separator } -> {
             let punctuation: u8 = |input|::cursor_code(stream, separator);
             let inclusive: bool8 = punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT_EQUAL;
             transition inclusive || punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT {
@@ -160,14 +160,14 @@ public machine parse_bounds(
                             stream,
                             last,
                             generation,
-                            |expressions|::Goal::NoStructLiteralOrMembership,
+                            |expr_state|::Goal::NoStructLiteralOrMembership,
                             table,
                             stack
                         ) {
-                        |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
-                        |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
-                        |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
-                        |expressions|::ExpressionResult::Parsed { handle as end, rest } -> {
+                        |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
+                        |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+                        |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                        |expr_state|::ExpressionResult::Parsed { handle as end, rest } -> {
                             bounds.start = start;
                             bounds.end = end;
                             bounds.end_inclusive = inclusive;

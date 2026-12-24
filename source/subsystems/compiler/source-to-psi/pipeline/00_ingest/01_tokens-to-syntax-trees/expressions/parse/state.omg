@@ -1,0 +1,950 @@
+// Shared expression parser state, types, errors, stack/list helpers, and fast-path primitives.
+use operators/operators.omg;
+use operators/membership.omg;
+use operators/unary.omg;
+use patterns/match_arms.omg as arms;
+use primary/struct_literals.omg as constructors;
+use patterns/match_fields.omg as named_fields;
+use primary/calls.omg;
+use primary/static_calls.omg as generic;
+use primary/primary.omg as lookahead;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/integer_carrier.omg as carriers;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {source_parser_token_input}/token_input.omg as input;
+use operators/postfix.omg;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+
+public data TypeIssue [copy] {
+    case ExpectedStaticArgument;
+    case ExpectedScopedTypeSelection;
+    case LateLifetime;
+    case MisplacedOpening;
+    case RetiredDyn;
+    case InlineCallable;
+    case PlainBoolean;
+    case RetiredBrackets;
+}
+
+public machine type_message(
+    issue: TypeIssue
+) -> @[u8] {
+    match issue {
+        TypeIssue::ExpectedStaticArgument -> "expected static argument expression",
+        TypeIssue::ExpectedScopedTypeSelection -> "expected a scoped type selection",
+        TypeIssue::LateLifetime -> "lifetime arguments precede type, const, and machine arguments",
+        TypeIssue::MisplacedOpening -> "a `some` opening belongs to a parameter or local annotation",
+        TypeIssue::RetiredDyn -> "`dyn` types are retired; use machine values and `some` packages",
+        TypeIssue::InlineCallable -> "declare the callable signature with `data Name = machine(...);` and use its alias here",
+        TypeIssue::PlainBoolean -> "Plain `bool` is not supported. Use `bool8` for byte-sized storage or `bool1` for a single bit in a packed layout.",
+        TypeIssue::RetiredBrackets -> "type brackets were removed; express scalar bounds in `requires` or `ensures` clauses instead"
+    }
+}
+
+public data ExpressionError [copy] {
+    case Unary(issue: |unary|::Issue);
+    case CastTarget(issue: TypeIssue);
+    case RetiredCastDomain;
+    case RecastEntries;
+    case CarrierEntry(kind: u8);
+    case MissingDomain(kind: u8);
+    case ExpectedExpression;
+    case EmptyMatch;
+    case ArmComma;
+    case ExtraArmComma;
+    case MissingArrow;
+    case PatternTail;
+    case TupleArity(expected: u32, actual: u32);
+    case ExcessComponent(expected: u32);
+    case PositionalPattern(status: u8);
+    case DuplicateTupleBinding(name: |tokens|::TokenSpan);
+    case DuplicateArmBinding(name: |tokens|::TokenSpan);
+    case DuplicateProofSelector(name: |tokens|::TokenSpan);
+    case DuplicateEvidenceTerm(name: |tokens|::TokenSpan);
+    case OmittedProofBinding;
+    case TupleProofSelector;
+    case RetiredCaseSelector;
+    case GuardTail;
+    case EmptyEvidence;
+    case ExplicitArguments;
+    case NonCallableDescription(start: u32, end: u32);
+    case RetiredRootBinding(start: u32, end: u32);
+    case InvalidOmission;
+    case InclusiveRangeMissingEnd;
+    case ChainedComparison;
+    case GenericCall;
+    case ConstantPolicy(start: u32, end: u32, spelling_end: u32);
+    case InvalidFloat;
+    case RetiredReal;
+    case UnknownFloatSuffix;
+    case RetiredSelf;
+    case InvalidInteger;
+    case UnknownIntegerSuffix;
+    case RawByteStringNotAllowed;
+}
+
+public machine error_message(
+    issue: ExpressionError
+) -> @[u8] {
+    match issue {
+        ExpressionError::Unary { issue as problem } -> |unary|::message(problem),
+        ExpressionError::CastTarget { issue as problem } -> type_message(problem),
+        ExpressionError::RetiredCastDomain -> "cast syntax `as T in D` has been removed; use `as +D` to add a domain, or `as T +D` to also change the base type",
+        ExpressionError::RecastEntries -> "a recast re-views a place's bytes and takes no domain entries",
+        ExpressionError::CarrierEntry { .. } -> "type cast `as T` can only add domains; put `",
+        ExpressionError::MissingDomain { .. } -> "`",
+        ExpressionError::ChainedComparison -> "comparison operators cannot be chained without parentheses",
+        ExpressionError::GenericCall -> "comparison operators cannot be chained without parentheses; use `name::<T>(...)` for a generic call",
+        ExpressionError::ConstantPolicy { .. } -> "` is not available in a constant expression yet; use it in executable machine code",
+        ExpressionError::InclusiveRangeMissingEnd -> "inclusive range `..=` requires an end expression",
+        ExpressionError::ExpectedExpression -> "expected expression",
+        ExpressionError::EmptyMatch -> "match expression must have at least one arm",
+        ExpressionError::ArmComma -> "expected `,` between arms or `}` after the final arm",
+        ExpressionError::ExtraArmComma -> "expected an arm or `}` after `,`",
+        ExpressionError::MissingArrow -> "expected `->`",
+        ExpressionError::DuplicateArmBinding { .. } -> "pattern binding `",
+        ExpressionError::DuplicateProofSelector { .. } -> "outcome proof selector `",
+        ExpressionError::DuplicateEvidenceTerm { .. } -> "outcome evidence term `",
+        ExpressionError::OmittedProofBinding -> "omit an outcome proof selector instead of binding it to `_`",
+        ExpressionError::TupleProofSelector -> "outcome proof selectors are only allowed on a single exact result-case arm",
+        ExpressionError::RetiredCaseSelector -> "the `case` pattern selector is retired; hold the sum in a record field and match that field instead",
+        ExpressionError::PatternTail -> "expected `if` or `->` after this pattern",
+        ExpressionError::TupleArity { .. } -> "pattern arity ",
+        ExpressionError::ExcessComponent { .. } -> "pattern has more than the ",
+        ExpressionError::PositionalPattern { .. } -> "expected a positional pattern component or `)`",
+        ExpressionError::DuplicateTupleBinding { .. } -> "tuple destructure binding `",
+        ExpressionError::GuardTail -> "expected the end of the row guard",
+        ExpressionError::EmptyEvidence -> "the `;` call-lane separator must be followed by an evidence term",
+        ExpressionError::ExplicitArguments -> "expected explicit generic arguments followed by a call",
+        ExpressionError::NonCallableDescription { .. } -> "a declaration description is not an executable callable value",
+        ExpressionError::RetiredRootBinding { .. } -> "receiver-style root binding is retired; use Build::bind(builder, slot, entry)",
+        ExpressionError::InvalidOmission -> "field omission marker must be final and has no operand",
+        ExpressionError::InvalidFloat -> "invalid float literal",
+        ExpressionError::RetiredReal -> "the `real` literal suffix is retired; use an explicit f32/f64 format or a core Real embedding machine",
+        ExpressionError::UnknownFloatSuffix -> "unknown float literal suffix",
+        ExpressionError::RetiredSelf -> "implicit `self` is retired; name the explicit parameter or domain subject",
+        ExpressionError::InvalidInteger -> "invalid integer literal",
+        ExpressionError::UnknownIntegerSuffix -> "unknown integer literal suffix",
+        ExpressionError::RawByteStringNotAllowed -> "raw byte string literal requires the terminal byte-sequence lowering path"
+    }
+}
+
+public data ExpressionResult [copy] {
+    case Parsed(handle: |rel|::PageHandle, rest: |input|::ParserCursor);
+    case Refused(error: ExpressionError, site: |input|::ParserCursor);
+    case Expected(code: u8, site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+// Like expressions/parse.rs::chain_operand, leave a range separator
+// unconsumed. Only an index frame can start a range after an operand.
+public machine delimiter(
+    cursor: |input|::ParserCursor,
+    code: u8
+) -> bool8 {
+    // A single colon terminates a complete expression before a label or fact separator.
+    cursor.pos >= cursor.end || |operators|::is_expression_delimiter(code)
+}
+
+public data IndexSite [copy] {
+    collection: |rel|::PageHandle;
+    source_id: u32;
+    span_start: u32;
+    span_end: u32;
+}
+
+public data CallFrame [copy] {
+    purpose: ArgumentsPurpose;
+    items: |generic|::StaticCallArguments;
+    value_base: u64;
+}
+
+public data PrefixFrame [copy] {
+    prefix: |unary|::Prefix;
+    location: |rel|::SyntaxSourceSpan;
+}
+
+public const FAST_PARSED: u8 = 0u8;
+
+public const FAST_HANDOFF: u8 = 1u8;
+
+public const FAST_EXPECTED: u8 = 2u8;
+
+public const FAST_REFUSED: u8 = 3u8;
+
+public const FAST_INCOMPLETE: u8 = 4u8;
+
+public const FAST_AT: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AT;
+
+public const FAST_APOSTROPHE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_APOSTROPHE;
+
+public const FAST_EXCLAMATION: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EXCLAMATION;
+
+public const FAST_TILDE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_TILDE;
+
+public const FAST_DOLLAR: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOLLAR;
+
+public const FAST_MINUS: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS;
+
+public const FAST_DOT: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT;
+
+public const FAST_LESS: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
+
+public const FAST_GREATER: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
+
+public const FAST_COLON: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
+
+public const FAST_PLUS: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS;
+
+public const FAST_EQUAL: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL;
+
+// Each nested list saves its base in pending. Completed expression nodes
+// belong to the syntax tree, only unfinished operands live on this stack.
+// Large cold frame payloads live in depth-indexed side arrays so `Frame`
+// stays 32 bytes instead of 264 bytes.
+public data ExpressionStack {
+    static_lists: |generic|::Pending;
+    base: u64;
+    goal: Goal;
+    matches: |arms|::Pending;
+    match_fields: |named_fields|::Pending;
+    // A suffix chain starts at the operand, including a possible grouping
+    // parenthesis. Member nodes carry only the member spelling.
+    starts: [u64; 129];
+    frames: [Frame; 128];
+    match_frames: [|arms|::Frame; 128];
+    field_value_frames: [|named_fields|::TestField; 128];
+    call_frames: [CallFrame; 128];
+    struct_frames: [|constructors|::StructLiteralFrame; 128];
+    prefix_frames: [PrefixFrame; 128];
+    // A nested list shares this stack with unfinished outer lists.
+    pending: [|rel|::PageHandle; |values|::EXPRESSION_HANDLE_CAPACITY];
+    lists: ExpressionLists;
+    // Compact scalar-return outputs for `parse_expr_fast` avoiding 272-byte `Step` returns.
+    fast_cursor: |input|::ParserCursor;
+    fast_handle: |rel|::PageHandle;
+    fast_pos: u64;
+    fast_expected_code: u8;
+    fast_error: ExpressionError;
+    pending_static_type: StaticTypeCall;
+    pending_membership: |membership|::Action;
+    pending_applied_cursor: |input|::ParserCursor;
+    pending_applied_separator: u64;
+    pending_applied_head_end: u64;
+    pending_applied_target: |identifiers|::Identifier;
+    pending_applied_rest: |input|::ParserCursor;
+    pending_applied_depth: u64;
+    pending_type_cursor: |input|::ParserCursor;
+    pending_type_depth: u64;
+    pending_type_fallback: TypeFallback;
+    handoff: Step;
+}
+
+public data ArgumentsPurpose [copy] {
+    case Call(callee: |rel|::PageHandle);
+    case AppliedRequirement(receiver: |rel|::PageHandle, target: |identifiers|::Identifier);
+}
+
+public data Frame [copy] {
+    case Match;
+    case FieldValue;
+    case Arguments;
+    case SimpleCall(callee: |rel|::PageHandle, value_base: u64);
+    case StructLiteral;
+    case Group;
+    case Prefix;
+    case SimplePrefix(tag: u8, source_id: u32, span_start: u32, span_end: u32);
+    case ArrayLiteral(byte_start: u64, value_base: u64);
+    case IndexStart(site: IndexSite);
+    case IndexEnd(site: IndexSite, start: |rel|::PageHandle, end_inclusive: bool8);
+    case Binary(left: |rel|::PageHandle, infix: |operators|::Infix, source_id: u32, span_start: u32, span_end: u32);
+}
+
+// An invoked call already has a callee. An uninvoked application can
+// become a literal, so keep its provisional name off the expression page
+// while the operand parser publishes child expressions.
+public data StaticHead [copy] {
+    case Published(purpose: ArgumentsPurpose);
+    case Pending(name: |identifiers|::Identifier, members: |rel|::PageHandleSpan);
+}
+
+public data StaticTypeCall [copy] {
+    operand: |generic|::TypeOperand;
+    head: StaticHead;
+    separator: |input|::ParserCursor;
+    depth: u64;
+}
+
+public data TypeFallback [copy] {
+    case Required;
+    case Name(name: |identifiers|::Identifier, members: |rel|::PageHandleSpan, rest: |input|::ParserCursor);
+}
+
+public data Step [copy] {
+    case TypePrimary;
+    case Membership;
+    case ProofSelectors(start: |input|::ParserCursor, depth: u64, first: u64);
+    case Block(opening: |input|::ParserCursor, depth: u64);
+    case StaticType;
+    case ZeroValue(cursor: |input|::ParserCursor, depth: u64);
+    case AppliedRequirement;
+    case Cast(value: |rel|::PageHandle, cursor: |input|::ParserCursor, depth: u64);
+    case Operand(cursor: |input|::ParserCursor, depth: u64);
+    case Value(result: ExpressionResult, depth: u64);
+    case Stop(result: ExpressionResult);
+}
+
+public data Goal [copy] {
+    case Expression;
+    case ConstInteger;
+    case ProofFact(logical: bool8);
+    case NoStructLiteral(logical: bool8);
+    case NoStructLiteralOrMembership;
+    case PatternComponent;
+}
+
+// A default domain supplies a logical subject for both the expression
+// probe and its fallback fact. Nested constant goals do not inherit it.
+public machine allows_logical_subject(
+    goal: Goal
+) -> bool8 {
+    match goal {
+        Goal::ProofFact { logical } -> logical,
+        Goal::NoStructLiteral { logical } -> logical,
+        _ -> false
+    }
+}
+
+// A suffix cast applies to the completed operand, including its borrow.
+// The enclosing cursor owns the type stack for a cast target.
+public machine prefixes_complete(
+    stack: @ExpressionStack,
+    depth: u64
+) -> bool8 {
+    depth == stack.base || (depth > stack.base && depth <= stack.frames.length && !(stack.frames[depth - 1] in Frame::Prefix) && !(stack.frames[depth - 1] in Frame::SimplePrefix))
+}
+
+public machine fast_next_pos(
+    stream: @|tokens|::CompactTokenStream,
+    pos: u64,
+    limit: u64
+) -> u64
+    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS
+    ensures result <= limit {
+    let step_one: u64 = pos + 1u64;
+    match step_one < limit {
+        false -> limit,
+        true -> {
+            let kind_one: u8 = stream.kinds[step_one];
+            match (kind_one -% 2u8) >= 3u8 {
+                true -> step_one,
+                false -> {
+                    let step_two: u64 = step_one + 1u64;
+                    match step_two < limit {
+                        false -> limit,
+                        true -> {
+                            let kind_two: u8 = stream.kinds[step_two];
+                            match (kind_two -% 2u8) >= 3u8 {
+                                true -> step_two,
+                                false -> |tokens|::next_semantic(@stream.kinds[0u64..limit], step_two)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fast_copy_handles(
+    destination: @mutable [|rel|::PageHandle],
+    dst_base: u64,
+    source: @[|rel|::PageHandle],
+    src_base: u64,
+    count: u64,
+    index: u64
+)
+    requires index <= count
+        && dst_base <= destination.length
+        && count <= destination.length - dst_base
+        && src_base <= source.length
+        && count <= source.length - src_base
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            destination[dst_base + index] = source[src_base + index];
+            fast_copy_handles(destination, dst_base, source, src_base, count, index + 1u64)
+        }
+    }
+}
+
+public machine fast_scan_decimal(
+    source: @[u8],
+    index: u64,
+    limit: u64,
+    accumulated: u64
+) -> u64
+    requires index <= limit && limit <= source.length
+    terminates by limit - index {
+    transition index < limit {
+        false -> accumulated,
+        true -> {
+            let byte_value: u8 = source[index];
+            transition byte_value >= 48u8 && byte_value <= 57u8 {
+                false -> accumulated,
+                true -> fast_scan_decimal(source, index + 1u64, limit, accumulated *% 10u64 +% ((byte_value - 48u8) as u64))
+            }
+        }
+    }
+}
+
+public machine fast_decimal_end(
+    source: @[u8],
+    index: u64,
+    limit: u64
+) -> u64
+    requires index <= limit && limit <= source.length
+    ensures result >= index && result <= limit
+    terminates by limit - index {
+    transition index < limit {
+        false -> index,
+        true -> {
+            let byte_value: u8 = source[index];
+            transition byte_value >= 48u8 && byte_value <= 57u8 {
+                false -> index,
+                true -> fast_decimal_end(source, index + 1u64, limit)
+            }
+        }
+    }
+}
+
+public machine fast_common_int_suffix(
+    suffix: @[u8]
+) -> |numbers|::LandedIntegerType {
+    match suffix.length {
+        2u64 ->
+            match suffix[1u64] == 56u8 {
+                false -> |numbers|::landed_none(),
+                true ->
+                    match suffix[0u64] {
+                        117u8 -> |numbers|::landed_fixed(|carriers|::FixedInteger { sign: |carriers|::SIGN_UNSIGNED, width: 8u64 }),
+                        105u8 -> |numbers|::landed_fixed(|carriers|::FixedInteger { sign: |carriers|::SIGN_SIGNED, width: 8u64 }),
+                        _ -> |numbers|::landed_none()
+                    }
+            },
+        3u64 -> {
+            let lead: u8 = suffix[0u64];
+            let mid: u8 = suffix[1u64];
+            let tail: u8 = suffix[2u64];
+            let width: u64 = match {
+                mid == 54u8 && tail == 52u8 -> 64u64,
+                mid == 51u8 && tail == 50u8 -> 32u64,
+                mid == 49u8 && tail == 54u8 -> 16u64,
+                _ -> 0u64
+            };
+            match width != 0u64 {
+                false -> |numbers|::landed_none(),
+                true ->
+                    match lead {
+                        117u8 -> |numbers|::landed_fixed(|carriers|::FixedInteger { sign: |carriers|::SIGN_UNSIGNED, width: width }),
+                        105u8 -> |numbers|::landed_fixed(|carriers|::FixedInteger { sign: |carriers|::SIGN_SIGNED, width: width }),
+                        _ -> |numbers|::landed_none()
+                    }
+            }
+        },
+        _ -> |numbers|::landed_none()
+    }
+}
+
+public machine fast_emit_plain_call(
+    source: @[u8],
+    table: @mutable |values|::ExpressionTable,
+    callee: |rel|::PageHandle,
+    arguments: |rel|::PageHandleSpan,
+    location: |rel|::SyntaxSourceSpan
+) -> |rel|::PageHandle {
+    let callee_index: u64 = callee.arena_index as u64;
+    let expr_slot: u64 = table.count;
+    transition callee_index > 0u64 && callee_index <= table.count && callee_index <= table.nodes.length && expr_slot < table.nodes.length && expr_slot < table.spans.length {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            transition table.nodes[callee_index - 1u64] {
+                |values|::ExpressionNode::Name { members, extra } -> {
+                    let name: |identifiers|::Identifier = |values|::name_identifier(table, members, extra);
+                    transition members.count == 1u32 && extra == 0u32 && name.kind != |identifiers|::IDENT_KIND_MISSING {
+                        false ->
+                            |calls|::build_call_expression_handle(
+                                source,
+                                table,
+                                callee,
+                                |generic|::StaticCallArguments { .. },
+                                arguments,
+                                |rel|::PageHandleSpan { .. },
+                                location
+                            ),
+                        true -> {
+                            match arguments.count == 1u32 {
+                                true -> {
+                                    let t_span: |rel|::SyntaxSpan = name.source_span.span;
+                                    let may_describe: bool8 = name.kind == |identifiers|::IDENT_KIND_OWNED || (t_span.end > t_span.start && t_span.end <= source.length
+                                        && (source[t_span.end - 1u64] == 100u8 || source[t_span.end - 1u64] == 114u8 || source[t_span.end - 1u64] == 102u8));
+                                    match may_describe {
+                                        true -> {
+                                            table.has_description_call = true;
+                                            |values|::note_mark_call_slot(table, expr_slot);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            let call_slot: u32 = |values|::store_call(
+                                table,
+                                |values|::TableCallExpression {
+                                    callee: callee,
+                                    target: name,
+                                    target_is_static: true,
+                                    arguments: arguments,
+                                    operational_acknowledgement: |semantics|::ack_default(),
+                                    ..
+                                }
+                            );
+                            transition call_slot == 4294967295u32 {
+                                true -> |rel|::PageHandle { .. },
+                                false -> {
+                                    table.nodes[expr_slot] = |values|::ExpressionNode::Call { slot: call_slot };
+                                    table.spans[expr_slot] = location;
+                                    table.count = expr_slot + 1u64;
+                                    |rel|::PageHandle {
+                                        arena_index: (expr_slot + 1u64) as u32,
+                                        generation: callee.generation
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |values|::ExpressionNode::Member { slot as member_slot } -> {
+                    let value: |values|::TableMemberExpression = |values|::member_at(table, member_slot);
+                    let recv_index: u64 = value.receiver.arena_index as u64;
+                    transition (member_slot as u64) < table.member_expressions.length && recv_index > 0u64 && recv_index <= table.count && recv_index <= table.nodes.length
+                            && value.receiver.generation == callee.generation {
+                        false -> |rel|::PageHandle { .. },
+                        true -> {
+                            let call_slot: u32 = |values|::store_call(
+                                table,
+                                |values|::TableCallExpression {
+                                    callee: callee,
+                                    receiver: value.receiver,
+                                    target: value.member,
+                                    target_is_static: false,
+                                    arguments: arguments,
+                                    operational_acknowledgement: |semantics|::ack_default(),
+                                    ..
+                                }
+                            );
+                            transition call_slot == 4294967295u32 {
+                                true -> |rel|::PageHandle { .. },
+                                false -> {
+                                    table.nodes[expr_slot] = |values|::ExpressionNode::Call { slot: call_slot };
+                                    table.spans[expr_slot] = location;
+                                    table.count = expr_slot + 1u64;
+                                    |rel|::PageHandle {
+                                        arena_index: (expr_slot + 1u64) as u32,
+                                        generation: callee.generation
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ ->
+                    |calls|::build_call_expression_handle(
+                        source,
+                        table,
+                        callee,
+                        |generic|::StaticCallArguments { .. },
+                        arguments,
+                        |rel|::PageHandleSpan { .. },
+                        location
+                    )
+            }
+        }
+    }
+}
+
+public const FAST_DOT_DOT: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT;
+
+public const FAST_LEAF_OPERAND: u8 = 0u8;
+
+public const FAST_LEAF_VALUE: u8 = 1u8;
+
+public const FAST_LEAF_FALLBACK: u8 = 2u8;
+
+public const FAST_LEAF_INCOMPLETE: u8 = 3u8;
+
+public const FAST_LEAF_EXPECTED: u8 = 4u8;
+
+public const FAST_LEAF_REFUSED: u8 = 5u8;
+
+public const FAST_LEAF_OPERAND_SAME: u8 = 6u8;
+
+public const FAST_LEAF_VALUE_POP: u8 = 7u8;
+
+public const FAST_LEAF_HANDOFF: u8 = 8u8;
+
+public const FAST_LEAF_FALLBACK_ARGS: u8 = 9u8;
+
+public const FAST_LEAF_FALLBACK_STRUCT: u8 = 10u8;
+
+public const FAST_LEAF_FALLBACK_MATCH: u8 = 11u8;
+
+public machine fast_status_to_step(
+    cursor: |input|::ParserCursor,
+    stack: @ExpressionStack,
+    status: u8
+) -> Step {
+    transition {
+        status == FAST_PARSED -> {
+            mutable rest: |input|::ParserCursor = cursor;
+            rest.pos = |input|::bounded_pos(stack.fast_pos);
+            Step::Stop {
+                result: ExpressionResult::Parsed { handle: stack.fast_handle, rest: rest }
+            }
+        },
+        status == FAST_EXPECTED -> {
+            mutable site: |input|::ParserCursor = cursor;
+            site.pos = |input|::bounded_pos(stack.fast_pos);
+            Step::Stop {
+                result: ExpressionResult::Expected { code: stack.fast_expected_code, site: site }
+            }
+        },
+        status == FAST_REFUSED -> {
+            mutable site: |input|::ParserCursor = cursor;
+            site.pos = |input|::bounded_pos(stack.fast_pos);
+            Step::Stop {
+                result: ExpressionResult::Refused { error: stack.fast_error, site: site }
+            }
+        },
+        status == FAST_HANDOFF -> stack.handoff,
+        _ -> Step::Stop { result: ExpressionResult::Incomplete }
+    }
+}
+
+public machine descend(
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    frame: Frame,
+    cursor: |input|::ParserCursor
+) -> Step {
+    transition depth < stack.frames.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            stack.frames[depth] = frame;
+            Step::Operand { cursor: cursor, depth: depth + 1 }
+        }
+    }
+}
+
+public machine descend_prefix(
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    prefix: |unary|::Prefix,
+    location: |rel|::SyntaxSourceSpan,
+    cursor: |input|::ParserCursor
+) -> Step {
+    transition depth < stack.frames.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            stack.prefix_frames[depth] = PrefixFrame { prefix: prefix, location: location };
+            stack.frames[depth] = Frame::Prefix;
+            Step::Operand { cursor: cursor, depth: depth + 1 }
+        }
+    }
+}
+
+public machine descend_match(
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    state: |arms|::Frame,
+    cursor: |input|::ParserCursor
+) -> Step {
+    transition depth < stack.frames.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            stack.match_frames[depth] = state;
+            stack.frames[depth] = Frame::Match;
+            Step::Operand { cursor: cursor, depth: depth + 1 }
+        }
+    }
+}
+
+public machine descend_field_value(
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    state: |arms|::Frame,
+    field: |named_fields|::TestField,
+    cursor: |input|::ParserCursor
+) -> Step {
+    transition depth < stack.frames.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            stack.match_frames[depth] = state;
+            stack.field_value_frames[depth] = field;
+            stack.frames[depth] = Frame::FieldValue;
+            Step::Operand { cursor: cursor, depth: depth + 1 }
+        }
+    }
+}
+
+public machine descend_arguments(
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    purpose: ArgumentsPurpose,
+    items: |generic|::StaticCallArguments,
+    value_base: u64,
+    cursor: |input|::ParserCursor
+) -> Step {
+    transition depth < stack.frames.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            stack.call_frames[depth] = CallFrame { purpose: purpose, items: items, value_base: value_base };
+            stack.frames[depth] = Frame::Arguments;
+            Step::Operand { cursor: cursor, depth: depth + 1 }
+        }
+    }
+}
+
+public machine descend_struct_literal(
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    literal_frame: |constructors|::StructLiteralFrame,
+    cursor: |input|::ParserCursor
+) -> Step {
+    transition depth < stack.frames.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            stack.struct_frames[depth] = literal_frame;
+            stack.frames[depth] = Frame::StructLiteral;
+            Step::Operand { cursor: cursor, depth: depth + 1 }
+        }
+    }
+}
+
+public machine member(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    handle: |rel|::PageHandle,
+    rest: |input|::ParserCursor
+) -> ExpressionResult {
+    transition |postfix|::parse_member_suffix(source, stream, rest, handle, table) {
+        |postfix|::MemberResult::Full -> ExpressionResult::Incomplete,
+        |postfix|::MemberResult::ExpectedIdentifier { site } -> ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: site },
+        |postfix|::MemberResult::Parsed { value, after } -> {
+            let h: |rel|::PageHandle = |values|::insert_member(table, handle.generation, value.member.source_span, value);
+            match h.arena_index == 0u32 {
+                true -> ExpressionResult::Incomplete,
+                false -> ExpressionResult::Parsed { handle: h, rest: after }
+            }
+        }
+    }
+}
+
+public machine refuse(
+    issue: ExpressionError,
+    site: |input|::ParserCursor
+) -> Step {
+    Step::Stop {
+        result: ExpressionResult::Refused { error: issue, site: site }
+    }
+}
+
+public machine begin_array(
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    opening: |input|::ParserCursor
+) -> Step {
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (opening.pos as u64));
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, opening);
+    let base: u64 = stack.lists.pending_count;
+    transition {
+        // A static value probe cannot start a type expression. Let its
+        // array parser reject a semicolon so the enclosing list can rewind.
+        !(stack.goal in Goal::ConstInteger) && opening.pos < opening.end && opening.end <= stream.kinds.length && |lookahead|::starts_fixed_array_type(@stream.kinds[..(opening.end as u64)], (opening.pos as u64)) -> {
+            stack.pending_type_cursor = opening;
+            stack.pending_type_depth = depth;
+            stack.pending_type_fallback = TypeFallback::Required;
+            Step::TypePrimary
+        },
+        |input|::cursor_code(stream, after) == |input|::PUNCT_RIGHT_BRACKET ->
+            finish_array(stream, generation, table, stack, depth, span.start as u64, base, after),
+        _ -> descend(stack, depth, Frame::ArrayLiteral { byte_start: span.start as u64, value_base: base }, after)
+    }
+}
+
+public machine missing_bracket(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> Step {
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    // Leave unported continuations such as generic calls to the expression parser.
+    transition delimiter(cursor, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL {
+        true -> Step::Stop {
+                result: ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_BRACKET, site: cursor }
+            },
+        false -> Step::Stop { result: ExpressionResult::Incomplete }
+    }
+}
+
+// Both calls and arrays publish only their own suffix. Nested arrays,
+// UTF-16 elements and calls can all advance the shared handle page.
+public data Published [copy] {
+    case List(handles: |rel|::PageHandleSpan);
+    case Full;
+}
+
+public machine publish_values(
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    base: u64
+) -> Published {
+    let end: u64 = stack.lists.pending_count;
+    let used: u64 = table.handle_count as u64;
+    transition base <= end && end <= stack.pending.length && used <= table.expression_handles.length && end - base <= table.expression_handles.length - used
+            && end - base <= 4294967295u64 - used {
+        false -> Published::Full,
+        true -> {
+            mutable lists: ExpressionLists = ExpressionLists { pending_count: end, page_used: table.handle_count };
+            let handles: |rel|::PageHandleSpan = finish_values(@mutable lists, @stack.pending[..], base, @mutable table.expression_handles[..], generation);
+            stack.lists = lists;
+            table.handle_count = lists.page_used;
+            Published::List { handles: handles }
+        }
+    }
+}
+
+public machine finish_array(
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    byte_start: u64,
+    base: u64,
+    closing: |input|::ParserCursor
+) -> Step {
+    transition |input|::cursor_code(stream, closing) == |input|::PUNCT_RIGHT_BRACKET {
+        false -> missing_bracket(stream, closing),
+        true -> {
+            transition publish_values(generation, table, stack, base) {
+                Published::Full -> Step::Stop { result: ExpressionResult::Incomplete },
+                Published::List { handles } -> {
+                    let location: |rel|::SyntaxSourceSpan = list_span(stream, byte_start, closing);
+                    let node: |values|::ExpressionNode = |values|::ExpressionNode::ArrayLiteral { elements: handles };
+                    Step::Value {
+                        result: insert(table, generation, location, node, |input|::cursor_advance(stream, closing)),
+                        depth: depth
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine list_span(
+    stream: @|tokens|::CompactTokenStream,
+    byte_start: u64,
+    closing: |input|::ParserCursor
+) -> |rel|::SyntaxSourceSpan {
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (closing.pos as u64));
+    |rel|::SyntaxSourceSpan {
+        source_id: closing.source_id as u64,
+        span: |rel|::SyntaxSpan { start: byte_start, end: span.end as u64 }
+    }
+}
+
+public machine range_separator(
+    code: u8
+) -> bool8 {
+    code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT_EQUAL
+}
+
+public machine insert(
+    table: @mutable |values|::ExpressionTable,
+    generation: u32,
+    location: |rel|::SyntaxSourceSpan,
+    node: |values|::ExpressionNode,
+    rest: |input|::ParserCursor
+) -> ExpressionResult {
+    let handle: |rel|::PageHandle = |values|::insert(table, generation, location, node);
+    match handle.arena_index == 0u32 {
+        true -> ExpressionResult::Incomplete,
+        false -> ExpressionResult::Parsed { handle: handle, rest: rest }
+    }
+}
+
+// Stage 01 expression list storage, shared by calls and array literals.
+// The parser supplies the scratch slice and the current expression page.
+public data ExpressionLists [copy] {
+    pending_count: u64;
+    page_used: u32;
+}
+
+public machine push_value(
+    lists: @mutable ExpressionLists,
+    pending: @mutable [|rel|::PageHandle],
+    value: |rel|::PageHandle
+) -> bool8 {
+    let index: u64 = lists.pending_count;
+    transition index < pending.length {
+        true -> {
+            pending[index] = value;
+            lists.pending_count = index + 1u64;
+            true
+        },
+        false -> false
+    }
+}
+
+// A frame saves pending_count as value_base on entry. After validating
+// the closer, publish its suffix and leave the enclosing list in place.
+public machine finish_values(
+    lists: @mutable ExpressionLists,
+    pending: @[|rel|::PageHandle],
+    value_base: u64,
+    page: @mutable [|rel|::PageHandle],
+    generation: u32
+) -> |rel|::PageHandleSpan
+    requires value_base <= lists.pending_count, lists.pending_count <= pending.length
+    requires (lists.page_used as u64) <= page.length
+    requires lists.pending_count - value_base <= page.length - (lists.page_used as u64)
+    requires lists.pending_count - value_base <= 4294967295u64 - (lists.page_used as u64) {
+    let end: u64 = lists.pending_count;
+    let used: u32 = lists.page_used;
+    let span: |rel|::PageHandleSpan = |values|::insert_expression_handles(page, used, generation, @pending[value_base..end]);
+    lists.page_used = ((used as u64) + (end - value_base)) as u32;
+    lists.pending_count = value_base;
+    span
+}
+
+public machine after_comma(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> |input|::ParserCursor {
+    match |input|::cursor_code(stream, cursor) == |input|::PUNCT_COMMA {
+        true -> |input|::cursor_advance(stream, cursor),
+        false -> cursor
+    }
+}
+
+public const ARROW: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW;

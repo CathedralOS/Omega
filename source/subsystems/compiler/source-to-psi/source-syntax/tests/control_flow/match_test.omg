@@ -3,7 +3,7 @@ use {psi_tokens}/keywords.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {stage01_types_and_cast_entries}/references.omg;
-use {source_parser_expressions}/parse.omg as expressions;
+use {source_parser_expressions}/parse/state.omg as expr_state;
 use {stage01_statements_and_transitions}/sequence.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
@@ -799,16 +799,16 @@ public machine test_rejected_match_operand_preserves_prior_selectors()
     let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
     check(scan.status == |lexer|::OK);
     let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-    let result: |expressions|::ExpressionResult = |references|::parse_expression_handle(
+    let result: |expr_state|::ExpressionResult = |references|::parse_expression_handle(
         source,
         @file.tokens,
         start,
         1u32,
-        |expressions|::Goal::Expression,
+        |expr_state|::Goal::Expression,
         @mutable file.roots.tables
     );
     match result {
-        |expressions|::ExpressionResult::Refused { error,.. } -> check(error in |expressions|::ExpressionError::DuplicateArmBinding),
+        |expr_state|::ExpressionResult::Refused { error,.. } -> check(error in |expr_state|::ExpressionError::DuplicateArmBinding),
         _ -> {
             crash Trap;
         }

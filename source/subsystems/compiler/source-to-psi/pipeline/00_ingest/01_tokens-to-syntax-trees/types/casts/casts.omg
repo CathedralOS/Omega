@@ -9,7 +9,7 @@ use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/expressions/values.omg;
-use {source_parser_expressions}/parse.omg as expressions;
+use {source_parser_expressions}/parse/state.omg as expr_state;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as domain;
 use casts/cast_entries_and_suffixes.omg as suffix;
@@ -26,7 +26,7 @@ public data Action [copy] {
     case Domain(site: Site, cursor: |input|::ParserCursor);
     case Ready(site: Site, rest: |input|::ParserCursor);
     case Resume(base: u64, depth: u64, value: |spans|::PageHandle, rest: |input|::ParserCursor);
-    case Refused(issue: |expressions|::ExpressionError, cursor: |input|::ParserCursor);
+    case Refused(issue: |expr_state|::ExpressionError, cursor: |input|::ParserCursor);
     case Expected(code: u8, cursor: |input|::ParserCursor);
     case Full;
 }
@@ -96,12 +96,12 @@ machine entry(
     transition |suffix|::validate_cast_entry(item.kind, item.after_carrier, path) {
         |suffix|::CAST_ENTRY_CHECK_AFTER_CARRIER_ONLY_ADD ->
             Action::Refused {
-                issue: |expressions|::ExpressionError::CarrierEntry { kind: item.kind },
+                issue: |expr_state|::ExpressionError::CarrierEntry { kind: item.kind },
                 cursor: sign
             },
         |suffix|::CAST_ENTRY_CHECK_MISSING_DOMAIN_PATH ->
             Action::Refused {
-                issue: |expressions|::ExpressionError::MissingDomain { kind: item.kind },
+                issue: |expr_state|::ExpressionError::MissingDomain { kind: item.kind },
                 cursor: name
             },
         _ -> {
@@ -131,7 +131,7 @@ public machine target(
     transition {
         !trailing -> Action::Ready { site: site, rest: rest },
         !recast -> Action::Refused {
-                issue: |expressions|::ExpressionError::RetiredCastDomain,
+                issue: |expr_state|::ExpressionError::RetiredCastDomain,
                 cursor: rest
             },
         _ -> Action::Domain { site: site, cursor: |input|::cursor_advance(stream, rest) }
@@ -165,7 +165,7 @@ public machine publish(
     transition {
         is_entry && (slot >= tables.type_references.nodes.length || rest.pos == 0) -> Action::Full,
         |semantics|::cast_form_is_recast(form) && next.found -> Action::Refused {
-                issue: |expressions|::ExpressionError::RecastEntries,
+                issue: |expr_state|::ExpressionError::RecastEntries,
                 cursor: rest
             },
         !next.found && slice && code != |input|::PUNCT_RIGHT_BRACKET -> Action::Expected { code: |input|::PUNCT_RIGHT_BRACKET, cursor: rest },

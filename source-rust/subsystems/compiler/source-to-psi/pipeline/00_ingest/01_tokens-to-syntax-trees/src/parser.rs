@@ -353,6 +353,7 @@ mod expressions {
     pub(crate) mod context;
     pub(crate) mod membership;
     pub(crate) mod operators;
+    #[path = "parse/parse.rs"]
     pub(crate) mod parse;
     pub(crate) mod postfix;
     pub(crate) mod primary;

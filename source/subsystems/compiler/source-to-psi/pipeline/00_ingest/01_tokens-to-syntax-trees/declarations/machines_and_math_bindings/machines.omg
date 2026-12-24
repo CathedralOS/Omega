@@ -10,7 +10,7 @@ use {syntax_trees_text}/names/machine_declarations.omg as declarations;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use clauses/clauses.omg;
 use {stage01_declarations}/traits_and_conformances.omg as traits;
-use {source_parser_expressions}/parse.omg as expressions;
+use {source_parser_expressions}/parse/state.omg as expr_state;
 use {stage01_operators_and_postfix}/operators_and_postfix.omg as operators;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {stage01_statements_and_transitions}/sequence.omg as body;
@@ -26,7 +26,7 @@ public data MachineResult [copy] {
     case Generic(error: |generics|::Error, site: |input|::ParserCursor);
     case Signature(error: |callable|::Error, site: |input|::ParserCursor);
     case Statement(issue: |body|::Issue, site: |input|::ParserCursor);
-    case Expression(error: |expressions|::ExpressionError, site: |input|::ParserCursor);
+    case Expression(error: |expr_state|::ExpressionError, site: |input|::ParserCursor);
     case InvalidClause(issue: |clauses|::Issue, site: |input|::SourceSpan);
     case QualifiedRequirement(site: |input|::ParserCursor);
     case MissingReach(site: |input|::ParserCursor, owner: |spans|::SyntaxSpan, method: |spans|::SyntaxSpan);
