@@ -4,7 +4,7 @@ use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predic
 use byte_carriers.omg as bc;
 use fixed_arrays.omg as fa;
 use operation_bounds.omg as ob;
-use byte_operations_entrypoints.omg as boe;
+use byte_operations.omg as boe;
 
 public trait PsiSemanticsByteOperationsTests {
     machine run()

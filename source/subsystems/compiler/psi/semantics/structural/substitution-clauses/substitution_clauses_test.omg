@@ -3,7 +3,7 @@
 use clauses.omg;
 use terms.omg;
 use sufficient_goal.omg as sgoal;
-use substitution_clauses_entrypoints.omg as sube;
+use substitution_clauses.omg as sube;
 
 public trait PsiSemanticsSubstitutionClausesTests {
     machine run()

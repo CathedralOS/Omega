@@ -1,6 +1,6 @@
 use domain_preservation.omg as dp;
 use boundary_correspondence.omg as bc;
-use content_domain_and_correspondence_entrypoints.omg as entrypoints;
+use domain_and_correspondence.omg as entrypoints;
 
 public trait ContentDomainAndCorrespondenceTests {
     machine run()

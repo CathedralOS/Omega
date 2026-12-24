@@ -2,7 +2,7 @@ use atomic_update.omg as atomic;
 use float_meaning_sources.omg as floats;
 use unchanged_scalar.omg as unchanged;
 use scalar_conditions.omg as conds;
-use scalar_origins_entrypoints.omg as soe;
+use origins.omg as soe;
 
 public trait PsiSemanticsScalarOriginsTests {
     machine run()

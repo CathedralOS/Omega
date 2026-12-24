@@ -1,6 +1,6 @@
 use forwarding_and_declarations.omg as fd;
 use entry_claims_and_boundary_calls.omg as ec;
-use content_transformations_core_entrypoints.omg as entrypoints;
+use transformations_core.omg as entrypoints;
 
 public trait ContentTransformationsCoreTests {
     machine run()

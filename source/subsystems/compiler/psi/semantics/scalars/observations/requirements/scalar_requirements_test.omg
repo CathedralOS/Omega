@@ -1,7 +1,7 @@
 use scalar_field_requirements.omg as sfr;
 use scalar_conditions.omg as sc;
 use arrival_storage.omg as arr;
-use scalar_requirements_entrypoints.omg as entry;
+use requirements.omg as entry;
 
 public trait PsiSemanticsScalarRequirementsTests {
     machine run()

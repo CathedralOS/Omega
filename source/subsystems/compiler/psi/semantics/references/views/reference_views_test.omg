@@ -1,6 +1,6 @@
 use reference_views.omg as rv;
 use entry_values.omg as ev;
-use reference_views_entrypoints.omg as entrypoints;
+use views.omg as entrypoints;
 
 public trait PsiSemanticsReferenceViewsTests {
     machine run()

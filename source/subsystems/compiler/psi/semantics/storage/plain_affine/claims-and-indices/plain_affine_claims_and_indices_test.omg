@@ -1,7 +1,7 @@
 use claims_state_and_bindings.omg as csb;
 use index_relations_and_transfers.omg as irt;
 use claims_plan_tables.omg as cpt;
-use claims_and_indices_entrypoints.omg as entry;
+use claims_and_indices.omg as entry;
 
 public trait PlainAffineClaimsAndIndicesTests {
     machine run()

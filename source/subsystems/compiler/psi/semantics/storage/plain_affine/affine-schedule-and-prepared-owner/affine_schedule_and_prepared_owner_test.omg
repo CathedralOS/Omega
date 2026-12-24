@@ -1,6 +1,6 @@
 use affine_schedule_and_transfers.omg as ast;
 use prepared_owner_invocation.omg as poi;
-use affine_schedule_and_prepared_owner_entrypoints.omg as entrypoints;
+use affine_schedule_and_prepared_owner.omg as entrypoints;
 
 public trait AffineScheduleAndPreparedOwnerTests {
     machine run()

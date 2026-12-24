@@ -1,7 +1,7 @@
 use atomic_update.omg as au;
 use float_meaning_sources.omg as fms;
 use unchanged_scalar.omg as us;
-use scalar_producers_entrypoints.omg as entry;
+use producers.omg as entry;
 
 public trait PsiSemanticsScalarProducersTests {
     machine run()

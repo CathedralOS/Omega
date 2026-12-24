@@ -3,7 +3,6 @@
 use construction.omg as cons;
 use owned.omg as own;
 use store.omg as st;
-use package_construction_entrypoints.omg as ep;
 
 public trait PsiSemanticsPackageConstructionTests {
     machine run()
@@ -289,16 +288,16 @@ public machine test_wired_all_package_construction_entrypoints()
     let resolved: [bool8; 1] = [true];
     let abstract_types: [u64; 1] = [0u64];
     let openings: [|cons|::OpeningWitnessRow; 1] = [|cons|::OpeningWitnessRow { machine_id: 1u64, witness_type: 99u64 }];
-    let wt_ok: |cons|::WitnessCheckResult = |ep|::validate_witness_tuple(1u64, @witnesses[..], @resolved[..], @abstract_types[..], @openings[..], 1u64);
+    let wt_ok: |cons|::WitnessCheckResult = |cons|::validate_witness_tuple(1u64, @witnesses[..], @resolved[..], @abstract_types[..], @openings[..], 1u64);
     assert_true(wt_ok.status == |cons|::CONS_OK);
-    let wt_bad: |cons|::WitnessCheckResult = |ep|::validate_witness_tuple(2u64, @witnesses[..], @resolved[..], @abstract_types[..], @openings[..], 1u64);
+    let wt_bad: |cons|::WitnessCheckResult = |cons|::validate_witness_tuple(2u64, @witnesses[..], @resolved[..], @abstract_types[..], @openings[..], 1u64);
     assert_true(wt_bad.status == |cons|::CONS_ERR_WITNESS_TUPLE);
 
     let decls: [|cons|::DeclaredFieldRow; 1] = [|cons|::DeclaredFieldRow { field_id: 1u64, is_erased: false, uses_repacked_witness: false, nominal_uses_witness: false }];
     let supplied_ok: [|cons|::SuppliedInitRow; 1] = [|cons|::SuppliedInitRow { field_id: 1u64, kind: |cons|::INIT_SCALAR, access: 0u8, path_empty: true, has_producer_type: true, substitution_admits: true, has_opening_origin: false, contributor_has_witness: false, same_storage_version: true }];
-    assert_true(|ep|::validate_construction_fields(@decls[..], @supplied_ok[..], false) == |cons|::CONS_OK);
+    assert_true(|cons|::validate_construction_fields(@decls[..], @supplied_ok[..], false) == |cons|::CONS_OK);
     let supplied_bad: [|cons|::SuppliedInitRow; 1] = [|cons|::SuppliedInitRow { field_id: 2u64, kind: |cons|::INIT_SCALAR, access: 0u8, path_empty: true, has_producer_type: true, substitution_admits: true, has_opening_origin: false, contributor_has_witness: false, same_storage_version: true }];
-    assert_true(|ep|::validate_construction_fields(@decls[..], @supplied_bad[..], false) == |cons|::CONS_ERR_FIELD_MISMATCH);
+    assert_true(|cons|::validate_construction_fields(@decls[..], @supplied_bad[..], false) == |cons|::CONS_ERR_FIELD_MISMATCH);
 
     // owned: classify_owner_write_op & trace_owner_origin (positive + fail-closed)
     let write_op: |own|::OwnerWriteOp = |own|::OwnerWriteOp {
@@ -312,15 +311,15 @@ public machine test_wired_all_package_construction_entrypoints()
         dest_place: 2u64,
         dest_and_input_same_type: true
     };
-    let wres: |own|::OwnerWriteResult = |ep|::classify_owner_write_op(write_op);
+    let wres: |own|::OwnerWriteResult = |own|::classify_owner_write_op(write_op);
     assert_true(wres.kind == |own|::SOURCE_OPENING && wres.opening_index == 4u32);
 
     let edges: [|own|::ReachingEdge; 1] = [|own|::ReachingEdge { place: 10u64, cut_pos: 1u64, unique_source: true, source_kind: |own|::SOURCE_OPENING, next_place: 0u64, next_cut: 0u64, opening_index: 4u32, producer_op: 77u64 }];
     mutable seen_p: [u64; 4];
     mutable seen_c: [u64; 4];
-    let tr_ok: |own|::OriginTraceResult = |ep|::trace_owner_origin(@edges[..], 10u64, 1u64, @mutable seen_p[..], @mutable seen_c[..], 8u64);
+    let tr_ok: |own|::OriginTraceResult = |own|::trace_owner_origin(@edges[..], 10u64, 1u64, @mutable seen_p[..], @mutable seen_c[..], 8u64);
     assert_true(tr_ok.found && tr_ok.opening_index == 4u32);
-    let tr_miss: |own|::OriginTraceResult = |ep|::trace_owner_origin(@edges[..], 99u64, 1u64, @mutable seen_p[..], @mutable seen_c[..], 8u64);
+    let tr_miss: |own|::OriginTraceResult = |own|::trace_owner_origin(@edges[..], 99u64, 1u64, @mutable seen_p[..], @mutable seen_c[..], 8u64);
     assert_true(!tr_miss.found);
 
     // store: validate_checked_store (positive + fail-closed)
@@ -342,7 +341,7 @@ public machine test_wired_all_package_construction_entrypoints()
         field_uses_any_witness: true,
         substitution_admits: true
     };
-    assert_true(|ep|::validate_checked_store(st_inp) == |st|::STORE_OK);
+    assert_true(|st|::validate_checked_store(st_inp) == |st|::STORE_OK);
     st_inp.op_kind = |st|::STORE_OP_OTHER;
-    assert_true(|ep|::validate_checked_store(st_inp) == |st|::STORE_ERR_OP_KIND);
+    assert_true(|st|::validate_checked_store(st_inp) == |st|::STORE_ERR_OP_KIND);
 }

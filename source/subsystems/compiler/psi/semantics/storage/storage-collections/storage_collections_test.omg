@@ -2,7 +2,7 @@ use backing.omg as back;
 use element_representation.omg as elem;
 use owned_sequence_bounds.omg as seq;
 use representation_regions.omg as reg;
-use storage_collections_entrypoints.omg as sce;
+use storage_collections.omg as sce;
 
 public trait PsiSemanticsStorageCollectionsTests {
     machine run()

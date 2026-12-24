@@ -2,7 +2,7 @@ use region_tree_and_meet.omg as reg;
 use access_and_erased.omg as acc;
 use resident_contents.omg as rc;
 use residence_and_decomposition.omg as residence_decomposition;
-use regions_and_access_entrypoints.omg as raae;
+use regions_and_access.omg as raae;
 
 public trait PlainAffineRegionsAndAccessTests {
     machine run()
