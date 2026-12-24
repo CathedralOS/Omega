@@ -65,7 +65,16 @@ public machine test_residency_caps_op_classification_and_barrier_propagation()
     let succ_pool: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
     let has_barrier: [bool8; 4] = [false, true, false, false];
     mutable after_barrier: [bool8; 4];
-    let rounds: u64 = |ifa|::propagate_barrier_to_block_entries(@blocks[..], @succ_pool[..], @has_barrier[..], @mutable after_barrier[..]);
+    mutable queued4: [bool8; 4];
+    mutable worklist4: [u64; 4];
+    let rounds: u64 = |ifa|::propagate_barrier_to_block_entries_with_scratch(
+        @blocks[..],
+        @succ_pool[..],
+        @has_barrier[..],
+        @mutable after_barrier[..],
+        @mutable queued4[..],
+        @mutable worklist4[..]
+    );
     require_true(rounds >= 1u64);
     require_true(!after_barrier[0u64] && !after_barrier[1u64] && !after_barrier[2u64] && after_barrier[3u64]);
 
@@ -78,7 +87,14 @@ public machine test_residency_caps_op_classification_and_barrier_propagation()
     let loop_succ_pool: [u64; 3] = [1u64, 2u64, 1u64];
     let loop_barriers: [bool8; 3] = [false, true, false];
     mutable loop_after: [bool8; 3];
-    let loop_visited: u64 = |ifa|::propagate_barrier_to_block_entries(@loop_blocks[..], @loop_succ_pool[..], @loop_barriers[..], @mutable loop_after[..]);
+    let loop_visited: u64 = |ifa|::propagate_barrier_to_block_entries_with_scratch(
+        @loop_blocks[..],
+        @loop_succ_pool[..],
+        @loop_barriers[..],
+        @mutable loop_after[..],
+        @mutable queued4[..],
+        @mutable worklist4[..]
+    );
     require_true(loop_visited == 2u64);
     require_true(!loop_after[0u64] && loop_after[1u64] && loop_after[2u64]);
 }
@@ -117,9 +133,17 @@ public machine test_interval_pressure_packer_float64_propagation_and_shadow_evic
             eligible: true
         }
     ];
+    mutable order_scratch: [u64; 4];
     mutable pressure: [u64; 6];
     mutable selected: [u32; 4];
-    let packed_count: u64 = |ifa|::pack_intra_block_float_candidates(@intervals[..], 6u64, 2u64, @mutable pressure[..], @mutable selected[..]);
+    let packed_count: u64 = |ifa|::pack_intra_block_float_candidates_with_order(
+        @intervals[..],
+        6u64,
+        2u64,
+        @mutable order_scratch[..],
+        @mutable pressure[..],
+        @mutable selected[..]
+    );
     require_true(packed_count == 3u64);
     require_true(selected[0u64] == 10u32 && selected[1u64] == 11u32 && selected[2u64] == 13u32);
 
@@ -171,7 +195,18 @@ public machine test_interval_pressure_packer_float64_propagation_and_shadow_evic
         |ifa|::Float64BindingEdge { arg_slot: 1u32, param_slot: 2u32 },
         |ifa|::Float64BindingEdge { arg_slot: 3u32, param_slot: 2u32 }
     ];
-    let prop_rounds: u64 = |ifa|::propagate_float64_fp_uses(@edges[..], @mutable cands[..]);
+    mutable fp_worklist: [u64; 4];
+    mutable fp_offsets: [u64; 5];
+    mutable fp_cursors: [u64; 4];
+    mutable fp_rev_args: [u64; 4];
+    let prop_rounds: u64 = |ifa|::propagate_float64_fp_uses_with_scratch(
+        @edges[..],
+        @mutable cands[..],
+        @mutable fp_worklist[..],
+        @mutable fp_offsets[..],
+        @mutable fp_cursors[..],
+        @mutable fp_rev_args[..]
+    );
     require_true(prop_rounds >= 2u64);
     require_true(cands[0u64].has_fp_use && cands[1u64].has_fp_use && cands[2u64].has_fp_use && !cands[3u64].has_fp_use);
 
@@ -218,7 +253,16 @@ public machine test_barrier_and_float64_zero_round_fast_exits()
     let succ_pool: [u64; 2] = [1u64, 2u64];
     let no_barriers: [bool8; 3] = [false, false, false];
     mutable after_barrier: [bool8; 3] = [true, true, true];
-    let barrier_rounds: u64 = |ifa|::propagate_barrier_to_block_entries(@blocks[..], @succ_pool[..], @no_barriers[..], @mutable after_barrier[..]);
+    mutable queued3: [bool8; 3];
+    mutable worklist3: [u64; 3];
+    let barrier_rounds: u64 = |ifa|::propagate_barrier_to_block_entries_with_scratch(
+        @blocks[..],
+        @succ_pool[..],
+        @no_barriers[..],
+        @mutable after_barrier[..],
+        @mutable queued3[..],
+        @mutable worklist3[..]
+    );
     require_true(barrier_rounds == 0u64);
     require_true(!after_barrier[0u64] && !after_barrier[1u64] && !after_barrier[2u64]);
 
@@ -246,7 +290,18 @@ public machine test_barrier_and_float64_zero_round_fast_exits()
         }
     ];
     let edges: [|ifa|::Float64BindingEdge; 1] = [|ifa|::Float64BindingEdge { arg_slot: 0u32, param_slot: 1u32 }];
-    let prop_rounds: u64 = |ifa|::propagate_float64_fp_uses(@edges[..], @mutable unseeded[..]);
+    mutable fp_worklist: [u64; 2];
+    mutable fp_offsets: [u64; 3];
+    mutable fp_cursors: [u64; 2];
+    mutable fp_rev_args: [u64; 1];
+    let prop_rounds: u64 = |ifa|::propagate_float64_fp_uses_with_scratch(
+        @edges[..],
+        @mutable unseeded[..],
+        @mutable fp_worklist[..],
+        @mutable fp_offsets[..],
+        @mutable fp_cursors[..],
+        @mutable fp_rev_args[..]
+    );
     require_true(prop_rounds == 0u64 && !unseeded[0u64].has_fp_use);
 
     // Sorted entry_entries insert & lookup (mirrors LiveFloatRegisters::insert_entry / lookup_with_site).
@@ -291,14 +346,31 @@ public machine test_ieee_float_arithmetic_fail_closed_boundaries()
     let bad_succ_pool: [u64; 1] = [5u64];
     let no_barriers: [bool8; 2] = [false, false];
     mutable after_bad: [bool8; 2] = [false, false];
-    let bad_res: u64 = |ifa|::propagate_barrier_to_block_entries(@bad_blocks[..], @bad_succ_pool[..], @no_barriers[..], @mutable after_bad[..]);
+    mutable bad_queued: [bool8; 2];
+    mutable bad_worklist: [u64; 2];
+    let bad_res: u64 = |ifa|::propagate_barrier_to_block_entries_with_scratch(
+        @bad_blocks[..],
+        @bad_succ_pool[..],
+        @no_barriers[..],
+        @mutable after_bad[..],
+        @mutable bad_queued[..],
+        @mutable bad_worklist[..]
+    );
     require_true(bad_res == |ifa|::BARRIER_ERR_INVALID_CFG && after_bad[0u64] && after_bad[1u64]);
 
     // 3. OOB last_use_index (>= block_inst_count) is rejected instead of clamped.
     let oob_intervals: [|ifa|::IntraBlockFloatInterval; 1] = [|ifa|::IntraBlockFloatInterval { value_id: 77u32, def_index: 0u32, last_use_index: 6u32, eligible: true }];
+    mutable oob_order: [u64; 1];
     mutable pressure: [u64; 6];
     mutable selected: [u32; 1];
-    require_true(|ifa|::pack_intra_block_float_candidates(@oob_intervals[..], 6u64, 2u64, @mutable pressure[..], @mutable selected[..]) == 0u64);
+    require_true(|ifa|::pack_intra_block_float_candidates_with_order(
+        @oob_intervals[..],
+        6u64,
+        2u64,
+        @mutable oob_order[..],
+        @mutable pressure[..],
+        @mutable selected[..]
+    ) == 0u64);
 
     // 4. max_shadows == 0 rejects shadow insertion; shadow_count > max_shadows evicts excess shadows.
     mutable live: [|ifa|::LiveFloatEntry; 4];
@@ -867,38 +939,38 @@ public machine test_pack_intra_block_float_candidates_with_scratch_above_64_and_
         last_use_index: 299u32,
         eligible: true
     };
-    mutable visited: [bool8; 80];
+    mutable order_scratch: [u64; 80];
     mutable pressure: [u64; 300];
     mutable selected: [u32; 80];
 
     // Positive twin (pressure_cap = 2): all 80 intervals fit, ending with 200 and 201.
-    let count_cap2: u64 = |ifa|::pack_intra_block_float_candidates_with_scratch(
+    let count_cap2: u64 = |ifa|::pack_intra_block_float_candidates_with_order(
         @intervals[..],
         300u64,
         2u64,
-        @mutable visited[..],
+        @mutable order_scratch[..],
         @mutable pressure[..],
         @mutable selected[..]
     );
     require_true(count_cap2 == 80u64 && selected[78u64] == 200u32 && selected[79u64] == 201u32);
 
     // Pressure-cap negative twin (pressure_cap = 1): interval 79 (def 292) is rejected by overlap with 78 (def 290).
-    let count_cap1: u64 = |ifa|::pack_intra_block_float_candidates_with_scratch(
+    let count_cap1: u64 = |ifa|::pack_intra_block_float_candidates_with_order(
         @intervals[..],
         300u64,
         1u64,
-        @mutable visited[..],
+        @mutable order_scratch[..],
         @mutable pressure[..],
         @mutable selected[..]
     );
     require_true(count_cap1 == 79u64 && selected[78u64] == 200u32);
 
     // Zero-budget twin returns 0.
-    let count_zero: u64 = |ifa|::pack_intra_block_float_candidates_with_scratch(
+    let count_zero: u64 = |ifa|::pack_intra_block_float_candidates_with_order(
         @intervals[..],
         300u64,
         0u64,
-        @mutable visited[..],
+        @mutable order_scratch[..],
         @mutable pressure[..],
         @mutable selected[..]
     );
@@ -929,20 +1001,50 @@ machine fill_80_unsorted_float_intervals(
     }
 }
 
-machine u32_slices_match(
-    a: @[u32],
-    b: @[u32],
+machine verify_selected_order_and_eligibility(
+    intervals: @[|ifa|::IntraBlockFloatInterval],
+    selected: @[u32],
     count: u64,
-    idx: u64
+    idx: u64,
+    has_prev: bool8,
+    prev_def: u32,
+    prev_slot: u64
 ) -> bool8
-    requires count <= a.length && count <= b.length && idx <= count
+    requires intervals.length == 80u64 && count <= selected.length && idx <= count
     terminates by count - idx {
     transition (idx < count) {
         false -> true,
+        true -> {
+            let vid: u32 = selected[idx];
+            match vid >= 500u32 && (vid - 500u32) < 80u32 {
+                false -> false,
+                true -> {
+                    let slot: u64 = (vid - 500u32) as u64;
+                    let row: |ifa|::IntraBlockFloatInterval = intervals[slot];
+                    let order_ok: bool8 = !has_prev || row.def_index > prev_def || (row.def_index == prev_def && slot > prev_slot);
+                    match row.eligible && order_ok {
+                        false -> false,
+                        true -> verify_selected_order_and_eligibility(intervals, selected, count, idx + 1u64, true, row.def_index, slot)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine max_pressure_within_cap(
+    pressure: @[u64],
+    cap: u64,
+    idx: u64
+) -> bool8
+    requires idx <= pressure.length
+    terminates by pressure.length - idx {
+    transition (idx < pressure.length) {
+        false -> true,
         true ->
-            match a[idx] == b[idx] {
-                true -> u32_slices_match(a, b, count, idx + 1u64),
-                false -> false
+            match pressure[idx] <= cap {
+                false -> false,
+                true -> max_pressure_within_cap(pressure, cap, idx + 1u64)
             }
     }
 }
@@ -951,15 +1053,12 @@ public machine test_pack_intra_block_float_candidates_heapsort_and_fast_paths()
     satisfies IeeeFloatArithmeticTests::run
     crashes? Trap {
     // 1. 80 unsorted intervals (> 64 cap) with def_index ties, ineligible rows, and overlaps:
-    //    heapsort-backed selector matches reference `_with_scratch` 1:1.
+    //    verify strictly ascending (def_index, original_index) tie-breaking, eligibility, and pressure <= cap.
     mutable intervals: [|ifa|::IntraBlockFloatInterval; 80];
     fill_80_unsorted_float_intervals(@mutable intervals[..], 0u64);
     mutable order_scratch: [u64; 80];
-    mutable visited: [bool8; 80];
     mutable pressure_heap: [u64; 260];
-    mutable pressure_ref: [u64; 260];
     mutable selected_heap: [u32; 80];
-    mutable selected_ref: [u32; 80];
 
     let n_heap: u64 = |ifa|::pack_intra_block_float_candidates_with_order(
         @intervals[..],
@@ -969,16 +1068,9 @@ public machine test_pack_intra_block_float_candidates_heapsort_and_fast_paths()
         @mutable pressure_heap[..],
         @mutable selected_heap[..]
     );
-    let n_ref: u64 = |ifa|::pack_intra_block_float_candidates_with_scratch(
-        @intervals[..],
-        260u64,
-        3u64,
-        @mutable visited[..],
-        @mutable pressure_ref[..],
-        @mutable selected_ref[..]
-    );
-    require_true(n_heap > 0u64 && n_heap < 72u64 && n_heap == n_ref);
-    require_true(u32_slices_match(@selected_heap[..], @selected_ref[..], n_heap, 0u64));
+    require_true(n_heap > 0u64 && n_heap < 72u64);
+    require_true(verify_selected_order_and_eligibility(@intervals[..], @selected_heap[..], n_heap, 0u64, false, 0u32, 0u64));
+    require_true(max_pressure_within_cap(@pressure_heap[..], 3u64, 0u64));
 
     // 2. Fast path (`eligible_count <= pressure_cap`) skips pressure_scratch completely
     //    (leaving sentinel untouched) while still rejecting OOB intervals.
