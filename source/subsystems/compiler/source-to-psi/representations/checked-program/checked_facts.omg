@@ -542,19 +542,8 @@ public machine contains_withheld_guarantee(
                             true -> true,
                             false ->
                                 match withheld_less(entry, target) {
-                                    true -> {
-                                        let next_low: u64 = midpoint + 1u64;
-                                        transition next_low <= high_index && high_index - next_low < high_index - low_index {
-                                            true -> binary_search(rows, next_low, high_index, target),
-                                            false -> false
-                                        }
-                                    },
-                                    false -> {
-                                        transition midpoint - low_index < high_index - low_index {
-                                            true -> binary_search(rows, low_index, midpoint, target),
-                                            false -> false
-                                        }
-                                    }
+                                    true -> binary_search(rows, midpoint + 1u64, high_index, target),
+                                    false -> binary_search(rows, low_index, midpoint, target)
                                 }
                         }
                     }
