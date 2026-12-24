@@ -10,7 +10,7 @@ use components/component_model.omg as cm;
 use components/component_validator.omg as cv;
 use lowering/atomics_and_memory64.omg as am;
 use lowering/memory_layout.omg as mlay;
-use simd/simd_emit.omg as semit;
+use simd/simd_stream.omg;
 use simd/simd_v128.omg as sv128;
 
 public const WASM_SUB_ENVELOPE_OK: u64 = 0u64;
@@ -269,7 +269,7 @@ public machine verify_wasm_direct_modules_readiness(
     let op_ret: |am|::WasmOp = |wasm_ep|::wasm_op_simple(|am|::OP_RETURN);
     let frame_sz: u64 = |wasm_ep|::wasm_frame_total_size(12u64);
     let cfg32: |mlay|::WasmTargetLayoutConfig = |wasm_ep|::wasm_32_layout_config();
-    let simd_st: |semit|::SimdScratchState = |wasm_ep|::wasm_simd_scratch_init(4u32, false);
+    let simd_st: |simd_stream|::SimdScratchState = |wasm_ep|::wasm_simd_scratch_init(4u32, false);
     let pimm: |sv128|::PrefixedImm = |wasm_ep|::wasm_prefixed_imm_none();
     enc_res.status == |leb|::CODEC_OK && enc_res.next_cursor == len_u32 && aligned >= align_input && rank > 0u8 && cabi_sig.param_types.length == |cabi|::CABI_REALLOC_PARAM_COUNT
         && idx_sp.next_core_module == 0u32 && val_sp.core_modules == 0u32 && wasi_mask == 0u64 && kebab_res.status == |leb|::CODEC_OK && scan_bad.status != |vb|::VALIDATE_OK

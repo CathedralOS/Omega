@@ -10,7 +10,7 @@
 // and selects the equal-work unroll width via `wasm_simd128_group_width`.
 
 use {selected_analyses_dataflow}/simd_cost.omg as sc;
-use simd/simd_emit.omg as semit;
+use simd/simd_stream.omg;
 
 public const MAX_VECTOR_NODES: u64 = 64u64;
 const MAX_DFS_STACK: u64 = 128u64;
@@ -457,7 +457,7 @@ machine uniforms_equal(
 machine is_multiply_subop(
     opcode: u32
 ) -> bool8 {
-    opcode == |semit|::SUBOP_I32X4_MUL || opcode == |semit|::SUBOP_I16X8_MUL || opcode == |semit|::SUBOP_F32X4_MUL
+    opcode == |simd_stream|::SUBOP_I32X4_MUL || opcode == |simd_stream|::SUBOP_I16X8_MUL || opcode == |simd_stream|::SUBOP_F32X4_MUL
 }
 
 machine load_aliases_output(

@@ -23,7 +23,7 @@ use lowering/vectorize/vectorize_emit.omg as vemit;
 use lowering/vectorize/vectorize_narrow.omg as vnarrow;
 use lowering/vectorize/vectorize_recognize.omg as vrec;
 use lowering/vectorize/vectorize_schedule.omg as vsched;
-use simd/simd_emit.omg as semit;
+use simd/simd_stream.omg;
 use binary/module_codec.omg as mc;
 use simd/simd_v128.omg as simd;
 use binary/validator_binary.omg as vb;
@@ -3377,7 +3377,7 @@ public machine test_wasm_vectorize_schedule(
     let out_arr: |vsched|::VectorArray = |vsched|::VectorArray { base: 1u32, offset: 80u64, count: 20u64, stride: 2u64 };
     let target_map: |vsched|::VectorLoopTarget = |vsched|::VectorLoopTarget { kind: |vsched|::TARGET_MAP, output: out_arr, acc_local: 0u32 };
     nodes[0u64] = |vsched|::vector_node_load(src_arr, false, |vsched|::WIDENING_NONE);
-    nodes[1u64] = |vsched|::vector_node_unary(|vsched|::NODE_SHIFT, |semit|::SUBOP_I32X4_SHL, 0u64, 0u8);
+    nodes[1u64] = |vsched|::vector_node_unary(|vsched|::NODE_SHIFT, |simd_stream|::SUBOP_I32X4_SHL, 0u64, 0u8);
 
     let b_short: |vsched|::VectorUniform = |vsched|::vector_uniform_const(3u32);
     let b_oob: |vsched|::VectorUniform = |vsched|::vector_uniform_const(21u32);
@@ -3441,7 +3441,7 @@ public machine test_wasm_vectorize_schedule(
 
     // 2. Shared load DAG: (x * 3) + x reuses node 0 once and emits Step::Broadcast(0).
     nodes[1u64] = |vsched|::vector_node_broadcast(|vsched|::vector_uniform_const(3u32));
-    nodes[2u64] = |vsched|::vector_node_binary(|semit|::SUBOP_I32X4_MUL, 0u64, 1u64);
+    nodes[2u64] = |vsched|::vector_node_binary(|simd_stream|::SUBOP_I32X4_MUL, 0u64, 1u64);
     nodes[3u64] = |vsched|::vector_node_binary(|simd|::SUBOP_I32X4_ADD, 2u64, 0u64);
     let ok_shared_load: |vsched|::VectorScheduleResult = |entry|::wasm_schedule_counted_loop(
         @target_map,
@@ -3462,7 +3462,7 @@ public machine test_wasm_vectorize_schedule(
 
     // 3. Shared broadcast DAG: (x * 5) + 5 reuses broadcast slot 0 with zero saved v128 locals.
     nodes[1u64] = |vsched|::vector_node_broadcast(|vsched|::vector_uniform_const(5u32));
-    nodes[2u64] = |vsched|::vector_node_binary(|semit|::SUBOP_I32X4_MUL, 0u64, 1u64);
+    nodes[2u64] = |vsched|::vector_node_binary(|simd_stream|::SUBOP_I32X4_MUL, 0u64, 1u64);
     nodes[3u64] = |vsched|::vector_node_binary(|simd|::SUBOP_I32X4_ADD, 2u64, 1u64);
     let ok_shared_bcast: |vsched|::VectorScheduleResult = |entry|::wasm_schedule_counted_loop(
         @target_map,
@@ -3797,7 +3797,7 @@ public machine test_wasm_vectorize_emit(
     let b7: |vsched|::VectorUniform = |vsched|::vector_uniform_const(7u32);
     nodes[0u64] = |vsched|::vector_node_load(src_arr, false, |vsched|::WIDENING_NONE);
     nodes[1u64] = |vsched|::vector_node_broadcast(|vsched|::vector_uniform_const(3u32));
-    nodes[2u64] = |vsched|::vector_node_binary(|semit|::SUBOP_I32X4_MUL, 0u64, 1u64);
+    nodes[2u64] = |vsched|::vector_node_binary(|simd_stream|::SUBOP_I32X4_MUL, 0u64, 1u64);
     nodes[3u64] = |vsched|::vector_node_binary(|simd|::SUBOP_I32X4_ADD, 2u64, 0u64);
 
     let sched1: |vsched|::VectorScheduleResult = |entry|::wasm_schedule_counted_loop(
@@ -3900,7 +3900,7 @@ public machine test_wasm_vectorize_emit(
     let b32: |vsched|::VectorUniform = |vsched|::vector_uniform_const(32u32);
     nodes[0u64] = |vsched|::vector_node_load(src_i16, false, |vsched|::WIDENING_I16_TO_I32_S);
     nodes[1u64] = |vsched|::vector_node_broadcast(|vsched|::vector_uniform_const(2u32));
-    nodes[2u64] = |vsched|::vector_node_binary(|semit|::SUBOP_I32X4_MUL, 0u64, 1u64);
+    nodes[2u64] = |vsched|::vector_node_binary(|simd_stream|::SUBOP_I32X4_MUL, 0u64, 1u64);
 
     let sched3: |vsched|::VectorScheduleResult = |entry|::wasm_schedule_counted_loop(
         @target_w,
@@ -3937,8 +3937,8 @@ public machine test_wasm_vectorize_emit(
         @mutable local_types[..]
     );
     require_ok(res3.ok);
-    require_ok(count_simd_subop(@out_ops[..], res3.op_count, |semit|::SUBOP_I32X4_EXTEND_LOW_I16X8_S, 0u64, 0u64) == 2u64);
-    require_ok(count_simd_subop(@out_ops[..], res3.op_count, |semit|::SUBOP_I32X4_EXTEND_HIGH_I16X8_S, 0u64, 0u64) == 2u64);
+    require_ok(count_simd_subop(@out_ops[..], res3.op_count, |simd_stream|::SUBOP_I32X4_EXTEND_LOW_I16X8_S, 0u64, 0u64) == 2u64);
+    require_ok(count_simd_subop(@out_ops[..], res3.op_count, |simd_stream|::SUBOP_I32X4_EXTEND_HIGH_I16X8_S, 0u64, 0u64) == 2u64);
     require_ok(count_simd_subop(@out_ops[..], res3.op_count, |simd|::SUBOP_V128_LOAD16X4_S, 0u64, 0u64) == 1u64);
 }
 
