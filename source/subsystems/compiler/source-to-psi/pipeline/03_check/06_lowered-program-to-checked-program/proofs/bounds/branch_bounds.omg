@@ -924,24 +924,48 @@ public machine copy_block_set_into(
     output: @mutable BlockSet,
     source: @BlockSet
 ) {
+    let old_lim: u64 = match output.limit <= MAX_BLOCK_SET_SLOTS {
+        true -> output.limit,
+        false -> MAX_BLOCK_SET_SLOTS
+    };
     let lim: u64 = match source.limit <= MAX_BLOCK_SET_SLOTS {
         true -> source.limit,
         false -> MAX_BLOCK_SET_SLOTS
     };
+    let new_words: u64 = (lim + 63u64) >> 6u64;
+    let old_words: u64 = (old_lim + 63u64) >> 6u64;
     output.limit = lim;
-    copy_words(output, source, 0u64);
+    copy_words(output, source, 0u64, new_words);
+    clear_tail(output, new_words, old_words);
 
     machine copy_words(
         output: @mutable BlockSet,
         source: @BlockSet,
-        i: u64
+        i: u64,
+        word_limit: u64
     )
-        requires i <= WORDS
+        requires i <= WORDS && word_limit <= WORDS
         terminates by WORDS - i {
-        transition i < WORDS && (i << 6u64) < output.limit {
+        transition i < word_limit && i < WORDS {
             true -> {
                 output.words[i] = source.words[i];
-                copy_words(output, source, i + 1u64)
+                copy_words(output, source, i + 1u64, word_limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_tail(
+        output: @mutable BlockSet,
+        i: u64,
+        word_limit: u64
+    )
+        requires i <= WORDS && word_limit <= WORDS
+        terminates by WORDS - i {
+        transition i < word_limit && i < WORDS {
+            true -> {
+                output.words[i] = 0u64;
+                clear_tail(output, i + 1u64, word_limit)
             },
             false -> {}
         }

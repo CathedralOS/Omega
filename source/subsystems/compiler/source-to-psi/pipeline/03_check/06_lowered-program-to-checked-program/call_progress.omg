@@ -1366,7 +1366,6 @@ machine compare_with_dominators(
                     true -> |branch_bounds|::stable_collection_local(program, facts, upper_arg) == source.upper_local,
                     false -> |branch_bounds|::stable_local(program, upper_arg) == source.upper_local
                 };
-                let guard: |check_workspace|::Dominators = workspace.dominators[block_slot];
                 let cur_op: |branch_bounds|::Operand = |branch_bounds|::Operand { local: source.local, .. };
                 let direct_op: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, arg_val);
                 let next_op: |branch_bounds|::Operand = match direct_op.local != 0u32 {
@@ -1374,16 +1373,28 @@ machine compare_with_dominators(
                     false -> |branch_bounds|::affine_operand(program, facts, verdict, arg_val)
                 };
                 let up_op: |branch_bounds|::Operand = |branch_bounds|::Operand { local: source.upper_local, .. };
-                let grows: |branch_bounds|::Order = |branch_bounds|::relative(@workspace.branches[..], @guard.positive, @guard.negative, cur_op, next_op);
-                let fits_upper: |branch_bounds|::Order = |branch_bounds|::relative(@workspace.branches[..], @guard.positive, @guard.negative, next_op, up_op);
+                let grows: |branch_bounds|::Order = |branch_bounds|::relative(
+                    @workspace.branches[..],
+                    @workspace.dominators[block_slot].positive,
+                    @workspace.dominators[block_slot].negative,
+                    cur_op,
+                    next_op
+                );
+                let fits_upper: |branch_bounds|::Order = |branch_bounds|::relative(
+                    @workspace.branches[..],
+                    @workspace.dominators[block_slot].positive,
+                    @workspace.dominators[block_slot].negative,
+                    next_op,
+                    up_op
+                );
                 let next_le_upper: bool8 = !fits_upper.greater && (fits_upper.less || fits_upper.equal);
                 let by_grows: bool8 = same_upper && grows.less && !grows.equal && !grows.greater && (source.positive_distance || next_le_upper);
                 let by_sub_branch: bool8 = !by_grows && same_upper && !source.upper_is_length && branch_sub_distance_decreases(
                     workspace,
                     program,
                     verdict,
-                    @guard.positive,
-                    @guard.negative,
+                    @workspace.dominators[block_slot].positive,
+                    @workspace.dominators[block_slot].negative,
                     source,
                     arg_val
                 );
