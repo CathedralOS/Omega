@@ -17,6 +17,7 @@
 
 use {psiart_to_admitted_input}/lowering/dense_values.omg as dv;
 use lowering/stack.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {psiart_to_admitted_input}/lowering/value_types.omg as vt;
 use {psiart_to_admitted_input}/lowering/zeroed_record_fields.omg as zrf;
 use {backend_wasm}/emit.omg as wasm;
@@ -604,7 +605,8 @@ public machine compile_wasm_module(
     inspection: @mutable |scalar_inspection|::InspectionWorkspace,
     workspace: @mutable |stack|::ModuleWorkspace,
     output: @mutable [u8]
-) -> |wasm|::CompiledWasmModule {
+) -> |wasm|::CompiledWasmModule
+    reaches |vm|::OsPageMemory {
     |stack|::compile_module(artifact, limits, mode, ids, inspection, workspace, output)
 }
 
