@@ -139,15 +139,24 @@ public data SavedPsiRequest {
     imports: ExternalImports;
 }
 
-public machine saved_psi_request(
-    selected_profile: u8
+public data SavedOptimizationSelections = |selections|::OptimizationSelections;
+
+public machine saved_psi_request_with_optimizations(
+    selected_profile: u8,
+    optimizations: SavedOptimizationSelections
 ) -> SavedPsiRequest {
     SavedPsiRequest {
         selected_profile: selected_profile,
         load_limits: |closed_module|::default_load_limits(),
-        optimizations: |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
+        optimizations: optimizations,
         imports: no_imports()
     }
+}
+
+public machine saved_psi_request(
+    selected_profile: u8
+) -> SavedPsiRequest {
+    saved_psi_request_with_optimizations(selected_profile, |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK })
 }
 
 public machine compile_saved_psi(
@@ -187,8 +196,9 @@ public machine compile_saved_psi(
     }
 }
 
-public machine compile_program(
+public machine compile_program_with_optimizations(
     selected_profile: u8,
+    optimizations: SavedOptimizationSelections,
     program: @mutable |scalar_inspection|::ScalarProgram,
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
@@ -198,7 +208,7 @@ public machine compile_program(
 ) -> |driver|::CanonicalNativeResult {
     emit_inspected_program(
         selected_profile,
-        |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
+        optimizations,
         no_imports(),
         program,
         parameters,
@@ -206,6 +216,27 @@ public machine compile_program(
         arguments,
         @mutable workspace.input_program,
         @mutable workspace.pipeline_workspace,
+        image_output
+    )
+}
+
+public machine compile_program(
+    selected_profile: u8,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> |driver|::CanonicalNativeResult {
+    compile_program_with_optimizations(
+        selected_profile,
+        |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
+        program,
+        parameters,
+        operations,
+        arguments,
+        workspace,
         image_output
     )
 }
