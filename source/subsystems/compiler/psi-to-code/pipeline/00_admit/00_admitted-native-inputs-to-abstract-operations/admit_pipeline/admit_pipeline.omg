@@ -3,6 +3,7 @@ use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 // admission subpackages (`execution-scope`, `program-entry`, `calling-policy-plans`,
 // `calling-policy-selection`, `machine-and-scalar-lowering`, `storage-lowering`,
 // `abstract-lowering`, `target-supply`) into `representations/abstract-operations`.
+use {omega_arena}/direct_probe.omg;
 
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {function_identity}/function_identity.omg as fi;
@@ -80,15 +81,15 @@ machine record_refusal(
 // Source IDs are function-local and may be sparse. Store one-based absolute
 // slots so zero is empty even for source ID zero. Only dense IDs cross into
 // the native pipeline. Contiguous block IDs resolve in O(1) arithmetic with no
-// table allocation; non-contiguous functions share one epoch-tagged trie so
-// each function reuses the table in O(1) without re-zeroing 768 KiB.
+// table allocation; non-contiguous functions share one `omega_arena`
+// `direct_probe` table so each function resets in O(1) with wrap-safe epochs.
 const PAGE: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
-const INDEX_SIZE: u64 = 3u64 * PAGE;
+const PROBE_SLOTS: u64 = 2u64 * PAGE;
 const MAX_U64: u64 = 0xffffffffffffffffu64;
-const SLOT_MASK: u64 = 0xffffffffu64;
 
 data BlockIndex {
-    slots: [u64; INDEX_SIZE];
+    header: |direct_probe|::DirectProbeHeader;
+    slots: [|direct_probe|::DirectProbeSlotU64U32; PROBE_SLOTS];
 }
 
 data BlockLookup [copy] {
@@ -96,17 +97,7 @@ data BlockLookup [copy] {
     base: u64;
     count: u64;
     start_id: u64;
-    epoch: u64;
-}
-
-machine unpack_slot(
-    raw: u64,
-    epoch: u64
-) -> u64 {
-    match (raw >> 32u32) == epoch {
-        true -> raw & SLOT_MASK,
-        false -> 0u64
-    }
+    probe_header: |direct_probe|::DirectProbeHeader;
 }
 
 machine blocks_are_contiguous(
@@ -144,62 +135,35 @@ machine blocks_are_contiguous(
     }
 }
 
-machine probe(
-    input: @|abstract_ir|::AdmittedNativeInputProgram,
-    slots: @[u64],
-    epoch: u64,
-    id: u64,
-    pos: u64,
-    left: u64
-) -> u64
-    terminates by left {
-    transition {
-        pos >= slots.length || pos >= INDEX_SIZE -> INDEX_SIZE,
-        _ -> {
-            let slot: u64 = unpack_slot(slots[pos], epoch);
-            transition {
-                slot == 0u64 -> pos,
-                slot > input.blocks.length -> INDEX_SIZE,
-                input.blocks[slot - 1u64].block_id == id -> pos,
-                left == 0u64 || left > 64u64 || slot > PAGE -> INDEX_SIZE,
-                _ -> {
-                    let bit: u64 = (id >>(left - 1u64)) & 1u64;
-                    probe(input, slots, epoch, id, PAGE + (slot - 1u64) * 2u64 + bit, left - 1u64)
-                }
-            }
-        }
-    }
-}
-
 machine index_blocks(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     index: @mutable BlockIndex,
-    epoch: u64,
     cursor: u64,
     limit: u64
 ) -> bool8
-    requires cursor <= limit && limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS && epoch > 0u64 && epoch <= SLOT_MASK
+    requires cursor <= limit && limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
     terminates by limit - cursor {
     transition cursor < limit {
         false -> true,
         true -> {
             let id: u64 = input.blocks[cursor].block_id;
-            let pos: u64 = probe(input, @index.slots[..], epoch, id, id % PAGE, 64u64);
-            transition pos < INDEX_SIZE && unpack_slot(index.slots[pos], epoch) == 0u64 {
+            let inserted: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(
+                @mutable index.header,
+                @mutable index.slots[..],
+                id,
+                (cursor + 1u64) as u32
+            );
+            transition inserted.status == |direct_probe|::DIRECT_PROBE_OK && !inserted.replaced {
                 false -> false,
-                true -> {
-                    index.slots[pos] = (epoch << 32u32) | (cursor + 1u64);
-                    index_blocks(input, index, epoch, cursor + 1u64, limit)
-                }
+                true -> index_blocks(input, index, cursor + 1u64, limit)
             }
         }
     }
 }
 
 machine dense_id(
-    input: @|abstract_ir|::AdmittedNativeInputProgram,
     lookup: BlockLookup,
-    slots: @[u64],
+    slots: @[|direct_probe|::DirectProbeSlotU64U32],
     id: u64
 ) -> u64 {
     transition lookup.contiguous {
@@ -222,9 +186,9 @@ machine dense_id(
             }
         },
         false -> {
-            let pos: u64 = probe(input, slots, lookup.epoch, id, id % PAGE, 64u64);
-            transition pos < slots.length {
-                true -> unpack_slot(slots[pos], lookup.epoch),
+            let found: |direct_probe|::DirectProbeLookupU32 = |direct_probe|::direct_probe_u64_u32_get(@lookup.probe_header, slots, id);
+            match found.found {
+                true -> found.value as u64,
                 false -> 0u64
             }
         }
@@ -848,7 +812,7 @@ machine admit_edge(
 
 machine validate_and_lower_terminator(
     lookup: BlockLookup,
-    slots: @[u64],
+    slots: @[|direct_probe|::DirectProbeSlotU64U32],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     function_result_kind: u8,
     result_fields: u64,
@@ -861,11 +825,11 @@ machine validate_and_lower_terminator(
     let block_input: @|abstract_ir|::AdmittedBlockInput = @input.blocks[block_index];
     let kind: u8 = block_input.terminator_kind;
     let taken: u64 = match kind == |abstract_ir|::ADMIT_TERM_JUMP || kind == |abstract_ir|::ADMIT_TERM_BRANCH {
-        true -> dense_id(input, lookup, slots, block_input.true_target_block),
+        true -> dense_id(lookup, slots, block_input.true_target_block),
         false -> 0
     };
     let other: u64 = match kind == |abstract_ir|::ADMIT_TERM_BRANCH {
-        true -> dense_id(input, lookup, slots, block_input.false_target_block),
+        true -> dense_id(lookup, slots, block_input.false_target_block),
         false -> 0
     };
     let edges: |abstract_ir|::ScalarSuccessors = block_input.scalar_edges;
@@ -918,7 +882,7 @@ machine validate_and_lower_terminator(
 machine lower_function_blocks_loop(
     machine_id: u64,
     lookup: BlockLookup,
-    slots: @[u64],
+    slots: @[|direct_probe|::DirectProbeSlotU64U32],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     function_result_kind: u8,
     result_fields: u64,
@@ -1049,7 +1013,7 @@ machine emit_function_with_lookup(
     blocks_start: u64,
     blocks_len: u64,
     lookup: BlockLookup,
-    slots: @[u64],
+    slots: @[|direct_probe|::DirectProbeSlotU64U32],
     block_limit: u64,
     operation_limit: u64,
     out_program: @mutable |abstract_ir|::AbstractOperationProgram
@@ -1062,7 +1026,7 @@ machine emit_function_with_lookup(
         && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
     let function_input: |abstract_ir|::AdmittedFunctionInput = input.functions[function_cursor];
     let blocks_end: u64 = blocks_start + blocks_len;
-    let entry_id: u64 = dense_id(input, lookup, slots, function_input.entry_block_id);
+    let entry_id: u64 = dense_id(lookup, slots, function_input.entry_block_id);
     transition entry_id == 0u64 {
         true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, function_cursor),
         false -> {
@@ -1129,7 +1093,6 @@ machine emit_function_with_lookup(
 machine lower_functions_with_index(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     index: @mutable BlockIndex,
-    epoch: u64,
     scope_arch: u8,
     function_cursor: u64,
     function_limit: u64,
@@ -1139,7 +1102,6 @@ machine lower_functions_with_index(
 ) -> u32
     requires function_cursor <= function_limit
         && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && epoch <= function_cursor
         && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
     terminates by function_limit - function_cursor {
@@ -1159,13 +1121,13 @@ machine lower_functions_with_index(
                             let blocks_end: u64 = blocks_start + blocks_len;
                             match blocks_are_contiguous(input, blocks_start, blocks_end) {
                                 true -> {
-                                    let empty_slots: [u64; 0] = [];
+                                    let empty_slots: [|direct_probe|::DirectProbeSlotU64U32; 0] = [];
                                     let lookup: BlockLookup = BlockLookup {
                                         contiguous: true,
                                         base: blocks_start,
                                         count: blocks_len,
                                         start_id: input.blocks[blocks_start].block_id,
-                                        epoch: 0u64
+                                        probe_header: |direct_probe|::DirectProbeHeader { .. }
                                     };
                                     let status: u32 = emit_function_with_lookup(
                                         input,
@@ -1184,7 +1146,6 @@ machine lower_functions_with_index(
                                             lower_functions_with_index(
                                                 input,
                                                 index,
-                                                epoch,
                                                 scope_arch,
                                                 function_cursor + 1u64,
                                                 function_limit,
@@ -1195,8 +1156,8 @@ machine lower_functions_with_index(
                                     }
                                 },
                                 false -> {
-                                    let next_epoch: u64 = epoch + 1u64;
-                                    transition !index_blocks(input, index, next_epoch, blocks_start, blocks_end) {
+                                    |direct_probe|::direct_probe_u64_u32_clear(@mutable index.header, @mutable index.slots[..]);
+                                    transition !index_blocks(input, index, blocks_start, blocks_end) {
                                         true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
                                         false -> {
                                             let lookup: BlockLookup = BlockLookup {
@@ -1204,7 +1165,7 @@ machine lower_functions_with_index(
                                                 base: 0u64,
                                                 count: 0u64,
                                                 start_id: 0u64,
-                                                epoch: next_epoch
+                                                probe_header: index.header
                                             };
                                             let status: u32 = emit_function_with_lookup(
                                                 input,
@@ -1223,7 +1184,6 @@ machine lower_functions_with_index(
                                                     lower_functions_with_index(
                                                         input,
                                                         index,
-                                                        next_epoch,
                                                         scope_arch,
                                                         function_cursor + 1u64,
                                                         function_limit,
@@ -1261,7 +1221,8 @@ machine lower_functions_indexed(
         && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
     mutable index: BlockIndex = zero_value::<BlockIndex>();
-    lower_functions_with_index(input, @mutable index, 0u64, scope_arch, function_cursor, function_limit, block_limit, operation_limit, out_program)
+    index.header = |direct_probe|::DirectProbeHeader { slot_count: PROBE_SLOTS, len: 0u64, epoch: 1u32 };
+    lower_functions_with_index(input, @mutable index, scope_arch, function_cursor, function_limit, block_limit, operation_limit, out_program)
 }
 
 machine lower_functions_loop(
@@ -1295,13 +1256,13 @@ machine lower_functions_loop(
                             match blocks_are_contiguous(input, blocks_start, blocks_end) {
                                 false -> lower_functions_indexed(input, scope_arch, function_cursor, function_limit, block_limit, operation_limit, out_program),
                                 true -> {
-                                    let empty_slots: [u64; 0] = [];
+                                    let empty_slots: [|direct_probe|::DirectProbeSlotU64U32; 0] = [];
                                     let lookup: BlockLookup = BlockLookup {
                                         contiguous: true,
                                         base: blocks_start,
                                         count: blocks_len,
                                         start_id: input.blocks[blocks_start].block_id,
-                                        epoch: 0u64
+                                        probe_header: |direct_probe|::DirectProbeHeader { .. }
                                     };
                                     let status: u32 = emit_function_with_lookup(
                                         input,
