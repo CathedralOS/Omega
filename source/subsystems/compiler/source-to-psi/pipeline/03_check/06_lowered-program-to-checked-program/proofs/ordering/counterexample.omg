@@ -672,7 +672,7 @@ public machine fix_weighted_in(
             coeff == 0i128 -> compact_offset(original as i128),
             coeff == 1i128 -> compact_offset(shifted + (original as i128)),
             coeff == -1i128 -> compact_offset((0i128 - shifted) + (original as i128)),
-            _ -> |po|::OptI64 { ok: false, value: 0 }
+            _ -> |po|::OptI64 { present: false, value: 0i64 }
         }
     }
 }
