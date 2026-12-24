@@ -2,7 +2,7 @@
 // target-aware vector/GPR register pressure budgets, iterative bitset
 // dominators, natural loop discovery, load-hoisting safety rules across
 // pointer root classes, and dense-bitset loop liveness peak estimation.
-// Mirrors `selected_rewrites/vector_promotion/licm.rs`.
+// Mirrors `selected_rewrites/vector_promotion/cleanup/licm/licm.rs`.
 
 public const MAX_HOISTED_PER_LOOP: u64 = 16u64;
 public const MAX_HOISTED_VEC_LOADS_PER_LOOP: u64 = 16u64;

@@ -994,11 +994,8 @@ pub(super) fn unroll_tiny_constant_loops(
             {
                 let flags_live_on_entry =
                     compute_flags_live_on_entry(&function.blocks, &compare_inst.implicit_defs);
-                if flags_live_on_entry.get(exit_idx).copied().unwrap_or(true)
-                    || flags_live_on_entry
-                        .get(body_start_idx)
-                        .copied()
-                        .unwrap_or(true)
+                if flags_live_on_entry.get(exit_idx) != Some(&false)
+                    || flags_live_on_entry.get(body_start_idx) != Some(&false)
                 {
                     continue 'header_loop;
                 }

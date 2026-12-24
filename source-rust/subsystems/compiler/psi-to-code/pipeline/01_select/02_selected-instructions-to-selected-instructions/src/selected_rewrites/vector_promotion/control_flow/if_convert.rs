@@ -2892,7 +2892,7 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
             continue;
         };
 
-        let join_reads_flags = flags_live_on_entry.get(join_idx).copied().unwrap_or(true);
+        let join_reads_flags = flags_live_on_entry.get(join_idx) != Some(&false);
         if join_reads_flags && zero_cmp_vreg.is_some() {
             continue;
         }

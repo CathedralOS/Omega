@@ -1,6 +1,6 @@
 // 1:1 Omega port of LICM pointer-origin & escape analysis (`build_pointer_origins_into`),
 // and loop write summary (`analyze_loop_writes`)
-// from `selected_rewrites/vector_promotion/cleanup/licm.rs`.
+// from `selected_rewrites/vector_promotion/cleanup/licm/write_and_pointer_analysis.rs`.
 
 use licm.omg;
 

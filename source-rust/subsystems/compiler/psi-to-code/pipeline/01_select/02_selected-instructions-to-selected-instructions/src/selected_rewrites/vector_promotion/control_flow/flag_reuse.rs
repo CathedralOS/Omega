@@ -147,7 +147,7 @@ fn vreg_use_count(uses: &[usize], vreg: VirtualRegisterId) -> usize {
 
 #[inline]
 fn is_multi_def_vreg(is_multi_def: &[bool], vreg: VirtualRegisterId) -> bool {
-    is_multi_def.get(vreg.0 as usize).copied().unwrap_or(true)
+    is_multi_def.get(vreg.0 as usize) != Some(&false)
 }
 
 fn count_function_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Vec<bool>) {
