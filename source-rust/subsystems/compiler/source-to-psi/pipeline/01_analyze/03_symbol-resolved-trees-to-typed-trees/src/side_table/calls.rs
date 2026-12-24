@@ -1438,21 +1438,18 @@ impl<'input> SideTableTyper<'input> {
                 }
                 return Some(self.typed.type_pool.intern_data(symbol.raw()));
             }
-            if self.type_argument_depth > 0 && argument.path.len() == 1 {
-                let mut declarations = self.const_items.iter().filter_map(|&item| {
-                    let Item::Const(constant) = self.ast.items.item(item) else {
-                        return None;
-                    };
-                    (constant.name.source_span().source_id == span.source_id
-                        && constant.name.as_str(self.ast) == text)
-                        .then(|| self.resolved.item_symbol(self.dense_index, item))
-                        .flatten()
-                });
-                if let Some(symbol) = declarations.next()
-                    && declarations.next().is_none()
-                {
-                    return Some(self.typed.type_pool.intern_data(symbol.raw()));
-                }
+            if self.type_argument_depth > 0
+                && argument.application.is_none()
+                && let Some(symbol) = self
+                    .resolved
+                    .static_argument_symbol(self.dense_index, argument)
+                && self
+                    .const_symbols
+                    .get(symbol.zero_based_index())
+                    .copied()
+                    .unwrap_or(false)
+            {
+                return Some(self.typed.type_pool.intern_data(symbol.raw()));
             }
             let selected_machine = self
                 .resolved

@@ -175,12 +175,10 @@ pub struct BuildTypeDeclarations {
     data_symbols_by_source_name: Vec<(u32, NameSpan, Option<u32>)>,
     data_field_by_name: Vec<(u32, NameSpan, NamedField)>,
     data_variant_by_name: Vec<(u32, NameSpan, usize)>,
-    top_level_machine_by_source_name: Vec<(u32, NameSpan, usize)>,
     root_by_symbol: Vec<ItemHandle>,
     domains_by_source: FlatFnvMap<usize, Vec<SymbolId>>,
     all_domain_items: Vec<ItemHandle>,
     type_alias_items: Vec<ItemHandle>,
-    const_items: Vec<ItemHandle>,
     empty_data: Vec<TypeId>,
     data_sources: FlatFnvMap<u32, SourceId>,
     machine_satisfies: Vec<(SymbolId, SymbolId, String, Vec<TypeId>, CallbackLifetimes)>,
@@ -268,9 +266,6 @@ impl BuildTypeDeclarations {
         let data_variant_by_name = typer
             .data_variant_by_name
             .freeze(&mut pool_bytes, &mut pool_interned);
-        let top_level_machine_by_source_name = typer
-            .top_level_machine_by_source_name
-            .freeze(&mut pool_bytes, &mut pool_interned);
         Some(Self {
             name_pool: std::sync::Arc::from(pool_bytes),
             machines,
@@ -281,12 +276,10 @@ impl BuildTypeDeclarations {
             data_symbols_by_source_name,
             data_field_by_name,
             data_variant_by_name,
-            top_level_machine_by_source_name,
             root_by_symbol: typer.root_by_symbol.clone(),
             domains_by_source: typer.domains_by_source.clone(),
             all_domain_items: typer.all_domain_items.clone(),
             type_alias_items: typer.type_alias_items.clone(),
-            const_items: typer.const_items.clone(),
             empty_data: typer.empty_data.clone(),
             data_sources: typer.data_sources.clone(),
             machine_satisfies: typer.machine_satisfies.clone(),
@@ -354,8 +347,6 @@ impl BuildTypeDeclarations {
         typer.data_field_by_name.installed_pool = pool;
         typer.data_variant_by_name.installed = &self.data_variant_by_name;
         typer.data_variant_by_name.installed_pool = pool;
-        typer.top_level_machine_by_source_name.installed = &self.top_level_machine_by_source_name;
-        typer.top_level_machine_by_source_name.installed_pool = pool;
         typer.root_by_symbol = self.root_by_symbol.clone();
         typer.domains_by_source =
             DeclarationTable(std::borrow::Cow::Borrowed(&self.domains_by_source));
@@ -363,7 +354,6 @@ impl BuildTypeDeclarations {
             DeclarationTable(std::borrow::Cow::Borrowed(&self.all_domain_items));
         typer.type_alias_items =
             DeclarationTable(std::borrow::Cow::Borrowed(&self.type_alias_items));
-        typer.const_items = DeclarationTable(std::borrow::Cow::Borrowed(&self.const_items));
         typer.empty_data = DeclarationTable(std::borrow::Cow::Borrowed(&self.empty_data));
         typer.data_sources = DeclarationTable(std::borrow::Cow::Borrowed(&self.data_sources));
         typer.machine_satisfies =
