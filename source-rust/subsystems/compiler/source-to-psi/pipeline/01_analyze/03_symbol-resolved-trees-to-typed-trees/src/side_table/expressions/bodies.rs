@@ -46,7 +46,7 @@ impl<'input> SideTableTyper<'input> {
         let Some(method) = schema
             .methods
             .iter()
-            .find(|method| method.name == machine.name.as_str(self.ast))
+            .find(|method| method.name.as_ref() == machine.name.as_str(self.ast))
         else {
             return;
         };
@@ -463,7 +463,7 @@ impl<'input> SideTableTyper<'input> {
                                 if self
                                     .active_generic_params
                                     .iter()
-                                    .any(|gp| gp.is_const && gp.param_name == param_name)
+                                    .any(|gp| gp.is_const && gp.param_name.as_ref() == param_name)
                                 {
                                     self.record_diagnostic(
                                         TypeRefusalKind::ContractMismatch,
@@ -1044,11 +1044,11 @@ impl<'input> SideTableTyper<'input> {
             .copied()
             .rfind(|&index| {
                 let entry = &self.generic_params[index];
-                !entry.is_const && entry.param_name == name
+                !entry.is_const && entry.param_name.as_ref() == name
             })
             .or_else(|| {
                 self.active_generic_params.iter().rev().find_map(|active| {
-                    if active.is_const || active.param_name != name {
+                    if active.is_const || active.param_name.as_ref() != name {
                         return None;
                     }
                     self.generic_params
@@ -1098,7 +1098,7 @@ impl<'input> SideTableTyper<'input> {
                     .active_generic_params
                     .iter()
                     .rev()
-                    .find(|param| param.param_name == binder_name)
+                    .find(|param| param.param_name.as_ref() == binder_name)
                     .cloned();
                 let Some(param) = found else {
                     self.record_diagnostic(

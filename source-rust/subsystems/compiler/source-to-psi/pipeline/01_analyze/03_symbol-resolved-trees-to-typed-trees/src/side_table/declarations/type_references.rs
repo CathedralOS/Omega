@@ -757,7 +757,7 @@ impl<'input> SideTableTyper<'input> {
                         self.active_generic_params
                             .iter()
                             .rev()
-                            .find(|param| param.is_const && param.param_name == spelling)
+                            .find(|param| param.is_const && param.param_name.as_ref() == spelling)
                     });
                 if let Some(active) = active_match {
                     if let (Some(expected), Some(actual)) = (expected_type, active.const_type)
@@ -977,7 +977,7 @@ impl<'input> SideTableTyper<'input> {
                             if param.is_const {
                                 self.type_argument_depth > 0 && param.param_symbol == Some(symbol)
                             } else {
-                                param.param_name == spelling
+                                param.param_name.as_ref() == spelling
                             }
                         })
                 });
@@ -1011,10 +1011,9 @@ impl<'input> SideTableTyper<'input> {
                         .rev()
                         .find(|param| param.param_symbol == Some(symbol))
                         .or_else(|| {
-                            self.active_generic_params
-                                .iter()
-                                .rev()
-                                .find(|param| !param.is_const && param.param_name == spelling)
+                            self.active_generic_params.iter().rev().find(|param| {
+                                !param.is_const && param.param_name.as_ref() == spelling
+                            })
                         })
                         .cloned()
                     {
@@ -1143,7 +1142,7 @@ impl<'input> SideTableTyper<'input> {
                     .rev()
                     .find(|param| {
                         (!param.is_const || self.type_argument_depth > 0)
-                            && param.param_name == spelling
+                            && param.param_name.as_ref() == spelling
                     })
                     .cloned()
                 {
@@ -1674,7 +1673,7 @@ impl<'input> SideTableTyper<'input> {
                                 if !trailing.is_const {
                                     break;
                                 }
-                                let target_name = trailing.param_name.as_str();
+                                let target_name = trailing.param_name.as_ref();
                                 let mut found_val: Option<TypeId> = None;
                                 for fact in self.ast.items.proof_facts(data_def.requires_facts) {
                                     let syntax_trees::item::ProofFact::Expression(fact_expr) = fact
@@ -1707,7 +1706,8 @@ impl<'input> SideTableTyper<'input> {
                                         let lhs_name = idents[0].as_str(self.ast);
                                         let Some(parameter_position) =
                                             parameter_indices.iter().position(|&index| {
-                                                self.generic_params[index].param_name == lhs_name
+                                                self.generic_params[index].param_name.as_ref()
+                                                    == lhs_name
                                             })
                                         else {
                                             continue;

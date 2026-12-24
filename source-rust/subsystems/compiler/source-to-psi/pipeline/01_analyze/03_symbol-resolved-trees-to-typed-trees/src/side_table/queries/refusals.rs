@@ -141,7 +141,7 @@ impl SideTableTyper<'_> {
                     })
                     .or_else(|| {
                         self.find_trait_schema(row.data_first)
-                            .map(|schema| schema.name.as_str())
+                            .map(|schema| schema.name.as_ref())
                     })?;
                 // Keep the written qualifier only for a matching declaration.
                 // An alias may expand to a different owner and argument list.
@@ -194,7 +194,8 @@ impl SideTableTyper<'_> {
                         .is_some_and(|symbol| symbol.raw() == row.data_first)
                 })?
                 .param_name
-                .clone(),
+                .as_ref()
+                .to_owned(),
             TypeKind::Never
             | TypeKind::Tuple
             | TypeKind::Machine

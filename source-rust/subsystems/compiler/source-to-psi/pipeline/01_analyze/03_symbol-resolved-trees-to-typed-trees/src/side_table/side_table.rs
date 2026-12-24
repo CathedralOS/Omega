@@ -108,7 +108,7 @@ mod visitors;
 /// Stage 02's [`ResolvedSideTable`], and Stage 03's additive [`TypedSideTable`].
 #[derive(Debug, Clone)]
 pub struct TypedSyntaxProgram {
-    refusal_messages: Vec<String>, // 1:1 parallel with `typed.refusals()`; populated only via `record_diagnostic`.
+    refusal_messages: Vec<std::sync::Arc<str>>, // 1:1 parallel with `typed.refusals()`; populated only via `record_diagnostic`.
     pub ast: SyntaxTrees,
     pub dense_index: DenseSyntaxIndex,
     pub resolved: ResolvedSideTable,
@@ -729,7 +729,7 @@ struct OperatorMachine {
 #[derive(Debug, Clone)]
 struct AttachedMethodEntry {
     owner_symbol: u32,
-    method_name: String,
+    method_name: std::sync::Arc<str>,
     method_symbol: Option<SymbolId>,
     signature_type: TypeId,
     generic_owner_symbol: Option<u32>,
@@ -762,7 +762,7 @@ impl AttachedMethods {
         indices
             .iter()
             .map(|&index| &self.entries[index])
-            .find(|entry| entry.method_name == method_name)
+            .find(|entry| entry.method_name.as_ref() == method_name)
     }
 }
 
@@ -793,7 +793,7 @@ struct LocalBindingEntry<'input> {
 #[derive(Debug, Clone)]
 struct TraitMethodEntry {
     id: typed_trees::side_table::TraitMethodId,
-    name: String,
+    name: std::sync::Arc<str>,
     signature_handle: syntax_trees::item::StateSignatureHandle,
     signature_type: TypeId,
     method_generic_owner: u32,
@@ -854,7 +854,7 @@ struct InheritedMethod {
 struct ConformanceMethod {
     conformance_symbol: u32,
     inherited: Option<InheritedMethod>,
-    name: String,
+    name: std::sync::Arc<str>,
     signature: TypeId,
     effects: MethodEffects,
 }
@@ -862,7 +862,7 @@ struct ConformanceMethod {
 #[derive(Debug, Clone)]
 struct TraitSchemaEntry {
     symbol_id: u32,
-    name: String,
+    name: std::sync::Arc<str>,
     type_param_count: u32,
     lifetime_param_count: u32,
     declaration: ItemHandle,
@@ -898,7 +898,7 @@ struct ConformanceKeyEntry {
 enum ConformanceMemberIdentity {
     Selected(SymbolId),
     TraitDefault {
-        declaring_trait: String,
+        declaring_trait: std::sync::Arc<str>,
         requirement_ordinal: usize,
     },
     OwnMember(u32, usize),
@@ -909,13 +909,13 @@ struct ConformanceValueIdentity {
     trait_symbol: u32,
     type_param_symbols: Vec<u32>,
     argument_types: Vec<TypeId>,
-    members: Vec<(String, ConformanceMemberIdentity)>,
+    members: Vec<(std::sync::Arc<str>, ConformanceMemberIdentity)>,
 }
 
 #[derive(Debug, Clone)]
 struct CaseTypeEquationEntry {
     owner_symbol: u32,
-    variant_name: String,
+    variant_name: std::sync::Arc<str>,
     param_index: u32,
     concrete_type: TypeId,
 }
@@ -924,7 +924,7 @@ struct CaseTypeEquationEntry {
 enum CanonicalLifetime {
     Outer(usize),
     Binder(usize),
-    Named(String),
+    Named(std::sync::Arc<str>),
     Elided,
 }
 
@@ -933,7 +933,7 @@ enum CanonicalBinderType {
     Unit,
     OuterTypeParam(usize),
     Lowered(TypeId),
-    Named(String),
+    Named(std::sync::Arc<str>),
     Reference {
         access: ReferenceAccess,
         lifetime: CanonicalLifetime,
@@ -945,7 +945,7 @@ enum CanonicalBinderType {
         length: Option<usize>,
     },
     Generic {
-        base: String,
+        base: std::sync::Arc<str>,
         lifetimes: Vec<CanonicalLifetime>,
         arguments: Vec<CanonicalBinderType>,
     },
@@ -969,7 +969,7 @@ pub(super) enum CarrierIntegerFamily {
 
 struct SideTableTyper<'input> {
     // Diagnostic and boundary-parameter state.
-    refusal_messages: Vec<String>, // 1:1 parallel with `typed.refusals()`; push only via `record_diagnostic`.
+    refusal_messages: Vec<std::sync::Arc<str>>, // 1:1 parallel with `typed.refusals()`; push only via `record_diagnostic`.
     unrestricted_boundary_parameters: Vec<SymbolId>,
     receiving: refusals::ReceivingContext<'input>,
     last_builtin_truth_comparison: Option<ExpressionHandle>,
@@ -992,8 +992,16 @@ struct SideTableTyper<'input> {
     /// Nominal declarations whose default domain directly requires false.
     empty_data: DeclarationTable<'input, Vec<TypeId>>,
     data_sources: DeclarationTable<'input, FlatFnvMap<u32, SourceId>>,
-    machine_satisfies:
-        DeclarationTable<'input, Vec<(SymbolId, SymbolId, String, Vec<TypeId>, CallbackLifetimes)>>,
+    machine_satisfies: DeclarationTable<
+        'input,
+        Vec<(
+            SymbolId,
+            SymbolId,
+            std::sync::Arc<str>,
+            Vec<TypeId>,
+            CallbackLifetimes,
+        )>,
+    >,
     callback_applications: DeclarationTable<'input, Vec<(TypeReferenceHandle, Vec<TypeId>)>>,
     const_param_callable_requirements: DeclarationTable<
         'input,
@@ -1030,7 +1038,7 @@ struct SideTableTyper<'input> {
     attached_methods: DeclarationTable<'input, AttachedMethods>,
     active_machine_states: Vec<(&'input str, TypeId)>,
     local_bindings: Vec<LocalBindingEntry<'input>>,
-    local_borrow_bindings: Vec<(usize, String)>,
+    local_borrow_bindings: Vec<(usize, std::sync::Arc<str>)>,
     trait_schemas: DeclarationTable<'input, Vec<TraitSchemaEntry>>,
     trait_schema_by_symbol: DeclarationTable<'input, FlatFnvMap<u32, usize>>,
     conformance_keys: DeclarationTable<'input, Vec<ConformanceKeyEntry>>,
@@ -1062,7 +1070,7 @@ struct SideTableTyper<'input> {
     active_type_equations: Vec<(TypeId, TypeId)>,
     active_const_equations: Vec<AffineLinearExpr>,
     active_carrier_families: Vec<(u32, CarrierIntegerFamily)>,
-    active_match_variants: Vec<(u32, String)>,
+    active_match_variants: Vec<(u32, std::sync::Arc<str>)>,
     state_domain_constraints: Vec<(u32, u32, Vec<TypeId>)>,
 
     // Top-level machine lookup tables and contract-mode flag.
@@ -1179,7 +1187,7 @@ impl<'input> SideTableTyper<'input> {
         found_type: Option<TypeId>,
         message: String,
     ) {
-        self.refusal_messages.push(message);
+        self.refusal_messages.push(std::sync::Arc::from(message));
         self.typed.record_refusal(TypeRefusal {
             kind,
             span,

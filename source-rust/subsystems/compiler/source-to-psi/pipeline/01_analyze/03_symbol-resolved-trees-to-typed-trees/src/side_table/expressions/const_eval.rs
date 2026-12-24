@@ -785,7 +785,7 @@ impl<'input> SideTableTyper<'input> {
                     for (param_index, concrete_type) in equations {
                         self.case_type_equations.push(CaseTypeEquationEntry {
                             owner_symbol,
-                            variant_name: var_name.clone(),
+                            variant_name: std::sync::Arc::from(var_name.as_str()),
                             param_index,
                             concrete_type,
                         });
@@ -865,7 +865,7 @@ impl<'input> SideTableTyper<'input> {
                     if let Some(param_index) = self
                         .generic_params
                         .for_owner(owner_symbol)
-                        .find(|entry| entry.param_name == left)
+                        .find(|entry| entry.param_name.as_ref() == left)
                         .map(|entry| entry.param_index)
                         && let Some(concrete) =
                             builtin_type_from_name(&mut self.typed.type_pool, right)
@@ -874,7 +874,7 @@ impl<'input> SideTableTyper<'input> {
                     } else if let Some(param_index) = self
                         .generic_params
                         .for_owner(owner_symbol)
-                        .find(|entry| entry.param_name == right)
+                        .find(|entry| entry.param_name.as_ref() == right)
                         .map(|entry| entry.param_index)
                         && let Some(concrete) =
                             builtin_type_from_name(&mut self.typed.type_pool, left)
@@ -1088,7 +1088,8 @@ impl<'input> SideTableTyper<'input> {
                 .case_type_equations
                 .iter()
                 .filter(|entry| {
-                    entry.owner_symbol == owner_symbol && entry.variant_name == variant_name
+                    entry.owner_symbol == owner_symbol
+                        && entry.variant_name.as_ref() == variant_name
                 })
                 .filter_map(|entry| {
                     type_args
@@ -1108,7 +1109,7 @@ impl<'input> SideTableTyper<'input> {
                 }
                 for entry in &self.case_type_equations {
                     if entry.owner_symbol == *domain_sym
-                        && entry.variant_name == variant_name
+                        && entry.variant_name.as_ref() == variant_name
                         && let Some(&arg_ty) = domain_args.get(entry.param_index as usize)
                     {
                         matches.push((arg_ty, entry.concrete_type));

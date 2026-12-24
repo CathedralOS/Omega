@@ -181,7 +181,13 @@ pub struct BuildTypeDeclarations {
     type_alias_items: Vec<ItemHandle>,
     empty_data: Vec<TypeId>,
     data_sources: FlatFnvMap<u32, SourceId>,
-    machine_satisfies: Vec<(SymbolId, SymbolId, String, Vec<TypeId>, CallbackLifetimes)>,
+    machine_satisfies: Vec<(
+        SymbolId,
+        SymbolId,
+        std::sync::Arc<str>,
+        Vec<TypeId>,
+        CallbackLifetimes,
+    )>,
     callback_applications: Vec<(TypeReferenceHandle, Vec<TypeId>)>,
     const_param_callable_requirements: Vec<(
         u32,

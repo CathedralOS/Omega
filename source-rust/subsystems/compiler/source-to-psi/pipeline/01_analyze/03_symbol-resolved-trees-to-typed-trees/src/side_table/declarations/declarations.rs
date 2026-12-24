@@ -118,7 +118,7 @@ impl<'input> SideTableTyper<'input> {
                             self.generic_params.push(GenericParamEntry {
                                 owner_symbol: symbol.raw(),
                                 param_index,
-                                param_name: param_name.to_owned(),
+                                param_name: std::sync::Arc::from(param_name),
                                 param_symbol: Some(param_symbol),
                                 is_const: false,
                                 is_value_param: false,
@@ -509,7 +509,8 @@ impl<'input> SideTableTyper<'input> {
                         ) || arg.path.last().is_some_and(|ident| {
                             let name = ident.as_str(self.ast);
                             self.active_generic_params.iter().any(|param| {
-                                param.owner_symbol == alias_symbol.raw() && param.param_name == name
+                                param.owner_symbol == alias_symbol.raw()
+                                    && param.param_name.as_ref() == name
                             })
                         })
                     })
@@ -834,7 +835,8 @@ impl<'input> SideTableTyper<'input> {
         {
             let name = alias.name.as_str(self.ast);
             for message in &mut self.refusal_messages[first_message..] {
-                message.push_str(&format!(" in the alias expansion of `{name}`"));
+                *message =
+                    std::sync::Arc::from(format!("{message} in the alias expansion of `{name}`"));
             }
         }
         self.active_generic_params.truncate(saved_generics);
@@ -1332,11 +1334,12 @@ impl<'input> SideTableTyper<'input> {
                                     == Some(IntrinsicDeclaration::TypeWitness)
                         }) {
                             let witness_index = 1000 + field_index;
+                            let param_name = std::sync::Arc::<str>::from(field_name);
                             self.generic_params.push(GenericParamEntry {
                                 owner_symbol: owner_symbol.raw(),
                                 param_index: witness_index,
                                 param_symbol: None,
-                                param_name: field_name.to_owned(),
+                                param_name: param_name.clone(),
                                 is_const: false,
                                 is_value_param: false,
                                 is_machine: false,
@@ -1347,7 +1350,7 @@ impl<'input> SideTableTyper<'input> {
                                 param_symbol: None,
                                 owner_symbol: owner_symbol.raw(),
                                 param_index: witness_index,
-                                param_name: field_name.to_owned(),
+                                param_name,
                                 is_const: false,
                                 is_machine: false,
                                 const_type: None,
@@ -1365,7 +1368,7 @@ impl<'input> SideTableTyper<'input> {
                                 param_symbol: None,
                                 owner_symbol: owner_symbol.raw(),
                                 param_index: 2000 + field_index,
-                                param_name: field_name.to_owned(),
+                                param_name: std::sync::Arc::from(field_name),
                                 is_const: true,
                                 is_machine: false,
                                 const_type: Some(field_type),
@@ -1532,7 +1535,7 @@ impl<'input> SideTableTyper<'input> {
                     trait_symbol: owner_sym,
                     signature_index: u32::try_from(methods.len()).expect("signature index"),
                 },
-                name: sig.name.as_str(self.ast).to_owned(),
+                name: std::sync::Arc::from(sig.name.as_str(self.ast)),
                 signature_handle: sig_handle,
                 signature_type: sig_type,
                 method_generic_owner,
@@ -1574,7 +1577,7 @@ impl<'input> SideTableTyper<'input> {
         self.trait_schema_by_symbol.insert(owner_sym, schema_index);
         self.trait_schemas.push(TraitSchemaEntry {
             symbol_id: owner_sym,
-            name: trait_def.name.as_str(self.ast).to_owned(),
+            name: std::sync::Arc::from(trait_def.name.as_str(self.ast)),
             type_param_count: self
                 .ast
                 .items
@@ -1992,7 +1995,8 @@ impl<'input> SideTableTyper<'input> {
                 {
                     match member {
                         ConformanceMember::Selection { requirement, .. } => {
-                            let req_name = requirement.as_str(self.ast).to_owned();
+                            let req_name =
+                                std::sync::Arc::<str>::from(requirement.as_str(self.ast));
                             let id = self
                                 .resolved
                                 .conformance_member_symbol(conf_sym, ordinal)
@@ -2007,9 +2011,11 @@ impl<'input> SideTableTyper<'input> {
                             machine,
                         } => {
                             member_ids.push((
-                                machine.name.as_str(self.ast).to_owned(),
+                                std::sync::Arc::from(machine.name.as_str(self.ast)),
                                 ConformanceMemberIdentity::TraitDefault {
-                                    declaring_trait: declaring_trait.as_str(self.ast).to_owned(),
+                                    declaring_trait: std::sync::Arc::from(
+                                        declaring_trait.as_str(self.ast),
+                                    ),
                                     requirement_ordinal: *requirement_ordinal,
                                 },
                             ));
@@ -2017,7 +2023,7 @@ impl<'input> SideTableTyper<'input> {
                         ConformanceMember::Machine(machine)
                         | ConformanceMember::Synthesized(machine) => {
                             member_ids.push((
-                                machine.name.as_str(self.ast).to_owned(),
+                                std::sync::Arc::from(machine.name.as_str(self.ast)),
                                 ConformanceMemberIdentity::OwnMember(conf_sym, ordinal),
                             ));
                         }
@@ -2092,10 +2098,10 @@ impl<'input> SideTableTyper<'input> {
                     let supplied_leaf = supplied_name.rsplit("::").next().unwrap_or(supplied_name);
                     let implemented_name = self
                         .find_trait_schema(implemented.raw())
-                        .map_or("", |schema| schema.name.as_str());
+                        .map_or("", |schema| schema.name.as_ref());
                     let required_name = self
                         .find_trait_schema(required.raw())
-                        .map_or("", |schema| schema.name.as_str());
+                        .map_or("", |schema| schema.name.as_ref());
                     self.record_diagnostic(
                         TypeRefusalKind::ContractMismatch,
                         conformance.trait_name.source_span(),
@@ -2153,7 +2159,7 @@ impl<'input> SideTableTyper<'input> {
                         }
                         self.bind_symbol_type(member, sig_ty);
                     }
-                    let method_name = machine.name.as_str(self.ast).to_owned();
+                    let method_name = std::sync::Arc::<str>::from(machine.name.as_str(self.ast));
 
                     if alias_symbol.is_some() {
                         self.conformance_member_types.push(ConformanceMethod {
@@ -2193,7 +2199,7 @@ impl<'input> SideTableTyper<'input> {
                             .saturating_add(1);
                         let implementation_label = match alias_name.as_deref() {
                             Some(alias) => format!("{alias}::{method_name}"),
-                            None => method_name.clone(),
+                            None => method_name.as_ref().to_owned(),
                         };
                         if !self.signatures_compatible(substituted_expected, sig_ty) {
                             self.record_diagnostic(
@@ -2267,7 +2273,7 @@ impl<'input> SideTableTyper<'input> {
                             schema
                                 .methods
                                 .iter()
-                                .filter(|method| method.name == name)
+                                .filter(|method| method.name.as_ref() == name)
                                 .map(|method| {
                                     (
                                         method.id,
@@ -2384,7 +2390,7 @@ impl<'input> SideTableTyper<'input> {
                             self.conformance_member_types.push(ConformanceMethod {
                                 conformance_symbol: conf_sym,
                                 inherited: None,
-                                name: name.to_owned(),
+                                name: std::sync::Arc::from(name),
                                 signature,
                                 effects: selected_effects,
                             });
@@ -2411,14 +2417,14 @@ impl<'input> SideTableTyper<'input> {
                 .items
                 .conformance_members(conformance.members)
                 .len();
-            let explicitly_provided_names: Vec<String> = self
+            let explicitly_provided_names: Vec<std::sync::Arc<str>> = self
                 .conformance_member_types
                 .iter()
                 .filter(|m| m.conformance_symbol == conf_sym)
                 .map(|m| m.name.clone())
                 .collect();
-            let mut registered_names: Vec<String> = explicitly_provided_names.clone();
-            let mut inherited_default_owners: Vec<(String, u32)> = Vec::new();
+            let mut registered_names: Vec<std::sync::Arc<str>> = explicitly_provided_names.clone();
+            let mut inherited_default_owners: Vec<(std::sync::Arc<str>, u32)> = Vec::new();
             for (signature_index, declared) in schema.methods.iter().enumerate() {
                 if !provided_methods.contains(&declared.id) {
                     if declared.has_default {
@@ -2754,18 +2760,16 @@ impl<'input> SideTableTyper<'input> {
             .filter(|row| row.kind == TypeKind::Float)
             .map(|row| row.data_first);
         for message in &mut self.refusal_messages[first..] {
-            if let Some(width) = float_width
+            let constant_name = constant.name.as_str(self.ast);
+            *message = if let Some(width) = float_width
                 && result != expected
             {
-                message.insert_str(
-                    0,
-                    &format!("initializer is incompatible with floating-point type `f{width}`: "),
-                );
-            }
-            message.insert_str(
-                0,
-                &format!("constant `{}` evaluation: ", constant.name.as_str(self.ast)),
-            );
+                std::sync::Arc::from(format!(
+                    "constant `{constant_name}` evaluation: initializer is incompatible with floating-point type `f{width}`: {message}"
+                ))
+            } else {
+                std::sync::Arc::from(format!("constant `{constant_name}` evaluation: {message}"))
+            };
         }
         result
     }
@@ -2964,7 +2968,7 @@ impl<'input> SideTableTyper<'input> {
             self.machine_satisfies.push((
                 machine_symbol,
                 required,
-                req_name,
+                std::sync::Arc::from(req_name),
                 trait_args,
                 lifetimes,
             ));
@@ -3059,7 +3063,8 @@ impl<'input> SideTableTyper<'input> {
             let Some(&entry) = self.ast.items.state_handles(machine.states).first() else {
                 return;
             };
-            let method_name = self.ast.items.state(entry).name.as_str(self.ast).to_owned();
+            let method_name =
+                std::sync::Arc::from(self.ast.items.state(entry).name.as_str(self.ast));
             self.attached_methods.push(AttachedMethodEntry {
                 owner_symbol,
                 method_name,

@@ -12,7 +12,7 @@ const MAX_SUBSTITUTION_DEPTH: usize = 32;
 pub(super) struct GenericParamEntry {
     pub(super) owner_symbol: u32, // Raw SymbolId of the declaring item, or synthetic signature owner key.
     pub(super) param_index: u32, // Positional index in the owner's parameter list (1000+ for existential witness fields).
-    pub(super) param_name: String, // Source spelling used for fallback name matching in scopes without symbols.
+    pub(super) param_name: std::sync::Arc<str>, // Source spelling used for fallback name matching in scopes without symbols.
     pub(super) param_symbol: Option<SymbolId>, // Lazily backfilled on first resolved reference when declaration lookup had none.
     pub(super) is_const: bool, // True for both `const` and value parameters; distinguishes them from type parameters.
     pub(super) is_value_param: bool, // True for value parameters (`Index: u32`), which accept runtime values rather than only compile-time constants.
@@ -211,7 +211,7 @@ pub(super) struct ActiveGenericParam {
     pub(super) param_symbol: Option<SymbolId>, // Matches resolved `const` parameter references by symbol identity.
     pub(super) owner_symbol: u32,              // Declaring item or synthetic signature owner key.
     pub(super) param_index: u32, // Positional index in the owner's generic parameter list.
-    pub(super) param_name: String, // Source spelling matched for non-const type parameters in scope.
+    pub(super) param_name: std::sync::Arc<str>, // Source spelling matched for non-const type parameters in scope.
     pub(super) is_const: bool, // Controls whether references yield the carrier type or a `GenericParam` binder.
     pub(super) is_machine: bool, // True for `machine` callback generic parameters (`TypeParameterKind::Machine`).
     pub(super) const_type: Option<TypeId>, // Lowered carrier type when `is_const` is true.
