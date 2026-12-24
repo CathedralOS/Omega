@@ -33,7 +33,6 @@
 60 source/foundation/arena/storage/slot_arena.omg
 64 source/foundation/arena/tables/interners.omg
 64 source/foundation/arena/tables/normalized_set.omg
-128 source/foundation/bignum/bignum.omg
 92 source/foundation/bignum/bignum_spill.omg
 88 source/foundation/bounded-process/capture_and_syscalls/capture_and_syscalls.omg
 72 source/foundation/bounded-process/policy.omg
