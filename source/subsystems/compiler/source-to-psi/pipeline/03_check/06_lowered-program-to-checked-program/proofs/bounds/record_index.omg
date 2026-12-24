@@ -10,6 +10,7 @@ use {lowered_program_names}/lowered_types.omg as types;
 public data Use [copy] {
     case Addition;
     case Index(receiver: u32);
+    case FixedIndex(length: u64);
 }
 
 data Terms [copy] {
@@ -56,7 +57,8 @@ machine measured_slice(
     let id: u64 = upper.local as u64;
     let matches: bool8 = match purpose {
         Use::Addition -> true,
-        Use::Index { receiver } -> upper.local == receiver
+        Use::Index { receiver } -> upper.local == receiver,
+        Use::FixedIndex { .. } -> false
     };
     transition matches && upper.is_length && upper.field == 0 && parameter(program, owner, upper.local) && id > 0 && id <= program.locals.length {
         false -> false,
@@ -211,10 +213,11 @@ machine scalar_cursor_bounded(
                 limit_param,
                 limit_is_length,
                 strict,
+                !rel.equal,
                 |ir|::first_comparison_for_owner(program, (machine_idx - 1u32) as u64),
                 program.comparisons.length
             ),
-        _ -> scan_cmp_linear(program, (machine_idx - 1u32) as u64, cursor, limit_param, limit_is_length, strict, program.comparison_count)
+        _ -> scan_cmp_linear(program, (machine_idx - 1u32) as u64, cursor, limit_param, limit_is_length, strict, !rel.equal, program.comparison_count)
     }
 
     machine cmp_matches(
@@ -222,10 +225,12 @@ machine scalar_cursor_bounded(
         cursor: u32,
         limit_param: u32,
         limit_is_length: bool8,
-        strict: bool8
+        strict: bool8,
+        neq_branch: bool8
     ) -> bool8 {
         pair.carrier == |types|::TYPE_U64 && !pair.left_length && pair.right_length == limit_is_length && pair.left == cursor && pair.right == limit_param
-            && (pair.relation in |ir|::ParameterRelation::Less || (!strict && (pair.relation in |ir|::ParameterRelation::LessOrEqual || pair.relation in |ir|::ParameterRelation::Equal)))
+            && (pair.relation in |ir|::ParameterRelation::Less || ((!strict || neq_branch) && pair.relation in |ir|::ParameterRelation::LessOrEqual)
+            || (!strict && pair.relation in |ir|::ParameterRelation::Equal))
     }
 
     machine scan_cmp_chain(
@@ -234,6 +239,7 @@ machine scalar_cursor_bounded(
         limit_param: u32,
         limit_is_length: bool8,
         strict: bool8,
+        neq_branch: bool8,
         slot_one_based: u64,
         budget: u64
     ) -> bool8
@@ -241,7 +247,7 @@ machine scalar_cursor_bounded(
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.comparisons.length {
             true -> false,
             false -> {
-                transition cmp_matches(program.comparisons[slot_one_based - 1u64], cursor, limit_param, limit_is_length, strict) {
+                transition cmp_matches(program.comparisons[slot_one_based - 1u64], cursor, limit_param, limit_is_length, strict, neq_branch) {
                     true -> true,
                     false ->
                         scan_cmp_chain(
@@ -250,6 +256,7 @@ machine scalar_cursor_bounded(
                             limit_param,
                             limit_is_length,
                             strict,
+                            neq_branch,
                             |ir|::next_comparison_for_owner(program, slot_one_based),
                             budget - 1u64
                         )
@@ -265,6 +272,7 @@ machine scalar_cursor_bounded(
         limit_param: u32,
         limit_is_length: bool8,
         strict: bool8,
+        neq_branch: bool8,
         remaining: u64
     ) -> bool8
         requires remaining <= program.comparisons.length
@@ -273,12 +281,59 @@ machine scalar_cursor_bounded(
             true -> false,
             false -> {
                 let pair: |ir|::ParameterComparison = program.comparisons[remaining - 1u64];
-                transition pair.owner == owner && cmp_matches(pair, cursor, limit_param, limit_is_length, strict) {
+                transition pair.owner == owner && cmp_matches(pair, cursor, limit_param, limit_is_length, strict, neq_branch) {
                     true -> true,
-                    false -> scan_cmp_linear(program, owner, cursor, limit_param, limit_is_length, strict, remaining - 1u64)
+                    false -> scan_cmp_linear(program, owner, cursor, limit_param, limit_is_length, strict, neq_branch, remaining - 1u64)
                 }
             }
         }
+    }
+}
+
+machine linear_relation_bounds_sum(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    owner_machine: |ir|::LoweredMachine,
+    machine_idx: u32,
+    a_local: u32,
+    b_local: u32,
+    left_a: |ir|::GuardSubject,
+    left_b: |ir|::GuardSubject,
+    right: |ir|::GuardSubject,
+    right_const: u64,
+    purpose: Use,
+    branches: @[|bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
+) -> bool8 {
+    let subjects_ok: bool8 = left_a.local != 0u32 && left_b.local != 0u32 && !left_a.is_length && !left_b.is_length && left_a.field == 0u32 && left_b.field == 0u32
+        && right.field == 0u32 && parameter(program, owner_machine, left_a.local) && parameter(program, owner_machine, left_b.local);
+    let upper_ok: bool8 = match purpose {
+        Use::Addition -> right.local == 0u32 || (right_const == 0u64 && measured_slice(program, facts, owner_machine, right, purpose)),
+        Use::Index { .. } -> right_const == 0u64 && measured_slice(program, facts, owner_machine, right, purpose),
+        Use::FixedIndex { length } -> right.local == 0u32 && right_const <= length
+    };
+    let strict: bool8 = !(purpose in Use::Addition);
+    let pair_ab: bool8 = matches_order(program, machine_idx, a_local, b_local, left_b.local, left_a.local, strict, branches, dominators);
+    let pair_ba: bool8 = matches_order(program, machine_idx, a_local, b_local, left_a.local, left_b.local, strict, branches, dominators);
+    subjects_ok && upper_ok && (pair_ab || pair_ba)
+
+    machine matches_order(
+        program: @|ir|::LoweredProgram,
+        machine_idx: u32,
+        a_local: u32,
+        b_local: u32,
+        fixed_param: u32,
+        limit_param: u32,
+        strict: bool8,
+        branches: @[|bounds|::Branch],
+        dominators: @|check_workspace|::Dominators
+    ) -> bool8 {
+        let cursor: u32 = match {
+            a_local == fixed_param -> b_local,
+            b_local == fixed_param -> a_local,
+            _ -> 0u32
+        };
+        cursor != 0u32 && scalar_cursor_bounded(program, machine_idx, cursor, limit_param, false, strict, branches, dominators)
     }
 }
 
@@ -306,7 +361,8 @@ machine scan_scalar(
                 |ir|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
                     let upper_ok: bool8 = match purpose {
                         Use::Addition -> upper.field == 0u32 && upper.local != 0u32,
-                        Use::Index { .. } -> measured_slice(program, facts, owner_machine, upper, purpose)
+                        Use::Index { .. } -> measured_slice(program, facts, owner_machine, upper, purpose),
+                        Use::FixedIndex { .. } -> false
                     };
                     let cursor: u32 = match {
                         a_local == lower.local -> b_local,
@@ -328,6 +384,22 @@ machine scan_scalar(
                         dominators
                     )
                 },
+                |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } ->
+                    linear_relation_bounds_sum(
+                        program,
+                        facts,
+                        owner_machine,
+                        machine_idx,
+                        a_local,
+                        b_local,
+                        left_a,
+                        left_b,
+                        right,
+                        right_const,
+                        purpose,
+                        branches,
+                        dominators
+                    ),
                 _ -> false
             };
             let next: u64 = match indexed {
