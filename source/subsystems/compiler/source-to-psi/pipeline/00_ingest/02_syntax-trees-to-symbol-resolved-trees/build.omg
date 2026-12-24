@@ -52,4 +52,5 @@ machine build(
     _ = builder.tests.group::<|resolve_tests|::ResolveSyntaxTests::run>();
     _ = builder.tests.group::<|resolve_tests|::BlockTailShadowingTests::run>();
     _ = builder.tests.group::<|imported_interface_tests|::ImportedInterfaceLoaderTests::run>();
+    _ = builder.tests.group::<|resolve_tests|::NestedGenericStateResolveTests::run>();
 }

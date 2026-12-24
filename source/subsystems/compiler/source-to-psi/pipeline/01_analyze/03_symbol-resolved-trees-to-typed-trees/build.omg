@@ -66,4 +66,5 @@ machine build(
     _ = builder.tests.group::<|type_tests|::UnboundedIntegerDistinctionTests::run>();
     _ = builder.tests.group::<|type_tests|::GuardedResultContractTests::run>();
     _ = builder.tests.group::<|type_tests|::StatementSpanCursorTests::run>();
+    _ = builder.tests.group::<|type_tests|::NestedGenericStateCallTests::run>();
 }

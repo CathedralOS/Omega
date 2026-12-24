@@ -885,6 +885,22 @@ machine enqueue_applied_machine_arguments(
     };
 }
 
+machine is_generic_callable_symbol(
+    resolved: @|primitives|::ResolvedSyntaxSideTable,
+    id: u64
+) -> bool8
+    requires id > 0u64 && id <= |primitives|::MAX_SYMBOLS {
+    let kind: u8 = resolved.symbol_kind[id - 1u64];
+    match {
+        kind == |rside|::KIND_MACHINE -> true,
+        kind == |rside|::KIND_STATE -> {
+            let parent: u64 = resolved.symbol_parent[id - 1u64] as u64;
+            parent > 0u64 && parent <= |primitives|::MAX_SYMBOLS && (resolved.symbol_kind[parent - 1u64] == |rside|::KIND_MACHINE || resolved.symbol_kind[parent - 1u64] == |rside|::KIND_STATE)
+        },
+        _ -> false
+    }
+}
+
 machine has_plain_call_types(
     resolved: @|primitives|::ResolvedSyntaxSideTable,
     symbol: u32
@@ -892,7 +908,7 @@ machine has_plain_call_types(
     let id: u64 = symbol as u64;
     transition id > 0 && id <= |primitives|::MAX_SYMBOLS {
         true ->
-            resolved.symbol_kind[id - 1] == |rside|::KIND_MACHINE && resolved.type_parameters[id - 1].count > 0 && resolved.generic_binders[id - 1].plain_types
+            is_generic_callable_symbol(resolved, id) && resolved.type_parameters[id - 1].count > 0 && resolved.generic_binders[id - 1].plain_types
                 && !|rside|::overloaded(resolved, symbol),
         false -> false
     }
@@ -905,7 +921,7 @@ machine has_non_plain_call_args(
     let id: u64 = symbol as u64;
     transition id > 0 && id <= |primitives|::MAX_SYMBOLS {
         true ->
-            resolved.symbol_kind[id - 1] == |rside|::KIND_MACHINE && resolved.type_parameters[id - 1].count > 0 && !resolved.generic_binders[id - 1].plain_types
+            is_generic_callable_symbol(resolved, id) && resolved.type_parameters[id - 1].count > 0 && !resolved.generic_binders[id - 1].plain_types
                 && !|rside|::overloaded(resolved, symbol),
         false -> false
     }
