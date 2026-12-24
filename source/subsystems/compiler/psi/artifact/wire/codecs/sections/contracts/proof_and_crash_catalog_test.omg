@@ -297,19 +297,12 @@ public machine test_closed_conformance_catalog_rows_and_rejections()
 
             // Truncated by 1 byte refuses cleanly.
             let truncated_length: u64 = total_length - 1u64;
-            match truncated_length <= buffer.length {
-                true -> {
-                    let truncated: |catalog|::ClosedConformanceCatalogResult = |catalog|::decode_closed_conformance_catalog(
-                        @buffer[0..truncated_length],
-                        1u64,
-                        @mutable rows[..]
-                    );
-                    require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.application_count == 0u64 && truncated.next_offset == 1u64);
-                },
-                false -> {
-                    crash Trap;
-                }
-            };
+            let truncated: |catalog|::ClosedConformanceCatalogResult = |catalog|::decode_closed_conformance_catalog(
+                @buffer[0..truncated_length],
+                1u64,
+                @mutable rows[..]
+            );
+            require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.application_count == 0u64 && truncated.next_offset == 1u64);
 
             // Non-increasing fingerprint for same (owner, declaration) fails canonical order.
             let saved_fingerprint_byte: u8 = buffer[app1_fingerprint_offset];

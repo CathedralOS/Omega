@@ -642,20 +642,13 @@ public machine test_callback_applications_positive_and_refusals()
     buffer[13u64] = 0u8;
     buffer[14u64] = 0u8;
     buffer[15u64] = 0u8;
-    match end_offset <= buffer.length {
-        true -> {
-            let zero_owner_result: |tail_catalog|::CallbackApplicationCatalogResult = |tail_catalog|::decode_callback_applications(
-                @buffer[0..end_offset],
-                0u64,
-                @mutable rows[..],
-                @mutable parameter_scratch[..]
-            );
-            require_true(zero_owner_result.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_owner_result.application_count == 0u64);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let zero_owner_result: |tail_catalog|::CallbackApplicationCatalogResult = |tail_catalog|::decode_callback_applications(
+        @buffer[0..end_offset],
+        0u64,
+        @mutable rows[..],
+        @mutable parameter_scratch[..]
+    );
+    require_true(zero_owner_result.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_owner_result.application_count == 0u64);
 }
 
 public machine test_installed_interrupt_registrations_positive_and_refusals()
@@ -724,20 +717,13 @@ public machine test_installed_interrupt_registrations_positive_and_refusals()
     // Zero machine identity rejected.
     require_true(12u64 <= buffer.length);
     buffer[4u64] = 0u8;
-    match end_offset <= buffer.length {
-        true -> {
-            let zero_machine: |tail_catalog|::InstalledInterruptCatalogResult = |tail_catalog|::decode_installed_interrupt_registrations(
-                @buffer[0..end_offset],
-                0u64,
-                @mutable rows[..],
-                @mutable parameter_scratch[..]
-            );
-            require_true(zero_machine.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_machine.registration_count == 0u64 && zero_machine.callback_count == 0u64);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let zero_machine: |tail_catalog|::InstalledInterruptCatalogResult = |tail_catalog|::decode_installed_interrupt_registrations(
+        @buffer[0..end_offset],
+        0u64,
+        @mutable rows[..],
+        @mutable parameter_scratch[..]
+    );
+    require_true(zero_machine.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_machine.registration_count == 0u64 && zero_machine.callback_count == 0u64);
 }
 
 public machine test_boundary_application_candidates_positive_and_refusals()
@@ -1481,34 +1467,20 @@ public machine test_assembly_linear_disposals_and_combined_tail_catalogs()
     match disposal_section_offset <= combined_buffer.length - 32u64 {
         true -> {
             let second_parameter_low_byte: u64 = disposal_section_offset + 28u64;
-            match second_parameter_low_byte < combined_buffer.length {
-                true -> {
-                    combined_buffer[second_parameter_low_byte] = 2u8;
-                },
-                false -> {
-                    crash Trap;
-                }
-            };
+            combined_buffer[second_parameter_low_byte] = 2u8;
         },
         false -> {
             crash Trap;
         }
     };
-    match combined_end <= combined_buffer.length {
-        true -> {
-            let corrupt_tail: |tail_catalog|::TailApplicationCatalogsResult = |tail_catalog|::decode_tail_application_catalogs(
-                @combined_buffer[0..combined_end],
-                combined_start,
-                @mutable parameter_scratch[..]
-            );
-            require_true(corrupt_tail.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && corrupt_tail.next == combined_start);
-            require_true(corrupt_tail.boundary_demand_count == 0u64 && corrupt_tail.callback_application_count == 0u64);
-            require_true(corrupt_tail.installed_interrupt_count == 0u64 && corrupt_tail.boundary_candidate_count == 0u64);
-            require_true(corrupt_tail.task_activation_demand_count == 0u64 && corrupt_tail.package_schema_count == 0u64);
-            require_true(corrupt_tail.package_site_count == 0u64 && corrupt_tail.assembly_linear_disposal_count == 0u64);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let corrupt_tail: |tail_catalog|::TailApplicationCatalogsResult = |tail_catalog|::decode_tail_application_catalogs(
+        @combined_buffer[0..combined_end],
+        combined_start,
+        @mutable parameter_scratch[..]
+    );
+    require_true(corrupt_tail.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && corrupt_tail.next == combined_start);
+    require_true(corrupt_tail.boundary_demand_count == 0u64 && corrupt_tail.callback_application_count == 0u64);
+    require_true(corrupt_tail.installed_interrupt_count == 0u64 && corrupt_tail.boundary_candidate_count == 0u64);
+    require_true(corrupt_tail.task_activation_demand_count == 0u64 && corrupt_tail.package_schema_count == 0u64);
+    require_true(corrupt_tail.package_site_count == 0u64 && corrupt_tail.assembly_linear_disposal_count == 0u64);
 }

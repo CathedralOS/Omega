@@ -933,33 +933,26 @@ public machine test_module_inspection_non_scalar_populated(
         }
     );
 
-    match sem_len > 20u64 && sem_len < 4096u64 {
-        true -> {
-            // Negative twin: trailing byte in re-bound semantic payload -> InvalidCatalog(CODEC_ERR_TRAILING_BYTES, SECTION_EOF).
-            bufs.semantic[sem_len] = 0xAAu8;
-            let trail_len: u64 = wrap_artifact(bufs, sem_len + 1u64, false, true, true, no_seals_evidence());
-            require_ok(
-                match inspect_default(bufs, trail_len) {
-                    |mi|::ModuleInspection::InvalidCatalog { status, failed_section, failed_offset } ->
-                        status == |codec|::CODEC_ERR_TRAILING_BYTES && failed_section == |catalog|::SECTION_EOF && failed_offset == sem_len,
-                    _ -> false
-                }
-            );
-
-            // Negative twin: truncated re-bound semantic payload -> InvalidCatalog(CODEC_ERR_UNEXPECTED_END).
-            let trunc_len: u64 = wrap_artifact(bufs, sem_len - 5u64, false, true, true, no_seals_evidence());
-            require_ok(
-                match inspect_default(bufs, trunc_len) {
-                    |mi|::ModuleInspection::InvalidCatalog { status, failed_section, failed_offset } ->
-                        status == |codec|::CODEC_ERR_UNEXPECTED_END && failed_section == |catalog|::SECTION_TAIL_APPLICATIONS && failed_offset < sem_len,
-                    _ -> false
-                }
-            );
-        },
-        false -> {
-            crash Trap;
+    // Negative twin: trailing byte in re-bound semantic payload -> InvalidCatalog(CODEC_ERR_TRAILING_BYTES, SECTION_EOF).
+    bufs.semantic[sem_len] = 0xAAu8;
+    let trail_len: u64 = wrap_artifact(bufs, sem_len + 1u64, false, true, true, no_seals_evidence());
+    require_ok(
+        match inspect_default(bufs, trail_len) {
+            |mi|::ModuleInspection::InvalidCatalog { status, failed_section, failed_offset } ->
+                status == |codec|::CODEC_ERR_TRAILING_BYTES && failed_section == |catalog|::SECTION_EOF && failed_offset == sem_len,
+            _ -> false
         }
-    };
+    );
+
+    // Negative twin: truncated re-bound semantic payload -> InvalidCatalog(CODEC_ERR_UNEXPECTED_END).
+    let trunc_len: u64 = wrap_artifact(bufs, sem_len - 5u64, false, true, true, no_seals_evidence());
+    require_ok(
+        match inspect_default(bufs, trunc_len) {
+            |mi|::ModuleInspection::InvalidCatalog { status, failed_section, failed_offset } ->
+                status == |codec|::CODEC_ERR_UNEXPECTED_END && failed_section == |catalog|::SECTION_TAIL_APPLICATIONS && failed_offset < sem_len,
+            _ -> false
+        }
+    );
 
     // Negative twin: service parent cycle -> InvalidDeclarations.
     let cycle_spec: SemanticBuildSpec = SemanticBuildSpec {
@@ -1115,6 +1108,18 @@ public machine test_integer_seal_must_match_the_site(
             false -> require_ok(is_record_refusal(inspect_default(bufs, size), REFUSAL_INVALID_EVIDENCE))
         }
     }
+}
+
+machine flip_evidence_byte(
+    artifact: @mutable [u8],
+    ev_start: u64,
+    offset: u64
+)
+    requires ev_start <= artifact.length
+    requires 130u64 <= artifact.length - ev_start
+    requires offset < 130u64 {
+    let ev: @mutable [u8] = @mutable artifact[ev_start..ev_start + 130u64];
+    ev[offset] = ev[offset] ^ 1u8;
 }
 
 public machine test_module_inspection_proof_sealed_and_fail_closed(
@@ -1280,30 +1285,14 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
     match dec.status == |env|::ENV_OK && dec.slices.has_pub_evidence && dec.slices.pub_evidence_len == 130u64 && ev_start <= art_len && 130u64 <= art_len - ev_start {
         true -> {
             // Corrupted seal BLAKE3 digest -> InvalidEvidence.
-            let digest_byte: u64 = ev_start + 98u64;
-            match digest_byte < 8192u64 {
-                true -> {
-                    bufs.artifact[digest_byte] = bufs.artifact[digest_byte] ^ 1u8;
-                    require_ok(is_record_refusal(inspect_default(bufs, art_len), REFUSAL_INVALID_EVIDENCE));
-                    bufs.artifact[digest_byte] = bufs.artifact[digest_byte] ^ 1u8;
-                },
-                false -> {
-                    crash Trap;
-                }
-            };
+            flip_evidence_byte(@mutable bufs.artifact[..art_len], ev_start, 98u64);
+            require_ok(is_record_refusal(inspect_default(bufs, art_len), REFUSAL_INVALID_EVIDENCE));
+            flip_evidence_byte(@mutable bufs.artifact[..art_len], ev_start, 98u64);
 
             // Corrupted module fingerprint in PSIOEVD\0 -> InvalidEvidence.
-            let mod_fp_byte: u64 = ev_start + 12u64;
-            match mod_fp_byte < 8192u64 {
-                true -> {
-                    bufs.artifact[mod_fp_byte] = bufs.artifact[mod_fp_byte] ^ 1u8;
-                    require_ok(is_record_refusal(inspect_default(bufs, art_len), REFUSAL_INVALID_EVIDENCE));
-                    bufs.artifact[mod_fp_byte] = bufs.artifact[mod_fp_byte] ^ 1u8;
-                },
-                false -> {
-                    crash Trap;
-                }
-            };
+            flip_evidence_byte(@mutable bufs.artifact[..art_len], ev_start, 12u64);
+            require_ok(is_record_refusal(inspect_default(bufs, art_len), REFUSAL_INVALID_EVIDENCE));
+            flip_evidence_byte(@mutable bufs.artifact[..art_len], ev_start, 12u64);
         },
         false -> {
             crash Trap;
