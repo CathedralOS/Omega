@@ -749,6 +749,46 @@ machine find_structural_type_loop(
     }
 }
 
+machine find_structural_type(
+    types: @[StructuralTypeEntry],
+    type_id: u64
+) -> u64
+    ensures result <= types.length {
+    transition {
+        types.length == 0u64 -> 0u64,
+        types[0u64].type_id == type_id -> 0u64,
+        type_id > 1u64 && type_id <= types.length && types[type_id - 1u64].type_id == type_id && types[type_id - 2u64].type_id < type_id -> type_id - 1u64,
+        _ -> {
+            let pos: u64 = lower_bound(types, type_id, 0u64, types.length);
+            transition pos < types.length && types[pos].type_id == type_id {
+                true -> pos,
+                false -> find_structural_type_loop(types, type_id, 0u64)
+            }
+        }
+    }
+
+    machine lower_bound(
+        rows: @[StructuralTypeEntry],
+        target: u64,
+        start: u64,
+        end: u64
+    ) -> u64
+        requires start <= end, end <= rows.length
+        terminates by end - start {
+        transition start == end {
+            true -> start,
+            false -> {
+                let middle: u64 = start + (end - start) / 2u64;
+                transition {
+                    middle >= end -> end,
+                    rows[middle].type_id < target -> lower_bound(rows, target, middle + 1u64, end),
+                    _ -> lower_bound(rows, target, start, middle)
+                }
+            }
+        }
+    }
+}
+
 machine find_structural_field_loop(
     fields: @[StructuralFieldEntry],
     offset: u64,
@@ -831,7 +871,7 @@ machine descend_path_loop(
             let seg: PathSegment = path[s];
             match pos_kind == POS_TYPE {
                 true -> {
-                    let t_idx: u64 = find_structural_type_loop(types, cur_id, 0u64);
+                    let t_idx: u64 = find_structural_type(types, cur_id);
                     match t_idx < types.length {
                         true -> {
                             let ty: StructuralTypeEntry = types[t_idx];

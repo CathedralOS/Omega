@@ -690,7 +690,40 @@ public machine find_structural_type_index(
     target_type_id: u64
 ) -> TypeLookupResult
     ensures result.found == false || result.type_index < types.length {
-    find_structural_type_index_loop(types, target_type_id, 0u64)
+    transition {
+        types.length == 0u64 -> TypeLookupResult { found: false, type_index: 0u64 },
+        types[0u64].type_id == target_type_id -> TypeLookupResult { found: true, type_index: 0u64 },
+        target_type_id > 1u64 && target_type_id <= types.length && types[target_type_id - 1u64].type_id == target_type_id && types[target_type_id - 2u64].type_id < target_type_id ->
+            TypeLookupResult { found: true, type_index: target_type_id - 1u64 },
+        _ -> {
+            let pos: u64 = lower_bound(types, target_type_id, 0u64, types.length);
+            transition pos < types.length && types[pos].type_id == target_type_id {
+                true -> TypeLookupResult { found: true, type_index: pos },
+                false -> find_structural_type_index_loop(types, target_type_id, 0u64)
+            }
+        }
+    }
+
+    machine lower_bound(
+        rows: @[StructuralTypeMetadataRow],
+        target: u64,
+        start: u64,
+        end: u64
+    ) -> u64
+        requires start <= end, end <= rows.length
+        terminates by end - start {
+        transition start == end {
+            true -> start,
+            false -> {
+                let middle: u64 = start + (end - start) / 2u64;
+                transition {
+                    middle >= end -> end,
+                    rows[middle].type_id < target -> lower_bound(rows, target, middle + 1u64, end),
+                    _ -> lower_bound(rows, target, start, middle)
+                }
+            }
+        }
+    }
 }
 
 machine find_registered_place_binary_loop(
