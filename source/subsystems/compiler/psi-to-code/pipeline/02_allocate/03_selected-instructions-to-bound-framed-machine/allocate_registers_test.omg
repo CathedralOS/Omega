@@ -1243,7 +1243,7 @@ machine seed_stage03_allocate_selected(
         source_left_vreg: 0u16,
         source_right_vreg: 0u16,
         call_target_id: 2u64,
-        arguments: |selected_ir|::CallArgumentSpan { start: 1u64, count: 8u64 },
+        arguments: |selected_ir|::CallArgumentSpan { start: 1u16, count: 8u16 },
         ..
     };
     selected.arguments.count = 9u64;

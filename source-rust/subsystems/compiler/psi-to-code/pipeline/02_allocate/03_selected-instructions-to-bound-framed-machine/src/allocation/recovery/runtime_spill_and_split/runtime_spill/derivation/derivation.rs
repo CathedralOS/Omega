@@ -166,13 +166,13 @@ pub(crate) const NO_DEFINITION_ANCHOR: u32 = u32::MAX;
 
 #[inline]
 pub(crate) fn encode_definition_anchor(anchor: Option<usize>) -> Result<u32, RuntimeSpillError> {
-    match anchor {
-        None => Ok(NO_DEFINITION_ANCHOR),
-        Some(idx) => u32::try_from(idx)
-            .ok()
-            .filter(|&slot| slot != NO_DEFINITION_ANCHOR)
-            .ok_or(RuntimeSpillError::IdentityOverflow),
-    }
+    let Some(idx) = anchor else {
+        return Ok(NO_DEFINITION_ANCHOR);
+    };
+    u32::try_from(idx)
+        .ok()
+        .filter(|&slot| slot != NO_DEFINITION_ANCHOR)
+        .ok_or(RuntimeSpillError::IdentityOverflow)
 }
 
 #[inline]
@@ -200,21 +200,20 @@ impl RegisterInstructionSpan {
     pub(crate) fn from_detail(
         detail: Option<(usize, usize, bool)>,
     ) -> Result<Self, RuntimeSpillError> {
-        match detail {
-            None => Ok(Self::NONE),
-            Some((start, end, has_interior)) => {
-                let start = u32::try_from(start)
-                    .ok()
-                    .filter(|&slot| slot != u32::MAX)
-                    .ok_or(RuntimeSpillError::IdentityOverflow)?;
-                let end = u32::try_from(end).map_err(|_| RuntimeSpillError::IdentityOverflow)?;
-                Ok(Self {
-                    start,
-                    end,
-                    has_interior,
-                })
-            }
-        }
+        let Some((start, end, has_interior)) = detail else {
+            return Ok(Self::NONE);
+        };
+
+        let start = u32::try_from(start)
+            .ok()
+            .filter(|&slot| slot != u32::MAX)
+            .ok_or(RuntimeSpillError::IdentityOverflow)?;
+        let end = u32::try_from(end).map_err(|_| RuntimeSpillError::IdentityOverflow)?;
+        Ok(Self {
+            start,
+            end,
+            has_interior,
+        })
     }
 
     #[inline]
