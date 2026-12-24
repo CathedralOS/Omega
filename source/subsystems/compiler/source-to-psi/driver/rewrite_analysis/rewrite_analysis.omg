@@ -9,8 +9,6 @@
 //   over rewritable private checked bodies for `may_diverge`, `may_suspend`,
 //   `may_block`, `all_crashes`, and crash-cause masks).
 
-public const RW_MAX_ITEMS: u64 = 16u64;
-
 public data ByteSpan [copy] {
     start: u64;
     end: u64;
@@ -135,11 +133,6 @@ machine sym_lt(
     b: SymbolKey
 ) -> bool8 {
     (a.arena_index < b.arena_index) || (a.arena_index == b.arena_index && a.generation < b.generation)
-}
-
-public data FlatSymbolKeySet [copy] {
-    items: [SymbolKey; 16];
-    len: u64;
 }
 
 public data SymbolKeySetInsertResult [copy] {
@@ -274,32 +267,6 @@ public machine symbol_key_set_contains_slice(
     }
 }
 
-public machine symbol_key_set_insert(
-    set: @mutable FlatSymbolKeySet,
-    key: SymbolKey
-) -> bool8 {
-    let len: u64 = set.len;
-    transition len <= RW_MAX_ITEMS {
-        false -> false,
-        true -> {
-            let res: SymbolKeySetInsertResult = symbol_key_set_insert_slice(@mutable set.items[..], len, key);
-            set.len = res.new_len;
-            res.ok
-        }
-    }
-}
-
-public machine symbol_key_set_contains(
-    set: FlatSymbolKeySet,
-    key: SymbolKey
-) -> bool8 {
-    let len: u64 = set.len;
-    transition len <= RW_MAX_ITEMS {
-        false -> false,
-        true -> symbol_key_set_contains_slice(@set.items[..], len, key)
-    }
-}
-
 // 1:1 port of the monotone least fixed point across rewritable private
 // machines (`may_diverge`, `may_suspend`, `may_block`, `all_crashes`,
 // `crash_mask`, `all_invokes`, `service_mask`).
@@ -318,10 +285,6 @@ public data CallEdge [copy] {
     caller: u64;
     callee: u64;
     unresolved: bool8;
-}
-
-public data EffectPropagationStep [copy] {
-    changed: bool8;
 }
 
 public data EffectFixpointWorklistResult [copy] {
@@ -414,53 +377,6 @@ public machine propagate_call_edge(
             }
         }
     }
-}
-
-machine propagate_all_edges_once(
-    nodes: @mutable [MachineEffectNode],
-    edges: @[CallEdge],
-    idx: u64,
-    any_changed: bool8
-) -> bool8
-    requires idx <= edges.length
-    reaches none
-    terminates by edges.length - idx {
-    transition idx < edges.length {
-        false -> any_changed,
-        true -> {
-            let c: bool8 = propagate_call_edge(nodes, edges[idx]);
-            propagate_all_edges_once(nodes, edges, idx + 1u64, any_changed || c)
-        }
-    }
-}
-
-machine fixpoint_rounds(
-    nodes: @mutable [MachineEffectNode],
-    edges: @[CallEdge],
-    rounds_left: u64
-)
-    reaches none
-    terminates by rounds_left {
-    transition rounds_left == 0u64 {
-        true -> {},
-        false -> {
-            transition propagate_all_edges_once(nodes, edges, 0u64, false) {
-                false -> {},
-                true -> fixpoint_rounds(nodes, edges, rounds_left - 1u64)
-            }
-        }
-    }
-}
-
-public machine run_effect_fixpoint(
-    nodes: @mutable [MachineEffectNode],
-    edges: @[CallEdge]
-) {
-    let rounds: u64 = match nodes.length < 18446744073709551615u64 {
-        true -> nodes.length + 1u64,
-        false -> nodes.length
-    };
-    fixpoint_rounds(nodes, edges, rounds);
 }
 
 machine rw_clear_u64_loop(

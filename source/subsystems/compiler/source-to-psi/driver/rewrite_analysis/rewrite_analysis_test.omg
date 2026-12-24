@@ -65,19 +65,21 @@ public machine test_call_marker_strip_and_stripped_effects()
     let d1: |rw|::CallMarkerStripDecision = |rw|::decide_call_marker_strip(checked_gen);
     assert_true(d1.emit && d1.strip_suspend && (!d1.strip_block));
 
-    // FlatSymbolKeySet sorted insert, dedup, positive/negative lookup
-    mutable stripped: |rw|::FlatSymbolKeySet;
+    // Sorted SymbolKey slice insert, dedup, positive/negative lookup
+    mutable stripped_items: [|rw|::SymbolKey; 16];
     let k1: |rw|::SymbolKey = |rw|::SymbolKey { arena_index: 4u64, generation: 1u64 };
     let k2: |rw|::SymbolKey = |rw|::SymbolKey { arena_index: 2u64, generation: 3u64 };
     let k_miss: |rw|::SymbolKey = |rw|::SymbolKey { arena_index: 4u64, generation: 2u64 };
-    assert_true(|rw|::symbol_key_set_insert(@mutable stripped, k1));
-    assert_true(|rw|::symbol_key_set_insert(@mutable stripped, k2));
-    assert_true(|rw|::symbol_key_set_insert(@mutable stripped, k1));
-    assert_true(stripped.len == 2u64);
-    assert_true(stripped.items[0u64].arena_index == 2u64 && stripped.items[1u64].arena_index == 4u64);
-    assert_true(|rw|::symbol_key_set_contains(stripped, k1));
-    assert_true(|rw|::symbol_key_set_contains(stripped, k2));
-    assert_true(!|rw|::symbol_key_set_contains(stripped, k_miss));
+    let r_ins1: |rw|::SymbolKeySetInsertResult = |rw|::symbol_key_set_insert_slice(@mutable stripped_items[..], 0u64, k1);
+    assert_true(r_ins1.ok);
+    let r_ins2: |rw|::SymbolKeySetInsertResult = |rw|::symbol_key_set_insert_slice(@mutable stripped_items[..], r_ins1.new_len, k2);
+    assert_true(r_ins2.ok);
+    let r_ins3: |rw|::SymbolKeySetInsertResult = |rw|::symbol_key_set_insert_slice(@mutable stripped_items[..], r_ins2.new_len, k1);
+    assert_true(r_ins3.ok && r_ins3.new_len == 2u64);
+    assert_true(stripped_items[0u64].arena_index == 2u64 && stripped_items[1u64].arena_index == 4u64);
+    assert_true(|rw|::symbol_key_set_contains_slice(@stripped_items[..], r_ins3.new_len, k1));
+    assert_true(|rw|::symbol_key_set_contains_slice(@stripped_items[..], r_ins3.new_len, k2));
+    assert_true(!|rw|::symbol_key_set_contains_slice(@stripped_items[..], r_ins3.new_len, k_miss));
 }
 
 public machine test_effect_fixpoint_chain_and_fail_closed()
@@ -144,7 +146,19 @@ public machine test_effect_fixpoint_chain_and_fail_closed()
         |rw|::CallEdge { caller: 0u64, callee: 0u64, unresolved: false },
         |rw|::CallEdge { caller: 3u64, callee: 99u64, unresolved: true }
     ];
-    |rw|::run_effect_fixpoint(@mutable nodes[..], edges[0u64..4u64]);
+    mutable rev_offsets: [u64; 9] = zero_value::<[u64; 9]>();
+    mutable rev_callers: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable worklist: [u64; 8] = zero_value::<[u64; 8]>();
+    mutable in_queue: [bool8; 8] = zero_value::<[bool8; 8]>();
+    let fx: |rw|::EffectFixpointWorklistResult = |rw|::run_effect_fixpoint_worklist(
+        @mutable nodes[..],
+        @edges[..],
+        @mutable rev_offsets[..],
+        @mutable rev_callers[..],
+        @mutable worklist[..],
+        @mutable in_queue[..]
+    );
+    assert_true(fx.ok && fx.converged);
 
     // Node 0 inherits suspend, crash bit 2 (mask 3), service bit 4 transitively via Node 1 -> Node 2
     assert_true((!nodes[0u64].may_diverge) && nodes[0u64].may_suspend && (!nodes[0u64].may_block));
@@ -280,32 +294,10 @@ machine dirty_bool_loop(
     }
 }
 
-machine verify_effect_nodes_equal(
-    a: @[|rw|::MachineEffectNode],
-    b: @[|rw|::MachineEffectNode],
-    idx: u64
-) -> bool8
-    requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx {
-    transition idx < a.length {
-        false -> true,
-        true -> {
-            let x: |rw|::MachineEffectNode = a[idx];
-            let y: |rw|::MachineEffectNode = b[idx];
-            let eq: bool8 = x.rewritable == y.rewritable && x.may_diverge == y.may_diverge && x.may_suspend == y.may_suspend && x.may_block == y.may_block
-                && x.all_crashes == y.all_crashes && x.crash_mask == y.crash_mask && x.all_invokes == y.all_invokes && x.service_mask == y.service_mask;
-            match eq {
-                true -> verify_effect_nodes_equal(a, b, idx + 1u64),
-                false -> false
-            }
-        }
-    }
-}
-
 public machine test_unbounded_symbol_key_slices_and_64deep_effect_worklist()
     satisfies CompilerDriverRewriteAnalysisTests::run
     crashes? Trap {
-    // 1. Unbounded SymbolKey slice set (> legacy RW_MAX_ITEMS = 16): 64 reverse inserts,
+    // 1. Unbounded SymbolKey slice set: 64 reverse inserts,
     // duplicate-on-full ok, and fail-closed 65th distinct key.
     mutable keys: [|rw|::SymbolKey; 64] = zero_value::<[|rw|::SymbolKey; 64]>();
     let klen: u64 = insert_sym_keys_64_reverse(@mutable keys[..], 0u64, 64u64);
@@ -323,13 +315,10 @@ public machine test_unbounded_symbol_key_slices_and_64deep_effect_worklist()
     );
     assert_true(dup_res.ok && dup_res.new_len == 64u64 && !ovf_res.ok && ovf_res.new_len == 64u64);
 
-    // 2. 60-deep cyclic call chain (> legacy 16-round truncation!) comparing
-    // O(V + E) reverse-CSR worklist against `run_effect_fixpoint` with dirty scratch.
+    // 2. 60-deep cyclic call chain with O(V + E) reverse-CSR worklist and dirty scratch.
     mutable nodes_wl: [|rw|::MachineEffectNode; 64] = zero_value::<[|rw|::MachineEffectNode; 64]>();
-    mutable nodes_ref: [|rw|::MachineEffectNode; 64] = zero_value::<[|rw|::MachineEffectNode; 64]>();
     mutable edges: [|rw|::CallEdge; 65] = zero_value::<[|rw|::CallEdge; 65]>();
     build_64_deep_effect_graph(@mutable nodes_wl[..], @mutable edges[..], 0u64);
-    build_64_deep_effect_graph(@mutable nodes_ref[..], @mutable edges[..], 0u64);
     // Back-edge 30 -> 20, diamond skip 5 -> 55, self-edge 0 -> 0, unresolved 60 -> 999, 61 -> 60, pure 62 -> 63.
     edges[59u64] = |rw|::CallEdge { caller: 30u64, callee: 20u64, unresolved: false };
     edges[60u64] = |rw|::CallEdge { caller: 5u64, callee: 55u64, unresolved: false };
@@ -355,12 +344,13 @@ public machine test_unbounded_symbol_key_slices_and_64deep_effect_worklist()
         @mutable worklist[..],
         @mutable in_queue[..]
     );
-    |rw|::run_effect_fixpoint(@mutable nodes_ref[..], @edges[..]);
 
     assert_true(wl_res.ok && wl_res.converged);
-    assert_true(verify_effect_nodes_equal(@nodes_wl[..], @nodes_ref[..], 0u64));
     // Node 0 propagated all 59 hops from sink 59 AND bit 4 from node 10.
     assert_true(nodes_wl[0u64].may_suspend && !nodes_wl[0u64].may_diverge && nodes_wl[0u64].crash_mask == 12u64 && nodes_wl[0u64].service_mask == 16u64);
+    // Nodes 10 and 30 both inherit sink 59's suspend/crash/service effects; only 0..10 inherit bit 4 from node 10.
+    assert_true(nodes_wl[10u64].may_suspend && nodes_wl[10u64].crash_mask == 12u64 && nodes_wl[10u64].service_mask == 16u64);
+    assert_true(nodes_wl[30u64].may_suspend && nodes_wl[30u64].crash_mask == 8u64 && nodes_wl[30u64].service_mask == 16u64);
     // Node 61 inherited fail-closed all-effects from node 60's unresolved call; node 62 stayed pure.
     assert_true(nodes_wl[61u64].may_diverge && nodes_wl[61u64].may_suspend && nodes_wl[61u64].all_crashes && nodes_wl[61u64].all_invokes);
     assert_true(!nodes_wl[62u64].may_diverge && !nodes_wl[62u64].may_suspend && nodes_wl[62u64].crash_mask == 0u64);

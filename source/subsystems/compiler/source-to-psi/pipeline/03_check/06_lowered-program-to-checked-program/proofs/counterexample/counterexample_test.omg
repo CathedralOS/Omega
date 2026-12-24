@@ -188,7 +188,25 @@ public machine test_known_bits_propagation_and_refutation()
         u64_unk,
         u64_unk
     ];
-    expect(|kb|::propagate_equalities(2u64, 12u64, @eqs[..], @nodes[..], @mutable vals[..], @mutable nbits[..], @mutable ntgts[..]));
+    let w_off1: [u64; 3] = [0u64, 2u64, 3u64];
+    let w_eqs1: [u64; 3] = [0u64, 1u64, 1u64];
+    mutable evals2: [u64; 2] = [0u64, 0u64];
+    mutable in_wl2: [bool8; 2] = [false, false];
+    mutable wl2: [u64; 2] = [0u64, 0u64];
+    expect(|kb|::propagate_equalities_worklist(
+        2u64,
+        12u64,
+        @eqs[..],
+        @nodes[..],
+        @w_off1[..],
+        @w_eqs1[..],
+        @mutable vals[..],
+        @mutable nbits[..],
+        @mutable ntgts[..],
+        @mutable evals2[..],
+        @mutable in_wl2[..],
+        @mutable wl2[..]
+    ));
 
     // Refutes (local & 2261) == 85 at bit 0 (required 1, actual 0).
     let c1: |kb|::BitConflict = |kb|::conflicting_bit(|kb|::BitEquality { left_node: 8u64, right_node: 3u64 }, 12u64, @nodes[..], @nbits[..]);
@@ -305,8 +323,23 @@ public machine test_known_bits_propagation_and_refutation()
         |kb|::BitEquality { left_node: 1u64, right_node: 5u64 },
         |kb|::BitEquality { left_node: 2u64, right_node: 8u64 }
     ];
+    let w_off2: [u64; 4] = [0u64, 1u64, 3u64, 4u64];
+    let w_eqs2: [u64; 4] = [1u64, 0u64, 1u64, 1u64];
     mutable vals2: [|kb|::KnownBits; 3] = [u64_unk, u64_unk, u64_unk];
-    expect(|kb|::propagate_equalities(2u64, 12u64, @eqs2[..], @nodes2[..], @mutable vals2[..], @mutable nbits[..], @mutable ntgts[..]));
+    expect(|kb|::propagate_equalities_worklist(
+        2u64,
+        12u64,
+        @eqs2[..],
+        @nodes2[..],
+        @w_off2[..],
+        @w_eqs2[..],
+        @mutable vals2[..],
+        @mutable nbits[..],
+        @mutable ntgts[..],
+        @mutable evals2[..],
+        @mutable in_wl2[..],
+        @mutable wl2[..]
+    ));
     let c4: |kb|::BitConflict = |kb|::conflicting_bit(|kb|::BitEquality { left_node: 10u64, right_node: 11u64 }, 12u64, @nodes2[..], @nbits[..]);
     expect(c4.found && c4.bit_index == 6u32);
 
@@ -349,8 +382,23 @@ public machine test_known_bits_propagation_and_refutation()
         |kb|::BitEquality { left_node: 3u64, right_node: 1u64 },
         |kb|::BitEquality { left_node: 3u64, right_node: 2u64 }
     ];
+    let cw_off: [u64; 2] = [0u64, 2u64];
+    let cw_eqs: [u64; 2] = [0u64, 1u64];
     mutable cvals: [|kb|::KnownBits; 1] = [u64_unk];
-    expect(!|kb|::propagate_equalities(2u64, 4u64, @contra_eqs[..], @contra_nodes[..], @mutable cvals[..], @mutable nbits[..], @mutable ntgts[..]));
+    expect(!|kb|::propagate_equalities_worklist(
+        2u64,
+        4u64,
+        @contra_eqs[..],
+        @contra_nodes[..],
+        @cw_off[..],
+        @cw_eqs[..],
+        @mutable cvals[..],
+        @mutable nbits[..],
+        @mutable ntgts[..],
+        @mutable evals2[..],
+        @mutable in_wl2[..],
+        @mutable wl2[..]
+    ));
 }
 
 public machine test_ranges_exclusion_and_var_order_relaxation()

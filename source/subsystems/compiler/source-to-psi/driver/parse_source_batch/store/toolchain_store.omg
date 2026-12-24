@@ -5,27 +5,11 @@ use {compiler_driver_parsed_files}/source_bytes.omg;
 
 // In-process portion of parse_source_batch/toolchain_store.rs. Callers
 // retain the captured byte arena for the lifetime of the store.
-public const MAX_IN_PROCESS_UNITS: u64 = 512;
-
 public data RetainedParseSlot [copy] {
     key: [u8; 32];
     unit_id: u64;
     source_start: u64;
     source_end: u64;
-}
-
-public data RetainedParseStore {
-    count: u64;
-    entries: [RetainedParseSlot; MAX_IN_PROCESS_UNITS];
-}
-
-// The owner can release captured source storage once the live prefix is empty.
-public machine clear_in_process_parses(
-    store: @mutable RetainedParseStore
-)
-    reaches none
-    ensures store.count == 0 {
-    store.count = 0;
 }
 
 // On a miss, index is the insertion point and unit_id stays zero.
@@ -88,17 +72,6 @@ public machine lookup_retained_parse_in_slice(
             }
         }
     }
-}
-
-public machine lookup_retained_parse(
-    store: @RetainedParseStore,
-    key: @[u8; 32],
-    sources: @[u8],
-    source: @[u8]
-) -> u64
-    reaches none
-    requires store.count <= MAX_IN_PROCESS_UNITS {
-    lookup_retained_parse_in_slice(@store.entries[0..store.count], key, sources, source)
 }
 
 // Inserts `slot` into the sorted live prefix `entries[0..count]`, evicting the
@@ -172,18 +145,6 @@ public machine insert_retained_parse_sorted_into(
             }
         }
     }
-}
-
-public machine insert_retained_parse_sorted(
-    store: @mutable RetainedParseStore,
-    slot: RetainedParseSlot
-)
-    reaches none
-    requires slot.unit_id > 0
-    requires store.count <= MAX_IN_PROCESS_UNITS
-    ensures store.count <= MAX_IN_PROCESS_UNITS {
-    let count: u64 = store.count;
-    store.count = insert_retained_parse_sorted_into(@mutable store.entries[..], count, slot);
 }
 
 // The registered backend in core_artifact_store.rs frames each segment
@@ -294,18 +255,6 @@ public machine load_retained_parses_in_slice(
     }
 }
 
-public machine load_retained_parses(
-    store: @RetainedParseStore,
-    identity_bytes: @[u8],
-    identities: ParseIdentities,
-    sources: @[u8],
-    requests: @[|files|::LoadedSourceRecord],
-    units: @mutable [u64]
-)
-    requires requests.length == units.length, store.count <= MAX_IN_PROCESS_UNITS {
-    load_retained_parses_in_slice(@store.entries[0..store.count], identity_bytes, identities, sources, requests, units)
-}
-
 public machine store_retained_parses_into(
     entries: @mutable [RetainedParseSlot],
     count: u64,
@@ -368,18 +317,4 @@ machine save_one_into(
                 }
             }
     }
-}
-
-public machine store_retained_parses(
-    store: @mutable RetainedParseStore,
-    identity_bytes: @[u8],
-    identities: ParseIdentities,
-    sources: @[u8],
-    requests: @[|files|::LoadedSourceRecord],
-    units: @[u64]
-)
-    requires requests.length == units.length, store.count <= MAX_IN_PROCESS_UNITS
-    ensures store.count <= MAX_IN_PROCESS_UNITS {
-    let count: u64 = store.count;
-    store.count = store_retained_parses_into(@mutable store.entries[..], count, identity_bytes, identities, sources, requests, units);
 }
