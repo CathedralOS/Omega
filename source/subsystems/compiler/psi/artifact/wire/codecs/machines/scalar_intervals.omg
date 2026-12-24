@@ -597,6 +597,25 @@ machine eval_mul_interval(
 // Both shifts are monotone in the value for each fixed count when
 // no bit is lost to overflow. Increasing the count moves a negative
 // endpoint in the opposite direction to a positive one.
+machine shift_endpoint(
+    value: i128,
+    count: u64,
+    leftward: bool8
+) -> i128
+    requires count < 64u64 {
+    match leftward {
+        true -> value *% ((1u64 << count) as i128),
+        false ->
+            match value < 0i128 {
+                true -> {
+                    let mag: u64 = word(0i128 -% value);
+                    0i128 -% ((((mag -| 1u64) >> count) +% 1u64) as i128)
+                },
+                false -> (word(value) >> count) as i128
+            }
+    }
+}
+
 machine shift(
     left: ScalarInterval,
     right: ScalarInterval,
@@ -619,14 +638,8 @@ machine shift(
                 false -> large
             };
             // The widest product is a 64-bit word shifted by 63.
-            let lo: i128 = match leftward {
-                true -> left.lo <<% lower_count,
-                false -> left.lo >> lower_count
-            };
-            let hi: i128 = match leftward {
-                true -> left.hi <<% upper_count,
-                false -> left.hi >> upper_count
-            };
+            let lo: i128 = shift_endpoint(left.lo, lower_count, leftward);
+            let hi: i128 = shift_endpoint(left.hi, upper_count, leftward);
             transition lo >= range.lo && hi <= range.hi {
                 true -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty, .. },
                 false -> range
