@@ -4,11 +4,27 @@ use admit_foreign_call.omg as afc;
 use return_transport.omg as rt;
 use foreign_calls.omg as fcep;
 
+data TestFunc {
+    virtual_registers: [|rt|::VirtualRegister; 32];
+    virtual_register_count: u64;
+    local_storage_slots: [|rt|::LocalStorageSlot; 16];
+    local_storage_slot_count: u64;
+    memory_access_instructions: [u32; 16];
+    memory_access_count: u64;
+}
+
+data TestBlock {
+    instructions: [|rt|::SelectedInstruction; 32];
+    instruction_count: u64;
+    terminator_kind: u8;
+    terminator_completion_edge: u32;
+    terminator_instruction: |rt|::SelectedInstruction;
+}
+
 public data ForeignCallTestBufs {
-    fixup: |afc|::Fixup;
-    template: |afc|::Template;
-    func: |rt|::SelectedFunctionContracts;
-    block: |rt|::SelectedBlock;
+    func: TestFunc;
+    block: TestBlock;
+    result_regs: [u32; 8];
 }
 
 public trait ForeignCallsTests {
@@ -297,32 +313,93 @@ public machine test_admit_foreign_call_precedence_and_template(
     ).status == |afc|::NFC_ERR_EFFECT_MISMATCH);
 
     // Template carrier preserves views, bytes, and callback fixups.
-    bufs.fixup.kind = 1u16;
-    bufs.fixup.state = 2u16;
-    bufs.fixup.boundary = 7u64;
-    bufs.fixup.ordinal = 3u32;
-    bufs.fixup.opcode_byte_offset = 4u16;
-    bufs.fixup.patch_byte_offset = 5u16;
-    bufs.fixup.reference_byte_offset = 9u16;
-    bufs.fixup.patch_byte_width = 4u8;
-    bufs.fixup.callback_count = 1u64;
-    bufs.fixup.callbacks[0u64] = |afc|::CallbackFixup {
-        application_index: 0u32,
-        destination_tag: 3u16,
-        patch_byte_offset: 1u16
+    let fixup_hdr: |afc|::FixupHeader = |afc|::FixupHeader {
+        kind: 1u16,
+        state: 2u16,
+        boundary: 7u64,
+        ordinal: 3u32,
+        opcode_byte_offset: 4u16,
+        patch_byte_offset: 5u16,
+        reference_byte_offset: 9u16,
+        patch_byte_width: 4u8,
+        callback_count: 1u64
     };
+    let cbs: [|afc|::CallbackFixup; 1] = [|afc|::CallbackFixup { application_index: 0u32, destination_tag: 3u16, patch_byte_offset: 1u16 }];
     let code: [u8; 5] = [232u8, 0u8, 0u8, 0u8, 0u8];
-    require_true(|afc|::template_init(@mutable bufs.template, kind_ok, 5u32, @views[..], eff, @code[..], @bufs.fixup));
-    require_true(bufs.template.operand_view_count == 2u64 && bufs.template.byte_len == 5u64 && bufs.template.fixup.callback_count == 1u64);
+    mutable tmpl_hdr: |afc|::TemplateHeader;
+    mutable out_views: [u32; 4];
+    mutable out_bytes: [u8; 16];
+    mutable out_cbs: [|afc|::CallbackFixup; 4];
+    require_true(|afc|::template_init_slice(
+        @mutable tmpl_hdr,
+        @mutable out_views[..],
+        @mutable out_bytes[..],
+        @mutable out_cbs[..],
+        kind_ok,
+        5u32,
+        @views[..],
+        eff,
+        @code[..],
+        fixup_hdr,
+        @cbs[..]
+    ));
+    require_true(tmpl_hdr.operand_view_count == 2u64 && tmpl_hdr.byte_len == 5u64 && tmpl_hdr.fixup.callback_count == 1u64);
+    let _touch: u64 = bufs.func.virtual_register_count;
 }
 
 machine reset_rt_bufs(
     bufs: @mutable ForeignCallTestBufs
 ) {
-    let empty_func: |rt|::SelectedFunctionContracts;
-    let empty_block: |rt|::SelectedBlock;
+    let empty_func: TestFunc;
+    let empty_block: TestBlock;
     bufs.func = empty_func;
     bufs.block = empty_block;
+}
+
+machine test_resolve(
+    bufs: @mutable ForeignCallTestBufs,
+    record: @|rt|::SelectedNormalizedForeignCall,
+    call_idx: u64
+) -> |rt|::ReturnTransportHeader {
+    let term: |rt|::SelectedBlockTerminator = |rt|::SelectedBlockTerminator {
+        kind: bufs.block.terminator_kind,
+        completion_edge: bufs.block.terminator_completion_edge,
+        instruction: bufs.block.terminator_instruction
+    };
+    let vc: u64 = match bufs.func.virtual_register_count <= 32u64 {
+        true -> bufs.func.virtual_register_count,
+        false -> 0u64
+    };
+    let sc: u64 = match bufs.func.local_storage_slot_count <= 16u64 {
+        true -> bufs.func.local_storage_slot_count,
+        false -> 0u64
+    };
+    let ic: u64 = match bufs.block.instruction_count <= 32u64 {
+        true -> bufs.block.instruction_count,
+        false -> 0u64
+    };
+    let lc: u64 = match record.result_placement.location_count <= 8u64 {
+        true -> record.result_placement.location_count,
+        false -> 0u64
+    };
+    let ci: u64 = match call_idx < 32u64 {
+        true -> call_idx,
+        false -> 0u64
+    };
+    let oc: u64 = match bufs.block.instructions[ci].operand_count <= 8u64 {
+        true -> bufs.block.instructions[ci].operand_count,
+        false -> 0u64
+    };
+    |rt|::resolve_into_slice(
+        @bufs.func.virtual_registers[0u64..vc],
+        @bufs.func.local_storage_slots[0u64..sc],
+        @bufs.block.instructions[0u64..ic],
+        @term,
+        record,
+        @record.result_placement.locations[0u64..lc],
+        @bufs.block.instructions[ci].operands[0u64..oc],
+        @mutable bufs.result_regs[..]
+    )
 }
 
 public machine test_return_transport_resolve_direct_structural_indirect_and_exit(
@@ -348,13 +425,13 @@ public machine test_return_transport_resolve_direct_structural_indirect_and_exit
     rec_exit.invocation_site_edge = 42u32;
     rec_exit.result_kind = |rt|::RESULT_KIND_UNIT;
 
-    let res_exit: |rt|::ReturnTransport = |rt|::resolve(@bufs.func, @bufs.block, @rec_exit);
-    require_true(res_exit.valid && res_exit.call_position == 0u64 && !res_exit.has_restore_position && res_exit.normalization_position == 1u64
-        && res_exit.result_register_count == 0u64);
+    let res_exit: |rt|::ReturnTransportHeader = test_resolve(bufs, @rec_exit, 0u64);
+    require_true(|rt|::transport_header_is_valid(res_exit) && res_exit.call_position == 0u64 && !|rt|::transport_header_has_restore(res_exit)
+        && res_exit.normalization_position == 1u64 && res_exit.result_register_count == 0u64);
 
     // Negative twin: terminator with unexpected operation provenance fails closed.
     bufs.block.terminator_instruction.provenance.operation_count = 1u64;
-    require_true(!|rt|::resolve(@bufs.func, @bufs.block, @rec_exit).valid);
+    require_true(!|rt|::transport_header_is_valid(test_resolve(bufs, @rec_exit, 0u64)));
     bufs.block.terminator_instruction.provenance.operation_count = 0u64;
 
     // 2. Direct scalar return + CopyI64 + RestoreFloatingControl + post-restore CopyI64.
@@ -489,13 +566,13 @@ public machine test_return_transport_resolve_direct_structural_indirect_and_exit
     rec_direct.scalar_type = |rt|::SCALAR_TYPE_I64;
     rec_direct.requires_floating_control_preservation = true;
 
-    let res_direct: |rt|::ReturnTransport = |rt|::resolve(@bufs.func, @bufs.block, @rec_direct);
-    require_true(res_direct.valid && res_direct.call_position == 0u64 && res_direct.has_restore_position && res_direct.restore_position == 2u64
-        && res_direct.normalization_position == 4u64 && res_direct.result_register_count == 1u64 && res_direct.result_registers[0u64] == 2u32);
+    let res_direct: |rt|::ReturnTransportHeader = test_resolve(bufs, @rec_direct, 0u64);
+    require_true(|rt|::transport_header_is_valid(res_direct) && res_direct.call_position == 0u64 && |rt|::transport_header_has_restore(res_direct)
+        && res_direct.restore_position == 2u64 && res_direct.normalization_position == 4u64 && res_direct.result_register_count == 1u64 && bufs.result_regs[0u64] == 2u32);
 
     // Negative twin: wrong restore slot operation fails closed.
     bufs.block.instructions[2u64].slot.operation = 10u32;
-    require_true(!|rt|::resolve(@bufs.func, @bufs.block, @rec_direct).valid);
+    require_true(!|rt|::transport_header_is_valid(test_resolve(bufs, @rec_direct, 0u64)));
 
     // 3. Structural two-register return + duplicate-register negative twin.
     reset_rt_bufs(bufs);
@@ -564,13 +641,13 @@ public machine test_return_transport_resolve_direct_structural_indirect_and_exit
     rec_struct.result_placement.locations[0u64] = |rt|::ValueLocation { kind: |rt|::LOCATION_REGISTER, value_byte_offset: 0u32 };
     rec_struct.result_placement.locations[1u64] = |rt|::ValueLocation { kind: |rt|::LOCATION_REGISTER, value_byte_offset: 8u32 };
 
-    let res_struct: |rt|::ReturnTransport = |rt|::resolve(@bufs.func, @bufs.block, @rec_struct);
-    require_true(res_struct.valid && res_struct.result_register_count == 2u64 && res_struct.result_registers[0u64] == 0u32 && res_struct.result_registers[1u64] == 1u32);
+    let res_struct: |rt|::ReturnTransportHeader = test_resolve(bufs, @rec_struct, 0u64);
+    require_true(|rt|::transport_header_is_valid(res_struct) && res_struct.result_register_count == 2u64 && bufs.result_regs[0u64] == 0u32 && bufs.result_regs[1u64] == 1u32);
 
     // Negative twin: duplicate register across two structural locations fails closed.
     bufs.block.instructions[0u64].operands[1u64].virtual_register = 0u32;
     rec_struct.result_placement.locations[1u64].value_byte_offset = 0u32;
-    require_true(!|rt|::resolve(@bufs.func, @bufs.block, @rec_struct).valid);
+    require_true(!|rt|::transport_header_is_valid(test_resolve(bufs, @rec_struct, 0u64)));
 
     // 4. Indirect scalar destination chain + post-call FrameAddress + Load64.
     reset_rt_bufs(bufs);
@@ -773,13 +850,13 @@ public machine test_return_transport_resolve_direct_structural_indirect_and_exit
     rec_ind.result_placement.location_count = 1u64;
     rec_ind.result_placement.locations[0u64] = |rt|::ValueLocation { kind: |rt|::LOCATION_INDIRECT, value_byte_offset: 0u32 };
 
-    let res_ind: |rt|::ReturnTransport = |rt|::resolve(@bufs.func, @bufs.block, @rec_ind);
-    require_true(res_ind.valid && res_ind.call_position == 2u64 && res_ind.normalization_position == 5u64 && res_ind.result_register_count == 1u64
-        && res_ind.result_registers[0u64] == 3u32);
+    let res_ind: |rt|::ReturnTransportHeader = test_resolve(bufs, @rec_ind, 2u64);
+    require_true(|rt|::transport_header_is_valid(res_ind) && res_ind.call_position == 2u64 && res_ind.normalization_position == 5u64 && res_ind.result_register_count == 1u64
+        && bufs.result_regs[0u64] == 3u32);
 
     // Negative twin: wrong post-call load width fails closed.
     bufs.block.instructions[4u64].kind = |rt|::KIND_LOAD32;
-    require_true(!|rt|::resolve(@bufs.func, @bufs.block, @rec_ind).valid);
+    require_true(!|rt|::transport_header_is_valid(test_resolve(bufs, @rec_ind, 2u64)));
 }
 
 public machine test_return_transport_save_position_private_transport_and_reloads(
@@ -787,10 +864,7 @@ public machine test_return_transport_save_position_private_transport_and_reloads
 )
     satisfies ForeignCallsTests::run
     crashes? Trap {
-    let empty_func: |rt|::SelectedFunctionContracts;
-    let empty_block: |rt|::SelectedBlock;
-    bufs.func = empty_func;
-    bufs.block = empty_block;
+    reset_rt_bufs(bufs);
 
     // Word spill slot for v0 (8B, align 8).
     bufs.func.local_storage_slot_count = 1u64;
@@ -1007,16 +1081,59 @@ public machine test_return_transport_save_position_private_transport_and_reloads
     rec.invocation_site_kind = |rt|::INVOCATION_SITE_OPERATION;
     rec.invocation_site_operation = 33u32;
 
-    let saved: |rt|::LookupU64 = |rt|::save_position(@bufs.func, @bufs.block, @rec, 5u64, @rows);
+    let saved: |rt|::LookupU64 = |rt|::save_position_slice(
+        @bufs.func.virtual_registers[0u64..5u64],
+        @bufs.func.local_storage_slots[0u64..1u64],
+        @bufs.func.memory_access_instructions[0u64..0u64],
+        @bufs.block.instructions[0u64..6u64],
+        @rec,
+        5u64,
+        @rows
+    );
     require_true(saved.found && saved.value == 0u64);
-    require_true(|rt|::reloads_argument(@bufs.func, @bufs.block, 2u64, @rows, 77u32, |rt|::SCALAR_TYPE_I64));
-    require_true(!|rt|::reloads_argument(@bufs.func, @bufs.block, 2u64, @rows, 78u32, |rt|::SCALAR_TYPE_I64));
+    require_true(|rt|::reloads_argument_slice(
+        @bufs.func.virtual_registers[0u64..5u64],
+        @bufs.func.local_storage_slots[0u64..1u64],
+        @bufs.func.memory_access_instructions[0u64..0u64],
+        @bufs.block.instructions[0u64..6u64],
+        2u64,
+        @rows,
+        77u32,
+        |rt|::SCALAR_TYPE_I64
+    ));
+    require_true(!|rt|::reloads_argument_slice(
+        @bufs.func.virtual_registers[0u64..5u64],
+        @bufs.func.local_storage_slots[0u64..1u64],
+        @bufs.func.memory_access_instructions[0u64..0u64],
+        @bufs.block.instructions[0u64..6u64],
+        2u64,
+        @rows,
+        78u32,
+        |rt|::SCALAR_TYPE_I64
+    ));
 
     // Negative twin: recording a memory access on the spill reload invalidates private_transport & save_position.
     bufs.func.memory_access_count = 1u64;
     bufs.func.memory_access_instructions[0u64] = 402u32;
-    require_true(!|rt|::reloads_argument(@bufs.func, @bufs.block, 2u64, @rows, 77u32, |rt|::SCALAR_TYPE_I64));
-    require_true(!|rt|::save_position(@bufs.func, @bufs.block, @rec, 5u64, @rows).found);
+    require_true(!|rt|::reloads_argument_slice(
+        @bufs.func.virtual_registers[0u64..5u64],
+        @bufs.func.local_storage_slots[0u64..1u64],
+        @bufs.func.memory_access_instructions[0u64..1u64],
+        @bufs.block.instructions[0u64..6u64],
+        2u64,
+        @rows,
+        77u32,
+        |rt|::SCALAR_TYPE_I64
+    ));
+    require_true(!|rt|::save_position_slice(
+        @bufs.func.virtual_registers[0u64..5u64],
+        @bufs.func.local_storage_slots[0u64..1u64],
+        @bufs.func.memory_access_instructions[0u64..1u64],
+        @bufs.block.instructions[0u64..6u64],
+        @rec,
+        5u64,
+        @rows
+    ).found);
 
     // Direct restates_spill edge checks: StructuralParameter -> StructuralObservation(byte_offset=0) vs non-zero offset.
     let orig_sp: |rt|::VirtualRegisterOrigin = |rt|::VirtualRegisterOrigin {
@@ -1052,7 +1169,7 @@ public machine test_wired_foreign_calls_entrypoints(
 )
     satisfies ForeignCallsTests::run
     crashes? Trap {
-    let _touch: u16 = bufs.fixup.kind;
+    let _touch: u64 = bufs.func.virtual_register_count;
     let d1: [u8; 32] = fill32(7u8);
     let d2: [u8; 32] = fill32(7u8);
     let d3: [u8; 32] = fill32(8u8);
@@ -1162,7 +1279,7 @@ public machine test_return_transport_unbounded_slices(
 )
     satisfies ForeignCallsTests::run
     crashes? Trap {
-    let _touch: u16 = bufs.fixup.kind;
+    let _touch: u64 = bufs.func.virtual_register_count;
 
     // 44 vregs (> MAX_VIRTUAL_REGISTERS=32), 24 slots (> MAX_LOCAL_SLOTS=16),
     // 20 memory accesses (> MAX_MEMORY_ACCESSES=16), 48 instructions (> MAX_BLOCK_INSTRUCTIONS=32).
@@ -1530,9 +1647,19 @@ public machine test_return_transport_unbounded_slices(
 
     mutable term: |rt|::SelectedBlockTerminator;
 
-    let res: |rt|::ReturnTransport = |fcep|::fc_resolve_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @insts[0u64..48u64], @term, @rec);
-    require_true(res.valid && res.call_position == 41u64 && res.has_restore_position && res.restore_position == 42u64 && res.normalization_position == 46u64
-        && res.result_register_count == 1u64 && res.result_registers[0u64] == 42u32);
+    mutable out_regs: [u32; 4];
+    let res: |rt|::ReturnTransportHeader = |fcep|::fc_resolve_into_slice(
+        @vregs[0u64..44u64],
+        @slots[0u64..24u64],
+        @insts[0u64..48u64],
+        @term,
+        @rec,
+        @rec.result_placement.locations[0u64..1u64],
+        @insts[41u64].operands[0u64..1u64],
+        @mutable out_regs[..]
+    );
+    require_true(|rt|::transport_header_is_valid(res) && res.call_position == 41u64 && |rt|::transport_header_has_restore(res) && res.restore_position == 42u64
+        && res.normalization_position == 46u64 && res.result_register_count == 1u64 && out_regs[0u64] == 42u32);
 
     let saved: |rt|::LookupU64 = |fcep|::fc_save_position_slice(
         @vregs[0u64..44u64],
@@ -1555,14 +1682,32 @@ public machine test_return_transport_unbounded_slices(
         |rt|::SCALAR_TYPE_I64
     ));
 
-    // Negative twin 1: wrong load width at index 44 fails resolve_slice closed.
+    // Negative twin 1: wrong load width at index 44 fails resolve_into_slice closed.
     insts[44u64].kind = |rt|::KIND_LOAD32;
-    require_true(!|fcep|::fc_resolve_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @insts[0u64..48u64], @term, @rec).valid);
+    require_true(!|rt|::transport_header_is_valid(|fcep|::fc_resolve_into_slice(
+        @vregs[0u64..44u64],
+        @slots[0u64..24u64],
+        @insts[0u64..48u64],
+        @term,
+        @rec,
+        @rec.result_placement.locations[0u64..1u64],
+        @insts[41u64].operands[0u64..1u64],
+        @mutable out_regs[..]
+    )));
     insts[44u64].kind = |rt|::KIND_LOAD64;
 
-    // Negative twin 2: duplicate call instruction ID fails resolve_slice closed.
+    // Negative twin 2: duplicate call instruction ID fails resolve_into_slice closed.
     insts[47u64].id = 1041u32;
-    require_true(!|fcep|::fc_resolve_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @insts[0u64..48u64], @term, @rec).valid);
+    require_true(!|rt|::transport_header_is_valid(|fcep|::fc_resolve_into_slice(
+        @vregs[0u64..44u64],
+        @slots[0u64..24u64],
+        @insts[0u64..48u64],
+        @term,
+        @rec,
+        @rec.result_placement.locations[0u64..1u64],
+        @insts[41u64].operands[0u64..1u64],
+        @mutable out_regs[..]
+    )));
     insts[47u64].id = 1047u32;
 
     // Negative twin 3: memory access recorded at index 19 (> MAX_MEMORY_ACCESSES=16) invalidates reload & save_position.
@@ -1585,7 +1730,7 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
 )
     satisfies ForeignCallsTests::run
     crashes? Trap {
-    let _touch: u16 = bufs.fixup.kind;
+    let _touch: u64 = bufs.func.virtual_register_count;
     // Exercises resolve_into_slice with 10 structural return registers (> MAX_RESULT_REGISTERS=8)
     // and 12 call operands (> MAX_OPERANDS=8), plus floating-control restore, post-restore copies,
     // and save_position_slice duplicate-after-call rejection.

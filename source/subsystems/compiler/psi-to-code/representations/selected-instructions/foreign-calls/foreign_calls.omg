@@ -53,16 +53,6 @@ public machine fc_restates_spill(
     |fc_rt|::restates_spill(victim, reload)
 }
 
-public machine fc_resolve_slice(
-    virtual_registers: @[|fc_rt|::VirtualRegister],
-    local_storage_slots: @[|fc_rt|::LocalStorageSlot],
-    instructions: @[|fc_rt|::SelectedInstruction],
-    terminator: @|fc_rt|::SelectedBlockTerminator,
-    record: @|fc_rt|::SelectedNormalizedForeignCall
-) -> |fc_rt|::ReturnTransport {
-    |fc_rt|::resolve_slice(virtual_registers, local_storage_slots, instructions, terminator, record)
-}
-
 public machine fc_resolve_into_slice(
     virtual_registers: @[|fc_rt|::VirtualRegister],
     local_storage_slots: @[|fc_rt|::LocalStorageSlot],

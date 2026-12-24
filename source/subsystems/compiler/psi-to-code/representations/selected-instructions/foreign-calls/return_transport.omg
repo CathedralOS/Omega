@@ -3,14 +3,9 @@
 // 1:1 Omega port of
 // `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/src/operations/calls/normalized_foreign/return_transport.rs`.
 
-public const MAX_RESULT_REGISTERS: u64 = 8u64;
 public const MAX_OPERANDS: u64 = 8u64;
 public const MAX_PROVENANCE_ITEMS: u64 = 4u64;
 public const MAX_IMPLICIT_REGS: u64 = 4u64;
-public const MAX_BLOCK_INSTRUCTIONS: u64 = 32u64;
-public const MAX_VIRTUAL_REGISTERS: u64 = 32u64;
-public const MAX_LOCAL_SLOTS: u64 = 16u64;
-public const MAX_MEMORY_ACCESSES: u64 = 16u64;
 
 public const INVOCATION_SITE_OPERATION: u8 = 1u8;
 public const INVOCATION_SITE_EXTERNAL_COMPLETION: u8 = 2u8;
@@ -195,41 +190,14 @@ public data SelectedNormalizedForeignCall [copy] {
     requires_floating_control_preservation: bool8;
 }
 
-public data SelectedFunctionContracts {
-    virtual_registers: [VirtualRegister; 32];
-    virtual_register_count: u64;
-    local_storage_slots: [LocalStorageSlot; 16];
-    local_storage_slot_count: u64;
-    memory_access_instructions: [u32; 16];
-    memory_access_count: u64;
-}
-
 public data SelectedBlockTerminator [copy] {
     kind: u8;
     completion_edge: u32;
     instruction: SelectedInstruction;
 }
 
-public data SelectedBlock {
-    instructions: [SelectedInstruction; 32];
-    instruction_count: u64;
-    terminator_kind: u8;
-    terminator_completion_edge: u32;
-    terminator_instruction: SelectedInstruction;
-}
-
 public const TRANSPORT_FLAG_VALID: u64 = 1u64;
 public const TRANSPORT_FLAG_HAS_RESTORE: u64 = 2u64;
-
-public data ReturnTransport [copy] {
-    valid: bool8;
-    call_position: u64;
-    has_restore_position: bool8;
-    restore_position: u64;
-    normalization_position: u64;
-    result_registers: [u32; 8];
-    result_register_count: u64;
-}
 
 public data ReturnTransportHeader [copy] {
     call_position: u64;
@@ -249,12 +217,6 @@ public data LookupU64 [copy] {
     value: u64;
 }
 
-data CopyCursorState [copy] {
-    cursor: u64;
-    result_registers: [u32; 8];
-    result_register_count: u64;
-}
-
 public machine transport_header_is_valid(
     header: ReturnTransportHeader
 ) -> bool8 {
@@ -265,12 +227,6 @@ public machine transport_header_has_restore(
     header: ReturnTransportHeader
 ) -> bool8 {
     (header.flags & TRANSPORT_FLAG_HAS_RESTORE) != 0u64
-}
-
-machine invalid_return_transport(
-) -> ReturnTransport {
-    mutable out: ReturnTransport;
-    out
 }
 
 machine invalid_return_transport_header(
@@ -360,66 +316,6 @@ machine contains_u32_4(
             true ->
                 match items[idx] == target {
                     true -> true,
-                    false -> loop (items, count, target, idx + 1u64)
-                }
-        }
-    }
-}
-
-machine contains_u32_8(
-    items: @[u32; 8],
-    count: u64,
-    target: u32
-) -> bool8 {
-    match count <= MAX_RESULT_REGISTERS {
-        false -> false,
-        true -> loop (items, count, target, 0u64)
-    }
-
-    machine loop(
-        items: @[u32; 8],
-        count: u64,
-        target: u32,
-        idx: u64
-    ) -> bool8
-        requires count <= MAX_RESULT_REGISTERS
-        requires idx <= count
-        terminates by count - idx {
-        match idx < count {
-            false -> false,
-            true ->
-                match items[idx] == target {
-                    true -> true,
-                    false -> loop (items, count, target, idx + 1u64)
-                }
-        }
-    }
-}
-
-machine find_u32_8(
-    items: @[u32; 8],
-    count: u64,
-    target: u32
-) -> LookupU64 {
-    match count <= MAX_RESULT_REGISTERS {
-        false -> LookupU64 { found: false, value: 0u64 },
-        true -> loop (items, count, target, 0u64)
-    }
-
-    machine loop(
-        items: @[u32; 8],
-        count: u64,
-        target: u32,
-        idx: u64
-    ) -> LookupU64
-        requires count <= MAX_RESULT_REGISTERS
-        requires idx <= count
-        terminates by count - idx {
-        match idx < count {
-            false -> LookupU64 { found: false, value: 0u64 },
-            true ->
-                match items[idx] == target {
-                    true -> LookupU64 { found: true, value: idx },
                     false -> loop (items, count, target, idx + 1u64)
                 }
         }
@@ -1156,33 +1052,6 @@ machine validate_indirect_destination_op_slice(
     }
 }
 
-machine validate_indirect_destination_slice(
-    virtual_registers: @[VirtualRegister],
-    local_storage_slots: @[LocalStorageSlot],
-    instructions: @[SelectedInstruction],
-    record: @SelectedNormalizedForeignCall,
-    call_position: u64
-) -> bool8 {
-    match call_position < instructions.length {
-        false -> false,
-        true -> {
-            let call_inst: @SelectedInstruction = @instructions[call_position];
-            match call_inst.operand_count >= 1u64 && call_inst.operand_count <= MAX_OPERANDS {
-                false -> false,
-                true ->
-                    validate_indirect_destination_op_slice(
-                        virtual_registers,
-                        local_storage_slots,
-                        instructions,
-                        call_inst.operands[call_inst.operand_count - 1u64],
-                        record,
-                        call_position
-                    )
-            }
-        }
-    }
-}
-
 machine copy_result_slice(
     virtual_registers: @[VirtualRegister],
     instruction: @SelectedInstruction,
@@ -1217,381 +1086,6 @@ machine copy_result_slice(
                     match origin_ok && in_val.scalar_type == out_val.scalar_type && in_val.class == out_val.class && in_val.definition_site == out_val.definition_site {
                         true -> LookupU32 { found: true, value: out_reg },
                         false -> LookupU32 { found: false, value: 0u32 }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine follow_copies_slice(
-    virtual_registers: @[VirtualRegister],
-    instructions: @[SelectedInstruction],
-    state: @mutable CopyCursorState
-) -> bool8 {
-    let start_cursor: u64 = state.cursor;
-    match start_cursor <= instructions.length && state.result_register_count <= MAX_RESULT_REGISTERS {
-        false -> false,
-        true ->
-            match state.result_register_count == 0u64 {
-                true -> true,
-                false -> step(virtual_registers, instructions, state, start_cursor)
-            }
-    }
-
-    machine step(
-        virtual_registers: @[VirtualRegister],
-        instructions: @[SelectedInstruction],
-        state: @mutable CopyCursorState,
-        cursor: u64
-    ) -> bool8
-        requires cursor <= instructions.length
-        requires state.result_register_count <= MAX_RESULT_REGISTERS
-        terminates by instructions.length - cursor {
-        match cursor < instructions.length {
-            false -> {
-                state.cursor = cursor;
-                true
-            },
-            true -> {
-                let inst: @SelectedInstruction = @instructions[cursor];
-                match inst.operand_count >= 1u64 {
-                    false -> {
-                        state.cursor = cursor;
-                        true
-                    },
-                    true -> {
-                        let frag: LookupU64 = find_u32_8(@state.result_registers, state.result_register_count, inst.operands[0u64].virtual_register);
-                        match frag.found && frag.value < state.result_register_count {
-                            false -> {
-                                state.cursor = cursor;
-                                true
-                            },
-                            true -> {
-                                let next: LookupU32 = copy_result_slice(virtual_registers, inst, state.result_registers[frag.value]);
-                                match next.found {
-                                    false -> {
-                                        state.cursor = cursor;
-                                        true
-                                    },
-                                    true ->
-                                        match contains_u32_8(@state.result_registers, state.result_register_count, next.value) {
-                                            true -> false,
-                                            false -> {
-                                                state.result_registers[frag.value] = next.value;
-                                                step(virtual_registers, instructions, state, cursor + 1u64)
-                                            }
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine collect_structural_registers_slice(
-    virtual_registers: @[VirtualRegister],
-    call: @SelectedInstruction,
-    placement: @ResultPlacement,
-    structural_place: u32,
-    state: @mutable CopyCursorState
-) -> bool8 {
-    let loc_count: u64 = placement.location_count;
-    match loc_count > 0u64 && loc_count <= MAX_RESULT_REGISTERS && call.operand_count <= MAX_OPERANDS && call.operand_count >= loc_count {
-        false -> false,
-        true -> {
-            let base: u64 = call.operand_count - loc_count;
-            state.result_register_count = 0u64;
-            loop (virtual_registers, call, placement, structural_place, base, loc_count, 0u64, state)
-        }
-    }
-
-    machine loop(
-        virtual_registers: @[VirtualRegister],
-        call: @SelectedInstruction,
-        placement: @ResultPlacement,
-        structural_place: u32,
-        base: u64,
-        loc_count: u64,
-        idx: u64,
-        state: @mutable CopyCursorState
-    ) -> bool8
-        requires loc_count <= MAX_RESULT_REGISTERS
-        requires idx <= loc_count
-        requires base <= MAX_OPERANDS
-        requires base + loc_count <= MAX_OPERANDS
-        requires state.result_register_count == idx
-        terminates by loc_count - idx {
-        match idx < loc_count {
-            false -> true,
-            true -> {
-                let loc: ValueLocation = placement.locations[idx];
-                let out_op: RegisterOperand = call.operands[base + idx];
-                let vreg_idx: u64 = out_op.virtual_register as u64;
-                match loc.kind == LOCATION_REGISTER && vreg_idx < virtual_registers.length {
-                    false -> false,
-                    true -> {
-                        let val: VirtualRegister = virtual_registers[vreg_idx];
-                        match out_op.access == ACCESS_DEF && val.origin.kind == ORIGIN_ABI_TRANSPORT && val.origin.instruction == call.id && val.origin.place == structural_place
-                                && val.origin.byte_offset == loc.value_byte_offset && !contains_u32_8(
-                                @state.result_registers,
-                                state.result_register_count,
-                                out_op.virtual_register
-                            ) {
-                            false -> false,
-                            true -> {
-                                state.result_registers[idx] = out_op.virtual_register;
-                                state.result_register_count = idx + 1u64;
-                                loop (virtual_registers, call, placement, structural_place, base, loc_count, idx + 1u64, state)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine resolve_slice(
-    virtual_registers: @[VirtualRegister],
-    local_storage_slots: @[LocalStorageSlot],
-    instructions: @[SelectedInstruction],
-    terminator: @SelectedBlockTerminator,
-    record: @SelectedNormalizedForeignCall
-) -> ReturnTransport {
-    let call_lookup: LookupU64 = find_unique_instruction_by_id_slice(instructions, record.instruction);
-    match call_lookup.found && call_lookup.value < instructions.length {
-        false -> invalid_return_transport(),
-        true -> {
-            let call_position: u64 = call_lookup.value;
-            let call: @SelectedInstruction = @instructions[call_position];
-            match record.invocation_site_kind == INVOCATION_SITE_EXTERNAL_COMPLETION {
-                true -> {
-                    let edge: u32 = record.invocation_site_edge;
-                    let term: @SelectedInstruction = @terminator.instruction;
-                    match record.result_kind == RESULT_KIND_UNIT && !record.has_result_placement && record.callback_count == 0u64 && terminator.kind == TERMINATOR_HOSTED_EXIT_PROCESS
-                            && terminator.completion_edge == edge && term.kind == KIND_CRASH && term.provenance.edge_count == 1u64 && term.provenance.edges[0u64] == edge
-                            && term.provenance.operation_count == 0u64 && term.provenance.value_count == 0u64 && term.provenance.obligation_count == 0u64
-                            && term.provenance.work_count == 0u64 && term.operand_count == 0u64 && call_position + 1u64 == instructions.length {
-                        false -> invalid_return_transport(),
-                        true -> {
-                            mutable out: ReturnTransport;
-                            out.valid = true;
-                            out.call_position = call_position;
-                            out.has_restore_position = false;
-                            out.restore_position = 0u64;
-                            out.normalization_position = call_position + 1u64;
-                            out.result_register_count = 0u64;
-                            out
-                        }
-                    }
-                },
-                false ->
-                    match record.invocation_site_kind == INVOCATION_SITE_OPERATION {
-                        false -> invalid_return_transport(),
-                        true -> resolve_operation_call_slice(virtual_registers, local_storage_slots, instructions, record, call_position, call)
-                    }
-            }
-        }
-    }
-}
-
-public machine resolve(
-    function: @SelectedFunctionContracts,
-    block: @SelectedBlock,
-    record: @SelectedNormalizedForeignCall
-) -> ReturnTransport {
-    match block.instruction_count <= MAX_BLOCK_INSTRUCTIONS && function.virtual_register_count <= MAX_VIRTUAL_REGISTERS && function.local_storage_slot_count <= MAX_LOCAL_SLOTS {
-        false -> invalid_return_transport(),
-        true -> {
-            let terminator: SelectedBlockTerminator = SelectedBlockTerminator {
-                kind: block.terminator_kind,
-                completion_edge: block.terminator_completion_edge,
-                instruction: block.terminator_instruction
-            };
-            resolve_slice(
-                @function.virtual_registers[0u64..function.virtual_register_count],
-                @function.local_storage_slots[0u64..function.local_storage_slot_count],
-                @block.instructions[0u64..block.instruction_count],
-                @terminator,
-                record
-            )
-        }
-    }
-}
-
-machine resolve_operation_call_slice(
-    virtual_registers: @[VirtualRegister],
-    local_storage_slots: @[LocalStorageSlot],
-    instructions: @[SelectedInstruction],
-    record: @SelectedNormalizedForeignCall,
-    call_position: u64,
-    call: @SelectedInstruction
-) -> ReturnTransport
-    requires call_position < instructions.length {
-    let operation: u32 = record.invocation_site_operation;
-    let indirect_scalar: bool8 = record.result_kind == RESULT_KIND_SCALAR && record.has_result_placement && record.result_placement.location_count == 1u64
-        && record.result_placement.locations[0u64].kind == LOCATION_INDIRECT;
-
-    mutable state: CopyCursorState;
-    state.cursor = call_position + 1u64;
-    state.result_register_count = 0u64;
-
-    let init_ok: bool8 = match indirect_scalar {
-        true -> validate_indirect_destination_slice(virtual_registers, local_storage_slots, instructions, record, call_position),
-        false ->
-            match record.result_kind == RESULT_KIND_SCALAR {
-                true ->
-                    match call.operand_count >= 1u64 && call.operand_count <= MAX_OPERANDS {
-                        false -> false,
-                        true -> {
-                            let output: RegisterOperand = call.operands[call.operand_count - 1u64];
-                            let vreg_idx: u64 = output.virtual_register as u64;
-                            match vreg_idx < virtual_registers.length {
-                                false -> false,
-                                true -> {
-                                    let val: VirtualRegister = virtual_registers[vreg_idx];
-                                    match output.access == ACCESS_DEF && val.scalar_type == record.scalar_type && val.origin.kind == ORIGIN_INSTRUCTION_RESULT
-                                            && val.origin.instruction == call.id && val.origin.source_value == record.scalar_source_value {
-                                        false -> false,
-                                        true -> {
-                                            state.result_registers[0u64] = output.virtual_register;
-                                            state.result_register_count = 1u64;
-                                            true
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                false ->
-                    match record.result_kind == RESULT_KIND_STRUCTURAL {
-                        true ->
-                            match record.has_result_placement {
-                                false -> false,
-                                true ->
-                                    match record.result_placement.location_count == 1u64 && record.result_placement.locations[0u64].kind == LOCATION_INDIRECT {
-                                        true -> true,
-                                        false ->
-                                            collect_structural_registers_slice(
-                                                virtual_registers,
-                                                call,
-                                                @record.result_placement,
-                                                record.structural_place,
-                                                @mutable state
-                                            )
-                                    }
-                            },
-                        false -> true
-                    }
-            }
-    };
-
-    match init_ok && follow_copies_slice(virtual_registers, instructions, @mutable state) {
-        false -> invalid_return_transport(),
-        true -> {
-            mutable has_restore: bool8 = false;
-            mutable restore_pos: u64 = 0u64;
-            let restore_ok: bool8 = match record.requires_floating_control_preservation {
-                false -> true,
-                true ->
-                    match state.cursor < instructions.length {
-                        false -> false,
-                        true -> {
-                            let restore: @SelectedInstruction = @instructions[state.cursor];
-                            match restore.kind == KIND_RESTORE_FLOATING_CONTROL && restore.slot.is_local && restore.slot.local_kind == LOCAL_SLOT_BOUNDARY
-                                    && restore.slot.operation == operation && restore.provenance.operation_count == 1u64 && restore.provenance.operations[0u64] == operation {
-                                false -> false,
-                                true -> {
-                                    has_restore = true;
-                                    restore_pos = state.cursor;
-                                    state.cursor = state.cursor + 1u64;
-                                    follow_copies_slice(virtual_registers, instructions, @mutable state)
-                                }
-                            }
-                        }
-                    }
-            };
-            match restore_ok {
-                false -> invalid_return_transport(),
-                true -> {
-                    let indirect_ok: bool8 = match indirect_scalar {
-                        false -> true,
-                        true ->
-                            match state.cursor < instructions.length {
-                                false -> false,
-                                true -> {
-                                    let addr_inst: @SelectedInstruction = @instructions[state.cursor];
-                                    let ptr: LookupU32 = result_buffer_address_slice(virtual_registers, addr_inst, operation, record.scalar_source_value);
-                                    state.cursor = state.cursor + 1u64;
-                                    match ptr.found && state.cursor < instructions.length {
-                                        false -> false,
-                                        true -> {
-                                            let load_inst: @SelectedInstruction = @instructions[state.cursor];
-                                            let expected_kind: u8 = match record.scalar_byte_size == 1u64 {
-                                                true -> KIND_LOAD8,
-                                                false ->
-                                                    match record.scalar_byte_size == 2u64 {
-                                                        true -> KIND_LOAD16,
-                                                        false ->
-                                                            match record.scalar_byte_size == 4u64 {
-                                                                true -> KIND_LOAD32,
-                                                                false ->
-                                                                    match record.scalar_byte_size == 8u64 {
-                                                                        true -> KIND_LOAD64,
-                                                                        false -> KIND_OTHER
-                                                                    }
-                                                            }
-                                                    }
-                                            };
-                                            match expected_kind != KIND_OTHER && load_inst.kind == expected_kind && load_inst.byte_offset == 0u32
-                                                    && load_inst.operand_count == 2u64 && state.result_register_count < MAX_RESULT_REGISTERS {
-                                                false -> false,
-                                                true -> {
-                                                    let in_op: RegisterOperand = load_inst.operands[0u64];
-                                                    let out_op: RegisterOperand = load_inst.operands[1u64];
-                                                    let out_idx: u64 = out_op.virtual_register as u64;
-                                                    match out_idx < virtual_registers.length {
-                                                        false -> false,
-                                                        true -> {
-                                                            let val: VirtualRegister = virtual_registers[out_idx];
-                                                            match in_op.virtual_register == ptr.value && in_op.access == ACCESS_USE && out_op.access == ACCESS_DEF
-                                                                    && load_inst.provenance.operation_count == 1u64 && load_inst.provenance.operations[0u64] == operation
-                                                                    && load_inst.provenance.value_count == 1u64 && load_inst.provenance.values[0u64] == record.scalar_source_value
-                                                                    && val.scalar_type == record.scalar_type && val.origin.kind == ORIGIN_INSTRUCTION_RESULT
-                                                                    && val.origin.instruction == load_inst.id && val.origin.source_value == record.scalar_source_value {
-                                                                false -> false,
-                                                                true -> {
-                                                                    state.result_registers[state.result_register_count] = out_op.virtual_register;
-                                                                    state.result_register_count = state.result_register_count + 1u64;
-                                                                    state.cursor = state.cursor + 1u64;
-                                                                    follow_copies_slice(virtual_registers, instructions, @mutable state)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    };
-                    match indirect_ok {
-                        false -> invalid_return_transport(),
-                        true ->
-                            ReturnTransport {
-                                valid: true,
-                                call_position: call_position,
-                                has_restore_position: has_restore,
-                                restore_position: restore_pos,
-                                normalization_position: state.cursor,
-                                result_registers: state.result_registers,
-                                result_register_count: state.result_register_count
-                            }
                     }
                 }
             }
@@ -2165,29 +1659,6 @@ public machine save_position_slice(
     }
 }
 
-public machine save_position(
-    function: @SelectedFunctionContracts,
-    block: @SelectedBlock,
-    record: @SelectedNormalizedForeignCall,
-    call_position: u64,
-    rows: @SpillRows
-) -> LookupU64 {
-    match block.instruction_count <= MAX_BLOCK_INSTRUCTIONS && function.virtual_register_count <= MAX_VIRTUAL_REGISTERS && function.local_storage_slot_count <= MAX_LOCAL_SLOTS
-            && function.memory_access_count <= MAX_MEMORY_ACCESSES {
-        false -> LookupU64 { found: false, value: 0u64 },
-        true ->
-            save_position_slice(
-                @function.virtual_registers[0u64..function.virtual_register_count],
-                @function.local_storage_slots[0u64..function.local_storage_slot_count],
-                @function.memory_access_instructions[0u64..function.memory_access_count],
-                @block.instructions[0u64..block.instruction_count],
-                record,
-                call_position,
-                rows
-            )
-    }
-}
-
 public machine reloads_argument_slice(
     virtual_registers: @[VirtualRegister],
     local_storage_slots: @[LocalStorageSlot],
@@ -2224,30 +1695,5 @@ public machine reloads_argument_slice(
                 }
             }
         }
-    }
-}
-
-public machine reloads_argument(
-    function: @SelectedFunctionContracts,
-    block: @SelectedBlock,
-    position: u64,
-    rows: @SpillRows,
-    source: u32,
-    scalar_type: u8
-) -> bool8 {
-    match block.instruction_count <= MAX_BLOCK_INSTRUCTIONS && function.virtual_register_count <= MAX_VIRTUAL_REGISTERS && function.local_storage_slot_count <= MAX_LOCAL_SLOTS
-            && function.memory_access_count <= MAX_MEMORY_ACCESSES {
-        false -> false,
-        true ->
-            reloads_argument_slice(
-                @function.virtual_registers[0u64..function.virtual_register_count],
-                @function.local_storage_slots[0u64..function.local_storage_slot_count],
-                @function.memory_access_instructions[0u64..function.memory_access_count],
-                @block.instructions[0u64..block.instruction_count],
-                position,
-                rows,
-                source,
-                scalar_type
-            )
     }
 }
