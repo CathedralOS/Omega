@@ -112,7 +112,7 @@ public machine verify_cycle_invariant_const(
                 };
                 clear_members(members, selected, count, pos + 1u64, end_pos)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -133,7 +133,7 @@ public machine verify_cycle_invariant_const(
                     true -> all_selected(members, selected, count, pos + 1u64, end_pos)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -263,7 +263,7 @@ public machine verify_cycle_invariant_const(
                         }
                 }
             },
-            _ -> stack_len
+            false -> stack_len
         }
     }
 
@@ -342,7 +342,7 @@ public machine verify_cycle_invariant_const(
                     }
                 }
             },
-            _ -> {
+            false -> {
                 stack_len == 0u64
             }
         }

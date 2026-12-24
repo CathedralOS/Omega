@@ -139,7 +139,7 @@ public machine build_reverse_csr(
                 buf[i] = 0u32;
                 zero_offsets(buf, i + 1u64, limit)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -171,7 +171,7 @@ public machine build_reverse_csr(
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -195,7 +195,7 @@ public machine build_reverse_csr(
                 };
                 prefix_sum(count, caller_offsets, next_slot, m + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -231,7 +231,7 @@ public machine build_reverse_csr(
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -264,7 +264,7 @@ public machine build_reverse_csr(
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -351,7 +351,7 @@ public machine discover_components(
                 machine_components[i] = INVALID_COMPONENT;
                 init_buffers(visited, machine_components, i + 1u64, count)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -448,7 +448,7 @@ public machine discover_components(
                     }
                 }
             },
-            _ -> fin_len
+            false -> fin_len
         }
     }
 
@@ -481,7 +481,7 @@ public machine discover_components(
                         pass1_roots(count, edge_count, call_offsets, call_callees, visited, finished, dfs_stack, root + 1u64, next_fin)
                     }
                 },
-            _ -> fin_len
+            false -> fin_len
         }
     }
 
@@ -513,7 +513,7 @@ public machine discover_components(
                     false -> pass2_push_callers(count, edge_count, comp_id, callers, machine_components, work_stack, edge + 1u64, end_edge, stack_len)
                 }
             },
-            _ -> stack_len
+            false -> stack_len
         }
     }
 
@@ -556,7 +556,7 @@ public machine discover_components(
                     }
                 }
             },
-            _ -> size
+            false -> size
         }
     }
 
@@ -641,7 +641,7 @@ public machine discover_components(
                         )
                 }
             },
-            _ -> comp_count
+            false -> comp_count
         }
     }
 
@@ -658,7 +658,7 @@ public machine discover_components(
                 scratch_slots[comp] = components[comp].member_start;
                 init_scatter_slots(components, scratch_slots, comp + 1u64, comp_count)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -676,7 +676,7 @@ public machine discover_components(
                     true -> true,
                     false -> has_self_edge(node_id, site + 1u64, end_site, call_callees)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -752,7 +752,7 @@ public machine discover_components(
                     comp_count
                 )
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -931,7 +931,7 @@ public machine unranked_cycle_member(
                     false -> find_next_edge(count, comp_count, current_comp, call_callees, machine_components, components, site + 1u64, end_site)
                 }
             },
-            _ -> comp_count
+            false -> comp_count
         }
     }
 
@@ -985,7 +985,7 @@ public machine unranked_cycle_member(
                         )
                 }
             },
-            _ -> comp_count
+            false -> comp_count
         }
     }
 
@@ -1042,7 +1042,7 @@ public machine unranked_cycle_member(
                                     next_comp,
                                     budget - 1u64
                                 ),
-                            _ -> INVALID_COMPONENT
+                            false -> INVALID_COMPONENT
                         }
                     }
                 }

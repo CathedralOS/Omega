@@ -8,22 +8,22 @@ use terminal_check_tables::values::ValueOrigin;
 use terminal_check_tables::{Checked, ExactPlaceId, ProgramPoint};
 use terminal_psi::{OperationKind, Terminator};
 
-use super::Lowering;
-use super::places::Step;
 use crate::body::Qualification;
+use crate::lower::Lowering;
+use crate::lower::places::Step;
 use crate::{SourceOrigin, Unpositioned};
 
 // Watermarks captured before branching: only roots and index selectors that
 // existed before the split dominate all arrivals, and `writes` detects whether
 // any arm mutated storage.
-pub(super) struct BeforeArms {
+pub(in crate::lower) struct BeforeArms {
     roots: usize,
     values: usize,
     writes: usize,
 }
 
 impl BeforeArms {
-    pub(super) fn capture(lowering: &Lowering<'_>) -> Self {
+    pub(in crate::lower) fn capture(lowering: &Lowering<'_>) -> Self {
         Self {
             roots: lowering.roots.len(),
             values: lowering.tables.values.len(),
@@ -32,7 +32,7 @@ impl BeforeArms {
     }
 }
 
-pub(super) struct JoinReads {
+pub(in crate::lower) struct JoinReads {
     block: BlockId,         // Join block that receives the synthesized scalar parameters.
     before: BeforeArms,     // Pre-branch watermarks for dominance and write-detection checks.
     arrivals: Vec<BlockId>, // Arriving arm blocks (or their split observation blocks once `split` is true).
@@ -40,7 +40,7 @@ pub(super) struct JoinReads {
 }
 
 impl JoinReads {
-    pub(super) fn new(
+    pub(in crate::lower) fn new(
         block: BlockId,
         before: BeforeArms,
         writes_after: usize,
@@ -56,7 +56,7 @@ impl JoinReads {
 }
 
 impl Lowering<'_> {
-    pub(super) fn incoming_read(
+    pub(in crate::lower) fn incoming_read(
         &mut self,
         root: PlaceId,
         mut leaf: ExactPlaceId,

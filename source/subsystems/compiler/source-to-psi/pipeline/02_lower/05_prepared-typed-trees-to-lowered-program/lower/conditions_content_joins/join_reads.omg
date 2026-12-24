@@ -1,5 +1,5 @@
 // Stage 05 join-point storage reads across diverging branch writes.
-// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/join_reads.rs
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/frame_types_and_join_reads/join_reads.rs
 
 public data BeforeArms [copy] {
     roots: u64;

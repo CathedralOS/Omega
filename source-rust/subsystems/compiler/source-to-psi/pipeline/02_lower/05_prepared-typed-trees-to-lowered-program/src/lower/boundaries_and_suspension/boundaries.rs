@@ -5,23 +5,29 @@ use semantic_vocabulary::{BoundaryCompletion, BoundaryMachineId, InvocationSite}
 use terminal_check_tables::Checked;
 use terminal_psi::Terminator;
 
-use super::Lowering;
-use super::calls::{Arguments, EvaluatedCallTarget};
+use crate::lower::Lowering;
+use crate::lower::calls::{Arguments, EvaluatedCallTarget};
 use crate::{Outcome, Signature, SourceOrigin};
 
 impl Lowering<'_> {
-    pub(super) fn boundary_signature(&self, boundary: BoundaryMachineId) -> Checked<Signature> {
+    pub(in crate::lower) fn boundary_signature(
+        &self,
+        boundary: BoundaryMachineId,
+    ) -> Checked<Signature> {
         self.boundaries
             .signature(boundary)
             .cloned()
             .ok_or_else(|| self.internal("boundary call has no retained signature"))
     }
-    pub(super) fn boundary_outcome(&self, boundary: BoundaryMachineId) -> Checked<Outcome> {
+    pub(in crate::lower) fn boundary_outcome(
+        &self,
+        boundary: BoundaryMachineId,
+    ) -> Checked<Outcome> {
         self.boundaries
             .outcome(boundary)
             .ok_or_else(|| self.internal("boundary call has no retained completion contract"))
     }
-    pub(super) fn invoke_boundary_no_normal(
+    pub(in crate::lower) fn invoke_boundary_no_normal(
         &mut self,
         boundary: BoundaryMachineId,
         arguments: Arguments,

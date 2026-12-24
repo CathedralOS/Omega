@@ -1,5 +1,5 @@
 // Stage 05 single-pass suspension crossing publication with lazy callable-value resolution.
-// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/suspension.rs
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/boundaries_and_suspension/suspension.rs
 
 public data OpSpec [copy] {
     operation_id: u64;

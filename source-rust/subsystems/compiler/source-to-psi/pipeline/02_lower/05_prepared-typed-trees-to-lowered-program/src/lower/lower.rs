@@ -38,7 +38,17 @@
 // `apply_machine_qualifications` merges per-machine coercions and structural
 // changes back into the shared catalog afterwards in deterministic machine order.
 
-mod boundaries;
+// Directory map (mirrors `source/.../05_prepared-typed-trees-to-lowered-program/lower/`):
+// - `boundaries_and_suspension/`: boundary calls (`boundaries`), package uses (`packages`),
+//   and suspension lowering (`suspension`).
+// - `control/`: control-flow and assembly-graph lowering.
+// - `frame_types_and_join_reads/`: content equations (`content_equations`), erased fields
+//   (`erased_fields`), index slots (`index_slots`), and join reads (`join_reads`).
+// - `machine_order_and_ranking/`: machine order (`machine_order`) and termination ranking
+//   (`ranking`).
+// - `places/` + `places.rs`: structural places, paths, contents, declarations, and writes.
+// - root: `lower.rs` (entry point), `calls.rs`, `operations.rs`, and `operational.rs`.
+
 // Propagate a non-returning path without treating it as an error.
 macro_rules! continuing {
     ($evaluation:expr) => {
@@ -51,21 +61,22 @@ macro_rules! continuing {
     };
 }
 
+mod boundaries_and_suspension;
 mod calls;
 pub(crate) use calls::publish_write_frames;
-mod content_equations;
 #[path = "control/control.rs"]
 mod control;
-mod erased_fields;
-pub(crate) mod index_slots;
-mod join_reads;
-pub(crate) mod machine_order;
+mod frame_types_and_join_reads;
+mod machine_order_and_ranking;
 pub(crate) mod operational;
 mod operations;
-mod packages;
 pub(crate) mod places;
-mod ranking;
-pub(crate) mod suspension;
+
+use boundaries_and_suspension::packages;
+pub(crate) use boundaries_and_suspension::suspension;
+pub(crate) use frame_types_and_join_reads::index_slots;
+use frame_types_and_join_reads::{erased_fields, join_reads};
+pub(crate) use machine_order_and_ranking::machine_order;
 
 use arena::IdTable;
 use semantic_vocabulary::{

@@ -1,5 +1,5 @@
 // Stage 05 no-normal external-completion boundary calls.
-// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/boundaries.rs
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/boundaries_and_suspension/boundaries.rs
 // borrowing signature requires_len directly without cloning Signature.
 // BoundaryCompletion kind: 0 = Normal, 1 = External(external_kind)
 public data BoundaryContractRow [copy] {

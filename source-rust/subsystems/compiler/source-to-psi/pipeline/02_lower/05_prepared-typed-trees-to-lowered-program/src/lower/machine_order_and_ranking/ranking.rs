@@ -2,9 +2,9 @@
 // checks, and cyclic SCC rank obligations; the checker independently validates
 // types, descriptor bindings, comparisons, and cycle coverage.
 
-use super::places::Bound;
-use super::{Lowering, Value};
 use crate::body::{Expression, ExpressionKind, RankRange, Signature, Strict, ValueType};
+use crate::lower::places::Bound;
+use crate::lower::{Lowering, Value};
 use crate::{SourceOrigin, Unpositioned, Unserved, refuse};
 use arena::IdTable;
 use semantic_vocabulary::{BlockId, MachineId, OperationId, ScalarType, ValueId};
@@ -25,16 +25,16 @@ enum Input {
 }
 
 impl Lowering<'_> {
-    pub(super) fn inherit_ranking(&mut self, block: BlockId) {
+    pub(in crate::lower) fn inherit_ranking(&mut self, block: BlockId) {
         let inserted = self.block_ranks.push(self.active_rank.clone());
         debug_assert_eq!(block, inserted);
     }
 
-    pub(super) fn enter_ranking(&mut self, block: BlockId) {
+    pub(in crate::lower) fn enter_ranking(&mut self, block: BlockId) {
         self.active_rank = self.block_ranks.get(block).cloned().flatten();
     }
 
-    pub(super) fn begin_ranking(&mut self, member: MachineId) -> Checked<()> {
+    pub(in crate::lower) fn begin_ranking(&mut self, member: MachineId) -> Checked<()> {
         self.member_rank_bounds.clear();
         let signature = self.member_signature(member)?;
         let Some(ranking) = &signature.ranking else {
@@ -129,7 +129,7 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    pub(super) fn successor_ranking(
+    pub(in crate::lower) fn successor_ranking(
         &mut self,
         member: MachineId,
         scalars: &[ValueId],
@@ -166,7 +166,7 @@ impl Lowering<'_> {
     /// A ranked non-tail recursive call during compile-time evaluation must
     /// strictly decrease its measure and preserve any fixed `IncreasingTo`
     /// bound before the call runs.
-    pub(super) fn check_non_tail_rank(
+    pub(in crate::lower) fn check_non_tail_rank(
         &mut self,
         callee: MachineId,
         scalars: &[ValueId],
@@ -669,7 +669,7 @@ impl Lowering<'_> {
                 let before = self.here()?;
                 let requirements = self.invocation(
                     semantic_vocabulary::InvocationSite::Operation(operation),
-                    super::calls::EvaluatedCallTarget::Machine(callee),
+                    crate::lower::calls::EvaluatedCallTarget::Machine(callee),
                     *required_contract,
                     callee_signature.requires.len(),
                     &actuals,
@@ -738,7 +738,7 @@ impl Lowering<'_> {
 
     /// A ranked `asm machine` block observes its rank register's value on
     /// entry, which is the block parameter every incoming edge binds.
-    pub(super) fn rank_assembly_block(
+    pub(in crate::lower) fn rank_assembly_block(
         &mut self,
         block: BlockId,
         rank: TerminalIntegerRankValue,
@@ -751,7 +751,7 @@ impl Lowering<'_> {
     /// An edge into a ranked `asm machine` block passes the register's
     /// current value as the target's rank. A loop's backedge must make it
     /// strictly smaller (assembly.md, "Contracts and clobbers").
-    pub(super) fn rank_assembly_transfer(
+    pub(in crate::lower) fn rank_assembly_transfer(
         &mut self,
         target: BlockId,
         rank: TerminalIntegerRankValue,
@@ -762,7 +762,10 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    pub(super) fn publish_rankings(&mut self, machine: &mut TerminalMachine) -> Checked<()> {
+    pub(in crate::lower) fn publish_rankings(
+        &mut self,
+        machine: &mut TerminalMachine,
+    ) -> Checked<()> {
         if self.block_ranks.values().all(Option::is_none) {
             return Ok(());
         }
