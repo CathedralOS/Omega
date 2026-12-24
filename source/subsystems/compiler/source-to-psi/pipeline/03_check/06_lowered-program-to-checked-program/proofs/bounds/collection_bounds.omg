@@ -158,6 +158,223 @@ machine branch_window_upper_bound(
     }
 }
 
+machine same_window_atom(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    left: u32,
+    right: u32
+) -> bool8 {
+    let a: u64 = left as u64;
+    let b: u64 = right as u64;
+    transition {
+        a == 0u64 || b == 0u64 || a > program.insts.length || b > program.insts.length -> false,
+        same_window_endpoint(program, facts, history, left, right, 8u64) -> true,
+        _ -> {
+            let x: |ir|::LoweredInst = program.insts[a - 1u64];
+            let y: |ir|::LoweredInst = program.insts[b - 1u64];
+            (x.op == |ir|::OP_CONST_UINT || x.op == |ir|::OP_CONST_INT) && x.op == y.op && x.type_id == y.type_id && x.imm_u64 == y.imm_u64
+        }
+    }
+}
+
+machine same_window_expr(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    left: u32,
+    right: u32
+) -> bool8 {
+    let a: u64 = left as u64;
+    let b: u64 = right as u64;
+    transition {
+        a == 0u64 || b == 0u64 || a > program.insts.length || b > program.insts.length -> false,
+        same_window_atom(program, facts, history, left, right) -> true,
+        _ -> {
+            let x: |ir|::LoweredInst = program.insts[a - 1u64];
+            let y: |ir|::LoweredInst = program.insts[b - 1u64];
+            (x.op == |ir|::OP_SUB || x.op == |ir|::OP_ADD) && x.op == y.op && x.type_id == y.type_id && x.imm_u64 == y.imm_u64 && same_window_atom(
+                program,
+                facts,
+                history,
+                x.arg_a,
+                y.arg_a
+            ) && same_window_atom(program, facts, history, x.arg_b, y.arg_b)
+        }
+    }
+}
+
+machine nonwrapping_u64_sub_minuend(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    value: u32
+) -> u32 {
+    let slot: u64 = (value as u64) -| 1u64;
+    transition value == 0u32 || slot >= program.insts.length {
+        true -> 0u32,
+        false -> {
+            let inst: |ir|::LoweredInst = program.insts[slot];
+            let ok: bool8 = inst.op == |ir|::OP_SUB && inst.type_id == |types|::TYPE_U64 && (inst.imm_u64 == 2u64 || ((inst.imm_u64 == 0u64 || inst.imm_u64 == 3u64)
+                && slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot]));
+            match ok {
+                true -> inst.arg_a,
+                false -> 0u32
+            }
+        }
+    }
+}
+
+machine side_stop_at_most_length(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    stop_val: u32,
+    minuend: u32,
+    collection_val: u32,
+    collection_local: u32,
+    lhs_val: u32,
+    rhs_val: u32,
+    ord: |bounds|::Order
+) -> bool8 {
+    let rhs_init: u32 = |bounds|::unique_immutable_init(program, rhs_val);
+    let rhs_slot: u64 = (rhs_init as u64) -| 1u64;
+    let rhs_is_len: bool8 = !ord.greater && (ord.less || ord.equal) && rhs_init != 0u32 && rhs_slot < program.insts.length && program.insts[rhs_slot].op == |ir|::OP_COLLECTION_LENGTH
+        && program.insts[rhs_slot].type_id == |types|::TYPE_U64 && ((collection_local != 0u32 && |bounds|::stable_collection_local(
+        program,
+        facts,
+        program.insts[rhs_slot].arg_a
+    ) == collection_local) || same_window_endpoint(program, facts, history, program.insts[rhs_slot].arg_a, collection_val, 8u64));
+    rhs_is_len && (same_window_expr(program, facts, history, lhs_val, stop_val) || (minuend != 0u32 && same_window_expr(
+        program,
+        facts,
+        history,
+        lhs_val,
+        minuend
+    )))
+}
+
+machine branch_stop_at_most_length(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    stop_val: u32,
+    collection_val: u32,
+    collection_local: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    slot: u64
+) -> bool8
+    requires slot <= branches.length
+    terminates by branches.length - slot {
+    transition slot < branches.length && (slot < positive.limit || slot < negative.limit) && stop_val != 0u32 {
+        false -> false,
+        true -> {
+            let yes: bool8 = |bounds|::has_block(positive, slot);
+            let no: bool8 = |bounds|::has_block(negative, slot);
+            let b: |bounds|::Branch = branches[slot];
+            let minuend: u32 = nonwrapping_u64_sub_minuend(program, verdict, stop_val);
+            let ok: bool8 = yes != no && (side_stop_at_most_length(
+                program,
+                facts,
+                history,
+                stop_val,
+                minuend,
+                collection_val,
+                collection_local,
+                b.left_value,
+                b.right_value,
+                |bounds|::order(b.op, yes, true)
+            ) || side_stop_at_most_length(
+                program,
+                facts,
+                history,
+                stop_val,
+                minuend,
+                collection_val,
+                collection_local,
+                b.right_value,
+                b.left_value,
+                |bounds|::order(b.op, yes, false)
+            ));
+            transition ok {
+                true -> true,
+                false ->
+                    branch_stop_at_most_length(
+                        program,
+                        facts,
+                        history,
+                        verdict,
+                        stop_val,
+                        collection_val,
+                        collection_local,
+                        branches,
+                        positive,
+                        negative,
+                        slot + 1u64
+                    )
+            }
+        }
+    }
+}
+
+machine side_start_at_most_stop(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    start_val: u32,
+    stop_val: u32,
+    lhs_val: u32,
+    rhs_val: u32,
+    ord: |bounds|::Order
+) -> bool8 {
+    !ord.greater && (ord.less || ord.equal) && same_window_expr(program, facts, history, lhs_val, start_val) && same_window_expr(
+        program,
+        facts,
+        history,
+        rhs_val,
+        stop_val
+    )
+}
+
+machine branch_start_at_most_stop(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    start_val: u32,
+    stop_val: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    slot: u64
+) -> bool8
+    requires slot <= branches.length
+    terminates by branches.length - slot {
+    transition slot < branches.length && (slot < positive.limit || slot < negative.limit) && start_val != 0u32 && stop_val != 0u32 {
+        false -> false,
+        true -> {
+            let yes: bool8 = |bounds|::has_block(positive, slot);
+            let no: bool8 = |bounds|::has_block(negative, slot);
+            let b: |bounds|::Branch = branches[slot];
+            let ok: bool8 = yes != no && (side_start_at_most_stop(
+                program,
+                facts,
+                history,
+                start_val,
+                stop_val,
+                b.left_value,
+                b.right_value,
+                |bounds|::order(b.op, yes, true)
+            ) || side_start_at_most_stop(program, facts, history, start_val, stop_val, b.right_value, b.left_value, |bounds|::order(b.op, yes, false)));
+            transition ok {
+                true -> true,
+                false -> branch_start_at_most_stop(program, facts, history, start_val, stop_val, branches, positive, negative, slot + 1u64)
+            }
+        }
+    }
+}
+
 public machine window(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -278,7 +495,19 @@ public machine window(
         branches,
         positive,
         negative
-    ) || |projection_order|::at_most(program, history, stop_unwrapped as u32, instruction.arg_a, true, branches, positive, negative);
+    ) || |projection_order|::at_most(program, history, stop_unwrapped as u32, instruction.arg_a, true, branches, positive, negative) || branch_stop_at_most_length(
+        program,
+        facts,
+        history,
+        verdict,
+        stop_unwrapped as u32,
+        instruction.arg_a,
+        length.local,
+        branches,
+        positive,
+        negative,
+        0u64
+    );
     // For an exact sum, removing the very same start leaves the
     // other addend as the size. Keep the full projection identity.
     let sum_delta: u32 = match stop_is_sum && instruction.arg_b != 0 {
@@ -341,7 +570,7 @@ public machine window(
                 branches,
                 positive,
                 negative
-            );
+            ) || branch_start_at_most_stop(program, facts, history, instruction.arg_b, stop_unwrapped as u32, branches, positive, negative, 0u64);
             match !proven || minimum > maximum {
                 true -> |checks|::Interval { .. },
                 false -> |checks|::unsigned_interval(minimum, maximum)
