@@ -237,31 +237,118 @@ machine order(
     }
 }
 
-machine insert(
-    names: @mutable Names,
+machine contains_span(
+    bytes: @[u8],
+    spans: @[|records|::ByteSpan],
     item: |records|::ByteSpan,
     index: u64
 ) -> bool8
-    requires index <= 512
-    terminates by 512 - index {
+    requires index <= spans.length
+    terminates by spans.length - index {
     transition {
-        index > names.count || index >= names.spans.length -> false,
-        index == names.count -> {
-            names.spans[index] = item;
-            names.count = index + 1;
-            true
-        },
-        _ -> {
-            let current: |records|::ByteSpan = names.spans[index];
-            transition order(@names.bytes[..], item, current) {
-                0 -> {
-                    names.spans[index] = item;
-                    insert(names, current, index + 1)
-                },
-                1 -> true,
-                2 -> insert(names, item, index + 1),
-                _ -> false
+        index == spans.length -> false,
+        order(bytes, item, spans[index]) == 1 -> true,
+        _ -> contains_span(bytes, spans, item, index + 1)
+    }
+}
+
+machine span_less(
+    bytes: @[u8],
+    spans: @[|records|::ByteSpan],
+    left: u64,
+    right: u64
+) -> bool8 {
+    match left < spans.length && right < spans.length {
+        false -> false,
+        true -> order(bytes, spans[left], spans[right]) == 0
+    }
+}
+
+machine sift_down_spans(
+    bytes: @[u8],
+    spans: @mutable [|records|::ByteSpan],
+    heap_len: u64,
+    root: u64,
+    steps_left: u64
+)
+    requires heap_len <= spans.length
+    requires root < heap_len
+    terminates by steps_left {
+    match steps_left == 0 {
+        true -> {},
+        false -> {
+            let left: u64 = (root +| root) +| 1;
+            match left >= heap_len {
+                true -> {},
+                false -> {
+                    let right: u64 = left +| 1;
+                    let best: u64 = match right < heap_len && span_less(bytes, @spans[..], left, right) {
+                        true -> right,
+                        false -> left
+                    };
+                    match span_less(bytes, @spans[..], root, best) {
+                        false -> {},
+                        true -> {
+                            let tmp: |records|::ByteSpan = spans[root];
+                            spans[root] = spans[best];
+                            spans[best] = tmp;
+                            sift_down_spans(bytes, spans, heap_len, best, steps_left - 1)
+                        }
+                    }
+                }
             }
+        }
+    }
+}
+
+machine heapify_spans_loop(
+    bytes: @[u8],
+    spans: @mutable [|records|::ByteSpan],
+    heap_len: u64,
+    rem: u64
+)
+    requires heap_len <= spans.length
+    requires rem <= heap_len
+    terminates by rem {
+    match rem == 0 {
+        true -> {},
+        false -> {
+            let idx: u64 = rem - 1;
+            sift_down_spans(bytes, spans, heap_len, idx, heap_len);
+            heapify_spans_loop(bytes, spans, heap_len, idx)
+        }
+    }
+}
+
+machine heapsort_spans_extract_loop(
+    bytes: @[u8],
+    spans: @mutable [|records|::ByteSpan],
+    end: u64
+)
+    requires end <= spans.length
+    terminates by end {
+    match end <= 1 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1;
+            let top: |records|::ByteSpan = spans[0];
+            spans[0] = spans[last];
+            spans[last] = top;
+            sift_down_spans(bytes, spans, last, 0, last);
+            heapsort_spans_extract_loop(bytes, spans, last)
+        }
+    }
+}
+
+machine sort_names(
+    names: @mutable Names
+) {
+    let count: u64 = names.count;
+    transition count > 1 && count <= names.spans.length {
+        false -> {},
+        true -> {
+            heapify_spans_loop(@names.bytes[..], @mutable names.spans[..count], count, count / 2);
+            heapsort_spans_extract_loop(@names.bytes[..], @mutable names.spans[..count], count)
         }
     }
 }
@@ -288,10 +375,18 @@ machine collect(
             false,
         _ -> {
             let length: u64 = names.writer.length;
+            let item: |records|::ByteSpan = |records|::ByteSpan { start: start, len: length -| start };
+            let count: u64 = names.count;
             transition {
-                start >= length || length > names.bytes.length -> false,
-                !insert(names, |records|::ByteSpan { start: start, len: length - start }, 0) -> false,
-                _ -> collect(file, source, product, table, generation, carrier, qualified, index + 1, end, names)
+                start >= length || length > names.bytes.length || count > names.spans.length -> false,
+                count < names.spans.length -> {
+                    names.spans[count] = item;
+                    names.count = count + 1;
+                    collect(file, source, product, table, generation, carrier, qualified, index + 1, end, names)
+                },
+                contains_span(@names.bytes[..], @names.spans[..count], item, 0) ->
+                    collect(file, source, product, table, generation, carrier, qualified, index + 1, end, names),
+                _ -> false
             }
         }
     }
@@ -311,7 +406,9 @@ machine write(
         index >= names.spans.length -> false,
         _ -> {
             let item: |records|::ByteSpan = names.spans[index];
+            let dup: bool8 = index > 0 && order(@names.bytes[..], names.spans[index - 1], item) == 1;
             transition {
+                dup -> write(names, output, writer, index + 1),
                 item.start > names.bytes.length || item.len > names.bytes.length - item.start -> false,
                 _ -> {
                     |encoding|::append(output, writer, ",declared-domain(");
@@ -345,6 +442,9 @@ public machine append(
         generation == 0 || span.start.generation != generation || span.start.arena_index == 0 || span.count == 0 -> false,
         end > table.constraint_count || end > table.constraints.length -> false,
         !collect(file, source, product, table, generation, carrier, qualified, base, end, @mutable names) -> false,
-        _ -> write(@names, output, writer, 0)
+        _ -> {
+            sort_names(@mutable names);
+            write(@names, output, writer, 0)
+        }
     }
 }
