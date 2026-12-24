@@ -104,8 +104,9 @@ pub(crate) fn optimize_program_loops(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
     contracts: Option<&SelectedProgramContracts>,
-) -> usize {
+) -> (usize, Vec<semantic_vocabulary::MachineId>) {
     let mut total_widened = 0usize;
+    let mut changed = Vec::new();
     let is_x86_64 = environment.target().architecture == Architecture::X86_64;
     let allow_runtime_versioning = is_x86_64
         && matches!(
@@ -133,6 +134,7 @@ pub(crate) fn optimize_program_loops(
         if is_checked_assembly {
             continue;
         }
+        let mut function_rewritten = 0usize;
         let structural = function.contracts.structural.clone();
         if is_x86_64
             && let Some(machines) = &mut machines
@@ -145,13 +147,17 @@ pub(crate) fn optimize_program_loops(
                 machine,
                 allow_runtime_versioning,
             );
-            total_widened += report.widened_loops;
+            function_rewritten += report.widened_loops;
         }
         let scalar_report =
             scalar_loop::optimize_function_scalar_loops(function, structural.as_ref(), environment);
-        total_widened += scalar_report.total_rewritten();
+        function_rewritten += scalar_report.total_rewritten();
+        if function_rewritten > 0 {
+            changed.push(function.machine);
+            total_widened += function_rewritten;
+        }
     }
-    total_widened
+    (total_widened, changed)
 }
 
 /// Analyze and widen qualifying counted 128- or 256-bit loops in a single function
