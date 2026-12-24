@@ -202,8 +202,9 @@ public machine check_array_reads(
                 && operation.runtime_index.extent != 0;
             let array_write: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
             let field_store: bool8 = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
+            let predicate: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE;
             let read: bool8 = slice || view || view_write || view_copy || view_replace || array_replace || measure || observation || array_write
-                || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+                || predicate || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
             let output: u64 = match operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY {
                 true -> place,
                 false -> operation.record_result.place
@@ -270,6 +271,11 @@ public machine check_array_reads(
                     let carrier: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.value);
                     ops[index].runtime_index.carrier = carrier;
                     |scalar|::fixed_integer(carrier) && carrier.width <= 64 && runtime.obligation != 0
+                },
+                predicate -> {
+                    let length: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.measurement);
+                    let source: u64 = |crash_guards|::producer(ops, index, runtime.measurement);
+                    |scalar|::same_type(length, |scalar|::unsigned_type(64)) && is_view_measurement(ops, source, place)
                 },
                 operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || slice || view_write -> {
                     let carrier: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.value);

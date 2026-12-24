@@ -625,6 +625,84 @@ machine encode_x86_64_instruction(
                 }
             }
         },
+        op == |machine_forms|::OP_SCAN_BYTE_SEQUENCE -> {
+            transition {
+                dst >= 16u8 || lhs >= 16u8 || rhs >= 16u8 || dst == 4u8 || lhs == 10u8 || lhs == 11u8 || rhs == 10u8 || rhs == 11u8 || dst == 10u8 || dst == 11u8 ->
+                    |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                inst.auxiliary_kind > 3u8 ->
+                    |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                _ -> {
+                    let aliased: bool8 = dst == lhs || dst == rhs;
+                    let tmp: u8 = match {
+                        !aliased -> dst,
+                        lhs != 12u8 && rhs != 12u8 && dst != 12u8 -> 12u8,
+                        lhs != 13u8 && rhs != 13u8 && dst != 13u8 -> 13u8,
+                        lhs != 14u8 && rhs != 14u8 && dst != 14u8 -> 14u8,
+                        _ -> 15u8
+                    };
+                    let start: u64 = match aliased {
+                        true -> {
+                            let push_seq: [u8; 2] = [65u8, 84u8 + (tmp - 12u8)];
+                            |text|::append_text_slice(@push_seq[..], 2u64, cursor.text_len, text_store)
+                        },
+                        false -> cursor.text_len
+                    };
+                    mutable scan_buf: [u8; 1024];
+                    let encoded: |x86_selected|::AppendResult = |x86_blf|::encode_scan_byte_sequence(
+                        inst.auxiliary_kind,
+                        lhs,
+                        rhs,
+                        10u8,
+                        11u8,
+                        tmp,
+                        @mutable scan_buf[..]
+                    );
+                    let after_scan: u64 = match encoded.ok && start <= |text|::REL32_SPAN && encoded.next_len <= scan_buf.length {
+                        true -> |text|::append_text_slice(@scan_buf[..], encoded.next_len, start, text_store),
+                        false -> |text|::REL32_SPAN + 1u64
+                    };
+                    let end: u64 = match {
+                        after_scan > |text|::REL32_SPAN -> after_scan,
+                        !aliased -> after_scan,
+                        _ -> {
+                            let after_copy: u64 = |x86_bytes|::append_x86_copy_i64(text_store, dst, tmp, after_scan, workspace);
+                            match after_copy > |text|::REL32_SPAN {
+                                true -> after_copy,
+                                false -> {
+                                    let pop_seq: [u8; 2] = [65u8, 92u8 + (tmp - 12u8)];
+                                    |text|::append_text_slice(@pop_seq[..], 2u64, after_copy, text_store)
+                                }
+                            }
+                        }
+                    };
+                    match end > |text|::REL32_SPAN {
+                        true ->
+                            |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_OK,
+                                site: 0u64,
+                                text_len: end,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            }
+                    }
+                }
+            }
+        },
         op == |machine_forms|::OP_BIT_OP -> {
             let valid_aux: bool8 = inst.auxiliary_kind == |machine_forms|::BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |machine_forms|::BIT_OP_TRAILING_ZEROS
                 || inst.auxiliary_kind == |machine_forms|::BIT_OP_SWAP_BYTES || inst.auxiliary_kind == |machine_forms|::BIT_OP_COUNT_ONES;

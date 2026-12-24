@@ -1,3 +1,4 @@
+use codecs/layout/native_record_places.omg as local_records;
 use codecs/machines/records/record_requirements.omg as record_rules;
 use codecs/machines/records/integer_predicates.omg as predicates;
 use codecs/layout/record_inputs.omg as inputs;
@@ -14,6 +15,47 @@ use codecs/machines/scalar/admission/scalar_leaf_checks.omg as leaf_checks;
 use codecs/machines/scalar/admission/scalar_value_checks.omg as value_checks;
 use codecs/machines/scalar/admission/scalar_crash_guards.omg as crash_guards;
 
+machine intersect_bound(
+    bound: |ranges|::ScalarInterval,
+    known: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval {
+    match {
+        !bound.valid -> known,
+        !known.valid -> bound,
+        _ -> |ranges|::intersection(bound, known)
+    }
+}
+
+// Once a sum payload projection is admitted, its owning variant is
+// established, so the variant's data requirements bound the payload field.
+machine sum_payload_range(
+    bytes: @[u8],
+    layout: @|scalar|::FieldLayout,
+    place: u64,
+    position: u64,
+    ty: |scalar|::ScalarType,
+    known: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval {
+    transition {
+        place == 0 || place > layout.place_requirements.length || place > layout.first.length -> known,
+        _ -> {
+            let clauses: |inputs|::RequirementSpan = layout.place_requirements[place - 1];
+            let slot: u64 = (layout.first[place - 1] as u64) +| position;
+            transition {
+                clauses.start >= clauses.end || clauses.end > bytes.length || slot >= layout.field_cases.length || slot >= layout.field_keys.length -> known,
+                _ -> {
+                    let case_id: u64 = layout.field_cases[slot];
+                    let field_key: |local_records|::FieldKey = layout.field_keys[slot];
+                    transition case_id == 0 || field_key.depth != 1 || field_key.ids[0] == 0 {
+                        true -> known,
+                        false -> intersect_bound(|record_rules|::payload_range(@bytes[clauses.start..clauses.end], case_id, field_key.ids[0], ty), known)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // A shared parameter's data requirements hold for the lifetime of
 // the loan, including across writes to disjoint storage.
 machine parameter_range(
@@ -26,30 +68,28 @@ machine parameter_range(
 ) -> |ranges|::ScalarInterval {
     let span: |inputs|::Span = layout.parameters.span;
     let place: u64 = op.left;
+    let from_sum: |ranges|::ScalarInterval = sum_payload_range(bytes, layout, place, position, op.result.scalar_type, known);
     let at: u64 = (span.first as u64) +| (place -| 1);
     transition {
-        place == 0 || place >(span.count as u64) || place > layout.first.length || at >= records.count || at >= records.rows.length -> known,
+        place == 0 || place >(span.count as u64) || place > layout.first.length || at >= records.count || at >= records.rows.length -> from_sum,
         _ -> {
             let parameter: |inputs|::Input = records.rows[at];
             let clauses: |inputs|::RequirementSpan = parameter.requirements;
             let slot: u64 = (layout.first[place - 1] as u64) +| position;
             transition {
-                parameter.place != place || parameter.access != |tags|::ACCESS_SHARED_BORROW || position >= parameter.count -> known,
-                clauses.start >= clauses.end || clauses.end > bytes.length || slot >= layout.field_keys.length -> known,
-                _ -> {
-                    let bound: |ranges|::ScalarInterval = |record_rules|::field_range(
-                        @bytes[clauses.start..clauses.end],
-                        |predicates|::Subject { root: 1, .. },
-                        false,
-                        layout.field_keys[slot],
-                        op.result.scalar_type
-                    );
-                    match {
-                        !bound.valid -> known,
-                        !known.valid -> bound,
-                        _ -> |ranges|::intersection(bound, known)
-                    }
-                }
+                parameter.place != place || parameter.access != |tags|::ACCESS_SHARED_BORROW || position >= parameter.count -> from_sum,
+                clauses.start >= clauses.end || clauses.end > bytes.length || slot >= layout.field_keys.length -> from_sum,
+                _ ->
+                    intersect_bound(
+                        |record_rules|::field_range(
+                            @bytes[clauses.start..clauses.end],
+                            |predicates|::Subject { root: 1, .. },
+                            false,
+                            layout.field_keys[slot],
+                            op.result.scalar_type
+                        ),
+                        from_sum
+                    )
             }
         }
     }

@@ -42,7 +42,50 @@ public machine field_layout(
                 };
                 out.array_elements[index] = |scalar|::admitted_type(place.element);
                 out.byte_views = |sets|::set(out.byte_views, index + 1, place.byte_view);
+                match place.case_count != 0 && place.requirements.start < place.requirements.end {
+                    true -> {
+                        out.place_requirements[index] = place.requirements;
+                    },
+                    false -> {}
+                };
+                match place.case_count != 0 {
+                    true -> mark_cases(locals, out, place.first_case, place.case_count),
+                    false -> {}
+                };
                 places(locals, out, index + 1)
+            }
+        }
+    }
+
+    machine mark_cases(
+        locals: @|local_records|::Locals,
+        out: @mutable |scalar|::FieldLayout,
+        case_index: u64,
+        remaining: u64
+    )
+        terminates by remaining {
+        transition remaining == 0 || case_index >= locals.case_count || case_index >= locals.cases.length {
+            true -> {},
+            false -> {
+                let variant: |local_records|::CaseFields = locals.cases[case_index];
+                mark_case_fields(out, variant.place_start, variant.case_id, variant.width);
+                mark_cases(locals, out, case_index + 1, remaining - 1)
+            }
+        }
+    }
+
+    machine mark_case_fields(
+        out: @mutable |scalar|::FieldLayout,
+        slot: u64,
+        case_id: u64,
+        remaining: u64
+    )
+        terminates by remaining {
+        transition remaining == 0 || slot >= out.field_cases.length {
+            true -> {},
+            false -> {
+                out.field_cases[slot] = case_id;
+                mark_case_fields(out, slot + 1, case_id, remaining - 1)
             }
         }
     }

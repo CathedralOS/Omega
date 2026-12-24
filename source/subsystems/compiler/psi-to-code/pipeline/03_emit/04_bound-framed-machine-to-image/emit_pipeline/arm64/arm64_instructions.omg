@@ -1,6 +1,7 @@
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {backend_isa_aarch64}/encoding/immediate_offset.omg as arm64_offset;
 use {backend_isa_aarch64}/encoding/scalar_float_and_system_forms.omg as arm64_scalar;
+use {backend_isa_aarch64}/encoding/selected_form_encoding.omg as arm64_sfe;
 use {backend_isa_aarch64}/memory/byte_loops_and_ieee_float.omg as arm64_bytes;
 use {native_image}/imports_and_thunks.omg as thk;
 use {native_machine_forms}/entry.omg as publication;
@@ -651,6 +652,62 @@ machine encode_aarch64_instruction(
                                 status: |pipeline|::EMIT_OK,
                                 site: 0u64,
                                 text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            }
+                    }
+                }
+            }
+        },
+        op == |machine_forms|::OP_SCAN_BYTE_SEQUENCE -> {
+            transition {
+                dst > 30u8 || lhs > 30u8 || rhs > 30u8 || lhs == 14u8 || lhs == 15u8 || lhs == 16u8 || rhs == 14u8 || rhs == 15u8 || rhs == 16u8 ->
+                    |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                inst.auxiliary_kind > 3u8 ->
+                    |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                _ -> {
+                    mutable scan_steps: [|arm64_sfe|::PlanStep; 160];
+                    mutable scan_buf: [u8; 1024];
+                    let encoded: |arm64_offset|::AppendBytesResult = |arm64_bytes|::encode_scan_byte_sequence_a64(
+                        inst.auxiliary_kind,
+                        lhs,
+                        rhs,
+                        14u8,
+                        15u8,
+                        16u8,
+                        @mutable scan_steps[..],
+                        @mutable scan_buf[..]
+                    );
+                    let after_scan: u64 = match encoded.ok && encoded.next_len <= scan_buf.length {
+                        true -> |text|::append_text_slice(@scan_buf[..], encoded.next_len, cursor.text_len, text_store),
+                        false -> |text|::REL32_SPAN + 1u64
+                    };
+                    let copy_word: u32 = |opcodes|::ARM64_OPC_ORR_X | (16u32 << 16u32) | (31u32 << 5u32) | (dst as u32);
+                    let end: u64 = match after_scan > |text|::REL32_SPAN {
+                        true -> after_scan,
+                        false -> |text|::append_u32_le_text(copy_word, after_scan, text_store)
+                    };
+                    match end > |text|::REL32_SPAN {
+                        true ->
+                            |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_OK,
+                                site: 0u64,
+                                text_len: end,
                                 encoded_count: cursor.encoded_count +% 1u64
                             }
                     }

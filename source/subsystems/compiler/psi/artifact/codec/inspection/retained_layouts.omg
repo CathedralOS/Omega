@@ -202,12 +202,14 @@ public data Span [copy] {
 }
 
 public data Place [copy] {
+    requirements: |inputs|::RequirementSpan;
     first: u16;
     element: |scalar|::ScalarType;
     frame: bool8;
 }
 
 public data Field [copy] {
+    case_id: u64;
     ty: |scalar|::ScalarType;
     key: |homes|::FieldKey;
     source: u16;
@@ -307,6 +309,7 @@ machine store_places(
             rows[i].first = layout.first[i];
             rows[i].element = layout.array_elements[i];
             rows[i].frame = layout.frame_required[i];
+            rows[i].requirements = layout.place_requirements[i];
             store_places(rows, layout, i)
         }
     }
@@ -326,6 +329,7 @@ machine load_places(
             layout.first[i] = rows[i].first;
             layout.array_elements[i] = rows[i].element;
             layout.frame_required[i] = rows[i].frame;
+            layout.place_requirements[i] = rows[i].requirements;
             load_places(rows, layout, i)
         }
     }
@@ -345,6 +349,7 @@ machine store_fields(
             rows[i].ty = layout.fields[i];
             rows[i].key = layout.field_keys[i];
             rows[i].source = layout.element_sources[i];
+            rows[i].case_id = layout.field_cases[i];
             store_fields(rows, layout, i)
         }
     }
@@ -364,6 +369,7 @@ machine load_fields(
             layout.fields[i] = rows[i].ty;
             layout.field_keys[i] = rows[i].key;
             layout.element_sources[i] = rows[i].source;
+            layout.field_cases[i] = rows[i].case_id;
             load_fields(rows, layout, i)
         }
     }
