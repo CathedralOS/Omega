@@ -14,6 +14,8 @@ public data ProposalTestBufs {
     cb_inst_placements: [|cb|::NativeCallbackPlacement; 8];
     cb_occs: [|cb|::CallbackRegistrarOccurrence; 8];
     cb_ext_rows: [|cb|::ExternalImportRow; 16];
+    cb_keys: [|cb|::CallbackOpKey; 8];
+    cb_table: [|cb|::RequestedCallbackOp; 8];
     ci_rows: [|ci|::PlanExportRow; 8];
     ci_cands: [|ci|::ComponentCandidateExport; 16];
     ci_positions: [u64; 8];
@@ -177,7 +179,7 @@ public machine test_callback_settlement_and_registrar_imports(
         timer_slot_encoding: 0xE001u64
     };
 
-    let placed: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements(
+    let placed: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements_with_scratch(
         @bufs.cb_apps[..],
         2u64,
         @bufs.cb_ops[..],
@@ -186,6 +188,8 @@ public machine test_callback_settlement_and_registrar_imports(
         2u64,
         @bufs.cb_calling[..],
         2u64,
+        @mutable bufs.cb_keys[..],
+        @mutable bufs.cb_table[..],
         @mutable bufs.cb_placements[..]
     );
     require_true(placed.status == |cb|::CB_OK);
@@ -250,7 +254,7 @@ public machine test_callback_settlement_and_registrar_imports(
         abi_match_count: 1u32,
         applied_commitment: 0u64
     };
-    let imp_status: u32 = |cb|::settle_callback_registrar_imports(
+    let imp_status: u32 = |cb|::settle_callback_registrar_imports_with_scratch(
         @bufs.cb_placements[..],
         1u64,
         @bufs.cb_occs[..],
@@ -261,6 +265,8 @@ public machine test_callback_settlement_and_registrar_imports(
         2u64,
         @bufs.cb_calling[..],
         2u64,
+        @mutable bufs.cb_keys[..],
+        @mutable bufs.cb_table[..],
         1u64,
         @mutable bufs.cb_ext_rows[..]
     );
@@ -269,7 +275,7 @@ public machine test_callback_settlement_and_registrar_imports(
 
     // Unknown private-materialization destination_kind fails closed.
     bufs.cb_calling[1u64].destination_kind = 99u8;
-    let bad_dest: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements(
+    let bad_dest: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements_with_scratch(
         @bufs.cb_apps[..],
         2u64,
         @bufs.cb_ops[..],
@@ -278,6 +284,8 @@ public machine test_callback_settlement_and_registrar_imports(
         2u64,
         @bufs.cb_calling[..],
         2u64,
+        @mutable bufs.cb_keys[..],
+        @mutable bufs.cb_table[..],
         @mutable bufs.cb_placements[..]
     );
     require_true(bad_dest.status == |cb|::CB_ERR_DESTINATION_NOT_UNIQUE);
@@ -285,7 +293,7 @@ public machine test_callback_settlement_and_registrar_imports(
 
     // Unknown registrar binding_kind fails closed.
     bufs.cb_sels[0u64].binding_kind = 99u8;
-    let bad_bind: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements(
+    let bad_bind: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements_with_scratch(
         @bufs.cb_apps[..],
         2u64,
         @bufs.cb_ops[..],
@@ -294,6 +302,8 @@ public machine test_callback_settlement_and_registrar_imports(
         2u64,
         @bufs.cb_calling[..],
         2u64,
+        @mutable bufs.cb_keys[..],
+        @mutable bufs.cb_table[..],
         @mutable bufs.cb_placements[..]
     );
     require_true(bad_bind.status == |cb|::CB_ERR_MISSING_BOUNDARY_DECL);
@@ -301,7 +311,7 @@ public machine test_callback_settlement_and_registrar_imports(
 
     // Duplicate selection rows for the same boundary_id fail closed.
     bufs.cb_sels[2u64] = bufs.cb_sels[0u64];
-    let dup_sel: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements(
+    let dup_sel: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements_with_scratch(
         @bufs.cb_apps[..],
         2u64,
         @bufs.cb_ops[..],
@@ -310,6 +320,8 @@ public machine test_callback_settlement_and_registrar_imports(
         3u64,
         @bufs.cb_calling[..],
         2u64,
+        @mutable bufs.cb_keys[..],
+        @mutable bufs.cb_table[..],
         @mutable bufs.cb_placements[..]
     );
     require_true(dup_sel.status == |cb|::CB_ERR_MISSING_BOUNDARY_DECL);
@@ -1994,7 +2006,7 @@ public machine test_sorted_and_unsorted_native_proposal_and_callback_settlement(
         timer_slot_commitment: 0u64,
         timer_slot_encoding: 0u64
     };
-    let placed_unsorted: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements(
+    let placed_unsorted: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements_with_scratch(
         @bufs.cb_apps[..],
         1u64,
         @bufs.cb_ops[..],
@@ -2003,6 +2015,8 @@ public machine test_sorted_and_unsorted_native_proposal_and_callback_settlement(
         2u64,
         @bufs.cb_calling[..],
         2u64,
+        @mutable bufs.cb_keys[..],
+        @mutable bufs.cb_table[..],
         @mutable bufs.cb_placements[..]
     );
     require_true(placed_unsorted.status == |cb|::CB_OK && placed_unsorted.len == 1u64);
@@ -2026,7 +2040,7 @@ public machine test_sorted_and_unsorted_native_proposal_and_callback_settlement(
         abi_match_count: 1u32,
         applied_commitment: 0u64
     };
-    let imp_unsorted: u32 = |cb|::settle_callback_registrar_imports(
+    let imp_unsorted: u32 = |cb|::settle_callback_registrar_imports_with_scratch(
         @bufs.cb_placements[..],
         1u64,
         @bufs.cb_occs[..],
@@ -2037,6 +2051,8 @@ public machine test_sorted_and_unsorted_native_proposal_and_callback_settlement(
         2u64,
         @bufs.cb_calling[..],
         2u64,
+        @mutable bufs.cb_keys[..],
+        @mutable bufs.cb_table[..],
         2u64,
         @mutable bufs.cb_ext_rows[..]
     );
@@ -2047,7 +2063,7 @@ public machine test_sorted_and_unsorted_native_proposal_and_callback_settlement(
     bufs.cb_sels[0u64] = bufs.cb_sels[1u64];
     bufs.cb_sels[1u64] = bufs.cb_sels[0u64];
     bufs.cb_sels[2u64] = ts;
-    let dup_sorted_sel: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements(
+    let dup_sorted_sel: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements_with_scratch(
         @bufs.cb_apps[..],
         1u64,
         @bufs.cb_ops[..],
@@ -2056,6 +2072,8 @@ public machine test_sorted_and_unsorted_native_proposal_and_callback_settlement(
         3u64,
         @bufs.cb_calling[..],
         2u64,
+        @mutable bufs.cb_keys[..],
+        @mutable bufs.cb_table[..],
         @mutable bufs.cb_placements[..]
     );
     require_true(dup_sorted_sel.status == |cb|::CB_ERR_MISSING_BOUNDARY_DECL);
