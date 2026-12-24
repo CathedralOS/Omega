@@ -177,9 +177,30 @@ pub(crate) fn compute_function_flow_compact_with_scratch(
     function: &SelectedFunction,
     scratch: &mut FlowScratch,
 ) -> Result<flow::FunctionFlow, LivenessError> {
+    let mut flow = scratch.take_flow();
+    compute_function_flow_compact_into(&mut flow, function_index, function, scratch)?;
+    Ok(flow)
+}
+
+pub(crate) fn compute_function_flow_compact_into(
+    flow: &mut flow::FunctionFlow,
+    function_index: usize,
+    function: &SelectedFunction,
+    scratch: &mut FlowScratch,
+) -> Result<(), LivenessError> {
     reject_unsupported_constraints(function_index, function)?;
-    super::edge_values::validate_transports(function_index, function)?;
-    flow::FunctionFlow::compute_compact_with_scratch(function_index, function, scratch)
+    super::edge_values::validate_transports_reusing(
+        function_index,
+        function,
+        &mut scratch.parameters_buf,
+        &mut scratch.operations_buf,
+        &mut scratch.calls_buf,
+    )?;
+    flow::FunctionFlow::compute_compact_into(flow, function_index, function, scratch)
+}
+
+pub(crate) fn recycle_function_flow(scratch: &mut FlowScratch, flow: flow::FunctionFlow) {
+    scratch.recycle_flow(flow);
 }
 
 pub(crate) fn compute_function(

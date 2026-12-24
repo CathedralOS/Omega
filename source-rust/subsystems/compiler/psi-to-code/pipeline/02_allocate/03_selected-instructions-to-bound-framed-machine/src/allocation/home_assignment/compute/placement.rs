@@ -1403,7 +1403,9 @@ fn preferred_view_mask(
     if !domain_affinities.is_empty() {
         let mut best_guaranteed_mask = RegisterMask::EMPTY;
         let mut max_guaranteed = 0usize;
-        let mut guaranteed_counts = [0u32; RegisterMask::CAPACITY];
+        let mut small_counts = [(0u16, 0u32); 8];
+        let mut small_len = 0usize;
+        let mut overflow_counts: Option<[u32; RegisterMask::CAPACITY]> = None;
         let mut has_active_partner = false;
         for affinity in domain_affinities {
             if let Some(view) = state
@@ -1415,8 +1417,30 @@ fn preferred_view_mask(
                 let view_index = usize::from(view.0);
                 if pool_mask.contains(view_index) {
                     let weight = u32::from(affinity.weight);
-                    let count = guaranteed_counts[view_index].saturating_add(weight);
-                    guaranteed_counts[view_index] = count;
+                    let count = if let Some(counts) = overflow_counts.as_mut() {
+                        let next = counts[view_index].saturating_add(weight);
+                        counts[view_index] = next;
+                        next
+                    } else if let Some((_, existing)) = small_counts[..small_len]
+                        .iter_mut()
+                        .find(|(idx, _)| usize::from(*idx) == view_index)
+                    {
+                        *existing = existing.saturating_add(weight);
+                        *existing
+                    } else if small_len < small_counts.len() {
+                        small_counts[small_len] = (view_index as u16, weight);
+                        small_len += 1;
+                        weight
+                    } else {
+                        let mut counts = [0u32; RegisterMask::CAPACITY];
+                        for &(idx, existing) in &small_counts {
+                            counts[usize::from(idx)] = existing;
+                        }
+                        let next = counts[view_index].saturating_add(weight);
+                        counts[view_index] = next;
+                        overflow_counts = Some(counts);
+                        next
+                    };
                     let count_usize = count as usize;
                     if count_usize > max_guaranteed {
                         max_guaranteed = count_usize;
@@ -1477,7 +1501,6 @@ fn preferred_view_mask(
         ));
     }
     let mut stolen_mask = RegisterMask::EMPTY;
-    let mut stolen_by_view = [0u32; RegisterMask::CAPACITY];
     for (neighbor, pair) in conflicts.get_affinity_neighbors_with_pair(domain_index) {
         if !state.active[neighbor] {
             continue;
@@ -1493,7 +1516,6 @@ fn preferred_view_mask(
                     .contains(view_index)
             {
                 stolen_mask.set(view_index);
-                stolen_by_view[view_index] = stolen_by_view[view_index].saturating_add(1);
             }
         }
         if common_mask == RegisterMask::EMPTY {
@@ -1513,8 +1535,6 @@ fn preferred_view_mask(
                     && conflicts.conflict_mask(rev_pair, view).contains(view_index)
                 {
                     stolen_mask.set(view_index);
-                    stolen_by_view[view_index] =
-                        stolen_by_view[view_index].saturating_add(u32::from(affinity.weight));
                 }
             }
         }
@@ -1538,6 +1558,46 @@ fn preferred_view_mask(
             state.physical,
             choice,
         ));
+    }
+    let mut stolen_by_view = [0u32; RegisterMask::CAPACITY];
+    for (neighbor, pair) in conflicts.get_affinity_neighbors_with_pair(domain_index) {
+        if !state.active[neighbor] {
+            continue;
+        }
+        let neighbor_mask = viable_masks[neighbor];
+        let common_mask = assigned_partner_mask[neighbor] & search_mask & neighbor_mask;
+        if let Some(view) = prepared.affinities.entry_view(neighbor) {
+            let view_index = usize::from(view.0);
+            if !common_mask.contains(view_index)
+                && (search_mask & neighbor_mask).contains(view_index)
+                && conflicts
+                    .conflict_mask(pair.reversed(), view)
+                    .contains(view_index)
+            {
+                stolen_by_view[view_index] = stolen_by_view[view_index].saturating_add(1);
+            }
+        }
+        if common_mask == RegisterMask::EMPTY {
+            continue;
+        }
+        let neighbor_affinities = prepared.affinities.get_domain_affinities(neighbor);
+        let rev_pair = pair.reversed();
+        for affinity in neighbor_affinities {
+            if let Some(view) = state
+                .homes
+                .get(affinity.partner.0 as usize)
+                .copied()
+                .flatten()
+            {
+                let view_index = usize::from(view.0);
+                if common_mask.contains(view_index)
+                    && conflicts.conflict_mask(rev_pair, view).contains(view_index)
+                {
+                    stolen_by_view[view_index] =
+                        stolen_by_view[view_index].saturating_add(u32::from(affinity.weight));
+                }
+            }
+        }
     }
     let mut best_stolen = u32::MAX;
     let mut best_stolen_mask = RegisterMask::EMPTY;
