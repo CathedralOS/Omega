@@ -93,8 +93,21 @@ machine resolve_window_length(
                                     let lhs: u32 = program.insts[end_init - 1u64].arg_a;
                                     let rhs: u32 = program.insts[end_init - 1u64].arg_b;
                                     let start_local: u32 = |branch_bounds|::stable_local(program, start);
-                                    let lhs_matches: bool8 = lhs == start || (start_local != |lpir|::LOCAL_NONE && |branch_bounds|::stable_local(program, lhs) == start_local);
-                                    let rhs_matches: bool8 = rhs == start || (start_local != |lpir|::LOCAL_NONE && |branch_bounds|::stable_local(program, rhs) == start_local);
+                                    let start_idx: u64 = start as u64;
+                                    let lhs_idx: u64 = lhs as u64;
+                                    let rhs_idx: u64 = rhs as u64;
+                                    let lhs_fixed: bool8 = start_idx > 0u64 && start_idx <= program.insts.length && lhs_idx > 0u64 && lhs_idx <= program.insts.length
+                                        && |branch_bounds|::fixed_field(program, program.insts[start_idx - 1u64], program.insts[lhs_idx - 1u64]);
+                                    let rhs_fixed: bool8 = start_idx > 0u64 && start_idx <= program.insts.length && rhs_idx > 0u64 && rhs_idx <= program.insts.length
+                                        && |branch_bounds|::fixed_field(program, program.insts[start_idx - 1u64], program.insts[rhs_idx - 1u64]);
+                                    let lhs_matches: bool8 = lhs == start || lhs_fixed || (start_local != |lpir|::LOCAL_NONE && |branch_bounds|::stable_local(
+                                        program,
+                                        lhs
+                                    ) == start_local);
+                                    let rhs_matches: bool8 = rhs == start || rhs_fixed || (start_local != |lpir|::LOCAL_NONE && |branch_bounds|::stable_local(
+                                        program,
+                                        rhs
+                                    ) == start_local);
                                     match {
                                         lhs_matches && rhs != |lpir|::VALUE_NONE && (rhs as u64) <= program.insts.length && program.insts[(rhs as u64) - 1u64].type_id == |lowered_types|::TYPE_U64 ->
                                             SymbolicLength { value: rhs, is_length: false },

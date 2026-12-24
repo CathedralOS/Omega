@@ -632,7 +632,7 @@ machine comparison(
                 // A branch on an immutable Boolean is the comparison
                 // with true. Negation and literal comparisons above have
                 // already selected which successor carries that truth.
-                (op == |ir|::OP_LOAD_LOCAL || op == |ir|::OP_PARAM || op == |ir|::OP_FIELD_READ) && condition <= 4294967295 ->
+                (op == |ir|::OP_LOAD_LOCAL || op == |ir|::OP_PARAM || op == |ir|::OP_FIELD_READ || op == |ir|::OP_BLOCK_PARAM) && condition <= 4294967295 ->
                     Branch {
                         positive: yes,
                         negative: no,
@@ -1345,6 +1345,150 @@ public machine relative(
                     }
                 };
                 scan(branches, slot + 1, positive, negative, left, right, common)
+            }
+        }
+    }
+}
+
+// Like `relative`, but also unpacks dominating `OP_LOG_AND` (positive) and
+// `OP_LOG_OR` (negative) branch expressions so conjunction/negated-disjunction
+// facts tighten operand order identically to CFG short-circuit branches.
+public machine relative_in_program(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    branches: @[Branch],
+    positive: @BlockSet,
+    negative: @BlockSet,
+    left: Operand,
+    right: Operand
+) -> Order {
+    let any: Order = Order { less: true, equal: true, greater: true };
+    transition {
+        (left.local == 0 && !singleton(left)) || (right.local == 0 && !singleton(right)) -> any,
+        left.local != 0u32 && left.local == right.local -> {
+            transition {
+                left.delta < right.delta -> Order { less: true, .. },
+                left.delta > right.delta -> Order { greater: true, .. },
+                _ -> Order { equal: true, .. }
+            }
+        },
+        same(left, right) -> Order { equal: true, .. },
+        _ -> scan_prog(program, facts, verdict, branches, 0u64, positive, negative, left, right, any)
+    }
+
+    machine intersect_branch_order(
+        branch: Branch,
+        yes: bool8,
+        left: Operand,
+        right: Operand,
+        prior: Order
+    ) -> Order {
+        let fwd: Order = match_branch_edge(branch.op, yes, true, branch.left, branch.right, left, right);
+        let rev: Order = match_branch_edge(branch.op, yes, false, branch.right, branch.left, left, right);
+        let alt_fwd: Order = match branch.alt_valid {
+            true -> match_branch_edge(branch.op, yes, true, branch.alt_left, branch.alt_right, left, right),
+            false -> Order { less: true, equal: true, greater: true }
+        };
+        let alt_rev: Order = match branch.alt_valid {
+            true -> match_branch_edge(branch.op, yes, false, branch.alt_right, branch.alt_left, left, right),
+            false -> Order { less: true, equal: true, greater: true }
+        };
+        Order {
+            less: prior.less && fwd.less && rev.less && alt_fwd.less && alt_rev.less,
+            equal: prior.equal && fwd.equal && rev.equal && alt_fwd.equal && alt_rev.equal,
+            greater: prior.greater && fwd.greater && rev.greater && alt_fwd.greater && alt_rev.greater
+        }
+    }
+
+    machine unpack_order_worklist(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        ids: @mutable [u32],
+        dirs: @mutable [bool8],
+        count: u64,
+        left: Operand,
+        right: Operand,
+        prior: Order,
+        fuel: u64
+    ) -> Order
+        requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 {
+            true -> prior,
+            false -> {
+                let top: u64 = count - 1u64;
+                let init: u32 = unique_immutable_init(program, ids[top]);
+                let want_true: bool8 = dirs[top];
+                let idx: u64 = init as u64;
+                transition idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
+                    true -> unpack_order_worklist(program, facts, verdict, ids, dirs, top, left, right, prior, fuel - 1u64),
+                    false -> {
+                        let sub: Branch = comparison(program, facts, verdict, idx, 1u64, 2u64);
+                        let eff_pos: bool8 = match sub.positive == 1u64 {
+                            true -> want_true,
+                            false -> !want_true
+                        };
+                        let split_pair: bool8 = sub.positive != 0u64 && ((sub.op == |ir|::OP_LOG_AND && eff_pos) || (sub.op == |ir|::OP_LOG_OR && !eff_pos));
+                        transition {
+                            split_pair && top + 2u64 <= 16u64 -> {
+                                ids[top] = sub.left_value;
+                                dirs[top] = eff_pos;
+                                ids[top + 1u64] = sub.right_value;
+                                dirs[top + 1u64] = eff_pos;
+                                unpack_order_worklist(program, facts, verdict, ids, dirs, top + 2u64, left, right, prior, fuel - 1u64)
+                            },
+                            sub.positive == 0u64 || sub.op == |ir|::OP_LOG_AND || sub.op == |ir|::OP_LOG_OR ->
+                                unpack_order_worklist(program, facts, verdict, ids, dirs, top, left, right, prior, fuel - 1u64),
+                            _ -> {
+                                let tightened: Order = intersect_branch_order(sub, eff_pos, left, right, prior);
+                                unpack_order_worklist(program, facts, verdict, ids, dirs, top, left, right, tightened, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_prog(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        branches: @[Branch],
+        slot: u64,
+        positive: @BlockSet,
+        negative: @BlockSet,
+        left: Operand,
+        right: Operand,
+        prior: Order
+    ) -> Order
+        requires slot <= branches.length
+        terminates by branches.length - slot {
+        transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+            false -> prior,
+            true -> {
+                let yes: bool8 = has_block(positive, slot);
+                let no: bool8 = has_block(negative, slot);
+                let branch: Branch = branches[slot];
+                let common: Order = match yes != no {
+                    false -> prior,
+                    true ->
+                        match (branch.op == |ir|::OP_LOG_AND && yes) || (branch.op == |ir|::OP_LOG_OR && !yes) {
+                            true -> {
+                                mutable ids: [u32; 16];
+                                mutable dirs: [bool8; 16];
+                                ids[0] = branch.left_value;
+                                dirs[0] = yes;
+                                ids[1] = branch.right_value;
+                                dirs[1] = yes;
+                                unpack_order_worklist(program, facts, verdict, @mutable ids[..], @mutable dirs[..], 2u64, left, right, prior, 32u64)
+                            },
+                            false -> intersect_branch_order(branch, yes, left, right, prior)
+                        }
+                };
+                scan_prog(program, facts, verdict, branches, slot + 1u64, positive, negative, left, right, common)
             }
         }
     }

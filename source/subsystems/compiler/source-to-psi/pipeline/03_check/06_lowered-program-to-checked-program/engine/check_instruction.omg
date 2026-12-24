@@ -247,7 +247,23 @@ machine successor_fits(
             && inst.arg_b > 0 && inst.arg_b <= program.insts.length && program.insts[(inst.arg_b as u64) - 1].type_id == inst.type_id {
         false -> false,
         true -> {
-            let base: u32 = |order_proof|::successor_base(program, inst);
+            let direct_base: u32 = |order_proof|::successor_base(program, inst);
+            let a_slot: u64 = (inst.arg_a as u64) -| 1u64;
+            let b_slot: u64 = (inst.arg_b as u64) -| 1u64;
+            let b_unit: bool8 = b_slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, b_slot) && |cverdict|::value_range_at(
+                verdict,
+                b_slot
+            ).minimum >= 0i128 && |cverdict|::value_range_at(verdict, b_slot).maximum <= 1i128;
+            let a_unit: bool8 = a_slot < |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, a_slot) && |cverdict|::value_range_at(
+                verdict,
+                a_slot
+            ).minimum >= 0i128 && |cverdict|::value_range_at(verdict, a_slot).maximum <= 1i128;
+            let base: u32 = match {
+                direct_base != 0u32 -> direct_base,
+                b_unit -> inst.arg_a,
+                a_unit -> inst.arg_b,
+                _ -> 0u32
+            };
             base != 0 && (|order_proof|::below(
                 program,
                 machine_idx,
