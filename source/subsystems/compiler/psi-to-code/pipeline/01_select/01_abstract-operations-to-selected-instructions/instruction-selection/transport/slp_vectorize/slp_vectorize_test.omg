@@ -153,6 +153,9 @@ public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
     mutable used: [bool8; 128];
     mutable tree_pool: [|slp|::SlpTreeNode; 32];
     mutable packs: [|slp|::SlpPackStep; 16];
+    mutable frames: [|slp|::TraceFrame; 16];
+    mutable worklist: [|slp|::MatchPair; 64];
+    mutable checkpoints: [|slp|::CommutativeCheckpoint; 32];
 
     let res: |slp|::SlpCandidateResult = |slp|::find_slp_candidate(
         @rows[..],
@@ -160,7 +163,10 @@ public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
         @occurrences[..],
         @mutable used[..],
         @mutable tree_pool[..],
-        @mutable packs[..]
+        @mutable packs[..],
+        @mutable frames[..],
+        @mutable worklist[..],
+        @mutable checkpoints[..]
     );
     require_true(res.matched && res.window_start == 0u64 && res.window_end == 8u64 && res.pack_count == 4u64);
     require_true(packs[0u64].packed_kind == |slp|::PACKED_LOAD_128 && packs[0u64].byte_offset == 0u32);
@@ -185,7 +191,10 @@ public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
         @occurrences[..],
         @mutable used[..],
         @mutable tree_pool[..],
-        @mutable packs[..]
+        @mutable packs[..],
+        @mutable frames[..],
+        @mutable worklist[..],
+        @mutable checkpoints[..]
     );
     require_true(!sub_res.matched);
 
@@ -206,7 +215,10 @@ public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
         @occurrences[..],
         @mutable used[..],
         @mutable tree_pool[..],
-        @mutable packs[..]
+        @mutable packs[..],
+        @mutable frames[..],
+        @mutable worklist[..],
+        @mutable checkpoints[..]
     );
     require_true(!ov_res.matched);
 }
@@ -214,40 +226,41 @@ public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
 public machine test_slp_implicit_unit_set_and_sorted_settlements()
     satisfies SlpVectorizeTests::run
     crashes? Trap {
-    mutable unit_set: |slp|::SlpImplicitUnitSet = |slp|::slp_implicit_unit_set_empty();
-    require_true(|slp|::slp_implicit_unit_set_insert(@mutable unit_set, 0u32));
-    require_true(|slp|::slp_implicit_unit_set_insert(@mutable unit_set, 63u32));
-    require_true(|slp|::slp_implicit_unit_set_insert(@mutable unit_set, 64u32));
-    require_true(|slp|::slp_implicit_unit_set_insert(@mutable unit_set, 127u32));
-    require_true(|slp|::slp_implicit_unit_set_insert(@mutable unit_set, 300u32));
-    require_true(|slp|::slp_implicit_unit_set_insert(@mutable unit_set, 128u32));
-    require_true(|slp|::slp_implicit_unit_set_insert(@mutable unit_set, 200u32));
+    mutable unit_set: |slp|::SlpImplicitUnitSetHeader = |slp|::slp_implicit_unit_set_header_empty();
+    mutable overflow_units: [u32; 16];
+    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 0u32));
+    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 63u32));
+    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 64u32));
+    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 127u32));
+    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 300u32));
+    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 128u32));
+    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 200u32));
     // Duplicate overflow insert keeps count unchanged.
-    require_true(|slp|::slp_implicit_unit_set_insert(@mutable unit_set, 200u32));
+    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 200u32));
     require_true(unit_set.overflow_count == 3u64);
-    require_true(unit_set.overflow_units[0u64] == 128u32);
-    require_true(unit_set.overflow_units[1u64] == 200u32);
-    require_true(unit_set.overflow_units[2u64] == 300u32);
+    require_true(overflow_units[0u64] == 128u32);
+    require_true(overflow_units[1u64] == 200u32);
+    require_true(overflow_units[2u64] == 300u32);
 
-    require_true(|slp|::slp_implicit_unit_set_contains(@unit_set, 0u32));
-    require_true(|slp|::slp_implicit_unit_set_contains(@unit_set, 63u32));
-    require_true(|slp|::slp_implicit_unit_set_contains(@unit_set, 64u32));
-    require_true(|slp|::slp_implicit_unit_set_contains(@unit_set, 127u32));
-    require_true(|slp|::slp_implicit_unit_set_contains(@unit_set, 128u32));
-    require_true(|slp|::slp_implicit_unit_set_contains(@unit_set, 200u32));
-    require_true(|slp|::slp_implicit_unit_set_contains(@unit_set, 300u32));
-    require_true(!|slp|::slp_implicit_unit_set_contains(@unit_set, 1u32));
-    require_true(!|slp|::slp_implicit_unit_set_contains(@unit_set, 65u32));
-    require_true(!|slp|::slp_implicit_unit_set_contains(@unit_set, 250u32));
+    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 0u32));
+    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 63u32));
+    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 64u32));
+    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 127u32));
+    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 128u32));
+    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 200u32));
+    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 300u32));
+    require_true(!|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 1u32));
+    require_true(!|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 65u32));
+    require_true(!|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 250u32));
 
     // Corrupt unsorted overflow table fails closed (contains -> true, insert -> false without mutating).
-    unit_set.overflow_units[0u64] = 300u32;
-    unit_set.overflow_units[2u64] = 128u32;
-    require_true(|slp|::slp_implicit_unit_set_contains(@unit_set, 250u32));
-    require_true(!|slp|::slp_implicit_unit_set_insert(@mutable unit_set, 250u32));
+    overflow_units[0u64] = 300u32;
+    overflow_units[2u64] = 128u32;
+    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 250u32));
+    require_true(!|slp|::slp_implicit_unit_set_insert_slice(@mutable unit_set, @mutable overflow_units[..], 250u32));
     require_true(unit_set.overflow_count == 3u64);
     unit_set.overflow_count = 99u64;
-    require_true(|slp|::slp_implicit_unit_set_contains(@unit_set, 250u32));
+    require_true(|slp|::slp_implicit_unit_set_contains_slice(@unit_set, @overflow_units[..], 250u32));
 
     let settlement_blocks: [u32; 4] = [2u32, 7u32, 11u32, 29u32];
     let unsorted_settlements: [u32; 3] = [11u32, 2u32, 7u32];
@@ -408,17 +421,7 @@ public machine test_slp_match_and_trace_with_scratch()
     // Caller-owned trace frames (24 > old 16 cap) tracing a load leaf.
     let rows: [|slp|::SlpInstructionRow; 1] = [make_load(1u32, 8u32, 0u32, 1u32, 10u32)];
     let occs: [u32; 11] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        2u32
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 2u32
     ];
     mutable used: [bool8; 1] = [false];
     mutable tree_pool: [|slp|::SlpTreeNode; 4];
