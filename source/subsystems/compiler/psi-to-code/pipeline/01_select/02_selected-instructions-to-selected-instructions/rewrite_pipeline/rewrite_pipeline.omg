@@ -1127,8 +1127,12 @@ machine rewrite_block_instructions_loop(
                             let is_sub_one_not: bool8 = mb_cand.opcode == |selected_ir|::SEL_OP_SUB_RR && mb_cand.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING
                                 && (mb_cand.source_right_vreg as u64) == constants.live_mat_bool_vreg && (mb_cand.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS
                                 && constants.known[(mb_cand.source_left_vreg as u64)] && constants.values[(mb_cand.source_left_vreg as u64)] == 1u64;
-                            match is_xor_not || is_sub_one_not {
-                                true -> {
+                            let lhs_is_mat: bool8 = (mb_cand.source_left_vreg as u64) == constants.live_mat_bool_vreg;
+                            let rhs_is_mat: bool8 = (mb_cand.source_right_vreg as u64) == constants.live_mat_bool_vreg;
+                            let is_aarch64_csinc_add: bool8 = addr_arch == |addr_mode|::ARCH_AARCH64 && mb_cand.opcode == |selected_ir|::SEL_OP_ADD_RR
+                                && mb_cand.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && (lhs_is_mat != rhs_is_mat);
+                            match {
+                                is_xor_not || is_sub_one_not -> {
                                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MAT_BOOL;
                                     program.instructions[cursor].source_left_vreg = 0u16;
                                     program.instructions[cursor].source_right_vreg = 0u16;
@@ -1140,7 +1144,27 @@ machine rewrite_block_instructions_loop(
                                     program.instructions[cursor].reads_flags = true;
                                     program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                                 },
-                                false -> {}
+                                is_aarch64_csinc_add -> {
+                                    let inv_branch: u64 = |conditions|::oriented(|conditions|::from_boolean(constants.live_mat_bool_aux), true).branch;
+                                    match inv_branch >= 2u64 && inv_branch <= 11u64 {
+                                        true -> {
+                                            let base_vreg: u16 = match rhs_is_mat {
+                                                true -> mb_cand.source_left_vreg,
+                                                false -> mb_cand.source_right_vreg
+                                            };
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_CSEL;
+                                            program.instructions[cursor].source_left_vreg = base_vreg;
+                                            program.instructions[cursor].source_right_vreg = base_vreg;
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.instructions[cursor].auxiliary_kind = inv_branch as u8;
+                                            program.instructions[cursor].shift_amount = |selected_ir|::SEL_CSEL_INC;
+                                            program.instructions[cursor].reads_flags = true;
+                                            program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                _ -> {}
                             };
                         },
                         false -> {}

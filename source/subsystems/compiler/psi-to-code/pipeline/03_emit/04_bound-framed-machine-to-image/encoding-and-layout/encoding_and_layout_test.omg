@@ -4380,6 +4380,21 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
     mutable w_oob_off: [u32; 2] = [0xb941_0061u32, 0xb941_0462u32];
     require_true(!|ldp|::optimize_aarch64_region(@mutable w_oob_off[..]));
 
+    // 5b. CSET + ADD -> CSINC (64-bit X & 32-bit W, both operand orders) + negative twins.
+    //     CSET x3, EQ (inv=NE=1): 0x9a9f_17e3; CSET w3, ULT (inv=HS=2): 0x1a9f_27e3.
+    let cset_pos_prod: [u32; 4] = [0x9a9f_17e3u32, 0x9a9f_17e3u32, 0x1a9f_27e3u32, 0x1a9f_27e3u32];
+    let cset_pos_cons: [u32; 4] = [0x8b03_0083u32, 0x8b04_0063u32, 0x0b03_0083u32, 0x0b04_0063u32];
+    let cset_pos_exp: [u32; 4] = [0x9a84_1483u32, 0x9a84_1483u32, 0x1a84_2483u32, 0x1a84_2483u32];
+    verify_cset_positive(@cset_pos_prod[..], @cset_pos_cons[..], @cset_pos_exp[..], 0u64);
+    // Negative twins: SUB, ADDS, mixed W/X, surviving temp (dst=x5), dual temp read, AL/NV cond.
+    let cset_neg_prod: [u32; 6] = [
+        0x9a9f_17e3u32, 0x9a9f_17e3u32, 0x1a9f_17e3u32, 0x9a9f_17e3u32, 0x9a9f_17e3u32, 0x9a9f_e7e3u32
+    ];
+    let cset_neg_cons: [u32; 6] = [
+        0xcb03_0083u32, 0xab03_0083u32, 0x8b03_0083u32, 0x8b03_0085u32, 0x8b03_0063u32, 0x8b03_0083u32
+    ];
+    verify_cset_negative(@cset_neg_prod[..], @cset_neg_cons[..], 0u64);
+
     // 6. Direct `shifted_operand` helper + decoder parity for signed-offset and post-index W/S pairs.
     let sh3: |ldp|::OptWord = |aa|::shifted_operand(0xd37d_f023u32);
     require_true(sh3.some && sh3.word == (3u32 <<% 10u32));
@@ -4423,6 +4438,45 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
                 require_true(!|aa|::fold_register_operations(@mutable pair[..]));
                 require_true(pair[0u64] == prods[idx] && pair[1u64] == conss[idx]);
                 verify_negative_folds(prods, conss, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_cset_positive(
+        prods: @[u32],
+        conss: @[u32],
+        exps: @[u32],
+        idx: u64
+    )
+        requires prods.length == 4u64 && conss.length == 4u64 && exps.length == 4u64 && idx <= 4u64
+        terminates by 4u64 - idx
+        crashes? Trap {
+        transition idx < 4u64 {
+            false -> {},
+            true -> {
+                mutable pair: [u32; 2] = [prods[idx], conss[idx]];
+                require_true(|aa|::fold_register_operations(@mutable pair[..]));
+                require_true(pair[0u64] == |ldp|::WORD_ELIDED && pair[1u64] == exps[idx]);
+                verify_cset_positive(prods, conss, exps, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_cset_negative(
+        prods: @[u32],
+        conss: @[u32],
+        idx: u64
+    )
+        requires prods.length == 6u64 && conss.length == 6u64 && idx <= 6u64
+        terminates by 6u64 - idx
+        crashes? Trap {
+        transition idx < 6u64 {
+            false -> {},
+            true -> {
+                mutable pair: [u32; 2] = [prods[idx], conss[idx]];
+                require_true(!|aa|::fold_register_operations(@mutable pair[..]));
+                require_true(pair[0u64] == prods[idx] && pair[1u64] == conss[idx]);
+                verify_cset_negative(prods, conss, idx + 1u64)
             }
         }
     }

@@ -3,7 +3,7 @@
 // - Elides full-width `MOV Xd, Xd` (`ORR Xd, XZR, Xd`) self-copies while preserving
 //   the preceding producer so `MUL + MOV Xd, Xd + ADD` folds to a single `MADD`
 //   (keeping 32-bit `MOV Wd, Wd` intact because it zeroes the upper 32 bits).
-// - Folds `MUL + ADD/SUB` into `MADD`/`MSUB` and `LSL/LSR/ASR` (UBFM/SBFM) into
+// - Folds `CSET + ADD` into `CSINC`, `MUL + ADD/SUB` into `MADD`/`MSUB`, and `LSL/LSR/ASR` (UBFM/SBFM) into
 //   shifted `ADD`/`SUB`/`AND`/`ORR`/`EOR` when widths match and the temporary is
 //   overwritten by the consumer.
 
@@ -72,33 +72,51 @@ public machine fuse_register_operation(
                                 true -> left,
                                 false -> right
                             };
-                            // MUL is MADD with Ra = ZR (31). MSUB computes Ra - Rn * Rm.
-                            match (producer & 0x7fe0_fc00u32) == 0x1b00_7c00u32 {
+                            // CSET Rd, cond is CSINC Rd, ZR, ZR, invert(cond).
+                            // Adding it to `other` folds to CSINC Rd, other, other, invert(cond)
+                            // for both 64-bit X and 32-bit W forms (skip AL/NV conditions).
+                            let is_cset: bool8 = (producer & 0x7fff_0fe0u32) == 0x1a9f_07e0u32;
+                            let inv_cond: u32 = (producer >> 12u32) & 15u32;
+                            match is_cset {
                                 true ->
-                                    match {
-                                        operation == A64_ADD_REG -> |ldp|::OptWord {
-                                                some: true,
-                                                word: (producer & (0xffff_83ffu32)) | (other <<% 10u32)
-                                            },
-                                        operation == A64_SUB_REG ->
-                                            |ldp|::OptWord {
-                                                some: true,
-                                                word: (producer & (0xffff_83ffu32)) | (other <<% 10u32) | (1u32 <<% 15u32)
-                                            },
-                                        _ -> |ldp|::OptWord { some: false, word: 0u32 }
-                                    },
-                                false -> {
-                                    let source: u32 = (producer >> 5u32) & A64_REG_MASK;
-                                    let shift: |ldp|::OptWord = shifted_operand(producer);
-                                    match shift.some {
-                                        false -> |ldp|::OptWord { some: false, word: 0u32 },
+                                    match operation == A64_ADD_REG && (inv_cond & 14u32) != 14u32 {
                                         true ->
                                             |ldp|::OptWord {
                                                 some: true,
-                                                word: (consumer & (A64_WIDTH_BIT | A64_REG_MASK)) | operation | (other <<% 5u32) | (source <<% 16u32) | shift.word
+                                                word: (producer & A64_WIDTH_BIT) | 0x1a80_0400u32 | (other <<% 16u32) | (inv_cond <<% 12u32) | (other <<% 5u32) | temporary
+                                            },
+                                        false -> |ldp|::OptWord { some: false, word: 0u32 }
+                                    },
+                                // MUL is MADD with Ra = ZR (31). MSUB computes Ra - Rn * Rm.
+                                false ->
+                                    match (producer & 0x7fe0_fc00u32) == 0x1b00_7c00u32 {
+                                        true ->
+                                            match {
+                                                operation == A64_ADD_REG ->
+                                                    |ldp|::OptWord {
+                                                        some: true,
+                                                        word: (producer & (0xffff_83ffu32)) | (other <<% 10u32)
+                                                    },
+                                                operation == A64_SUB_REG ->
+                                                    |ldp|::OptWord {
+                                                        some: true,
+                                                        word: (producer & (0xffff_83ffu32)) | (other <<% 10u32) | (1u32 <<% 15u32)
+                                                    },
+                                                _ -> |ldp|::OptWord { some: false, word: 0u32 }
+                                            },
+                                        false -> {
+                                            let source: u32 = (producer >> 5u32) & A64_REG_MASK;
+                                            let shift: |ldp|::OptWord = shifted_operand(producer);
+                                            match shift.some {
+                                                false -> |ldp|::OptWord { some: false, word: 0u32 },
+                                                true ->
+                                                    |ldp|::OptWord {
+                                                        some: true,
+                                                        word: (consumer & (A64_WIDTH_BIT | A64_REG_MASK)) | operation | (other <<% 5u32) | (source <<% 16u32) | shift.word
+                                                    }
                                             }
+                                        }
                                     }
-                                }
                             }
                         }
                     }
