@@ -117,6 +117,8 @@ data BitAccumulationState [copy] {
     assigned: [bool8; 64];
 }
 
+const OVERLAY_INVALID_SCALAR_BIT_WIDTH: u8 = 0u8;
+
 public machine overlay_scalar_bit_width(
     scalar_type: u8
 ) -> u8 {
@@ -130,7 +132,7 @@ public machine overlay_scalar_bit_width(
         6u8 -> 16u8,
         7u8 -> 32u8,
         8u8 -> 64u8,
-        _ -> 0u8
+        _ -> OVERLAY_INVALID_SCALAR_BIT_WIDTH
     }
 }
 

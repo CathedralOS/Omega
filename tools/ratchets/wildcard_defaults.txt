@@ -138,9 +138,3 @@
 1 source/subsystems/compiler/source-to-psi/representations/syntax-trees/names/display_and_root_bindings/operator_display.omg
 5 source/subsystems/compiler/source-to-psi/representations/tokens/compact.omg
 2 source/subsystems/compiler/source-to-psi/representations/tokens/punctuation.omg
-4 source/subsystems/interpreter/engine.omg
-6 source/subsystems/interpreter/host/native-worker/filesystem/host_filesystem.omg
-1 source/subsystems/interpreter/memory/memory-primitives/primitive_storage/primitive_storage.omg
-1 source/subsystems/interpreter/memory/memory-primitives/storage/overlay.omg
-3 source/subsystems/interpreter/memory/memory-storage/scalars/scalar_array_ops.omg
-1 source/subsystems/interpreter/memory/memory-storage/views/element_views_representation.omg

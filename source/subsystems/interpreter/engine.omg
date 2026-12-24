@@ -123,10 +123,13 @@ machine skip_optional_u32(
     semantic: @[u8]
 ) -> u8 {
     let has: |wire|::ReadBoolResult = |wire|::read_bool(reader, semantic);
-    transition {
-        has.status != |codec|::CODEC_OK -> has.status,
-        has.value -> |wire|::read_u32(reader, semantic).status,
-        _ -> |codec|::CODEC_OK
+    match has.status != |codec|::CODEC_OK {
+        true -> has.status,
+        false ->
+            match has.value {
+                true -> |wire|::read_u32(reader, semantic).status,
+                false -> |codec|::CODEC_OK
+            }
     }
 }
 
@@ -3810,15 +3813,21 @@ machine exec_subslice_op(
                 true -> {
                     // Wire access tags differ from element-view tags. A subslice
                     // can narrow a mutable loan, never widen a shared one.
-                    let source: u8 = match {
-                        sa.binding.access == |tags|::ACCESS_SHARED_BORROW -> |elem_views|::ACCESS_SHARED_BORROW,
-                        sa.binding.access == |tags|::ACCESS_MUTABLE_BORROW || sa.binding.access == |tags|::ACCESS_OWNED -> |elem_views|::ACCESS_MUTABLE_BORROW,
-                        _ -> 0u8
+                    let source: u8 = match sa.binding.access == |tags|::ACCESS_SHARED_BORROW {
+                        true -> |elem_views|::ACCESS_SHARED_BORROW,
+                        false ->
+                            match sa.binding.access == |tags|::ACCESS_MUTABLE_BORROW || sa.binding.access == |tags|::ACCESS_OWNED {
+                                true -> |elem_views|::ACCESS_MUTABLE_BORROW,
+                                false -> 0u8
+                            }
                     };
-                    let requested: u8 = match {
-                        multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> |elem_views|::ACCESS_SHARED_BORROW,
-                        multiplicity == |tags|::MULTIPLICITY_AFFINE -> |elem_views|::ACCESS_MUTABLE_BORROW,
-                        _ -> 0u8
+                    let requested: u8 = match multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED {
+                        true -> |elem_views|::ACCESS_SHARED_BORROW,
+                        false ->
+                            match multiplicity == |tags|::MULTIPLICITY_AFFINE {
+                                true -> |elem_views|::ACCESS_MUTABLE_BORROW,
+                                false -> 0u8
+                            }
                     };
                     transition source != 0 && requested != 0 && sa.binding.offset <= |elem_views|::U64_MAX_EV - sa.binding.len {
                         false -> yield_op(RunEvent::Malformed { code: 72u8 }),
@@ -7404,42 +7413,46 @@ machine capture_stream_loop(
     terminates? {
     mutable next: CapturedExecution = current;
     match current.event {
-        RunEvent::WriteStdout { length } -> {
-            match {
-                length > vm.out_buf.length -> {
+        RunEvent::WriteStdout { length } ->
+            match length > vm.out_buf.length {
+                true -> {
                     next.event = RunEvent::Malformed { code: 96u8 };
+                    next
                 },
-                current.stdout_length > stdout_buffer.length || length > stdout_buffer.length - current.stdout_length -> {
-                    next.stdout_overflow = true;
-                },
-                _ -> {
-                    copy_captured_bytes(stdout_buffer, current.stdout_length, @vm.out_buf[..], length, 0);
-                    next.stdout_length = current.stdout_length + length;
-                }
-            }
-        },
-        RunEvent::WriteStderr { length } -> {
-            match {
-                length > vm.out_buf.length -> {
+                false ->
+                    match current.stdout_length > stdout_buffer.length || length > stdout_buffer.length - current.stdout_length {
+                        true -> {
+                            next.stdout_overflow = true;
+                            next
+                        },
+                        false -> {
+                            copy_captured_bytes(stdout_buffer, current.stdout_length, @vm.out_buf[..], length, 0);
+                            next.stdout_length = current.stdout_length + length;
+                            next.event = step_until_event(semantic, summary, tables, vm, calls, pending);
+                            capture_stream_loop(semantic, summary, tables, vm, calls, pending, stdout_buffer, stderr_buffer, next)
+                        }
+                    }
+            },
+        RunEvent::WriteStderr { length } ->
+            match length > vm.out_buf.length {
+                true -> {
                     next.event = RunEvent::Malformed { code: 99u8 };
+                    next
                 },
-                current.stderr_length > stderr_buffer.length || length > stderr_buffer.length - current.stderr_length -> {
-                    next.stderr_overflow = true;
-                },
-                _ -> {
-                    copy_captured_bytes(stderr_buffer, current.stderr_length, @vm.out_buf[..], length, 0);
-                    next.stderr_length = current.stderr_length + length;
-                }
-            }
-        },
-        _ -> {}
-    };
-    transition {
-        next.stdout_overflow || next.stderr_overflow -> next,
-        next.event in RunEvent::WriteStdout || next.event in RunEvent::WriteStderr -> {
-            next.event = step_until_event(semantic, summary, tables, vm, calls, pending);
-            capture_stream_loop(semantic, summary, tables, vm, calls, pending, stdout_buffer, stderr_buffer, next)
-        },
+                false ->
+                    match current.stderr_length > stderr_buffer.length || length > stderr_buffer.length - current.stderr_length {
+                        true -> {
+                            next.stderr_overflow = true;
+                            next
+                        },
+                        false -> {
+                            copy_captured_bytes(stderr_buffer, current.stderr_length, @vm.out_buf[..], length, 0);
+                            next.stderr_length = current.stderr_length + length;
+                            next.event = step_until_event(semantic, summary, tables, vm, calls, pending);
+                            capture_stream_loop(semantic, summary, tables, vm, calls, pending, stdout_buffer, stderr_buffer, next)
+                        }
+                    }
+            },
         _ -> next
     }
 }
