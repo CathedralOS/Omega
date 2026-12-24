@@ -127,7 +127,8 @@ fn expression(
             let coefficient = match operation {
                 "Add" => 1 + scale,
                 "Subtract" => 1u64.wrapping_sub(scale),
-                _ => return Ok(None),
+                "BitwiseAnd" | "BitwiseOr" | "BitwiseXor" => return Ok(None),
+                _ => return Err("invalid shifted operation"),
             };
             return Ok(Some(Affine::new(constants, *left, coefficient, 0)));
         }

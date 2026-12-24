@@ -444,15 +444,15 @@ fn require_applicable(
     rewrites: &[StructuralRewrite],
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<(), StructuralRewriteError> {
-    match rewrites
+    if let Some(rewrite) = rewrites
         .iter()
         .find(|rewrite| !rewrite.supports(environment))
     {
-        Some(rewrite) => Err(StructuralRewriteError::UnsupportedTarget {
+        return Err(StructuralRewriteError::UnsupportedTarget {
             optimization: rewrite.optimization(),
-        }),
-        None => Ok(()),
+        });
     }
+    Ok(())
 }
 
 #[cfg(test)]

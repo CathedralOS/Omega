@@ -228,21 +228,21 @@ impl<A> TerminalRuntimeProvisions<A> {
         object: &image_emission::ObjectArtifact,
         runtime: Option<&Self>,
     ) -> Result<(), &'static str> {
-        match runtime {
-            Some(runtime) => runtime.validate_component_root_object(object),
-            None if object
-                .object()
-                .layout
-                .normalized_imports
-                .iter()
-                .any(|import| matches!(import.locator, NormalizedImportLocator::Component(_))) =>
-            {
-                Err(
-                    "component native product has no complete retained runtime image/resource roster",
-                )
-            }
-            None => Ok(()),
+        if let Some(runtime) = runtime {
+            return runtime.validate_component_root_object(object);
         }
+        if object
+            .object()
+            .layout
+            .normalized_imports
+            .iter()
+            .any(|import| matches!(import.locator, NormalizedImportLocator::Component(_)))
+        {
+            return Err(
+                "component native product has no complete retained runtime image/resource roster",
+            );
+        }
+        Ok(())
     }
 
     pub fn validate_component_root_object(

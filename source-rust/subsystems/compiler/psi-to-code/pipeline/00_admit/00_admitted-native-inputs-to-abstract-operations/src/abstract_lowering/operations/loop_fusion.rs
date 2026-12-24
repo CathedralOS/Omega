@@ -3355,7 +3355,7 @@ fn allowed_body_op_place_mapped(
 ) -> bool {
     #[allow(
         clippy::wildcard_enum_match_arm,
-        reason = "only allowlisted body AbstractOperation variants with place operands require place-map coverage"
+        reason = "only allowlisted body AbstractOperation variants are accepted; all other variants fail closed"
     )]
     match op {
         AbstractOperation::ByteSequenceLength { source, .. }
@@ -3376,7 +3376,7 @@ fn allowed_body_op_place_mapped(
             StructuralScalarStoreDestination::OwnedResult { .. }
             | StructuralScalarStoreDestination::OwnedBlockParameter { .. } => false,
         },
-        _ => true,
+        _ => is_pure_header_op(op),
     }
 }
 

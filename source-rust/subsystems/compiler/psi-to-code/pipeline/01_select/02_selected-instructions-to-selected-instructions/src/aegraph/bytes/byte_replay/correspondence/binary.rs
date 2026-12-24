@@ -24,19 +24,23 @@ pub(super) fn check(
     }
     // Low-register x86: LEA, or a three-byte copy followed by a
     // three-byte ALU operation or four-byte IMUL. ARM64 uses one word.
-    let (name, weight, x86_bytes) = match row.kind {
-        "WrappingAddI64" => ("Add(_,_)", "1", 4),
-        "WrappingSubtractI64" => ("Sub(_,_)", "1", 6),
-        "WrappingMultiplyI64" => ("Mul(_,_)", "3", 7),
-        "BitwiseAndI64" => ("And(_,_)", "1", 6),
-        "BitwiseOrI64" => ("Or(_,_)", "1", 6),
-        "BitwiseXorI64" => ("Xor(_,_)", "1", 6),
-        _ => return Ok(()),
+    let Some((name, weight, x86_bytes)) = (match row.kind {
+        "WrappingAddI64" => Some(("Add(_,_)", "1", 4)),
+        "WrappingSubtractI64" => Some(("Sub(_,_)", "1", 6)),
+        "WrappingMultiplyI64" => Some(("Mul(_,_)", "3", 7)),
+        "BitwiseAndI64" => Some(("And(_,_)", "1", 6)),
+        "BitwiseOrI64" => Some(("Or(_,_)", "1", 6)),
+        "BitwiseXorI64" => Some(("Xor(_,_)", "1", 6)),
+        _ => None,
+    }) else {
+        return Ok(());
     };
-    let price = match flags {
-        Some("RegisterUnitId(160)") => x86_bytes,
-        Some("RegisterUnitId(97)") => 4,
-        _ => return Ok(()),
+    let Some(price) = (match flags {
+        Some("RegisterUnitId(160)") => Some(x86_bytes),
+        Some("RegisterUnitId(97)") => Some(4),
+        _ => None,
+    }) else {
+        return Ok(());
     };
     if row.bytes != Some(price) {
         return Err(Invalid("binary instruction price"));
@@ -112,18 +116,20 @@ pub(super) fn check(
 }
 
 pub(super) fn effects(kind: &str, flags: Option<&str>, clobbers: &str) -> Check<()> {
-    let expected = match kind {
-        "WrappingAddI64" => "[]",
+    let Some(expected) = (match kind {
+        "WrappingAddI64" => Some("[]"),
         "WrappingSubtractI64"
         | "WrappingMultiplyI64"
         | "BitwiseAndI64"
         | "BitwiseOrI64"
         | "BitwiseXorI64" => match flags {
-            Some("RegisterUnitId(160)") => "[RegisterUnitId(160)]",
-            Some("RegisterUnitId(97)") => "[]",
-            _ => return Ok(()),
+            Some("RegisterUnitId(160)") => Some("[RegisterUnitId(160)]"),
+            Some("RegisterUnitId(97)") => Some("[]"),
+            _ => None,
         },
-        _ => return Ok(()),
+        _ => None,
+    }) else {
+        return Ok(());
     };
     if clobbers != expected {
         return Err(Invalid("wrong binary clobbers"));

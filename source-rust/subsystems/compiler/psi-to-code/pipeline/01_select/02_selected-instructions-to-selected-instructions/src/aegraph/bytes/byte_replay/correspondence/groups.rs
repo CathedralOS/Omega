@@ -290,10 +290,12 @@ pub(super) fn prove(
     let ["0", live, constants, incoming, external, emitted] = fields.as_slice() else {
         return Ok(None);
     };
-    let target = match premises.flags {
-        Some("RegisterUnitId(160)") => Target { x86: true },
-        Some("RegisterUnitId(97)") => Target { x86: false },
-        _ => return Ok(None),
+    let Some(target) = (match premises.flags {
+        Some("RegisterUnitId(160)") => Some(Target { x86: true }),
+        Some("RegisterUnitId(97)") => Some(Target { x86: false }),
+        _ => None,
+    }) else {
+        return Ok(None);
     };
     let fields = observation.splitn(4, ' ').collect::<Vec<_>>();
     let [mode, before, after, payload] = fields.as_slice() else {

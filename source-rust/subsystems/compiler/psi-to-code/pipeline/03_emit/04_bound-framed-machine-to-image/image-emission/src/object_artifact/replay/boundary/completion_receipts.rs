@@ -232,11 +232,12 @@ pub fn completion_receipts_have_exact_custody(
             continue;
         };
         for source in sources {
-            let matches = source.input() == argument.place
-                && match &source.entry {
-                    Some(entry) => argument.path.is_empty() || entry.path == argument.path,
-                    None => true,
-                };
+            let entry_matches = if let Some(entry) = &source.entry {
+                argument.path.is_empty() || entry.path == argument.path
+            } else {
+                true
+            };
+            let matches = source.input() == argument.place && entry_matches;
             if matches {
                 if receipt_lookup.argument_index_for(source.claim()) != Some(argument_index) {
                     return false;

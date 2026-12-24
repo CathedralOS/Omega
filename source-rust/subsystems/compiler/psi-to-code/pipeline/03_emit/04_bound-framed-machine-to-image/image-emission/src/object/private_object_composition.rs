@@ -875,9 +875,10 @@ impl ObjectNamespace<'_> {
         })
     }
     pub fn symbol(&self, local: ObjectSymbolHandle) -> Result<ObjectSymbolHandle, Error> {
-        match self.bindings {
-            Some(bindings) => remap(bindings, local),
-            None => Ok(local),
+        if let Some(bindings) = self.bindings {
+            remap(bindings, local)
+        } else {
+            Ok(local)
         }
     }
 }
