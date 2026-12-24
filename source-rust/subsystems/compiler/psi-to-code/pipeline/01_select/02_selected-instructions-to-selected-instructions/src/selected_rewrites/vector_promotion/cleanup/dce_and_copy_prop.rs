@@ -1535,6 +1535,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn dce_and_copy_prop_with_scr
                 | VirtualRegisterOrigin::BlockParameter { .. } => {}
             }
         }
+        // Stage 03 `established_views` resolves established and block-parameter
+        // view homes for internal calls through `AddressLocal` memory accesses;
+        // keep those `FrameAddress` anchors alive whenever the function has calls.
+        if !function.calls.is_empty() {
+            for access in &function.memory_accesses {
+                if matches!(access.role, SelectedMemoryAccessRole::AddressLocal { .. })
+                    && access.byte_offset == 0
+                {
+                    protected_origin_insts.insert(access.instruction.0);
+                }
+            }
+        }
 
         for block in &mut function.blocks {
             if has_settlements && settled_blocks.contains(block.id.0) {

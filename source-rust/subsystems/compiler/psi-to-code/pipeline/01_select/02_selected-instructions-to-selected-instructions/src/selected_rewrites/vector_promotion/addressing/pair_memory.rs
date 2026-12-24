@@ -941,21 +941,26 @@ pub(super) fn pair_aarch64_loads_and_stores(
     // and foreign-call AbiTransport registers.
     let protected_foreign_ops = super::cleanup::collect_protected_foreign_ops(function);
 
-    let mut protected_address_ops: Vec<semantic_vocabulary::OperationId> =
-        if !function.calls.is_empty() {
-            function
-                .memory_accesses
-                .iter()
-                .filter(|ma| matches!(ma.role, SelectedMemoryAccessRole::AddressLocal { .. }))
-                .filter_map(|ma| match ma.origin {
-                    selected_instructions::SelectedMemoryAccessOrigin::Operation(op) => Some(op),
-                    selected_instructions::SelectedMemoryAccessOrigin::Edge(_)
-                    | selected_instructions::SelectedMemoryAccessOrigin::Block(_) => None,
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+    let mut protected_address_ops: Vec<semantic_vocabulary::OperationId> = Vec::new();
+    let mut protected_block_address_insts = StampSet::new();
+    let mut has_protected_block_address_insts = false;
+    if !function.calls.is_empty() {
+        for ma in &function.memory_accesses {
+            if !matches!(ma.role, SelectedMemoryAccessRole::AddressLocal { .. }) {
+                continue;
+            }
+            match ma.origin {
+                selected_instructions::SelectedMemoryAccessOrigin::Operation(op) => {
+                    protected_address_ops.push(op);
+                }
+                selected_instructions::SelectedMemoryAccessOrigin::Block(_) => {
+                    protected_block_address_insts.insert(ma.instruction.0);
+                    has_protected_block_address_insts = true;
+                }
+                selected_instructions::SelectedMemoryAccessOrigin::Edge(_) => {}
+            }
+        }
+    }
     if !protected_address_ops.is_sorted() {
         protected_address_ops.sort_unstable();
     }
@@ -1010,6 +1015,8 @@ pub(super) fn pair_aarch64_loads_and_stores(
 
     let is_protected = |inst: &SelectedInstruction| -> bool {
         (has_protected_structural_obs && protected_structural_obs.contains(inst.id.0))
+            || (has_protected_block_address_insts
+                && protected_block_address_insts.contains(inst.id.0))
             || (!protected_foreign_ops.is_empty()
                 && inst
                     .provenance

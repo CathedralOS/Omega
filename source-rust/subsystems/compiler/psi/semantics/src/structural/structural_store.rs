@@ -204,7 +204,7 @@ fn disposable_root_declaration<'types>(
         StructuralTypeShape::BorrowingOpaque { .. } => false,
         StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::AtomicCell(_) => true,
         StructuralTypeShape::ByteSequence(carrier) => {
-            descriptor_cleanup || matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. })
+            descriptor_cleanup || carrier_is_discardable_without_cleanup(*carrier)
         }
         StructuralTypeShape::Record {
             storage: StructuralRecordStorage::AccessView(_) | StructuralRecordStorage::Accessor(_),
@@ -242,7 +242,7 @@ fn disposable_storage<'types>(
         StructuralTypeShape::BorrowingOpaque { .. } => false,
         StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::AtomicCell(_) => true,
         StructuralTypeShape::ByteSequence(carrier) => {
-            descriptor_cleanup || matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. })
+            descriptor_cleanup || carrier_is_discardable_without_cleanup(*carrier)
         }
         StructuralTypeShape::Record {
             storage: StructuralRecordStorage::AccessView(_) | StructuralRecordStorage::Accessor(_),
@@ -306,8 +306,22 @@ fn fields_are_disposable<'types>(
             }
             StructuralFieldType::ByteSequence(carrier)
             | StructuralFieldType::PredicateByteSequence { carrier, .. } => {
-                descriptor_cleanup || matches!(carrier, ByteSequenceCarrier::BoundedOwned { .. })
+                descriptor_cleanup || carrier_is_discardable_without_cleanup(*carrier)
             }
             StructuralFieldType::Erased { .. } => false,
         })
+}
+
+const fn carrier_is_discardable_without_cleanup(carrier: ByteSequenceCarrier) -> bool {
+    matches!(
+        carrier,
+        ByteSequenceCarrier::BoundedOwned { .. }
+            | ByteSequenceCarrier::BorrowedView {
+                access: None | Some(terminal_psi::StructuralAccess::SharedBorrow),
+            }
+            | ByteSequenceCarrier::BoundedView {
+                access: None | Some(terminal_psi::StructuralAccess::SharedBorrow),
+                ..
+            }
+    )
 }

@@ -76,18 +76,6 @@ impl<'a> Lowering<'a> {
         if let Some(value) = bound {
             return Ok(Reached::Value(Value::Scalar(value)));
         }
-        // The one `Case` step a read's carrier may hold is its last.
-        if at
-            .path
-            .iter()
-            .any(|step| matches!(step, Step::Payload { .. }))
-        {
-            return Err(refuse(
-                self.id,
-                self.current.map_or(Construct::Machine, Construct::Block),
-                Unserved::Expression("payload read beneath another case payload"),
-            ));
-        }
         let step = Step::Payload {
             owner: at.record,
             case,
