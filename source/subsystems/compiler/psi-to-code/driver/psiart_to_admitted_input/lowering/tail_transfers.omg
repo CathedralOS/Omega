@@ -129,9 +129,15 @@ machine arguments(
         index == (span.count as u64) -> true,
         index >= |ir|::MAX_ABSTRACT_CALL_ARGS || slot >= source.values.length || slot >= source.count || next >= output.values.length -> false,
         _ -> {
-            output.values[next] = shifted(source.values[slot], base);
-            output.count = next + 1;
-            arguments(source, output, span, base, index + 1)
+            let shifted_value: u64 = shifted(source.values[slot] as u64, base);
+            transition shifted_value <= 0xffffffffu64 {
+                false -> false,
+                true -> {
+                    output.values[next] = shifted_value as u32;
+                    output.count = next + 1;
+                    arguments(source, output, span, base, index + 1)
+                }
+            }
         }
     }
 }
@@ -196,7 +202,7 @@ machine transfer(
         _ -> {
             let argument: u64 = match initial {
                 true -> index + 1,
-                false -> shifted(source.values[slot], base)
+                false -> shifted(source.values[slot] as u64, base)
             };
             let param_id: u64 = destination +| (index + 1);
             transition argument >= |ir|::MAX_ABSTRACT_VREGS || param_id >= |ir|::MAX_ABSTRACT_VREGS {

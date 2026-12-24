@@ -379,7 +379,8 @@ public machine test_mutable_reference_passes_one_address_and_invalidates_incomin
             ..
         }
     ) == true);
-    mutable values: [u64; 1];
+    mutable values: [u32; 1];
+    let no_values: [u64; 0] = [];
     mutable at: u64 = 0;
     require_ok(|places|::call_arguments(
         9,
@@ -419,7 +420,7 @@ public machine test_mutable_reference_passes_one_address_and_invalidates_incomin
     };
     let step: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
-        @values[..0],
+        @no_values[..],
         @mutable locals,
         read,
         |abstract_ir|::SCALAR_TYPE_U64,
@@ -440,7 +441,7 @@ public machine test_mutable_reference_passes_one_address_and_invalidates_incomin
     };
     let write: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
-        @values[..0],
+        @no_values[..],
         @mutable locals,
         update,
         |abstract_ir|::SCALAR_TYPE_UNIT,
@@ -479,7 +480,7 @@ public machine test_mutable_record_preserves_packed_storage_and_signed_width(
             ..
         }
     ) == true);
-    mutable pointer: [u64; 1];
+    mutable pointer: [u32; 1];
     mutable at: u64 = 0;
     require_ok(|places|::call_arguments(
         9,
@@ -505,9 +506,10 @@ public machine test_mutable_record_preserves_packed_storage_and_signed_width(
         result: |scalar_body|::ScalarValue { id: 5, scalar_type: |scalar_body|::signed_type(33) },
         ..
     };
+    let no_values: [u64; 0] = [];
     let step: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
-        @pointer[..0],
+        @no_values[..],
         @mutable locals,
         read,
         |abstract_ir|::SCALAR_TYPE_I64,
@@ -1513,7 +1515,8 @@ public machine test_array_argument_forwards_one_home_and_loads_a_fixed_element(
     require_ok(|inputs|::matches(@bufs.publish_input.blocks.records, actual, locals.layout.parameters.span) == true);
     mutable blocks: [|inputs|::BlockInputs; 1];
     require_ok(|places|::bind_parameters(@mutable locals, @bufs.publish_input.blocks.records, @blocks[..0]));
-    mutable values: [u64; 1];
+    mutable values: [u32; 1];
+    let no_values: [u64; 0] = [];
     mutable at: u64 = 0;
     require_ok(|places|::call_arguments(
         9,
@@ -1536,7 +1539,7 @@ public machine test_array_argument_forwards_one_home_and_loads_a_fixed_element(
     };
     let step: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
-        @values[..0],
+        @no_values[..],
         @mutable locals,
         read,
         |abstract_ir|::SCALAR_TYPE_U64,
@@ -1595,7 +1598,8 @@ public machine test_shared_view_forwards_backing_address_and_count_until_release
     };
     mutable actual: |inputs|::Span;
     require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable actual, descriptor) == true);
-    mutable values: [u64; 2];
+    mutable values: [u32; 2];
+    let no_values: [u64; 0] = [];
     mutable view: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 1,
         kind: |structural|::OP_ESTABLISH_ELEMENT_VIEW,
@@ -1607,7 +1611,7 @@ public machine test_shared_view_forwards_backing_address_and_count_until_release
     };
     require_ok(!|places|::lower(
         @bufs.publish_input.blocks.records,
-        @values[..0],
+        @no_values[..],
         @mutable locals,
         view,
         0,
@@ -1618,7 +1622,7 @@ public machine test_shared_view_forwards_backing_address_and_count_until_release
     view.constant = 257;
     let bound: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
-        @values[..0],
+        @no_values[..],
         @mutable locals,
         view,
         0,
@@ -1651,7 +1655,7 @@ public machine test_shared_view_forwards_backing_address_and_count_until_release
     };
     require_ok(|places|::lower(
         @bufs.publish_input.blocks.records,
-        @values[..0],
+        @no_values[..],
         @mutable locals,
         release,
         0,
@@ -1661,7 +1665,7 @@ public machine test_shared_view_forwards_backing_address_and_count_until_release
     ).ok);
     require_ok(!|places|::lower(
         @bufs.publish_input.blocks.records,
-        @values[..0],
+        @no_values[..],
         @mutable locals,
         release,
         0,
@@ -2681,7 +2685,7 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
     descriptor.place = 2;
     mutable actual: |inputs|::Span;
     require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable actual, descriptor) == true);
-    mutable values: [u64; 2];
+    mutable values: [u32; 2];
     mutable op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 1,
         kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
@@ -2756,7 +2760,8 @@ public machine test_projected_loan_offsets_the_existing_record_address(
             ..
         }
     ) == true);
-    mutable values: [u64; 1];
+    mutable values: [u32; 1];
+    let no_values: [u64; 0] = [];
     mutable at: u64 = 0;
     require_ok(|places|::call_arguments(
         9,
@@ -2834,7 +2839,7 @@ public machine test_projected_loan_offsets_the_existing_record_address(
     };
     let copied: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
-        @values[..0],
+        @no_values[..],
         @mutable locals,
         copy,
         0,
@@ -2876,10 +2881,11 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
         ..
     };
     require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable op.record_arguments, loan) == true);
-    mutable values: [u64; 1];
+    mutable values: [u32; 1];
+    let no_values: [u64; 0] = [];
     let established: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
-        @values[..0],
+        @no_values[..],
         @mutable locals,
         op,
         0,
@@ -2897,7 +2903,7 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
     op.right = 2;
     let moved: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
-        @values[..0],
+        @no_values[..],
         @mutable locals,
         op,
         0,
@@ -2926,7 +2932,7 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
     op.right = 0;
     let released: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
-        @values[..0],
+        @no_values[..],
         @mutable locals,
         op,
         0,
@@ -2977,10 +2983,11 @@ public machine test_stored_write_only_record_passes_one_pointer_for_all_fields(
         ..
     };
     require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable op.record_arguments, loan) == true);
-    mutable values: [u64; 1];
+    mutable values: [u32; 1];
+    let no_values: [u64; 0] = [];
     let established: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
-        @values[..0],
+        @no_values[..],
         @mutable locals,
         op,
         0,
@@ -3237,7 +3244,7 @@ public machine test_conditional_borrow_uses_storage_from_the_initializer(
             ..
         }
     ) == true);
-    mutable values: [u64; 1];
+    mutable values: [u32; 1];
     mutable at: u64 = init.next_dest;
     require_ok(|places|::call_arguments(
         3,
@@ -3375,7 +3382,7 @@ public machine test_array_element_loan_uses_the_materialized_home(
         projection: |inputs|::Projection { position: 2, owner_width: 2, .. },
         ..
     };
-    mutable values: [u64; 1];
+    mutable values: [u32; 1];
     mutable at: u64 = step.next_dest;
     require_ok(|places|::call_arguments(
         9,
@@ -4999,19 +5006,7 @@ public machine test_byte_sequence_literal_lowering(
 
     // 13-byte literal: "Hello, world!" (splits cleanly into 8B + 4B + 1B aligned stores).
     let pool: [u8; 13] = [
-        72u8,
-        101u8,
-        108u8,
-        108u8,
-        111u8,
-        44u8,
-        32u8,
-        119u8,
-        111u8,
-        114u8,
-        108u8,
-        100u8,
-        33u8
+        72u8, 101u8, 108u8, 108u8, 111u8, 44u8, 32u8, 119u8, 111u8, 114u8, 108u8, 100u8, 33u8
     ];
 
     // Negative twin 1: out-of-bounds literal slice fails closed.

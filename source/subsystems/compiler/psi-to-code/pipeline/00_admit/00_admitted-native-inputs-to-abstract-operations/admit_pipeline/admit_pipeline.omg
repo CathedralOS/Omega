@@ -350,7 +350,7 @@ machine lower_operation_entry(
     let op_kind: u8 = source_op.operation_kind;
     let plain_meta_ok: bool8 = source_op.local_storage_bytes == 0u64 && source_op.conversion_source_type == |abstract_ir|::SCALAR_TYPE_UNIT && source_op.shift_site.count_type == |abstract_ir|::SCALAR_TYPE_UNIT
         && !source_op.shift_site.right && source_op.trapping.primitive == 0u8 && source_op.trapping.operand_type == |abstract_ir|::SCALAR_TYPE_UNIT
-        && source_op.arguments.count == 0u64 && source_op.result_field_count == 0u64;
+        && source_op.arguments.count == 0u64 && source_op.result_field_count == 0u32;
     let fast_status: u32 = match plain_meta_ok {
         false -> 99u32,
         true ->
@@ -438,7 +438,7 @@ machine lower_operation_entry(
                                             record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_STORAGE_ACCESS, operation_index),
                                         source_op.alias_check_active && |abstract_lower|::paths_prefix_overlap(source_op.storage_path_len, source_op.storage_path_0, source_op.storage_path_1, source_op.alias_other_path_len, source_op.alias_other_path_0, source_op.alias_other_path_1) ->
                                             record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_STORAGE_ALIAS, operation_index),
-                                        source_op.arguments.count != 0 || source_op.result_field_count != 0 ->
+                                        source_op.arguments.count != 0 || source_op.result_field_count != 0u32 ->
                                             record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, operation_index),
                                         _ -> {
                                             write_operation(
@@ -544,11 +544,12 @@ machine lower_operation_entry(
                                                     let call_ok: bool8 = match is_call {
                                                         true ->
                                                             (op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL || source_op.call_target_id > 0u64)
-                                                                && (source_op.result_field_count == 0 || (op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE
-                                                                && source_op.result_field_count <= |abstract_ir|::MAX_ABSTRACT_CALL_ARGS && source_op.result_value_id > 0
-                                                                && source_op.result_value_id < |abstract_ir|::MAX_ABSTRACT_VREGS && source_op.result_field_count <= |abstract_ir|::MAX_ABSTRACT_VREGS - source_op.result_value_id))
+                                                                && (source_op.result_field_count == 0u32 || (op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE
+                                                                && (source_op.result_field_count as u64) <= |abstract_ir|::MAX_ABSTRACT_CALL_ARGS
+                                                                && source_op.result_value_id > 0 && source_op.result_value_id < |abstract_ir|::MAX_ABSTRACT_VREGS
+                                                                && (source_op.result_field_count as u64) <= |abstract_ir|::MAX_ABSTRACT_VREGS - source_op.result_value_id))
                                                                 && admit_arguments(@input.arguments, source_op.arguments, @mutable out_program.arguments),
-                                                        false -> source_op.arguments.count == 0 && source_op.result_field_count == 0
+                                                        false -> source_op.arguments.count == 0 && source_op.result_field_count == 0u32
                                                     };
                                                     match call_ok {
                                                         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, operation_index),
@@ -835,7 +836,7 @@ machine validate_and_lower_terminator(
         false -> 0
     };
     let edges: |abstract_ir|::ScalarSuccessors = block_input.scalar_edges;
-    let structural: u64 = block_input.edge_structural_arg_count;
+    let structural: u64 = block_input.edge_structural_arg_count as u64;
     let empty: bool8 = edges.taken.count == 0 && edges.other.count == 0 && structural == 0;
     let returned: u8 = block_input.terminator_return_kind;
     let fields: |abstract_ir|::CallArgumentSpan = block_input.returned_fields;

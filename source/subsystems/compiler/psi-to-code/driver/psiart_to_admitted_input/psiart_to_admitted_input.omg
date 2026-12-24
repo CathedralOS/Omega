@@ -241,7 +241,7 @@ machine pack_call_arguments(
     scalars: @[u64],
     operations: @mutable [|abstract_ir|::AdmittedOpInput],
     cursor: @mutable u64,
-    values: @mutable [u64]
+    values: @mutable [u32]
 ) -> bool8 {
     let fields: u64 = |dense_values|::arity(records, span);
     transition {
@@ -249,14 +249,35 @@ machine pack_call_arguments(
         !|record_fields|::call_arguments(operation, locals, records, span.first as u64, span.count as u64, in_entry_chain, operations, cursor, @mutable values[..fields]) ->
             false,
         _ -> {
-            let tail: @mutable [u64] = @mutable values[fields..];
+            let tail: @mutable [u32] = @mutable values[fields..];
             transition scalars.length == tail.length {
                 false -> false,
                 true -> {
-                    |abstract_ir|::copy_call_arguments(scalars, tail, 0);
-                    true
+                    copy_scalars_to_u32(scalars, tail, 0u64)
                 }
             }
+        }
+    }
+
+    machine copy_scalars_to_u32(
+        source: @[u64],
+        dest: @mutable [u32],
+        index: u64
+    ) -> bool8
+        requires index <= source.length && source.length == dest.length
+        terminates by source.length - index {
+        transition index < source.length {
+            true -> {
+                let item: u64 = source[index];
+                transition item <= 0xffffffffu64 {
+                    true -> {
+                        dest[index] = item as u32;
+                        copy_scalars_to_u32(source, dest, index + 1u64)
+                    },
+                    false -> false
+                }
+            },
+            false -> true
         }
     }
 }
@@ -271,10 +292,10 @@ machine pack_external_call_arguments(
     scalars: @[u64],
     operations: @mutable [|abstract_ir|::AdmittedOpInput],
     cursor: @mutable u64,
-    values: @mutable [u64]
+    values: @mutable [u32]
 ) -> bool8 {
     let fields: u64 = |dense_values|::arity(records, span);
-    mutable rec_vals: [u64; 16];
+    mutable rec_vals: [u32; 16];
     transition {
         fields > rec_vals.length || (entry.param_count as u64) > entry.param_kinds.length -> false,
         !|record_fields|::call_arguments(operation, locals, records, span.first as u64, span.count as u64, in_entry_chain, operations, cursor, @mutable rec_vals[..fields]) ->
@@ -285,9 +306,9 @@ machine pack_external_call_arguments(
     machine interleave(
         entry: |publication|::ExternalImportEntry,
         param_count: u64,
-        rec_vals: @[u64],
+        rec_vals: @[u32],
         scalars: @[u64],
-        values: @mutable [u64],
+        values: @mutable [u32],
         param_idx: u64,
         rec_idx: u64,
         scalar_idx: u64,
@@ -300,8 +321,8 @@ machine pack_external_call_arguments(
             false -> {
                 let kind: u8 = entry.param_kinds[param_idx];
                 transition {
-                    kind == |publication|::EXTERNAL_PARAM_SCALAR && scalar_idx < scalars.length && out_idx < values.length -> {
-                        values[out_idx] = scalars[scalar_idx];
+                    kind == |publication|::EXTERNAL_PARAM_SCALAR && scalar_idx < scalars.length && out_idx < values.length && scalars[scalar_idx] <= 0xffffffffu64 -> {
+                        values[out_idx] = scalars[scalar_idx] as u32;
                         interleave(entry, param_count, rec_vals, scalars, values, param_idx + 1u64, rec_idx, scalar_idx + 1u64, out_idx + 1u64)
                     },
                     kind == |publication|::EXTERNAL_PARAM_POINTER && rec_idx < rec_vals.length && out_idx < values.length -> {
@@ -563,22 +584,33 @@ machine lower_one_scalar_op(
                                 true -> mapped_result_type,
                                 false -> |abstract_ir|::SCALAR_TYPE_UNIT
                             };
-                            out_input.operations[emit_at] = |abstract_ir|::AdmittedOpInput {
-                                operation_kind: match is_external {
-                                    true -> |abstract_ir|::ADMIT_OP_CALL_EXTERNAL,
-                                    false -> |abstract_ir|::ADMIT_OP_CALL_MACHINE
-                                },
-                                result_value_id: res_id,
-                                result_field_count: op.record_result.count,
-                                result_scalar_type: res_ty,
-                                register_class: |abstract_ir|::REG_CLASS_GPR64,
-                                call_target_id: ext_idx,
-                                arguments: |abstract_ir|::CallArgumentSpan { start: start as u32, count: arg_count as u32 },
-                                ..
-                            };
-                            mutable next: u64 = emit_at + 1u64;
-                            let bound: bool8 = |record_fields|::bind_result(locals, op.record_result, res_id, @mutable out_input.operations[..], @mutable next);
-                            ScalarOpEmitOutcome { ok: bound, next_dest: next }
+                            transition op.record_result.count <= 0xffffffffu64 {
+                                false -> failed_scalar_op(dest_cursor),
+                                true -> {
+                                    out_input.operations[emit_at] = |abstract_ir|::AdmittedOpInput {
+                                        operation_kind: match is_external {
+                                            true -> |abstract_ir|::ADMIT_OP_CALL_EXTERNAL,
+                                            false -> |abstract_ir|::ADMIT_OP_CALL_MACHINE
+                                        },
+                                        result_value_id: res_id,
+                                        result_field_count: op.record_result.count as u32,
+                                        result_scalar_type: res_ty,
+                                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                        call_target_id: ext_idx,
+                                        arguments: |abstract_ir|::CallArgumentSpan { start: start as u32, count: arg_count as u32 },
+                                        ..
+                                    };
+                                    mutable next: u64 = emit_at + 1u64;
+                                    let bound: bool8 = |record_fields|::bind_result(
+                                        locals,
+                                        op.record_result,
+                                        res_id,
+                                        @mutable out_input.operations[..],
+                                        @mutable next
+                                    );
+                                    ScalarOpEmitOutcome { ok: bound, next_dest: next }
+                                }
+                            }
                         }
                     }
                 }
@@ -1011,10 +1043,10 @@ machine lower_block_exit(
             let at: u64 = $cursor;
             let arg_slot: u64 = operands.count;
             transition external_imports.has_process_exit && external_imports.process_exit_import_index < external_imports.count && at < operations.length
-                    && arg_slot < operands.values.length && value != 0u64 {
+                    && arg_slot < operands.values.length && value != 0u64 && value <= 0xffffffffu64 {
                 false -> refused,
                 true -> {
-                    operands.values[arg_slot] = value;
+                    operands.values[arg_slot] = value as u32;
                     operands.count = arg_slot + 1u64;
                     operations[at] = |abstract_ir|::AdmittedOpInput {
                         operation_kind: |abstract_ir|::ADMIT_OP_CALL_EXTERNAL,
@@ -1568,7 +1600,7 @@ machine fold_recursive_groups(
         let slot: u64 = start +| index;
         transition index >= count || slot >= args.values.length || slot >= args.count {
             true -> best,
-            false -> max_arg_reg(args, start, count, index + 1u64, max_u64(best, args.values[slot]))
+            false -> max_arg_reg(args, start, count, index + 1u64, max_u64(best, args.values[slot] as u64))
         }
     }
 
@@ -1604,8 +1636,8 @@ machine fold_recursive_groups(
             true -> best,
             false -> {
                 let op: |abstract_ir|::AdmittedOpInput = input.operations[op_index];
-                let res_end: u64 = match op.result_field_count > 0u64 {
-                    true -> op.result_value_id +| (op.result_field_count -| 1u64),
+                let res_end: u64 = match op.result_field_count > 0u32 {
+                    true -> op.result_value_id +| ((op.result_field_count as u64) -| 1u64),
                     false -> op.result_value_id
                 };
                 let step0: u64 = max_u64(best, max_u64(res_end, max_u64(op.left_value_id, op.right_value_id)));

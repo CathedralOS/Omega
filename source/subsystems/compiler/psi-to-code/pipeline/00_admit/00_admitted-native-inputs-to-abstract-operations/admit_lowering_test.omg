@@ -864,7 +864,7 @@ machine seed_stage00_pipeline_input(
         true_target_block: 0u64,
         false_target_block: 0u64,
         scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
-        edge_structural_arg_count: 0u64,
+        edge_structural_arg_count: 0u32,
         ..
     };
     input.operations[0u64] = |abstract_ir|::AdmittedOpInput {

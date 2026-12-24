@@ -889,7 +889,7 @@ machine call_result(
     out: @mutable |selected_ir|::SelectedInstructionProgram,
     raw: u64
 ) -> bool8 {
-    let count: u64 = operation.result_field_count;
+    let count: u64 = operation.result_field_count as u64;
     let base: u64 = operation.result_value_id;
     transition {
         count <= 1 -> note_vreg_defined(state, base),
@@ -940,7 +940,7 @@ machine packed_return(
             && count <= program.arguments.values.length - start {
         false -> invalid,
         true -> {
-            let fields: @[u64] = @program.arguments.values[start..start + count];
+            let fields: @[u32] = @program.arguments.values[start..start + count];
             transition {
                 !use_fields(fields, state, 0) -> invalid,
                 plan.indirect ->
@@ -967,7 +967,7 @@ machine packed_return(
     }
 
     machine use_fields(
-        fields: @[u64],
+        fields: @[u32],
         state: @mutable BlockSelectionState,
         index: u64
     ) -> bool8
@@ -975,7 +975,7 @@ machine packed_return(
         terminates by fields.length - index {
         transition {
             index == fields.length -> true,
-            !note_vreg_use(state, fields[index]) -> false,
+            !note_vreg_use(state, fields[index] as u64) -> false,
             _ -> use_fields(fields, state, index + 1)
         }
     }
@@ -1490,16 +1490,16 @@ machine select_single_operation(
                                                                                                         true -> |selected_ir|::SEL_OP_CALL_DIRECT,
                                                                                                         false -> |selected_ir|::SEL_OP_CALL_EXTERNAL
                                                                                                     };
-                                                                                                    let plan: |record|::Layout = match operation.result_field_count > 1 {
+                                                                                                    let plan: |record|::Layout = match operation.result_field_count > 1u32 {
                                                                                                         true ->
                                                                                                             result_layout(
                                                                                                                 abstract_program,
                                                                                                                 operation.call_target_id,
-                                                                                                                operation.result_field_count
+                                                                                                                operation.result_field_count as u64
                                                                                                             ),
                                                                                                         false -> |record|::Layout { .. }
                                                                                                     };
-                                                                                                    let raw: u64 = match operation.result_field_count > 1 {
+                                                                                                    let raw: u64 = match operation.result_field_count > 1u32 {
                                                                                                         true -> state.highest_vreg,
                                                                                                         false -> operation.result_value_id
                                                                                                     };
@@ -1571,7 +1571,7 @@ machine select_single_operation(
 
     machine check_call_args_defined(
         target_state: @mutable BlockSelectionState,
-        arguments: @[u64],
+        arguments: @[u32],
         values: @mutable [u64],
         arg_index: u64
     ) -> bool8
@@ -1579,10 +1579,10 @@ machine select_single_operation(
         terminates by arguments.length - arg_index {
         transition arg_index < arguments.length {
             true ->
-                match note_vreg_use(target_state, arguments[arg_index]) {
+                match note_vreg_use(target_state, arguments[arg_index] as u64) {
                     false -> false,
                     true -> {
-                        values[arg_index] = arguments[arg_index];
+                        values[arg_index] = arguments[arg_index] as u64;
                         check_call_args_defined(target_state, arguments, values, arg_index + 1u64)
                     }
                 },
@@ -1948,9 +1948,9 @@ machine select_block_terminator(
                                                 true -> {
                                                     let bool_src: u8 = |tl_term|::select_conditional_boolean_source(false, false, true, false);
                                                     let clone_plan: u8 = |tl_term|::conditional_branch_clone_plan(
-                                                        term.edge_structural_arg_count > 0u64,
+                                                        term.edge_structural_arg_count > 0u32,
                                                         false,
-                                                        term.edge_structural_arg_count > 0u64,
+                                                        term.edge_structural_arg_count > 0u32,
                                                         false
                                                     );
                                                     out_selected.blocks[block_index].conditional_bool_source = bool_src;
@@ -2231,7 +2231,7 @@ machine collect_use_owners(
         transition remaining != 0 && index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
             true -> {
                 let res_id: u64 = program.operations[index].result_value_id;
-                let res_fields: u64 = program.operations[index].result_field_count;
+                let res_fields: u64 = program.operations[index].result_field_count as u64;
                 let op_kind: u8 = program.operations[index].operation_kind;
                 // Reserve the full function's register interval before the
                 // first edge can allocate scratch for a cycle.
@@ -2278,14 +2278,14 @@ machine collect_use_owners(
     machine reserve_arguments(
         state: @mutable BlockSelectionState,
         owner: u32,
-        values: @[u64],
+        values: @[u32],
         i: u64
     )
         requires i <= values.length
         terminates by values.length - i {
         transition i < values.length {
             true -> {
-                reserve(state, owner, values[i]);
+                reserve(state, owner, values[i] as u64);
                 reserve_arguments(state, owner, values, i + 1)
             },
             false -> {}

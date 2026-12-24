@@ -117,7 +117,7 @@ machine shift(
 // shifting it into its lane so negative fields cannot fill later lanes.
 public machine pack_word(
     plan: @Layout,
-    values: @[u64],
+    values: @[u32],
     out: @mutable |selected|::SelectedInstructionProgram,
     upper: bool8,
     first_scratch: u64
@@ -131,7 +131,7 @@ public machine pack_word(
 
     machine combine(
         plan: @Layout,
-        values: @[u64],
+        values: @[u32],
         out: @mutable |selected|::SelectedInstructionProgram,
         index: u64,
         remaining: u64,
@@ -142,11 +142,12 @@ public machine pack_word(
         transition {
             remaining == 0 -> previous,
             index >= values.length -> |selected|::MAX_SELECTED_VREGS,
-            index >= plan.types.length || index >= plan.offsets.length || values[index] >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
+            index >= plan.types.length || index >= plan.offsets.length || (values[index] as u64) >= |selected|::MAX_SELECTED_VREGS ->
+                |selected|::MAX_SELECTED_VREGS,
             _ -> {
                 mutable next: u64 = start;
                 let unsigned: u8 = |ir|::integer_type(|ir|::integer_bits(plan.types[index]), false);
-                let field: u64 = |word|::normalize(out, values[index], unsigned, @mutable next);
+                let field: u64 = |word|::normalize(out, (values[index] as u64), unsigned, @mutable next);
                 let lane: u64 = shift(out, |selected|::SEL_OP_SHL_RI, field, (plan.offsets[index] & 7u16) as u8, @mutable next);
                 let combined: u64 = join(out, previous, lane, index == 0 || index == plan.low_count, @mutable next);
                 transition combined < |selected|::MAX_SELECTED_VREGS {

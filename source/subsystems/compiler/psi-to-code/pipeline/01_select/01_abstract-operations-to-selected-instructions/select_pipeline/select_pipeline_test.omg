@@ -1434,7 +1434,7 @@ public machine test_indirect_result_selects_one_transfer_for_each_packed_field(
     ];
     mutable layout: |record|::Layout = |record|::layout(@types[..]);
     layout.indirect = true;
-    let regs: [u64; 4] = [1, 2, 3, 4];
+    let regs: [u32; 4] = [1, 2, 3, 4];
     let out: @mutable |selected_ir|::SelectedInstructionProgram = @mutable bufs.selected_program;
     out.instruction_count = 0;
     require_ok(|indirect|::returned(@layout, out, 5, @regs[..], 10));
@@ -1463,7 +1463,7 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     let fields: |record|::Layout = |record|::layout(@types[..]);
     require_ok(fields.count == 3 && fields.bytes == 8 && fields.alignment == 4);
     require_ok(fields.offsets[0] == 0 && fields.offsets[1] == 1 && fields.offsets[2] == 4);
-    let regs: [u64; 3] = [3, 1, 2];
+    let regs: [u32; 3] = [3, 1, 2];
     let out: @mutable |selected_ir|::SelectedInstructionProgram = @mutable bufs.selected_program;
     let value: u64 = |record|::pack_word(@fields, @regs[..], out, false, 4);
     require_ok(value == 10 && out.instruction_count == 7);
@@ -1482,7 +1482,7 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     let large: [u8; 2] = [|abstract_ir|::SCALAR_TYPE_U8, |abstract_ir|::SCALAR_TYPE_U64];
     let pair: |record|::Layout = |record|::layout(@large[..]);
     require_ok(pair.low_count == 1 && pair.bytes == 16 && pair.offsets[1] == 8);
-    require_ok(|record|::pack_word(@pair, @regs[..2], out, true, 20) == regs[1]);
+    require_ok(|record|::pack_word(@pair, @regs[..2], out, true, 20) == (regs[1] as u64));
     require_ok(!|record|::unpack(@pair, out, |selected_ir|::MAX_SELECTED_VREGS - 1, 5));
     let projection: u64 = out.instruction_count +| 1;
     require_ok(|record|::unpack(@pair, out, 20, 5));
