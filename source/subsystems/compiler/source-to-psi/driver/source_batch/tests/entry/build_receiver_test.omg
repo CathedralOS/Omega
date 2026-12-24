@@ -161,6 +161,7 @@ machine exercise(
     let entry: |custody|::SourceFile = |custody|::SourceFile {
         source_id: |source_text|::source_id_new(0),
         source: |custody|::TextSpan { start: 0, len: source.length },
+        dependency_scope: |provenance|::DEP_SCOPE_BUILD,
         ..
     };
     pages[0].file = |custody|::SourceFile {
@@ -318,10 +319,11 @@ machine exercise(
                     match scenario {
                         Scenario::Binding -> {
                             // Keep the borrowed plan and both calls intact. Removing
-                            // just the installed helper must invalidate the pair.
-                            let original: u32 = work.resolved.selection_receiver;
-                            check(original != 0);
-                            work.resolved.selection_receiver = 0;
+                            // just the installed helper from the frozen publication
+                            // facts must invalidate the pair.
+                            let original: u32 = work.lowered.types.publication.selection_receiver;
+                            check(original != 0 && original == work.resolved.selection_receiver);
+                            work.lowered.types.publication.selection_receiver = 0;
                             match |frontend|::publish_selected_build(selected as u64, @first, 1, @mutable work, @mutable publication, @mutable buffer[..]) {
                                 |frontend|::BuildPublication::Refused { status } -> check(status == |canonical|::CANONICAL_PUB_INVALID_OPERAND),
                                 _ -> {
@@ -332,7 +334,7 @@ machine exercise(
                             check(publication.publication.input.boundary_machine_count == 0);
                             let rejected: @|requests|::Companions = |frontend|::build_request_sites(@publication);
                             check(rejected.entry_id == 0);
-                            work.resolved.selection_receiver = original;
+                            work.lowered.types.publication.selection_receiver = original;
                         },
                         _ -> {}
                     };
