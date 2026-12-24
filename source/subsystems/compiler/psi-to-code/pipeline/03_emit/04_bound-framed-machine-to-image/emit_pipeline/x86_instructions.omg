@@ -16,6 +16,7 @@ use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_isa_x86_64}/encoding/scalar_and_float_forms.omg as x86_scalar;
 use {backend_isa_x86_64}/encoding/selected_form_encoding.omg as x86_selected;
+use {backend_isa_x86_64}/memory/memory_and_byte_loops.omg as x86_blf;
 use {native_image}/imports_and_thunks.omg as thk;
 use {backend_target}/target_profile.omg as targets;
 
@@ -2018,6 +2019,63 @@ machine encode_x86_64_instruction(
                                     }
                             }
                         }
+                    }
+                }
+            }
+        },
+        op == |machine_forms|::OP_COPY_BYTES -> {
+            transition cursor.text_len > text_store.length || cursor.text_len > |text|::REL32_SPAN {
+                true -> |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let encoded: |x86_selected|::AppendResult = |x86_blf|::encode_const_copy_bytes_x64(
+                        lhs,
+                        rhs,
+                        dst,
+                        inst.immediate_value,
+                        @mutable text_store[cursor.text_len..]
+                    );
+                    transition encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
+                        true -> |text|::finish_instruction(cursor.text_len + encoded.next_len, cursor, site),
+                        false ->
+                            |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            }
+                    }
+                }
+            }
+        },
+        op == |machine_forms|::OP_ZERO_BYTES -> {
+            transition cursor.text_len > text_store.length || cursor.text_len > |text|::REL32_SPAN {
+                true -> |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let encoded: |x86_selected|::AppendResult = |x86_blf|::encode_const_zero_bytes_x64(
+                        dst,
+                        lhs,
+                        inst.immediate_value,
+                        @mutable text_store[cursor.text_len..]
+                    );
+                    transition encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
+                        true -> |text|::finish_instruction(cursor.text_len + encoded.next_len, cursor, site),
+                        false ->
+                            |text|::EncodeCursor {
+                                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            }
                     }
                 }
             }

@@ -533,6 +533,11 @@ public machine test_byte_loops(
     let zb1_sil: |sfe|::AppendResult = |mbl|::encode_const_zero_bytes_x64(12u8, 6u8, 1u64, @mutable bufs.sel_buf[..]);
     assert_true(zb1_sil.ok && zb1_sil.next_len == 7u64 && bufs.sel_buf[2u64] == 0x41u8 && bufs.sel_buf[5u64] == 0x24u8);
     assert_true(!|mbl|::encode_const_zero_bytes_x64(0u8, 1u8, 81u64, @mutable bufs.sel_buf[..]).ok);
+    let cb0: |sfe|::AppendResult = |mbl|::encode_const_copy_bytes_x64(6u8, 7u8, 1u8, 0u64, @mutable bufs.sel_buf[..]);
+    assert_true(cb0.ok && cb0.next_len == 0u64);
+    let cb16: |sfe|::AppendResult = |mbl|::encode_const_copy_bytes_x64(6u8, 7u8, 1u8, 16u64, @mutable bufs.sel_buf[..]);
+    assert_true(cb16.ok && cb16.next_len == 16u64);
+    assert_true(!|mbl|::encode_const_copy_bytes_x64(6u8, 7u8, 1u8, 65u64, @mutable bufs.sel_buf[..]).ok);
     let zb: [u8; 54] = |mbl|::encode_zero_bytes(7u8, 6u8, 1u8);
     assert_true(zb[0u64] == 64u8 && zb[1u64] == 185u8 && zb[2u64] == 8u8 && zb[9u64] == 119u8 && zb[10u64] == 20u8 && zb[52u64] == 114u8 && zb[53u64] == 242u8);
     let cb: [u8; 60] = |mbl|::encode_copy_bytes(7u8, 6u8, 2u8, 1u8, 0u8);

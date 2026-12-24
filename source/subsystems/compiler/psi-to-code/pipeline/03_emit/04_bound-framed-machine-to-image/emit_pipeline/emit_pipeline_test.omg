@@ -7439,6 +7439,124 @@ public machine test_caller_sized_hosted_rows(
     );
     require_ok(!short.ok);
 
+    // Gate #3: live OP_COPY_BYTES and OP_ZERO_BYTES emission on both AArch64 and x86-64.
+    let copy64: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_COPY_BYTES,
+        destination_preg: 3u8,
+        source_left_preg: 2u8,
+        source_right_preg: 0u8,
+        immediate_value: 64u64,
+        ..
+    };
+    let zero64: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ZERO_BYTES,
+        destination_preg: 1u8,
+        source_left_preg: 2u8,
+        immediate_value: 64u64,
+        ..
+    };
+    let bad_zero: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ZERO_BYTES,
+        destination_preg: 1u8,
+        source_left_preg: 2u8,
+        immediate_value: 257u64,
+        ..
+    };
+    let empty_imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+    let init_cur: |text|::EncodeCursor = |text|::EncodeCursor {
+        status: |emitter|::EMIT_OK,
+        site: 0u64,
+        text_len: 0u64,
+        encoded_count: 0u64
+    };
+    let a64_cp: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        code,
+        @copy64,
+        0u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable sites[..],
+        @mutable calls[..]
+    );
+    require_ok(a64_cp.status == |emitter|::EMIT_OK && a64_cp.text_len == 16u64 && a64_cp.encoded_count == 1u64);
+    require_ok(code[0u64] == 0x40u8 && code[1u64] == 0x04u8 && code[2u64] == 0x40u8 && code[3u64] == 0xadu8 && code[8u64] == 0x00u8 && code[9u64] == 0x04u8
+        && code[10u64] == 0x00u8 && code[11u64] == 0xadu8);
+    let a64_zb: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        code,
+        @zero64,
+        1u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable sites[..],
+        @mutable calls[..]
+    );
+    require_ok(a64_zb.status == |emitter|::EMIT_OK && a64_zb.text_len == 16u64 && code[0u64] == 0x3fu8 && code[1u64] == 0x7cu8 && code[2u64] == 0x00u8
+        && code[3u64] == 0xa9u8);
+    let a64_bad: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        code,
+        @bad_zero,
+        2u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable sites[..],
+        @mutable calls[..]
+    );
+    require_ok(a64_bad.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+    let x86_zb: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        |bound_ir|::ScalarCallLayout { .. },
+        code,
+        true,
+        @zero64,
+        3u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable sites[..],
+        @mutable calls[..]
+    );
+    require_ok(x86_zb.status == |emitter|::EMIT_OK && x86_zb.text_len == 34u64 && code[0u64] == 0x31u8 && code[1u64] == 0xd2u8);
+    let x86_cp: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        |bound_ir|::ScalarCallLayout { .. },
+        code,
+        true,
+        @copy64,
+        4u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable sites[..],
+        @mutable calls[..]
+    );
+    require_ok(x86_cp.status == |emitter|::EMIT_OK && x86_cp.text_len == 64u64);
+    let x86_bad: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        |bound_ir|::ScalarCallLayout { .. },
+        code,
+        true,
+        @bad_zero,
+        5u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable sites[..],
+        @mutable calls[..]
+    );
+    require_ok(x86_bad.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+
     machine leaves(
         functions: @mutable [|physical|::PhysicalStackFunction],
         offsets: @mutable [u32],
