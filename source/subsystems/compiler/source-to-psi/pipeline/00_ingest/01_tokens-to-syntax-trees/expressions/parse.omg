@@ -254,6 +254,7 @@ public data Frame [copy] {
     case StructLiteral;
     case Group;
     case Prefix;
+    case SimplePrefix(tag: u8, source_id: u32, span_start: u32, span_end: u32);
     case ArrayLiteral(byte_start: u64, value_base: u64);
     case IndexStart(site: IndexSite);
     case IndexEnd(site: IndexSite, start: |rel|::PageHandle, end_inclusive: bool8);
@@ -321,7 +322,7 @@ machine prefixes_complete(
     stack: @ExpressionStack,
     depth: u64
 ) -> bool8 {
-    depth == stack.base || (depth > stack.base && depth <= stack.frames.length && !(stack.frames[depth - 1] in Frame::Prefix))
+    depth == stack.base || (depth > stack.base && depth <= stack.frames.length && !(stack.frames[depth - 1] in Frame::Prefix) && !(stack.frames[depth - 1] in Frame::SimplePrefix))
 }
 
 // Scalar-returning expression engine: threads only `pos: u64` instead of
@@ -1649,14 +1650,12 @@ machine fast_at_operand_leaf(
                 true -> after_at,
                 false -> fast_next_pos(stream, after_at, limit)
             };
-            stack.prefix_frames[depth] = PrefixFrame {
-                prefix: |unary|::Prefix::Borrow { access: access_mode },
-                location: |rel|::SyntaxSourceSpan {
-                    source_id: source_id as u64,
-                    span: |rel|::SyntaxSpan { start: tok_start_u32 as u64, end: tok_end_u32 as u64 }
-                }
+            stack.frames[depth] = Frame::SimplePrefix {
+                tag: access_mode,
+                source_id: source_id,
+                span_start: tok_start_u32,
+                span_end: tok_end_u32
             };
-            stack.frames[depth] = Frame::Prefix;
             stack.fast_pos = operand_pos;
             FAST_LEAF_OPERAND
         }
@@ -1891,6 +1890,85 @@ machine fast_cast_leaf(
                             FAST_LEAF_VALUE
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// Zero-72B fast path for Borrow (tag 0..=2), LogicalNot (3), BitwiseNot (4),
+// Dereference (5), and Negate (6) stored inline in Frame::SimplePrefix.
+machine fast_simple_prefix_frame_leaf(
+    source: @[u8],
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    tag: u8,
+    source_id: u32,
+    span_start: u32,
+    span_end: u32,
+    handle: |rel|::PageHandle,
+    pos: u64
+) -> u8 {
+    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+        source_id: source_id as u64,
+        span: |rel|::SyntaxSpan { start: span_start as u64, end: span_end as u64 }
+    };
+    transition {
+        tag <= 2u8 -> {
+            let expr_slot: u64 = table.count;
+            transition expr_slot < table.nodes.length && expr_slot < table.spans.length {
+                false -> FAST_LEAF_INCOMPLETE,
+                true -> {
+                    table.nodes[expr_slot] = |values|::ExpressionNode::Borrow {
+                        expression: |values|::TableBorrowExpression { target: handle, access: tag }
+                    };
+                    table.spans[expr_slot] = location;
+                    table.count = expr_slot + 1u64;
+                    stack.fast_handle = |rel|::PageHandle {
+                        arena_index: (expr_slot + 1u64) as u32,
+                        generation: handle.generation
+                    };
+                    stack.fast_pos = pos;
+                    FAST_LEAF_VALUE_POP
+                }
+            }
+        },
+        tag <= 5u8 -> {
+            let expr_slot: u64 = table.count;
+            transition expr_slot < table.nodes.length && expr_slot < table.spans.length {
+                false -> FAST_LEAF_INCOMPLETE,
+                true -> {
+                    let op: |values|::UnaryOperator = match {
+                        tag == 3u8 -> |values|::UnaryOperator::LogicalNot,
+                        tag == 4u8 -> |values|::UnaryOperator::BitwiseNot,
+                        _ -> |values|::UnaryOperator::Dereference
+                    };
+                    table.nodes[expr_slot] = |values|::ExpressionNode::Unary {
+                        expression: |values|::TableUnaryExpression { operator: op, operand: handle }
+                    };
+                    table.spans[expr_slot] = location;
+                    table.count = expr_slot + 1u64;
+                    stack.fast_handle = |rel|::PageHandle {
+                        arena_index: (expr_slot + 1u64) as u32,
+                        generation: handle.generation
+                    };
+                    stack.fast_pos = pos;
+                    FAST_LEAF_VALUE_POP
+                }
+            }
+        },
+        _ -> {
+            transition |unary|::apply_unary_prefix(source, table, |unary|::Prefix::Negate, location, handle) {
+                |unary|::Applied::Refused { issue, site } -> {
+                    stack.fast_error = ExpressionError::Unary { issue: issue };
+                    stack.fast_pos = site.pos;
+                    FAST_LEAF_REFUSED
+                },
+                |unary|::Applied::Incomplete -> FAST_LEAF_INCOMPLETE,
+                |unary|::Applied::Value { handle as applied_handle } -> {
+                    stack.fast_handle = applied_handle;
+                    stack.fast_pos = pos;
+                    FAST_LEAF_VALUE_POP
                 }
             }
         }
@@ -2355,7 +2433,8 @@ machine fast_enclosed_frame_leaf(
     let parent_depth: u64 = depth - 1u64;
     let top_frame: Frame = stack.frames[parent_depth];
     transition next_prec > 0u8 && pos < limit && code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA && (code != FAST_GREATER || pos + 1u64 >= limit
-            || stream.kinds[pos + 1u64] != FAST_GREATER) && !(top_frame in Frame::Binary) && !(top_frame in Frame::Prefix) && !(stack.goal in Goal::ConstInteger) {
+            || stream.kinds[pos + 1u64] != FAST_GREATER) && !(top_frame in Frame::Binary) && !(top_frame in Frame::Prefix) && !(top_frame in Frame::SimplePrefix)
+            && !(stack.goal in Goal::ConstInteger) {
         true -> {
             let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
             transition {
@@ -2386,6 +2465,8 @@ machine fast_enclosed_frame_leaf(
         false -> {
             transition top_frame {
                 Frame::Prefix -> fast_prefix_frame_leaf(source, table, stack, stack.prefix_frames[parent_depth], handle, pos),
+                Frame::SimplePrefix { tag, source_id as pf_sid, span_start, span_end } ->
+                    fast_simple_prefix_frame_leaf(source, table, stack, tag, pf_sid, span_start, span_end, handle, pos),
                 Frame::Binary { left, infix, source_id as op_sid, span_start, span_end } ->
                     fast_binary_frame_leaf(
                         source,
@@ -2923,20 +3004,18 @@ machine fast_operand(
                     transition depth < stack.frames.length {
                         false -> FAST_INCOMPLETE,
                         true -> {
-                            let unary_prefix: |unary|::Prefix = match {
-                                code == FAST_EXCLAMATION -> |unary|::Prefix::Operator { operator: |values|::UnaryOperator::LogicalNot },
-                                code == FAST_TILDE -> |unary|::Prefix::Operator { operator: |values|::UnaryOperator::BitwiseNot },
-                                code == FAST_DOLLAR -> |unary|::Prefix::Operator { operator: |values|::UnaryOperator::Dereference },
-                                _ -> |unary|::Prefix::Negate
+                            let simple_tag: u8 = match {
+                                code == FAST_EXCLAMATION -> 3u8,
+                                code == FAST_TILDE -> 4u8,
+                                code == FAST_DOLLAR -> 5u8,
+                                _ -> 6u8
                             };
-                            stack.prefix_frames[depth] = PrefixFrame {
-                                prefix: unary_prefix,
-                                location: |rel|::SyntaxSourceSpan {
-                                    source_id: source_id as u64,
-                                    span: |rel|::SyntaxSpan { start: tok_start_u32 as u64, end: tok_end_u32 as u64 }
-                                }
+                            stack.frames[depth] = Frame::SimplePrefix {
+                                tag: simple_tag,
+                                source_id: source_id,
+                                span_start: tok_start_u32,
+                                span_end: tok_end_u32
                             };
-                            stack.frames[depth] = Frame::Prefix;
                             fast_operand(
                                 source,
                                 stream,
@@ -4016,7 +4095,7 @@ machine outer_chain(
     terminates by depth {
     transition {
         depth == stack.base -> true,
-        depth > stack.base && depth <= stack.frames.length && ((stack.frames[depth - 1] in Frame::Binary) || (stack.frames[depth - 1] in Frame::Prefix)) ->
+        depth > stack.base && depth <= stack.frames.length && ((stack.frames[depth - 1] in Frame::Binary) || (stack.frames[depth - 1] in Frame::Prefix) || (stack.frames[depth - 1] in Frame::SimplePrefix)) ->
             outer_chain(stack, depth - 1),
         _ -> false
     }
@@ -4036,6 +4115,7 @@ machine accepts_membership(
         _ -> {
             transition stack.frames[depth - 1] {
                 Frame::Prefix { .. } -> false,
+                Frame::SimplePrefix { .. } -> false,
                 Frame::Binary { infix,.. } -> !|operators|::is_arithmetic(infix),
                 _ -> true
             }
@@ -4069,13 +4149,35 @@ machine chain_operand(
             let frame: Frame = stack.frames[depth - 1];
             // Prefixes reduce after postfixes and before any infix.
             // Lists, groups and indexes wait for a complete operand.
-            transition next.infix.precedence > 0 && !(frame in Frame::Binary) && !(frame in Frame::Prefix) {
+            transition next.infix.precedence > 0 && !(frame in Frame::Binary) && !(frame in Frame::Prefix) && !(frame in Frame::SimplePrefix) {
                 true -> push_operator(stack, depth, right, rest, next),
                 false -> {
                     transition frame {
                         Frame::Prefix -> {
                             let saved_prefix: PrefixFrame = stack.prefix_frames[depth - 1];
                             transition |unary|::apply_unary_prefix(source, table, saved_prefix.prefix, saved_prefix.location, right) {
+                                |unary|::Applied::Refused { issue, site } -> refuse(ExpressionError::Unary { issue: issue }, site),
+                                |unary|::Applied::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete },
+                                |unary|::Applied::Value { handle } ->
+                                    Step::Value {
+                                        result: ExpressionResult::Parsed { handle: handle, rest: rest },
+                                        depth: depth - 1
+                                    }
+                            }
+                        },
+                        Frame::SimplePrefix { tag, source_id as pf_sid, span_start, span_end } -> {
+                            let saved_prefix_kind: |unary|::Prefix = match {
+                                tag <= 2u8 -> |unary|::Prefix::Borrow { access: tag },
+                                tag == 3u8 -> |unary|::Prefix::Operator { operator: |values|::UnaryOperator::LogicalNot },
+                                tag == 4u8 -> |unary|::Prefix::Operator { operator: |values|::UnaryOperator::BitwiseNot },
+                                tag == 5u8 -> |unary|::Prefix::Operator { operator: |values|::UnaryOperator::Dereference },
+                                _ -> |unary|::Prefix::Negate
+                            };
+                            let saved_location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                source_id: pf_sid as u64,
+                                span: |rel|::SyntaxSpan { start: span_start as u64, end: span_end as u64 }
+                            };
+                            transition |unary|::apply_unary_prefix(source, table, saved_prefix_kind, saved_location, right) {
                                 |unary|::Applied::Refused { issue, site } -> refuse(ExpressionError::Unary { issue: issue }, site),
                                 |unary|::Applied::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete },
                                 |unary|::Applied::Value { handle } ->
@@ -5124,6 +5226,7 @@ machine equality_operand(
             transition frame {
                 Frame::Binary { infix,.. } -> (infix.operator in |values|::BinaryOperator::Equal) || (infix.operator in |values|::BinaryOperator::NotEqual),
                 Frame::Prefix { .. } -> equality_operand(stream, stack, depth - 1, rest),
+                Frame::SimplePrefix { .. } -> equality_operand(stream, stack, depth - 1, rest),
                 Frame::Group -> {
                     let after: |input|::ParserCursor = match code == |input|::PUNCT_RIGHT_PAREN {
                         true -> |input|::cursor_advance(stream, rest),
@@ -5545,6 +5648,7 @@ machine allows_constructor(
             transition stack.frames[depth - 1] {
                 Frame::Binary { .. } -> allows_constructor(stack, depth - 1),
                 Frame::Prefix -> allows_constructor(stack, depth - 1),
+                Frame::SimplePrefix { .. } -> allows_constructor(stack, depth - 1),
                 Frame::FieldValue -> false,
                 Frame::Match -> stack.match_frames[depth - 1].phase in |arms|::Phase::Value,
                 _ -> true

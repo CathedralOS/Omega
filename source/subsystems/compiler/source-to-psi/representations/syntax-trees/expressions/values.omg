@@ -669,9 +669,17 @@ public machine pooled_selected_name(
     paths: @[|identifiers|::Identifier],
     members: @[StaticMachineArgument]
 ) -> |identifiers|::Identifier {
-    match pool.count <= pool.entries.length {
-        true -> select_name(@pool.bytes[..], @pool.entries[..pool.count], true, arena, selection, paths, members),
-        false -> |identifiers|::ident_missing()
+    transition pool.epoch == |strings|::DIRECT_FULL_SOURCE_EPOCH {
+        true ->
+            match pool.used <= pool.bytes.length {
+                true -> selected_name(@pool.bytes[..pool.used], arena, selection, paths, members),
+                false -> |identifiers|::ident_missing()
+            },
+        false ->
+            match pool.count <= pool.entries.length {
+                true -> select_name(@pool.bytes[..], @pool.entries[..pool.count], true, arena, selection, paths, members),
+                false -> |identifiers|::ident_missing()
+            }
     }
 }
 

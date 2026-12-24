@@ -348,12 +348,24 @@ public machine pooled_path(
         members.length == 1 -> members[0],
         _ -> {
             let base: u64 = arena.owned_len;
-            transition pool.count <= pool.entries.length {
-                false -> ident_missing(),
+            transition pool.epoch == |strings|::DIRECT_FULL_SOURCE_EPOCH {
                 true ->
-                    match write_pooled_fragment(@pool.bytes[..], @pool.entries[..pool.count], arena, members, base) {
-                        PathWrite::Invalid -> ident_missing(),
-                        PathWrite::Written { written } -> finish_path(arena, members[0].source_span, members, written)
+                    match pool.used <= pool.bytes.length {
+                        false -> ident_missing(),
+                        true ->
+                            match write_path_fragment(@pool.bytes[..pool.used], arena, members, "::", base) {
+                                PathWrite::Invalid -> ident_missing(),
+                                PathWrite::Written { written } -> finish_path(arena, members[0].source_span, members, written)
+                            }
+                    },
+                false ->
+                    match pool.count <= pool.entries.length {
+                        false -> ident_missing(),
+                        true ->
+                            match write_pooled_fragment(@pool.bytes[..], @pool.entries[..pool.count], arena, members, base) {
+                                PathWrite::Invalid -> ident_missing(),
+                                PathWrite::Written { written } -> finish_path(arena, members[0].source_span, members, written)
+                            }
                     }
             }
         }

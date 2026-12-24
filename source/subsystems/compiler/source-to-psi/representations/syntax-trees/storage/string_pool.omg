@@ -9,6 +9,7 @@ const BYTE_CAPACITY: u64 = 4194304;
 const BUCKETS: u64 = 8192;
 const BUCKET_SHIFT: u64 = 51u64;
 public const MAX_BUCKET_EPOCH: u32 = 16383u32;
+public const DIRECT_FULL_SOURCE_EPOCH: u32 = 16384u32;
 
 // Fused `BucketSlot` packs `(epoch14 << 50) | (head18 << 32) | (offset22 << 10) | len_m1_10`
 // into `meta` so every lookup reads a single 16-byte cache-line entry instead of two
@@ -97,11 +98,28 @@ public machine clear(
     pool.length = 0;
     pool.used = 0;
     pool.count = 0;
+    let saved_epoch: u32 = pool.last_start;
     pool.last_start = 0u32;
     transition {
         pool.epoch == 0u32 -> {
             // Fresh zero-initialized buckets hold epoch 0, so epoch 1 sees an empty table.
             pool.epoch = 1u32;
+        },
+        pool.epoch == DIRECT_FULL_SOURCE_EPOCH -> {
+            // Direct full-source mode never touches bucket_slots or fixed_epochs;
+            // restore the saved epoch (stashed in last_start) and bump safely.
+            transition {
+                saved_epoch == 0u32 -> {
+                    pool.epoch = 1u32;
+                },
+                saved_epoch < MAX_BUCKET_EPOCH -> {
+                    pool.epoch = saved_epoch + 1u32;
+                },
+                _ -> {
+                    pool.epoch = 1u32;
+                    clear_all_buckets(pool);
+                }
+            }
         },
         pool.epoch < MAX_BUCKET_EPOCH -> {
             pool.epoch = pool.epoch + 1u32;
@@ -281,7 +299,8 @@ public machine intern_fixed(
 ) -> bool8 {
     let slot: u64 = pool.count;
     let raw_epoch: u32 = pool.epoch;
-    transition raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || text.length == 0u64 || text.length > BYTE_CAPACITY || (slot > 0u64 && pool.last_start >= start) {
+    transition (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || text.length == 0u64 || text.length > BYTE_CAPACITY
+            || (slot > 0u64 && pool.last_start >= start) {
         true -> false,
         false -> {
             let epoch: u32 = match raw_epoch == 0u32 {
@@ -387,7 +406,7 @@ public machine intern_short(
     let slot: u64 = pool.count;
     let raw_epoch: u32 = pool.epoch;
     let size: u64 = text.length;
-    transition raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || (slot > 0u64 && pool.last_start >= start) {
+    transition (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || (slot > 0u64 && pool.last_start >= start) {
         true -> false,
         false -> {
             let epoch: u32 = match raw_epoch == 0u32 {
@@ -471,7 +490,7 @@ public machine intern_long(
     let slot: u64 = pool.count;
     let raw_epoch: u32 = pool.epoch;
     let size: u64 = text.length;
-    transition raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || (slot > 0u64 && pool.last_start >= start) {
+    transition (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || raw_epoch > MAX_BUCKET_EPOCH || slot >= CAPACITY || (slot > 0u64 && pool.last_start >= start) {
         true -> false,
         false -> {
             let epoch: u32 = match raw_epoch == 0u32 {
@@ -547,7 +566,7 @@ public machine copy_source_bytes(
     source: @[u8]
 ) -> bool8 {
     let size: u64 = source.length;
-    transition pool.used != 0u64 || pool.count != 0u64 || size > BYTE_CAPACITY {
+    transition (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || pool.used != 0u64 || pool.count != 0u64 || size > BYTE_CAPACITY {
         true -> false,
         false -> {
             copy_source_words(@mutable pool.bytes[0u64..size], source, 0u64);
@@ -613,7 +632,7 @@ public machine intern(
     text: @[u8]
 ) -> bool8 {
     let size: u64 = text.length;
-    transition size == 0u64 || size > BYTE_CAPACITY {
+    transition (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) || size == 0u64 || size > BYTE_CAPACITY {
         true -> false,
         false ->
             match size <= 8u64 {
@@ -669,9 +688,17 @@ public machine spelling(
     start: u64,
     end: u64
 ) -> @[u8] {
-    match pool.count <= CAPACITY {
-        true -> read(@pool.bytes[..], occurrence_at(@pool.entries[..pool.count], start), start, end),
-        false -> @pool.bytes[..0]
+    transition (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) {
+        true ->
+            match start < end && end <= pool.used && end <= BYTE_CAPACITY {
+                true -> @pool.bytes[start..end],
+                false -> @pool.bytes[..0]
+            },
+        false ->
+            match pool.count <= CAPACITY {
+                true -> read(@pool.bytes[..], occurrence_at(@pool.entries[..pool.count], start), start, end),
+                false -> @pool.bytes[..0]
+            }
     }
 }
 
