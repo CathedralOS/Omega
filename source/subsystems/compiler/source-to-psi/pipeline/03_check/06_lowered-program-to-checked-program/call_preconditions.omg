@@ -700,6 +700,8 @@ public machine comparison_holds(
                         facts,
                         workspace,
                         caller_machine_idx,
+                        block_idx,
+                        block,
                         carrier,
                         right,
                         right_length,
@@ -725,6 +727,8 @@ machine prove_upper_worklist(
     facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     caller_machine_idx: u32,
+    call_block_idx: u32,
+    call_block: u64,
     carrier: u32,
     right: u32,
     right_length: bool8,
@@ -740,23 +744,53 @@ machine prove_upper_worklist(
         _ -> {
             let slot: u64 = count - 1u64;
             let item: PendingUpper = pending[slot];
-            transition comparison_holds_direct(
-                    program,
-                    facts,
-                    workspace,
-                    caller_machine_idx,
-                    item.block_idx,
-                    item.block,
-                    carrier,
-                    |lpir|::ParameterRelation::LessOrEqual,
-                    item.left,
-                    item.left_length,
-                    right,
-                    right_length,
-                    verdict
-                ) {
+            let direct_here: bool8 = comparison_holds_direct(
+                program,
+                facts,
+                workspace,
+                caller_machine_idx,
+                item.block_idx,
+                item.block,
+                carrier,
+                |lpir|::ParameterRelation::LessOrEqual,
+                item.left,
+                item.left_length,
+                right,
+                right_length,
+                verdict
+            );
+            let direct_at_call: bool8 = !direct_here && item.block != call_block && comparison_holds_direct(
+                program,
+                facts,
+                workspace,
+                caller_machine_idx,
+                call_block_idx,
+                call_block,
+                carrier,
+                |lpir|::ParameterRelation::LessOrEqual,
+                item.left,
+                item.left_length,
+                right,
+                right_length,
+                verdict
+            );
+            transition direct_here || direct_at_call {
                 true ->
-                    prove_upper_worklist(program, facts, workspace, caller_machine_idx, carrier, right, right_length, verdict, pending, slot, remaining - 1u64),
+                    prove_upper_worklist(
+                        program,
+                        facts,
+                        workspace,
+                        caller_machine_idx,
+                        call_block_idx,
+                        call_block,
+                        carrier,
+                        right,
+                        right_length,
+                        verdict,
+                        pending,
+                        slot,
+                        remaining - 1u64
+                    ),
                 false -> {
                     let a_init: u64 = match item.left_length {
                         true -> 0u64,
@@ -793,6 +827,8 @@ machine prove_upper_worklist(
                                                 facts,
                                                 workspace,
                                                 caller_machine_idx,
+                                                call_block_idx,
+                                                call_block,
                                                 carrier,
                                                 right,
                                                 right_length,
@@ -814,6 +850,8 @@ machine prove_upper_worklist(
                                                 facts,
                                                 workspace,
                                                 caller_machine_idx,
+                                                call_block_idx,
+                                                call_block,
                                                 carrier,
                                                 right,
                                                 right_length,
@@ -844,6 +882,8 @@ machine prove_upper_worklist(
                                                 facts,
                                                 workspace,
                                                 caller_machine_idx,
+                                                call_block_idx,
+                                                call_block,
                                                 carrier,
                                                 right,
                                                 right_length,
