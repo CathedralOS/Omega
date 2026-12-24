@@ -4,8 +4,6 @@
 
 use {omega}/language/core/numeric/integer.omg;
 
-public const MAX_SEGMENT_BUFFER: u64 = 256u64;
-
 public const SEG_FIELD: u32 = 0u32;
 public const SEG_FIXED_INDEX: u32 = 1u32;
 public const SEG_CASE: u32 = 2u32;
@@ -213,26 +211,6 @@ public machine is_prefix_free_sorted(
     }
 }
 
-// Mask out positions beyond the declared array, field or case range.
-public machine requested_positions(
-    count: u64,
-    has_regions: bool8,
-    region_mask: u64
-) -> u64
-    requires count <= 64u64
-    reaches none {
-    match count == 0u64 {
-        true -> 0u64,
-        false -> {
-            let declared: u64 = 0xFFFF_FFFF_FFFF_FFFFu64 >>(64u64 - count);
-            match has_regions {
-                true -> declared & region_mask,
-                false -> declared
-            }
-        }
-    }
-}
-
 const MAX_WORD_INDEX: u64 = 0x03FF_FFFF_FFFF_FFFFu64;
 
 /// Declared and optionally region-scoped 64-position mask for `word_index`.
@@ -387,22 +365,6 @@ public machine next_cleanup_field_slices(
     }
 }
 
-/// One-based position of the next field needing cleanup or an erasure
-/// check. Zero ends the walk. A move cannot hide an erased field in scope.
-public machine next_cleanup_field(
-    fields: @[RecordFieldDesc],
-    field_count: u64,
-    moved_mask: u64,
-    has_regions: bool8,
-    region_mask: u64
-) -> u64
-    requires field_count <= 64u64 && field_count <= fields.length
-    reaches none {
-    let moved_words: [u64; 1] = [moved_mask];
-    let region_words: [u64; 1] = [region_mask];
-    next_cleanup_field_slices(fields, field_count, @moved_words[..], has_regions, @region_words[..])
-}
-
 /// Unbounded multi-word bitset variant of reverse-declaration-order record
 /// field residual partitioning.
 public machine record_field_residuals_slices(
@@ -456,28 +418,6 @@ public machine record_field_residuals_slices(
             _ -> ResidualResult { status: PART_OK, count: emitted }
         }
     }
-}
-
-/// 1:1 port of reverse-declaration-order record field residual partitioning
-/// (`fields_residuals` for direct whole-field moves and optional scoped regions).
-/// - `moved_mask`: bit `i` set if field `i` was moved out completely.
-/// - `has_regions`: if true, only fields with bit `i` set in `region_mask` are in scope.
-///   Erased sibling fields outside `region_mask` are skipped without error;
-///   an erased field in scope returns `PART_ERR_INVALID`.
-public machine record_field_residuals(
-    fields: @[RecordFieldDesc],
-    field_count: u64,
-    moved_mask: u64,
-    has_regions: bool8,
-    region_mask: u64,
-    max_residuals: u64,
-    output: @mutable [ResidualItem]
-) -> ResidualResult
-    requires field_count <= 64u64 && field_count <= fields.length && max_residuals <= output.length
-    reaches none {
-    let moved_words: [u64; 1] = [moved_mask];
-    let region_words: [u64; 1] = [region_mask];
-    record_field_residuals_slices(fields, field_count, @moved_words[..], has_regions, @region_words[..], max_residuals, output)
 }
 
 /// Unbounded multi-word bitset variant of reverse-order `FixedArray` residual
@@ -584,22 +524,4 @@ public machine fixed_array_residuals_slices(
             }
         }
     }
-}
-
-/// 1:1 port of reverse-order `FixedArray` residual emission & vacancy check
-/// (for arrays up to 64 elements with direct element moves).
-public machine fixed_array_residuals(
-    array_length: u64,
-    element_type: u64,
-    moved_mask: u64,
-    has_regions: bool8,
-    region_mask: u64,
-    max_residuals: u64,
-    output: @mutable [ResidualItem]
-) -> ResidualResult
-    requires array_length <= 64u64 && max_residuals <= output.length
-    reaches none {
-    let moved_words: [u64; 1] = [moved_mask];
-    let region_words: [u64; 1] = [region_mask];
-    fixed_array_residuals_slices(array_length, element_type, @moved_words[..], has_regions, @region_words[..], max_residuals, output)
 }

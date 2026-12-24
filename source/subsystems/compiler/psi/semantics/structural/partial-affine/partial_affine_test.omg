@@ -96,6 +96,89 @@ public machine test_path_order_and_bounds()
     require_true(|sum_vacancy|::static_paths_overlap(@segments[..], root, payload));
 }
 
+machine record_residuals_u64(
+    fields: @[|pa|::RecordFieldDesc],
+    field_count: u64,
+    moved_mask: u64,
+    has_regions: bool8,
+    region_mask: u64,
+    max_residuals: u64,
+    output: @mutable [|pa|::ResidualItem]
+) -> |pa|::ResidualResult
+    requires field_count <= fields.length && max_residuals <= output.length {
+    let moved_words: [u64; 1] = [moved_mask];
+    let region_words: [u64; 1] = [region_mask];
+    |pa|::record_field_residuals_slices(fields, field_count, @moved_words[..], has_regions, @region_words[..], max_residuals, output)
+}
+
+machine array_residuals_u64(
+    array_length: u64,
+    element_type: u64,
+    moved_mask: u64,
+    has_regions: bool8,
+    region_mask: u64,
+    max_residuals: u64,
+    output: @mutable [|pa|::ResidualItem]
+) -> |pa|::ResidualResult
+    requires max_residuals <= output.length {
+    let moved_words: [u64; 1] = [moved_mask];
+    let region_words: [u64; 1] = [region_mask];
+    |pa|::fixed_array_residuals_slices(array_length, element_type, @moved_words[..], has_regions, @region_words[..], max_residuals, output)
+}
+
+machine select_sum_case_u64(
+    segments: @[|pa|::PathSeg],
+    moved_paths: @[|pa|::PathSlice],
+    cases: @[|sum_vacancy|::SumCaseDescriptor],
+    has_direct_fields: bool8,
+    admitted_case_mask: u64
+) -> |sum_vacancy|::CaseSelectionResult {
+    let admitted_words: [u64; 1] = [admitted_case_mask];
+    |sum_vacancy|::select_active_sum_case_slices(segments, moved_paths, cases, has_direct_fields, @admitted_words[..])
+}
+
+machine sum_residuals_u64(
+    segments: @[|pa|::PathSeg],
+    moved_paths: @[|pa|::PathSlice],
+    cases: @[|sum_vacancy|::SumCaseDescriptor],
+    payload_fields: @[|pa|::RecordFieldDesc],
+    common_fields: @[|pa|::RecordFieldDesc],
+    has_direct_fields: bool8,
+    admitted_case_mask: u64,
+    payload_moved_mask: u64,
+    common_moved_mask: u64,
+    has_regions: bool8,
+    requests_payload_region: bool8,
+    payload_region_mask: u64,
+    common_region_mask: u64,
+    max_residuals: u64,
+    output_residuals: @mutable [|sum_vacancy|::SumResidualItem]
+) -> |pa|::ResidualResult
+    requires max_residuals <= output_residuals.length {
+    let admitted_words: [u64; 1] = [admitted_case_mask];
+    let payload_moved_words: [u64; 1] = [payload_moved_mask];
+    let common_moved_words: [u64; 1] = [common_moved_mask];
+    let payload_region_words: [u64; 1] = [payload_region_mask];
+    let common_region_words: [u64; 1] = [common_region_mask];
+    |sum_vacancy|::sum_and_mixed_residuals_slices(
+        segments,
+        moved_paths,
+        cases,
+        payload_fields,
+        common_fields,
+        has_direct_fields,
+        @admitted_words[..],
+        @payload_moved_words[..],
+        @common_moved_words[..],
+        has_regions,
+        requests_payload_region,
+        @payload_region_words[..],
+        @common_region_words[..],
+        max_residuals,
+        output_residuals
+    )
+}
+
 public machine test_record_and_array_residuals()
     satisfies PartialAffineTests::run
     crashes? Trap {
@@ -143,29 +226,29 @@ public machine test_record_and_array_residuals()
     ];
 
     // Unscoped partition fails because field 3 is erased.
-    let unscoped: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 4u64, 0u64, false, 0u64, 8u64, @mutable out[..]);
+    let unscoped: |pa|::ResidualResult = record_residuals_u64(@fields[..], 4u64, 0u64, false, 0u64, 8u64, @mutable out[..]);
     require_true(unscoped.status == |pa|::PART_ERR_INVALID);
 
     // Scoped partition covering fields {0, 1, 2} (excluding erased sibling 3) succeeds in reverse order!
     let scope012: u64 = |pa|::bit_u64(0u64) | |pa|::bit_u64(1u64) | |pa|::bit_u64(2u64);
-    let scoped: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 4u64, 0u64, true, scope012, 8u64, @mutable out[..]);
+    let scoped: |pa|::ResidualResult = record_residuals_u64(@fields[..], 4u64, 0u64, true, scope012, 8u64, @mutable out[..]);
     require_true(scoped.status == |pa|::PART_OK && scoped.count == 2u64);
     require_true(out[0u64].seg_id == 30u64 && out[0u64].child_type == 300u64);
     require_true(out[1u64].seg_id == 10u64 && out[1u64].child_type == 100u64);
 
     // Moving field 2 leaves only field 0.
-    let moved2: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 4u64, |pa|::bit_u64(2u64), true, scope012, 8u64, @mutable out[..]);
+    let moved2: |pa|::ResidualResult = record_residuals_u64(@fields[..], 4u64, |pa|::bit_u64(2u64), true, scope012, 8u64, @mutable out[..]);
     require_true(moved2.status == |pa|::PART_OK && moved2.count == 1u64);
     require_true(out[0u64].seg_id == 10u64);
 
     // FixedArray of length 4 with elements {1, 3} moved leaves {2, 0} in reverse order.
-    let arr_res: |pa|::ResidualResult = |pa|::fixed_array_residuals(4u64, 77u64, |pa|::bit_u64(1u64) | |pa|::bit_u64(3u64), false, 0u64, 8u64, @mutable out[..]);
+    let arr_res: |pa|::ResidualResult = array_residuals_u64(4u64, 77u64, |pa|::bit_u64(1u64) | |pa|::bit_u64(3u64), false, 0u64, 8u64, @mutable out[..]);
     require_true(arr_res.status == |pa|::PART_OK && arr_res.count == 2u64);
     require_true(out[0u64].seg_kind == |pa|::SEG_FIXED_INDEX && out[0u64].seg_id == 2u64 && out[0u64].child_type == 77u64);
     require_true(out[1u64].seg_kind == |pa|::SEG_FIXED_INDEX && out[1u64].seg_id == 0u64 && out[1u64].child_type == 77u64);
 
     // Region vacancy: when moved covers all requested regions, count == 0.
-    let vacant: |pa|::ResidualResult = |pa|::fixed_array_residuals(
+    let vacant: |pa|::ResidualResult = array_residuals_u64(
         4u64,
         77u64,
         |pa|::bit_u64(1u64) | |pa|::bit_u64(3u64),
@@ -203,16 +286,16 @@ public machine test_sparse_field_cleanup()
     let last: u64 = |pa|::bit_u64(63u64);
     let erased: u64 = |pa|::bit_u64(31u64);
     let scope: u64 = last | 1u64;
-    let both: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 64u64, 0u64, true, scope, 2u64, @mutable output[..]);
+    let both: |pa|::ResidualResult = record_residuals_u64(@fields[..], 64u64, 0u64, true, scope, 2u64, @mutable output[..]);
     require_true(both.status == |pa|::PART_OK && both.count == 2u64);
     require_true(output[0].seg_id == 10u64 && output[1].seg_id == 90u64);
-    let clipped: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 32u64, 0u64, true, scope, 2u64, @mutable output[..]);
+    let clipped: |pa|::ResidualResult = record_residuals_u64(@fields[..], 32u64, 0u64, true, scope, 2u64, @mutable output[..]);
     require_true(clipped.status == |pa|::PART_OK && clipped.count == 1u64 && output[0].seg_id == 90u64);
-    let moved: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 64u64, scope, true, scope, 0u64, @mutable output[..]);
+    let moved: |pa|::ResidualResult = record_residuals_u64(@fields[..], 64u64, scope, true, scope, 0u64, @mutable output[..]);
     require_true(moved.status == |pa|::PART_OK && moved.count == 0u64);
-    let invalid: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 64u64, erased, true, erased, 0u64, @mutable output[..]);
+    let invalid: |pa|::ResidualResult = record_residuals_u64(@fields[..], 64u64, erased, true, erased, 0u64, @mutable output[..]);
     require_true(invalid.status == |pa|::PART_ERR_INVALID && invalid.count == 0u64);
-    let limited: |pa|::ResidualResult = |pa|::record_field_residuals(@fields[..], 64u64, 0u64, true, last | erased, 0u64, @mutable output[..]);
+    let limited: |pa|::ResidualResult = record_residuals_u64(@fields[..], 64u64, 0u64, true, last | erased, 0u64, @mutable output[..]);
     require_true(limited.status == |pa|::PART_ERR_LIMIT && limited.count == 0u64);
 }
 
@@ -222,20 +305,20 @@ public machine test_array_residual_mask_boundaries()
     mutable output: [|pa|::ResidualItem; 3];
     let high: u64 = |pa|::bit_u64(63u64);
     let scope: u64 = high | 7u64;
-    let selected: |pa|::ResidualResult = |pa|::fixed_array_residuals(64u64, 77u64, 2u64, true, scope, 3u64, @mutable output[..]);
+    let selected: |pa|::ResidualResult = array_residuals_u64(64u64, 77u64, 2u64, true, scope, 3u64, @mutable output[..]);
     require_true(selected.status == |pa|::PART_OK && selected.count == 3u64);
     require_true(output[0].seg_id == 63u64 && output[1].seg_id == 2u64 && output[2].seg_id == 0u64);
-    let limited: |pa|::ResidualResult = |pa|::fixed_array_residuals(3u64, 77u64, 2u64, true, scope, 1u64, @mutable output[..]);
+    let limited: |pa|::ResidualResult = array_residuals_u64(3u64, 77u64, 2u64, true, scope, 1u64, @mutable output[..]);
     require_true(limited.status == |pa|::PART_ERR_LIMIT && limited.count == 1u64 && output[0].seg_id == 2u64);
-    let vacant: |pa|::ResidualResult = |pa|::fixed_array_residuals(64u64, 77u64, high, true, high, 0u64, @mutable output[..]);
+    let vacant: |pa|::ResidualResult = array_residuals_u64(64u64, 77u64, high, true, high, 0u64, @mutable output[..]);
     require_true(vacant.status == |pa|::PART_OK && vacant.count == 0u64);
-    let empty_scope: |pa|::ResidualResult = |pa|::fixed_array_residuals(63u64, 77u64, 0u64, true, high, 0u64, @mutable output[..]);
+    let empty_scope: |pa|::ResidualResult = array_residuals_u64(63u64, 77u64, 0u64, true, high, 0u64, @mutable output[..]);
     require_true(empty_scope.status == |pa|::PART_OK && empty_scope.count == 0u64);
     let ends: u64 = high | 1u64;
-    let unscoped: |pa|::ResidualResult = |pa|::fixed_array_residuals(64u64, 77u64, ~ends, false, 0u64, 2u64, @mutable output[..]);
+    let unscoped: |pa|::ResidualResult = array_residuals_u64(64u64, 77u64, ~ends, false, 0u64, 2u64, @mutable output[..]);
     require_true(unscoped.status == |pa|::PART_OK && unscoped.count == 2u64);
     require_true(output[0].seg_id == 63u64 && output[1].seg_id == 0u64);
-    let invalid: |pa|::ResidualResult = |pa|::fixed_array_residuals(0u64, 77u64, 0u64, false, 0u64, 0u64, @mutable output[..]);
+    let invalid: |pa|::ResidualResult = array_residuals_u64(0u64, 77u64, 0u64, false, 0u64, 0u64, @mutable output[..]);
     require_true(invalid.status == |pa|::PART_ERR_INVALID && invalid.count == 0u64);
 }
 
@@ -256,24 +339,18 @@ public machine test_mixed_case_selection_reuses_the_selected_payload()
     moves[0] = |pa|::PathSlice { start: 0u64, len: 2u64 };
     moves[1] = |pa|::PathSlice { start: 2u64, len: 1u64 };
     moves[2] = |pa|::PathSlice { start: 3u64, len: 2u64 };
-    let selected: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(@segments[..], @moves[..], @cases[..], true, 0u64);
+    let selected: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @moves[..], @cases[..], true, 0u64);
     require_true(selected.status == |sum_vacancy|::CASE_SELECT_OK && selected.selected_case_id == 90u64 && selected.selected_case_index == 63u64);
     moves[2].len = 18446744073709551615u64;
-    let invalid: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(@segments[..], @moves[..], @cases[..], true, 0u64);
+    let invalid: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @moves[..], @cases[..], true, 0u64);
     require_true(invalid.status == |sum_vacancy|::CASE_SELECT_INVALID_MOVE);
 
     let high: u64 = |pa|::bit_u64(63u64);
-    let admitted: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(@segments[..], @moves[0u64..0u64], @cases[..], true, high);
+    let admitted: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @moves[0u64..0u64], @cases[..], true, high);
     require_true(admitted.status == |sum_vacancy|::CASE_SELECT_OK && admitted.selected_case_id == 90u64);
-    let clipped: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(
-        @segments[..],
-        @moves[0u64..0u64],
-        @cases[0u64..1u64],
-        true,
-        high | 1u64
-    );
+    let clipped: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @moves[0u64..0u64], @cases[0u64..1u64], true, high | 1u64);
     require_true(clipped.status == |sum_vacancy|::CASE_SELECT_OK && clipped.selected_case_id == 10u64);
-    let empty: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(@segments[..], @moves[0u64..0u64], @cases[0u64..0u64], true, high);
+    let empty: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @moves[0u64..0u64], @cases[0u64..0u64], true, high);
     require_true(empty.status == |sum_vacancy|::CASE_SELECT_AMBIGUOUS_OR_NONE);
 }
 
@@ -393,32 +470,20 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
     let direct_field_move: [|pa|::PathSlice; 1] = [ancestor];
 
     // Moved case selects case 10; conflicting cases refuse; field move refused on pure Sum, allowed on Mixed.
-    let from_move: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(@segments[..], @only_case1[..], @cases[..], false, 0u64);
+    let from_move: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @only_case1[..], @cases[..], false, 0u64);
     require_true(from_move.status == |sum_vacancy|::CASE_SELECT_OK && from_move.selected_case_id == 10u64 && from_move.selected_case_index == 0u64);
 
-    let conflict: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(@segments[..], @conflicting_cases[..], @cases[..], true, 0u64);
+    let conflict: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @conflicting_cases[..], @cases[..], true, 0u64);
     require_true(conflict.status == |sum_vacancy|::CASE_SELECT_CONFLICTING_CASES);
 
-    let pure_sum_field: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(
-        @segments[..],
-        @direct_field_move[..],
-        @cases[..],
-        false,
-        |pa|::bit_u64(0u64)
-    );
+    let pure_sum_field: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @direct_field_move[..], @cases[..], false, |pa|::bit_u64(0u64));
     require_true(pure_sum_field.status == |sum_vacancy|::CASE_SELECT_INVALID_MOVE);
 
-    let mixed_admitted: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(
-        @segments[..],
-        @direct_field_move[..],
-        @cases[..],
-        true,
-        |pa|::bit_u64(1u64)
-    );
+    let mixed_admitted: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(@segments[..], @direct_field_move[..], @cases[..], true, |pa|::bit_u64(1u64));
     require_true(mixed_admitted.status == |sum_vacancy|::CASE_SELECT_OK && mixed_admitted.selected_case_id == 20u64 && mixed_admitted.selected_case_index == 1u64);
 
     // Ambiguous (both admitted) or absent (none admitted) refuses.
-    let both_admitted: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case(
+    let both_admitted: |sum_vacancy|::CaseSelectionResult = select_sum_case_u64(
         @segments[..],
         @empty_moves[..],
         @cases[..],
@@ -436,7 +501,7 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
     mutable residuals: [|sum_vacancy|::SumResidualItem; 4] = [zero_residual, zero_residual, zero_residual, zero_residual];
 
     // Common-field-only scoped cleanup on Mixed succeeds without establishing any active case.
-    let common_only: |pa|::ResidualResult = |sum_vacancy|::sum_and_mixed_residuals(
+    let common_only: |pa|::ResidualResult = sum_residuals_u64(
         @segments[..],
         @empty_moves[..],
         @cases[..],
@@ -457,7 +522,7 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
     require_true((!residuals[0u64].is_payload_field) && residuals[0u64].field_id == 1u64 && residuals[0u64].child_type == 501u64);
 
     // Payload-scoped cleanup without an established case fails closed.
-    let unproved_payload: |pa|::ResidualResult = |sum_vacancy|::sum_and_mixed_residuals(
+    let unproved_payload: |pa|::ResidualResult = sum_residuals_u64(
         @segments[..],
         @empty_moves[..],
         @cases[..],
@@ -478,7 +543,7 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
 
     // Unscoped Mixed partition with case 10 selected and payload field 0 + common field 1 moved
     // emits payload field 1 (102) then common field 0 (1).
-    let mixed_full: |pa|::ResidualResult = |sum_vacancy|::sum_and_mixed_residuals(
+    let mixed_full: |pa|::ResidualResult = sum_residuals_u64(
         @segments[..],
         @only_case1[..],
         @cases[..],
@@ -500,7 +565,7 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
     require_true((!residuals[1u64].is_payload_field) && residuals[1u64].field_id == 1u64);
 
     // Tight max_residuals budget fails closed with PART_ERR_LIMIT.
-    let over_budget: |pa|::ResidualResult = |sum_vacancy|::sum_and_mixed_residuals(
+    let over_budget: |pa|::ResidualResult = sum_residuals_u64(
         @segments[..],
         @only_case1[..],
         @cases[..],
