@@ -656,7 +656,9 @@ machine find_entry_block_slot(
 // including arguments to a call whose result is returned on this edge.
 machine seed_branch(
     input: @|canon|::CanonicalPublishInput,
-    body: @|scalar|::ScalarBodyResult,
+    first_block: u64,
+    block_count: u64,
+    entry_block: u64,
     entry_ops: @[|scalar|::ScalarOperation],
     block: u64,
     src: @[|ranges|::ScalarInterval; 256],
@@ -668,8 +670,18 @@ machine seed_branch(
     match index == 256u64 {
         true -> {},
         false -> {
-            dst[index] = |scalar|::guarded_range(@input.blocks, body, entry_ops, @input.args[..], block, index, src[index]);
-            seed_branch(input, body, entry_ops, block, src, dst, index + 1u64)
+            dst[index] = |scalar|::guarded_range_span(
+                @input.blocks,
+                first_block,
+                block_count,
+                entry_block,
+                entry_ops,
+                @input.args[..],
+                block,
+                index,
+                src[index]
+            );
+            seed_branch(input, first_block, block_count, entry_block, entry_ops, block, src, dst, index + 1u64)
         }
     }
 }
@@ -699,13 +711,7 @@ machine check_all_return_blocks(
                         true -> false,
                         false -> {
                             mutable branch_env: [|ranges|::ScalarInterval; 256];
-                            let body: |scalar|::ScalarBodyResult = |scalar|::ScalarBodyResult {
-                                first_block: spec.first_block,
-                                block_count: spec.block_count,
-                                entry_block: spec.entry_block,
-                                ..
-                            };
-                            seed_branch(input, @body, entry_ops, bslot, entry_env, @mutable branch_env, 0);
+                            seed_branch(input, spec.first_block, spec.block_count, spec.entry_block, entry_ops, bslot, entry_env, @mutable branch_env, 0);
                             match row.id == spec.entry_block {
                                 true -> {},
                                 false -> eval_block_ops_intervals(input, scratch, m_idx, spec, row.first_op, row.op_count, @mutable branch_env, 0u64)

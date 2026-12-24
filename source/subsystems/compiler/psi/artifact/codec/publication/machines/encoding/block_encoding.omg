@@ -762,15 +762,16 @@ machine write_blocks(
                     };
                     let guard: |scalar|::BooleanGuard = match section == |canon|::BLOCK_SECTION_BODY && missing_route {
                         false -> |scalar|::BooleanGuard { .. },
-                        true -> {
-                            let body: |scalar|::ScalarBodyResult = |scalar|::ScalarBodyResult {
-                                first_block: spec.first_block,
-                                block_count: spec.block_count,
-                                entry_block: spec.entry_block,
-                                ..
-                            };
-                            |scalar|::impossible_crash_guard(@input.blocks, @body, @input.ops[..input.op_count], row.id)
-                        }
+                        true ->
+                            |scalar|::impossible_crash_guard_span(
+                                @input.blocks,
+                                spec.first_block,
+                                spec.block_count,
+                                spec.entry_block,
+                                0u64,
+                                @input.ops[..input.op_count],
+                                row.id
+                            )
                     };
                     let next: |codec_bytes|::WriteResult = match {
                         section == |canon|::BLOCK_SECTION_BODY && missing_route && (guard.value == 0 || bext_idx < input.block_ext_count || |canon|::floating_parameters(input, row.first_param, row.param_count) || |machine_graph|::block_requirements(input, first, n, 0, false).extended) ->
