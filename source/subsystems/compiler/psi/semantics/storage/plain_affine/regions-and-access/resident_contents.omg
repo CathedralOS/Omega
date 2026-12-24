@@ -6,8 +6,6 @@ Semantics/plain-affine-regions-and-access/resident_contents.omg:
 `source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/regions/resident.rs`.
 */
 
-public const RC_MAX_SLOTS: u64 = 16u64;
-
 public const RC_FIELD_VACANT: u8 = 0u8;
 public const RC_FIELD_INSTALLED: u8 = 1u8;
 
@@ -34,11 +32,6 @@ public data ResidentEntry [copy] {
     field_kind: u8;
     claim_start: u64;
     claim_count: u64;
-}
-
-public data ResidentContents [copy] {
-    entries: [ResidentEntry; 16];
-    len: u64;
 }
 
 public data VacantOwnerResult [copy] {
@@ -181,13 +174,6 @@ machine field_eq(
     }
 }
 
-public machine rc_reset(
-    contents: @mutable ResidentContents
-)
-    reaches none {
-    contents.len = 0u64;
-}
-
 machine rc_lower_bound(
     entries: @[ResidentEntry],
     lo: u64,
@@ -271,16 +257,6 @@ public machine rc_get_slice(
     }
 }
 
-// One-based position of the borrowed field. A mutation can shift later entries.
-public machine rc_get(
-    contents: @ResidentContents,
-    slot: ResidentSlot
-) -> u64
-    reaches none
-    ensures result <= RC_MAX_SLOTS {
-    rc_get_slice(@contents.entries[..], contents.len, slot)
-}
-
 // Caller-owned slice variant of `rc_insert` with no fixed slot cap.
 // Performs sorted insert or in-place overwrite by `Slot`; fails closed (`false`)
 // if `len > entries.length` or if inserting a new slot when `len == entries.length`.
@@ -320,18 +296,6 @@ public machine rc_insert_slice(
     }
 }
 
-// Mirrors Rust `Contents::insert`: sorted insert or overwrite by `Slot`.
-public machine rc_insert(
-    contents: @mutable ResidentContents,
-    entry: ResidentEntry
-) -> bool8
-    reaches none {
-    mutable len: u64 = contents.len;
-    let ok: bool8 = rc_insert_slice(@mutable contents.entries[..], @mutable len, entry);
-    contents.len = len;
-    ok
-}
-
 // Caller-owned slice variant of `rc_remove` with no fixed slot cap.
 // Performs O(log N) lookup + contiguous shift-left; fails closed (`false`) if absent
 // or `len > entries.length`.
@@ -364,18 +328,6 @@ public machine rc_remove_slice(
     }
 }
 
-// Mirrors Rust `Contents::remove`: O(log N) lookup + contiguous shift-left.
-public machine rc_remove(
-    contents: @mutable ResidentContents,
-    slot: ResidentSlot
-) -> bool8
-    reaches none {
-    mutable len: u64 = contents.len;
-    let ok: bool8 = rc_remove_slice(@mutable contents.entries[..], @mutable len, slot);
-    contents.len = len;
-    ok
-}
-
 machine rc_vacant_owner_slice_loop(
     entries: @[ResidentEntry],
     idx: u64,
@@ -406,13 +358,6 @@ public machine rc_vacant_owner_slice(
         true -> rc_vacant_owner_slice_loop(entries, 0u64, len),
         _ -> VacantOwnerResult { found: false, place: 0u64 }
     }
-}
-
-public machine rc_vacant_owner(
-    contents: @ResidentContents
-) -> VacantOwnerResult
-    reaches none {
-    rc_vacant_owner_slice(@contents.entries[..], contents.len)
 }
 
 // The machine's sorted, unique claim roster supplies dense slots. Only the
@@ -627,16 +572,6 @@ public machine rc_meet_agrees_slice(
     }
 }
 
-// Mirrors Rust `Contents::meet`: sorted entries must match elementwise.
-public machine rc_meet_agrees(
-    a: @ResidentContents,
-    b: @ResidentContents,
-    claims: @[u64]
-) -> u8
-    reaches none {
-    rc_meet_agrees_slice(@a.entries[..], a.len, @b.entries[..], b.len, claims)
-}
-
 machine rc_owner_aliases(
     slot: ResidentSlot,
     place: u64,
@@ -732,21 +667,4 @@ public machine rc_expose_owner_slice(
             }
         }
     }
-}
-
-// Mirrors Rust `Contents::handoff` / `Contents::expose`: refuses aliased
-// vacancies (`RC_ERR_UNRESTORED`), and retains only unaliased entries when
-// `may_replace` is true.
-public machine rc_expose_owner(
-    contents: @mutable ResidentContents,
-    may_replace: bool8,
-    place: u64,
-    has_seg: bool8,
-    seg: u64
-) -> u8
-    reaches none {
-    mutable len: u64 = contents.len;
-    let status: u8 = rc_expose_owner_slice(@mutable contents.entries[..], @mutable len, may_replace, place, has_seg, seg);
-    contents.len = len;
-    status
 }

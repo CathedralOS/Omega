@@ -26,11 +26,10 @@ public machine raa_classify_erased_component_disposition(
 }
 
 // 2. region_tree_and_meet.omg
-public machine raa_region_new(
+public machine raa_region_header_new(
     available: bool8
-) -> |reg|::RegionFlat
-    ensures result.child_len <= 8u64 {
-    |reg|::region_new(available)
+) -> |reg|::RegionHeader {
+    |reg|::region_header_new(available)
 }
 
 public machine raa_region_available_child_slice(
