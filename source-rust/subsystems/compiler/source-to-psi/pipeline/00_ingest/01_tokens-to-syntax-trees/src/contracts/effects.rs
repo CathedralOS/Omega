@@ -72,10 +72,13 @@ pub(crate) fn reject_retired_operational_reach(
     input: crate::token_input::cursor::Input<'_, '_>,
 ) -> Result<(), ParseError> {
     let replacement = match service.as_str(&input) {
-        "Suspend" => "suspends",
-        "Block" | "thread_block" => "blocks",
-        "sync_wait" => "the appropriate independent `suspends` and/or `blocks` clause",
-        _ => return Ok(()),
+        "Suspend" => Some("suspends"),
+        "Block" | "thread_block" => Some("blocks"),
+        "sync_wait" => Some("the appropriate independent `suspends` and/or `blocks` clause"),
+        _ => None,
+    };
+    let Some(replacement) = replacement else {
+        return Ok(());
     };
     Err(input.error_here(format!(
         "`reaches {}` is invalid: `reaches` contains boundary-service identities only; write `{replacement}` as an independent operational clause",
@@ -397,11 +400,24 @@ mod tests {
                                 let arg_count = parsed.items.proof_facts(contract.facts).len();
                                 delegations.push((axis, mapped, binder.to_owned(), arg_count));
                             }
-                            _ => {}
+                            CapabilityContractKind::Ensures
+                            | CapabilityContractKind::EnsuresForResultCase { .. }
+                            | CapabilityContractKind::Requires
+                            | CapabilityContractKind::Crashes { .. } => {}
                         }
                     }
                 }
-                _ => {}
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_) => {}
             }
         }
 

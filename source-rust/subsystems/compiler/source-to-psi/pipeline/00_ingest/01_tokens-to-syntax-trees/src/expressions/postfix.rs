@@ -694,31 +694,36 @@ fn try_parse_static_argument<'tokens, 'source>(
     };
     // Only an application or a projection can extend the path as a
     // static name. Leave type and value paths to their own parsers.
-    match rest.first_punctuation() {
-        Some(PunctuationKind::Comma | PunctuationKind::Greater) => {
-            if member_count == 1 && input.at_contextual("bool") {
-                return parse_static_type_argument(syntax_trees, input).map(Some);
-            }
-            return parse_measured_selection(
-                syntax_trees,
-                input,
-                SelectionPosition::Argument,
-                member_count,
-            );
-        }
-        Some(PunctuationKind::ColonColon) => {
-            if rest
-                .after_expression_arguments()
-                .is_some_and(application_starts_value)
-            {
-                return Ok(try_parse_static_value_argument(syntax_trees, input));
-            }
-        }
-        Some(PunctuationKind::Less | PunctuationKind::Dot) => {}
-        _ if rest.at_punctuation(PunctuationKind::LeftBracket) || rest.at_contextual("in") => {
+    let first_punct = rest.first_punctuation();
+    if matches!(
+        first_punct,
+        Some(PunctuationKind::Comma | PunctuationKind::Greater)
+    ) {
+        if member_count == 1 && input.at_contextual("bool") {
             return parse_static_type_argument(syntax_trees, input).map(Some);
         }
-        _ => return Ok(try_parse_static_value_argument(syntax_trees, input)),
+        return parse_measured_selection(
+            syntax_trees,
+            input,
+            SelectionPosition::Argument,
+            member_count,
+        );
+    } else if matches!(first_punct, Some(PunctuationKind::ColonColon)) {
+        if rest
+            .after_expression_arguments()
+            .is_some_and(application_starts_value)
+        {
+            return Ok(try_parse_static_value_argument(syntax_trees, input));
+        }
+    } else if matches!(
+        first_punct,
+        Some(PunctuationKind::Less | PunctuationKind::Dot)
+    ) {
+        // Continue to parse_measured_selection below.
+    } else if rest.at_punctuation(PunctuationKind::LeftBracket) || rest.at_contextual("in") {
+        return parse_static_type_argument(syntax_trees, input).map(Some);
+    } else {
+        return Ok(try_parse_static_value_argument(syntax_trees, input));
     }
     let argument_checkpoint = syntax_trees.append_checkpoint();
     let Some((argument, rest)) = parse_measured_selection(
