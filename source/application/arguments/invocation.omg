@@ -268,5 +268,4 @@ public data Invocation [copy] {
     case PackagesAuditSource(is_git: bool8, locator_length: u64, has_rev: bool8);
     case PackagesCommandRun(selection: |planning|::Selection, resume: bool8, discard_review: bool8, has_project: bool8, project_length: u64);
     case ReadError;
-    case Unavailable;
 }

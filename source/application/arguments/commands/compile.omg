@@ -52,7 +52,6 @@ machine finish_build(
     transition selected {
         |compile|::BuildDecision::Help -> |request|::Invocation::Help,
         |compile|::BuildDecision::Refused { reason } -> |request|::Invocation::BuildUsage { reason: reason },
-        |compile|::BuildDecision::Unavailable -> |request|::Invocation::Unavailable,
         |compile|::BuildDecision::DiscoverRoot ->
             match issue in |capture|::Issue::None {
                 true -> |request|::Invocation::DiscoveryFailed,

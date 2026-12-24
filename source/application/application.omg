@@ -529,10 +529,6 @@ machine execute(
                     |process_exit|::ProcessExit::exit_process(1);
                 }
             };
-        },
-        |args|::Invocation::Unavailable -> {
-            |err|::ErrorConsole::write_line("omega: command is not yet available in the hosted compiler");
-            |process_exit|::ProcessExit::exit_process(1);
         }
     };
 }
