@@ -55,6 +55,7 @@ public data Result [copy] {
 // An import must be the only import, even when a different row separates them.
 public data Demand [copy] {
     case Ignored;
+    case Selected(index: u64);
     case Published(ordinal: u64);
     case Requested;
     case Other;
@@ -62,7 +63,7 @@ public data Demand [copy] {
     case SystemCall;
 }
 
-machine clear(
+public machine clear_demand(
     slots: @mutable [Demand],
     i: u64
 )
@@ -71,7 +72,7 @@ machine clear(
     transition i < slots.length {
         true -> {
             slots[i] = Demand::Ignored;
-            clear(slots, i + 1)
+            clear_demand(slots, i + 1)
         },
         false -> {}
     }
@@ -355,7 +356,7 @@ public machine prepare_source_evaluated_bindings(
         _ -> {
             mutable enc: |de|::DomainDigestEncoder;
             let slots: @mutable [Demand] = @mutable scratch[0..names.length];
-            clear(slots, 0);
+            clear_demand(slots, 0);
             transition mark(slots, demanded, 0) {
                 false -> Result::InvalidIdentity,
                 true -> {

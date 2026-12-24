@@ -645,7 +645,7 @@
 72 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/review_context/review_context.omg
 88 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/terminal_authority_policy/terminal_authority_policy.omg
 80 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/policy_catalog/policy_catalog.omg
-96 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/source_imports/source_imports.omg
+76 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/source_imports/source_imports.omg
 68 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/installed_interrupt_helpers/installed_interrupt_helpers.omg
 100 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/static_interrupts/static_interrupts.omg
 72 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/task_activations/task_activations.omg

@@ -1,0 +1,245 @@
+// Derive source mechanisms once from the reached operations. Replay the
+// published roster and prepare one settlement per distinct selected import
+// or syscall, even when multiple boundaries use the same provider row.
+use {native_provider_admission}/admission_and_handles.omg as review;
+use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as seb;
+use {provider_admission_source_evaluated_bindings}/verify_settlements.omg as evidence;
+use {provider_admission_source_imports}/source_imports.omg as imports;
+
+machine foreign_matches(
+    b: |imports|::Mechanism,
+    expected: u64
+) -> bool8 {
+    match b {
+        |imports|::Mechanism::Foreign { boundary_entry_plan_id } -> expected == boundary_entry_plan_id,
+        _ -> false
+    }
+}
+
+machine same_mechanism(
+    a: |imports|::Mechanism,
+    b: |imports|::Mechanism
+) -> bool8 {
+    match a {
+        |imports|::Mechanism::SystemCall ->
+            match b {
+                |imports|::Mechanism::SystemCall -> true,
+                _ -> false
+            },
+        |imports|::Mechanism::Foreign { boundary_entry_plan_id } -> foreign_matches(b, boundary_entry_plan_id)
+    }
+}
+
+machine clocks_match(
+    a: @[u64],
+    b: @[u64],
+    i: u64
+) -> bool8
+    requires i <= a.length
+    terminates by a.length - i {
+    transition {
+        a.length != b.length -> false,
+        i == a.length -> true,
+        i >= b.length || a[i] != b[i] -> false,
+        _ -> clocks_match(a, b, i + 1)
+    }
+}
+
+machine reviewed(
+    rows: @[|review|::BoundaryDeclRow],
+    boundary: |imports|::BoundaryInfo,
+    i: u64
+) -> bool8
+    requires i <= rows.length
+    terminates by rows.length - i {
+    transition {
+        i >= rows.length -> false,
+        (rows[i].boundary_id as u64) == boundary.boundary_id -> (rows[i].identity_index as u64) == boundary.requirement_id,
+        _ -> reviewed(rows, boundary, i + 1)
+    }
+}
+
+machine all_reviewed(
+    rows: @[|review|::BoundaryDeclRow],
+    bounds: @[|imports|::BoundaryInfo],
+    i: u64
+) -> bool8
+    requires i <= bounds.length
+    terminates by bounds.length - i {
+    transition {
+        i >= bounds.length -> true,
+        !reviewed(rows, bounds[i], 0) -> false,
+        _ -> all_reviewed(rows, bounds, i + 1)
+    }
+}
+
+machine admitted(
+    ids: @[u32],
+    id: u64,
+    i: u64
+) -> bool8
+    requires i <= ids.length
+    terminates by ids.length - i {
+    transition {
+        i >= ids.length -> false,
+        (ids[i] as u64) == id -> true,
+        _ -> admitted(ids, id, i + 1)
+    }
+}
+
+machine record(
+    plan: |imports|::SelectedPlanRow,
+    expected_index: u64,
+    slots: @mutable [|seb|::Demand],
+    selected: @mutable [|seb|::PlanRow],
+    keys: @mutable [u32],
+    count: @mutable u64
+) -> bool8 {
+    let key: u64 = plan.selected.requirement as u64;
+    let n: u64 = $count;
+    transition key < slots.length {
+        false -> false,
+        true -> {
+            let slot: |seb|::Demand = slots[key];
+            match slot {
+                |seb|::Demand::Selected { index } -> index == expected_index,
+                |seb|::Demand::Ignored ->
+                    match n < selected.length && n < keys.length {
+                        false -> false,
+                        true -> {
+                            slots[key] = |seb|::Demand::Selected { index: expected_index };
+                            selected[n] = plan.selected;
+                            keys[n] = plan.selected.requirement;
+                            $count = n + 1;
+                            true
+                        }
+                    },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine replay(
+    ids: @[u32],
+    plans: @[|imports|::SelectedPlanRow],
+    derived: @[|imports|::AdmittedMechanismRow],
+    published: @[|imports|::AdmittedMechanismRow],
+    slots: @mutable [|seb|::Demand],
+    selected: @mutable [|seb|::PlanRow],
+    keys: @mutable [u32],
+    count: @mutable u64,
+    i: u64
+) -> bool8
+    requires i <= derived.length
+    terminates by derived.length - i {
+    transition {
+        derived.length != published.length -> false,
+        i == derived.length -> true,
+        i >= published.length -> false,
+        _ -> {
+            let row: |imports|::AdmittedMechanismRow = derived[i];
+            let index: u64 = row.selected_row_idx;
+            transition {
+                index >= plans.length || index != published[i].selected_row_idx -> false,
+                row.boundary_id != published[i].boundary_id || !admitted(ids, row.boundary_id, 0) -> false,
+                !same_mechanism(row.mechanism, published[i].mechanism) -> false,
+                _ -> {
+                    let valid: bool8 = record(plans[index], index, slots, selected, keys, count);
+                    transition valid {
+                        false -> false,
+                        true -> replay(ids, plans, derived, published, slots, selected, keys, count, i + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify(
+    declarations: @[|review|::BoundaryDeclRow],
+    mechanisms: @[u32],
+    native_bindings: @[u32],
+    source_text: @[u8],
+    source_names: @[|seb|::Name],
+    source_boundaries: @[|imports|::BoundaryInfo],
+    source_operations: @[|imports|::PlanOp],
+    source_targets: @[|imports|::RequirementTarget],
+    source_plans: @[|imports|::SelectedPlanRow],
+    source_externals: @[|imports|::ExternalRow],
+    source_calling: @[|imports|::InstalledCallingRow],
+    source_callbacks: @[|imports|::CallbackProposal],
+    source_mechanisms: @[|imports|::AdmittedMechanismRow],
+    source_clocks: @[u64],
+    bound_scratch: @mutable [|imports|::BoundaryInfo],
+    site_scratch: @mutable [|imports|::CallbackSiteEntry],
+    demand_scratch: @mutable [|imports|::DemandedRow],
+    key_scratch: @mutable [|imports|::ExpectedReqKey],
+    derived_mechanisms: @mutable [|imports|::AdmittedMechanismRow],
+    derived_clocks: @mutable [u64],
+    selected_rows: @mutable [|seb|::PlanRow],
+    demand_keys: @mutable [u32],
+    source_settlements: @[|seb|::Settlement],
+    source_slots: @mutable [|seb|::Demand],
+    source_prepared: @mutable [|seb|::Settlement]
+) -> bool8 {
+    let result: |imports|::SourceImportsHeader = |imports|::derive_source_evaluated_mechanisms_into(
+        source_boundaries,
+        source_boundaries.length,
+        source_operations,
+        source_operations.length,
+        source_targets,
+        source_targets.length,
+        source_plans,
+        source_plans.length,
+        source_externals,
+        source_externals.length,
+        native_bindings,
+        native_bindings.length,
+        source_calling,
+        source_calling.length,
+        source_callbacks,
+        source_callbacks.length,
+        bound_scratch,
+        site_scratch,
+        demand_scratch,
+        key_scratch,
+        derived_mechanisms,
+        derived_clocks
+    );
+    let m: u64 = result.mechanism_count;
+    let c: u64 = result.darwin_clock_count;
+    transition {
+        result.status != |imports|::SI_OK || m > derived_mechanisms.length || c > derived_clocks.length -> false,
+        !clocks_match(@derived_clocks[..c], source_clocks, 0) -> false,
+        !all_reviewed(declarations, source_boundaries, 0) -> false,
+        _ -> {
+            |seb|::clear_demand(source_slots, 0);
+            mutable count: u64 = 0;
+            let valid: bool8 = replay(
+                mechanisms,
+                source_plans,
+                @derived_mechanisms[..m],
+                source_mechanisms,
+                source_slots,
+                selected_rows,
+                demand_keys,
+                @mutable count,
+                0
+            );
+            transition !valid || count > selected_rows.length || count > demand_keys.length {
+                true -> false,
+                false ->
+                    |evidence|::verify(
+                        source_text,
+                        source_names,
+                        @selected_rows[..count],
+                        @demand_keys[..count],
+                        source_settlements,
+                        source_slots,
+                        source_prepared
+                    )
+            }
+        }
+    }
+}
