@@ -1,6 +1,6 @@
 use publication/canonical_publish.omg as publish;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
-use codec_entrypoints.omg as entry;
+use codec.omg as entry;
 use codec_test.omg as fixtures;
 use envelope.omg as env;
 use integer_evidence.omg as integer;

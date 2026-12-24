@@ -1,5 +1,9 @@
-// Canonical package entrypoints wiring all four root sibling modules of
-// `source/subsystems/compiler/psi/artifact/codec`.
+// Entry point for `psi/artifact/codec`.
+// Directory map:
+// - `envelope.omg`: artifact envelope framing and digests
+// - `integer_evidence.omg`, `measured_index_evidence.omg`, `subslice_evidence.omg`: proof evidence codecs
+// - `inspection/`: module inspection helpers
+// - `publication/`: canonical publication, closed modules, entry receipts, and section encoders
 
 use envelope.omg as env;
 use inspection/module_inspection.omg as mi;

@@ -1,3 +1,8 @@
+// Entry point for `psi/artifact/callable-encoding/reach_and_proof_declarations`.
+// Directory map:
+// - `proof_decl_and_formals_codec.omg`: callable invocation tag and proof declaration codec
+// - `reach_wire_codec.omg`: reach wire encoding and primitive readers
+
 use proof_decl_and_formals_codec.omg as pdfc;
 use reach_wire_codec.omg as rwc;
 

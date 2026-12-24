@@ -10,7 +10,7 @@ use {omega_source_text}/source_text.omg as st;
 use checked_program_entry.omg as cpe;
 use machine_provenance.omg as mp;
 use published_entry.omg as pe;
-use publication_entrypoints.omg as entry;
+use publication.omg as entry;
 
 public data PublicationTestBufs {
     prov_a: |mp|::TerminalMachineProvenance;
@@ -379,22 +379,7 @@ public machine test_published_entry_wire_and_validation(
     let tgt_s: [u8; 12] = "linux_x86_64";
     let dp_s: [u8; 10] = "CLAP_ENTRY";
     let payload: [u8; 16] = [
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        2u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let tgt_ts: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, @tgt_s[..]);
     let dp_ts: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, @dp_s[..]);
@@ -554,27 +539,7 @@ public machine test_rust_named_machine_declaration(
     // The 21 declaration bytes from Rust `psi inspect --machine tick --output tick.psi main.omg`
     // for `machine tick(x: u32) -> u32 { x +% 1u32 }` in a package.
     let bytes: [u8; 21] = [
-        1,
-        1,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        4,
-        116,
-        105,
-        99,
-        107,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0
+        1, 1, 0, 0, 0, 0, 0, 0, 0, 4, 116, 105, 99, 107, 0, 0, 0, 0, 0, 0, 0
     ];
     let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
     require_true(|rr|::rr_init(@mutable bufs.reader, bytes.length, limits).code == |rlim|::REC_OK);

@@ -43,7 +43,7 @@ use publication/target_records.omg;
 use {psi_artifact_wire}/codecs/sections/structure/target_record_writer.omg as target_wire;
 use tests/fixtures/entry/program.omg as entry_fixture;
 use publication/calling_policy_requests.omg as policies;
-use codec_entrypoints.omg as codec_ep;
+use codec.omg as codec_ep;
 use publication/program_interfaces.omg as interfaces;
 use publication/provider_selections.omg as providers;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as contracts;
@@ -1162,108 +1162,16 @@ public machine test_public_contracts(
     crashes? Trap {
     let main_name: @[u8] = "main.omg::main";
     let main_digest: [u8; 32] = [
-        243,
-        103,
-        245,
-        230,
-        188,
-        9,
-        86,
-        55,
-        233,
-        98,
-        110,
-        64,
-        84,
-        104,
-        27,
-        87,
-        47,
-        35,
-        48,
-        52,
-        51,
-        19,
-        212,
-        71,
-        135,
-        216,
-        70,
-        0,
-        73,
-        111,
-        231,
-        101
+        243, 103, 245, 230, 188, 9, 86, 55, 233, 98, 110, 64, 84, 104, 27, 87, 47, 35, 48, 52, 51, 19, 212, 71, 135, 216, 70, 0, 73, 111, 231, 101
     ];
     let shift_name: @[u8] = "main.omg::f";
     let shift_digest: [u8; 32] = [
-        110,
-        252,
-        92,
-        238,
-        128,
-        241,
-        52,
-        221,
-        74,
-        175,
-        33,
-        107,
-        181,
-        199,
-        250,
-        148,
-        157,
-        250,
-        99,
-        35,
-        194,
-        108,
-        203,
-        77,
-        133,
-        76,
-        149,
-        2,
-        112,
-        117,
-        245,
-        138
+        110, 252, 92, 238, 128, 241, 52, 221, 74, 175, 33, 107, 181, 199, 250, 148, 157, 250, 99, 35, 194, 108, 203, 77, 133, 76, 149, 2, 112, 117, 245, 138
     ];
     |canon|::reset_publish_input(@mutable bufs.input);
     let owner: [u8; 32] = [
-        0x50,
-        0x32,
-        0x48,
-        0x85,
-        0xdb,
-        0x31,
-        0x68,
-        0x56,
-        0xcc,
-        0x83,
-        0x13,
-        0x7f,
-        0x5f,
-        0xde,
-        0xaa,
-        0x02,
-        0xf4,
-        0x82,
-        0x09,
-        0xd2,
-        0x5a,
-        0x7a,
-        0x17,
-        0x6e,
-        0x3b,
-        0x7a,
-        0x42,
-        0xee,
-        0x8e,
-        0xee,
-        0x64,
-        0xa1
+        0x50, 0x32, 0x48, 0x85, 0xdb, 0x31, 0x68, 0x56, 0xcc, 0x83, 0x13, 0x7f, 0x5f, 0xde, 0xaa, 0x02, 0xf4, 0x82, 0x09, 0xd2, 0x5a, 0x7a, 0x17, 0x6e, 0x3b,
+        0x7a, 0x42, 0xee, 0x8e, 0xee, 0x64, 0xa1
     ];
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let start: u64 = |canon|::push_name_bytes(@mutable bufs.input, main_name);

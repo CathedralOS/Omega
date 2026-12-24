@@ -1,6 +1,8 @@
-// Host producer-trust decisions and artifact admission wrappers.
-// Mirrors `source-rust/subsystems/compiler/psi/artifact/authorization/authorization.rs`
-// 1:1 in the self-host Omega subset with zero heap allocations.
+// Entry point for `psi/artifact/authorization` (mirrors
+// `source-rust/subsystems/compiler/psi/artifact/authorization/authorization.rs`).
+// Directory map:
+// - `authorization.omg`: host producer-trust decisions and artifact admission wrappers
+// - `selection_questions.omg`: product schema custody and selection-question validation
 
 public const TRUST_OK: u8 = 0u8;
 public const TRUST_ERR_PRODUCER_REQUIRED: u8 = 1u8;

@@ -1,6 +1,6 @@
 use reach_wire_codec.omg as rwc;
 use proof_decl_and_formals_codec.omg as pdfc;
-use reach_and_proof_declarations_entrypoints.omg as ep;
+use reach_and_proof_declarations.omg as ep;
 
 public trait ReachAndProofDeclarationsTests {
     machine run()
@@ -54,29 +54,7 @@ public machine test_reach_wire_codec_kinds_dependencies_and_write_frames()
 
     // 5. WriteFrameBinderMapping: Invoked(0) and Formal(0, 0 -> Exact(0, [])) (exact reach.rs test wire bytes!)
     let wf_wire: [u8; 23] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let m0: |rwc|::WriteFrameMapping = |rwc|::decode_write_frame_mapping(@wf_wire[..], 0u64);
     require_true(m0.ok && m0.kind == 0u8 && m0.binder == 0u32 && m0.next_offset == 5u64);
@@ -89,28 +67,7 @@ public machine test_proof_formals_binder_args_and_catalog_tags()
     crashes? Trap {
     // 1. Two erased proof formals: ValueParameter(0, ty=1) and GenericParameter(0, ty=1)
     let formals_wire: [u8; 22] = [
-        2u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        2u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8
+        2u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8
     ];
     let z: |pdfc|::ErasedProofFormal = |pdfc|::ErasedProofFormal { source_kind: 0u8, position: 0u32, type_identity: 0u32 };
     mutable out_formals: [|pdfc|::ErasedProofFormal; 4] = [z, z, z, z];
@@ -120,34 +77,10 @@ public machine test_proof_formals_binder_args_and_catalog_tags()
 
     // Unknown source tag (3) and absent type_identity (0) must both be rejected
     let bad_tag: [u8; 13] = [
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        3u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8
+        1u8, 0u8, 0u8, 0u8, 3u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8
     ];
     let bad_ty: [u8; 13] = [
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     require_true(!|pdfc|::decode_erased_proof_formals(@bad_tag[..], 0u64, @mutable out_formals[..]).ok);
     require_true(!|pdfc|::decode_erased_proof_formals(@bad_ty[..], 0u64, @mutable out_formals[..]).ok);
@@ -177,28 +110,7 @@ public machine test_reach_and_formals_zero_mutation_on_error()
 
     // 2. Invalid second erased proof formal (type_identity == 0) leaves out_formals[0] untouched and restores offset.
     let bad_second_formal: [u8; 22] = [
-        2u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        5u8,
-        0u8,
-        0u8,
-        0u8,
-        2u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        2u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 5u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let guard: |pdfc|::ErasedProofFormal = |pdfc|::ErasedProofFormal { source_kind: 9u8, position: 77u32, type_identity: 88u32 };
     mutable out_formals: [|pdfc|::ErasedProofFormal; 2] = [guard, guard];
