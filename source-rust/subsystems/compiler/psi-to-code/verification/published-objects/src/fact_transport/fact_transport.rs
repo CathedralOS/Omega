@@ -22,18 +22,31 @@
 // collect the records compared by exact_tokens, using operands, backed_facts
 // and inlined_callees to check substitutions. provenance audits obligations.
 
+#[path = "facts/backed_facts.rs"]
 mod backed_facts;
+#[path = "facts/contracts.rs"]
 mod contracts;
+#[path = "bounds/entry_lengths.rs"]
 mod entry_lengths;
+#[path = "tokens/exact_tokens.rs"]
 mod exact_tokens;
+#[path = "tokens/index_seals.rs"]
 mod index_seals;
+#[path = "tokens/legalized_tokens.rs"]
 mod legalized_tokens;
+#[path = "bounds/lengths.rs"]
 mod lengths;
+#[path = "facts/operands.rs"]
 mod operands;
+#[path = "facts/provenance.rs"]
 mod provenance;
+#[path = "bounds/ranges.rs"]
 mod ranges;
+#[path = "facts/register_fields.rs"]
 mod register_fields;
+#[path = "tokens/selected_tokens.rs"]
 mod selected_tokens;
+#[path = "bounds/widening.rs"]
 mod widening;
 
 use abstract_operations::AbstractOperationPlan;

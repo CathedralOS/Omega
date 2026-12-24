@@ -31,6 +31,7 @@
 
 mod allocation;
 mod backing_geometry;
+#[path = "fact_transport/fact_transport.rs"]
 pub mod fact_transport;
 
 use image_emission::{FragmentReplay, ObjectArtifact};

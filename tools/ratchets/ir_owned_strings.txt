@@ -140,7 +140,7 @@
 1 source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/installation/provider_installation/provider_installation.rs
 6 source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence/direct-boundaries/bindings.rs
 6 source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence/src/installation_reach.rs
-3 source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/fact_transport.rs
+3 source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/fact_transport/fact_transport.rs
 1 source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/verify_published_objects.rs
 3 source-rust/subsystems/compiler/psi-to-code/verification/runtime-publication/runtime_provisions.rs
 2 source-rust/subsystems/compiler/psi-to-code/verification/stage_validators.rs

@@ -18,18 +18,30 @@
 // contracts do not supply a replacement source-plan producer, and a missing or failed selected
 // custom policy never silently falls back to a default ABI.
 
+#[path = "signatures/boundary_signatures.rs"]
 mod boundary_signatures;
+#[path = "execution/build_time_decoding.rs"]
 mod build_time_decoding;
+#[path = "signatures/callback_layouts.rs"]
 mod callback_layouts;
+#[path = "selection/calling_program.rs"]
 mod calling_program;
+#[path = "execution/execution.rs"]
 mod execution;
+#[path = "selection/opaque_representations.rs"]
 mod opaque_representations;
+#[path = "execution/plan_computation.rs"]
 mod plan_computation;
+#[path = "signatures/policy_signature.rs"]
 mod policy_signature;
+#[path = "selection/selected_application.rs"]
 mod selected_application;
+#[path = "selection/selected_policies.rs"]
 mod selected_policies;
 pub(crate) use selected_policies::{SelectedPolicies, refuse_at_calling_declaration};
+#[path = "signatures/terminal_signature.rs"]
 mod terminal_signature;
+#[path = "values/values.rs"]
 mod values;
 
 pub use build_time_decoding::decode_boundary_plan_result;

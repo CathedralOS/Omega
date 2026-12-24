@@ -22,5 +22,5 @@ pub(super) fn plan_value(
 }
 
 #[cfg(test)]
-#[path = "values/tests.rs"]
+#[path = "tests.rs"]
 mod tests;
