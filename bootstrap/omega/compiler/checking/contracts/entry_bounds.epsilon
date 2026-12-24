@@ -16266,3 +16266,74 @@ machine OmegaScalarCompiler::try_slice_extent_cancel_pair(
         }
     }
 }
+
+machine OmegaScalarCompiler::entry_rank_operand(@mutable self, value: i32, current: i32) -> i32 {
+    transition self.value_kinds[value] {
+        OmegaCheckedValueKind::Place -> (self.place_roots[value] == current) &&
+            (self.place_fields[value] < 0) && (self.place_offsets[value] == 0)
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::expr_is_place_field(
+    @mutable self, expr: i32, expected_root: i32, expected_off: i32, expected_field: i32
+) -> i32 {
+    transition self.value_kinds[expr] {
+        OmegaCheckedValueKind::Place ->
+            (self.place_roots[expr] == expected_root) &&
+            (self.place_offsets[expr] == expected_off) &&
+            (self.place_fields[expr] == expected_field) &&
+            ((expected_field >= 0) || (self.place_indirect[expr] == 0))
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::max_linear_rank_base(@mutable self, width: i32, scale: i32, offset: i32) -> i32 {
+    transition (scale >= 1) && (offset >= 0) {
+        true -> by_width()
+        _ -> -1
+    }
+    machine by_width() {
+        transition width {
+            8 -> u8_max()
+            16 -> u16_max()
+            32 -> u32_max()
+            64 -> 2147483647
+            _ -> -1
+        }
+    }
+    machine u8_max() {
+        transition offset <= 255 {
+            true -> (255 - offset) / scale
+            _ -> -1
+        }
+    }
+    machine u16_max() {
+        transition offset <= 65535 {
+            true -> (65535 - offset) / scale
+            _ -> -1
+        }
+    }
+    machine u32_max() {
+        transition scale == 1 {
+            true -> 2147483647
+            _ -> (2147483647 - offset) / scale
+        }
+    }
+}
+
+machine omega_word_upper_fits_width(u: OmegaWordUpper, width: i32) -> i32 {
+    transition u {
+        OmegaWordUpper::AtMost{lo, hi} -> check(lo, hi)
+        _ -> 0
+    }
+    machine check(lo: i32, hi: i32) {
+        transition width {
+            64 -> 1
+            32 -> hi == 0
+            16 -> (hi == 0) && (lo >= 0) && (lo <= 65535)
+            8 -> (hi == 0) && (lo >= 0) && (lo <= 255)
+            _ -> 0
+        }
+    }
+}

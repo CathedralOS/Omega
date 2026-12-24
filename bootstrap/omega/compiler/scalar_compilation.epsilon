@@ -80,7 +80,6 @@ data OmegaStateInvocation {
     caller: i32;
     target: i32;
     ordinary_call: i32;
-    rank_change: OmegaRankChange;
     retains_caller: i32;
     transition_row: i32;
     // Exact checked operands are retained for deferred private-entry obligations.
@@ -496,29 +495,8 @@ data OmegaScalarCompiler {
     cast_input_policy: i32;
     cast_output_policy: i32;
     cast_policy_error: i32;
-    cycles: OmegaInvocationCycles;
     // Blocks uses bit 1 in state_effects. Trap and Abort use bits 2 and 4.
     state_crash_ceilings: [i32; 65536];
-    // A lexicographic witness owns [rank_slots, rank_limits) in the
-    // component arena. Pool the previous pair budget across all states.
-    rank_components: [OmegaRankComponent; 131072];
-    rank_component_count: i32;
-    rank_slots: [i32; 65536];
-    // 0 = Descending, 1 = IncreasingTo(const), 2 = IncreasingTo(param).
-    rank_kinds: [i32; 65536];
-    rank_limits: [i32; 65536];
-    rank_limit_offsets: [i32; 65536];
-    rank_limit_fields: [i32; 65536];
-    rank_scales: [i32; 65536];
-    rank_scale_highs: [i32; 65536];
-    rank_offsets: [i32; 65536];
-    rank_extra_slots: [i32; 65536];
-    rank_extra_scales: [i32; 65536];
-    rank_tmp_lo: i32;
-    rank_tmp_hi: i32;
-    rank_tmp_slice: i32;
-    rank_tmp_kind: i32;
-    rank_wide_u128_pending: i32;
     // -1 = omitted, 0 = blocks false, 1 = blocks. A private omitted
     // bound infers. The published envelope is distinct from its call marker.
     block_bounds: [i32; 65536];
@@ -1844,7 +1822,6 @@ machine OmegaScalarCompiler::retain_state_invocation(
         self.state_invocations[edge].caller = caller;
         self.state_invocations[edge].target = target;
         self.state_invocations[edge].ordinary_call = 0;
-        self.state_invocations[edge].rank_change = OmegaRankChange::Unknown;
         self.state_invocations[edge].retains_caller = 0;
         self.state_invocations[edge].transition_row = -1;
         self.state_invocations[edge].before = -1;
@@ -5231,8 +5208,6 @@ machine OmegaScalarCompiler::check_terminal_target(
     machine context(row: OmegaTransitionStatementSyntax, target: i32, guard: i32, truth: i32, retain: i32) {
         self.state_invocations[self.state_invocation_count - 1].retains_caller = retain;
         self.state_invocations[self.state_invocation_count - 1].transition_row = row_index;
-        self.state_invocations[self.state_invocation_count - 1].rank_change =
-            self.terminal_rank_change(source, state_index, target, before, row.first_argument, row.argument_count, guard, truth);
         self.retain_arrival_context(before, row.first_argument, row.argument_count, guard, truth);
         return 1;
     }
@@ -6014,18 +5989,12 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
     }
     machine nested_bound(index: i32, cursor: i32, end: i32) {
         transition self.parser.machine_clauses[cursor].kind {
-            OmegaMachineClauseKind::Terminates -> ranked(index, cursor, end)
+            OmegaMachineClauseKind::Terminates -> clause(index, cursor + 1, end)
             OmegaMachineClauseKind::MayCrash -> nested_crash(index, cursor, end)
             OmegaMachineClauseKind::MustCrash -> nested_crash(index, cursor, end)
             OmegaMachineClauseKind::Reaches -> nested_reach(index, cursor, end)
             OmegaMachineClauseKind::EventualTermination -> clause(index, cursor + 1, end)
             _ -> unsupported(self.parser.machine_clauses[cursor].start)
-        }
-    }
-    machine ranked(index: i32, cursor: i32, end: i32) {
-        transition self.retain_natural_rank(source, index, cursor) {
-            1 -> clause(index, cursor + 1, end)
-            _ -> 0
         }
     }
     machine nested_crash(index: i32, cursor: i32, end: i32) {
@@ -6700,7 +6669,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine record_consts() {
-        self.rank_component_count = 0;
         self.value_tail_expr = -1;
         self.positive_imm_count = 0;
         self.value_transition_type = -1;
@@ -6767,16 +6735,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.inferred_index_bound[index] = 0;
         self.invocation_seen[index] = 0;
         self.state_crash_ceilings[index] = 0;
-        self.rank_slots[index] = -1;
-        self.rank_kinds[index] = 0;
-        self.rank_limits[index] = -1;
-        self.rank_limit_offsets[index] = 0;
-        self.rank_limit_fields[index] = -1;
-        self.rank_scales[index] = 1;
-        self.rank_scale_highs[index] = 0;
-        self.rank_offsets[index] = 0;
-        self.rank_extra_slots[index] = -1;
-        self.rank_extra_scales[index] = 0;
         self.result_bound_min[index] = -1;
         self.result_bound_max[index] = -1;
         self.result_bound_flags[index] = 0;
@@ -6930,8 +6888,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine loaded_entry_bounds(state_index: i32) {
         let row: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
         transition (self.construction.compact_parameters == 1) && (row.lexical_parent >= 0) &&
-            ((row.requirement_count > 0) || (self.rank_kinds[state_index] >= 3) ||
-             (self.rank_scales[state_index] > 1) || (self.rank_offsets[state_index] > 0)) {
+            (row.requirement_count > 0) {
             true -> bound_parameters(state_index, row.first_parameter, row.parameter_count)
             _ -> checked_entry_bounds(state_index)
         }
@@ -6950,12 +6907,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine checked_entry_bounds(state_index: i32) {
         transition self.decode_entry_bounds(source, state_index) {
-            1 -> checked_rank_entry(state_index)
-            _ -> {}
-        }
-    }
-    machine checked_rank_entry(state_index: i32) {
-        transition self.check_difference_rank_entry(source, state_index) {
             1 -> check_entry_bounds(state_index + 1)
             _ -> {}
         }
@@ -7049,7 +7000,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             OmegaMachineClauseKind::Reaches -> reach_ceiling(index, cursor, end)
             OmegaMachineClauseKind::Blocks -> block_ceiling(index, cursor, end, 1)
             OmegaMachineClauseKind::BlocksFalse -> block_ceiling(index, cursor, end, 0)
-            OmegaMachineClauseKind::Terminates -> ranked(index, cursor, end)
+            OmegaMachineClauseKind::Terminates -> machine_clauses(index, cursor + 1, end)
             OmegaMachineClauseKind::MayCrash -> declared_crash(index, cursor, end)
             OmegaMachineClauseKind::MustCrash -> declared_crash(index, cursor, end)
             OmegaMachineClauseKind::EventualTermination -> machine_clauses(index, cursor + 1, end)
@@ -7058,12 +7009,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine satisfaction(index: i32, cursor: i32, end: i32) {
         transition self.check_ordinary_satisfaction(source, self.parser.machine_items[index], cursor) {
-            1 -> machine_clauses(index, cursor + 1, end)
-            _ -> {}
-        }
-    }
-    machine ranked(index: i32, cursor: i32, end: i32) {
-        transition self.retain_natural_rank(source, self.parser.machine_items[index].first_state, cursor) {
             1 -> machine_clauses(index, cursor + 1, end)
             _ -> {}
         }
@@ -7171,7 +7116,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // is its generated top-level entry and the rest are authored states.
     machine begin_states(index: i32) {
         self.terminal_loans.first_invocation = self.state_invocation_count;
-        self.cycles.active_count = 0;
         let item: OmegaMachineSyntax = self.parser.machine_items[index];
         self.diagnostic_offset = item.start;
         self.pre_summarize_machine_writes(source, index);
@@ -7923,7 +7867,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine finish_machine(index: i32) {
-        self.finish_helper_ranks(source, index);
         self.finish_local_transfers(self.terminal_loans.first_invocation);
         self.summarize_machine_writes(index, self.terminal_loans.first_invocation);
         transition self.check_private_arrivals(source, index) {
@@ -7977,7 +7920,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine call_graph() {
-        transition self.check_invocation_cycles() { 1 -> service_reach() _ -> {} }
+        transition true { true -> service_reach() }
     }
     machine service_reach() {
         transition self.check_service_calls(source) {
