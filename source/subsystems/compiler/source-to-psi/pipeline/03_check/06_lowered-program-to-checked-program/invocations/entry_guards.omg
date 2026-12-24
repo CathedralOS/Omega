@@ -5145,6 +5145,8 @@ machine subject_le_direct(
                 let g: |ir|::EntryGuard = program.guards[slot];
                 let hit: bool8 = g.machine_id == machine_idx && g.carrier == carrier && match g.predicate {
                     |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } -> upper_prefix == 0u32 && subject_eq(lower, lo) && subject_eq(upper, hi),
+                    |ir|::ScalarGuard::LengthBound { value, collection } ->
+                        !value.is_length && !collection.is_length && subject_eq(value, lo) && hi.is_length && hi.local == collection.local && hi.field == collection.field,
                     _ -> false
                 };
                 transition hit {
@@ -5205,6 +5207,65 @@ machine subject_le_in_guards(
             }
         }
     }
+}
+
+machine value_guard_subject(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    val: u32,
+    is_length: bool8
+) -> |ir|::GuardSubject {
+    transition is_length {
+        true -> {
+            let local: u32 = |bounds|::stable_collection_local(program, facts, val);
+            match local != 0u32 {
+                true -> |ir|::GuardSubject { local: local, field: 0u32, is_length: true },
+                false -> |ir|::GuardSubject { .. }
+            }
+        },
+        false -> {
+            let u: u32 = |bounds|::unique_immutable_init(program, val);
+            let uid: u64 = u as u64;
+            let direct_local: u32 = |bounds|::stable_local(program, val);
+            transition {
+                uid > 0u64 && uid <= program.insts.length && uid <= (program.inst_count as u64) && program.insts[uid - 1u64].op == |ir|::OP_COLLECTION_LENGTH -> {
+                    let col: u32 = |bounds|::stable_collection_local(program, facts, program.insts[uid - 1u64].arg_a);
+                    match col != 0u32 {
+                        true -> |ir|::GuardSubject { local: col, field: 0u32, is_length: true },
+                        false -> |ir|::GuardSubject { .. }
+                    }
+                },
+                uid > 0u64 && uid <= program.insts.length && uid <= (program.inst_count as u64) && program.insts[uid - 1u64].op == |ir|::OP_FIELD_READ && program.insts[uid - 1u64].imm_u64 == 0u64 && program.insts[uid - 1u64].arg_b < 4294967295u32 -> {
+                    let base: u32 = |bounds|::stable_local(program, program.insts[uid - 1u64].arg_a);
+                    match base != 0u32 {
+                        true -> |ir|::GuardSubject {
+                                local: base,
+                                field: program.insts[uid - 1u64].arg_b + 1u32,
+                                is_length: false
+                            },
+                        false -> |ir|::GuardSubject { .. }
+                    }
+                },
+                direct_local != 0u32 -> |ir|::GuardSubject { local: direct_local, field: 0u32, is_length: false },
+                _ -> |ir|::GuardSubject { .. }
+            }
+        }
+    }
+}
+
+public machine values_ordered_in_guards(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    carrier: u32,
+    left: u32,
+    left_length: bool8,
+    right: u32,
+    right_length: bool8
+) -> bool8 {
+    let lo: |ir|::GuardSubject = value_guard_subject(program, facts, left, left_length);
+    let hi: |ir|::GuardSubject = value_guard_subject(program, facts, right, right_length);
+    lo.local != 0u32 && hi.local != 0u32 && subject_le_in_guards(program, machine_idx, carrier, lo, hi, 2u64)
 }
 
 machine field_window_atom(

@@ -1011,6 +1011,7 @@ machine block_param_record_field_identity(
     machine callee_forwarded_identity_arg(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
+        row: |ir|::LoweredMachine,
         before: u64,
         call: |ir|::LoweredInst,
         cur_pos: u32
@@ -1020,12 +1021,13 @@ machine block_param_record_field_identity(
             && !program.residual_ensures[callee_id - 1u64];
         transition valid {
             false -> ForwardedSource { .. },
-            true -> scan_forward(program, facts, callee_id - 1u64, before, call, cur_pos, 0u64)
+            true -> scan_forward(program, facts, row, callee_id - 1u64, before, call, cur_pos, 0u64)
         }
 
         machine scan_forward(
             program: @|ir|::LoweredProgram,
             facts: @|types|::LoweredTypes,
+            row: |ir|::LoweredMachine,
             callee: u64,
             before: u64,
             call: |ir|::LoweredInst,
@@ -1038,21 +1040,44 @@ machine block_param_record_field_identity(
                 true -> ForwardedSource { .. },
                 false -> {
                     let entry: |ir|::ResultFieldIdentity = program.result_field_identities[index];
-                    let hit: bool8 = entry.owner == callee && !entry.result_is_length && entry.position == cur_pos && entry.source_has_field;
+                    let hit: bool8 = entry.owner == callee && !entry.result_is_length && entry.position == cur_pos;
                     let actual: u32 = match hit {
                         true -> parameter_argument(program, program.machines[callee], call, before +| 1u64, entry.parameter),
                         false -> 0u32
                     };
-                    let ok: bool8 = match actual != 0u32 && (actual as u64) <= program.insts.length {
-                        false -> false,
-                        true -> {
+                    let resolved: ForwardedSource = match {
+                        actual == 0u32 || (actual as u64) > program.insts.length -> ForwardedSource { .. },
+                        entry.source_has_field -> {
                             let kind: u8 = |types|::type_kind(@facts.pool, program.insts[(actual as u64) - 1u64].type_id as u32);
-                            kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE
+                            match kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE {
+                                true -> ForwardedSource { val: actual, pos: entry.source_position },
+                                false -> ForwardedSource { .. }
+                            }
+                        },
+                        _ -> {
+                            let scalar_val: u32 = resolve_immutable_scalar(program, row, actual, 8u64);
+                            let sid: u64 = scalar_val as u64;
+                            match sid > 0u64 && sid <= program.insts.length && sid <= (program.inst_count as u64) {
+                                false -> ForwardedSource { .. },
+                                true -> {
+                                    let sinst: |ir|::LoweredInst = program.insts[sid - 1u64];
+                                    match sinst.op == |ir|::OP_FIELD_READ && sinst.imm_u64 == 0u64 && sinst.arg_a != 0u32 && (sinst.arg_a as u64) <= program.insts.length {
+                                        false -> ForwardedSource { .. },
+                                        true -> {
+                                            let bkind: u8 = |types|::type_kind(@facts.pool, program.insts[(sinst.arg_a as u64) - 1u64].type_id as u32);
+                                            match bkind == |types|::TY_KIND_DATA || bkind == |types|::TY_KIND_GENERIC_INSTANCE {
+                                                true -> ForwardedSource { val: sinst.arg_a, pos: sinst.arg_b },
+                                                false -> ForwardedSource { .. }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     };
-                    transition ok {
-                        true -> ForwardedSource { val: actual, pos: entry.source_position },
-                        false -> scan_forward(program, facts, callee, before, call, cur_pos, index + 1u64)
+                    transition resolved.val != 0u32 {
+                        true -> resolved,
+                        false -> scan_forward(program, facts, row, callee, before, call, cur_pos, index + 1u64)
                     }
                 }
             }
@@ -1186,7 +1211,7 @@ machine block_param_record_field_identity(
                                 match callee_record_field_identity(program, eff_start, before, inst, item_goal) {
                                     true -> drain_rec_phi(program, facts, row, goal, stack, starts, positions, top, fuel - 1u64),
                                     false -> {
-                                        let fwd: ForwardedSource = callee_forwarded_identity_arg(program, facts, before, inst, cur_pos);
+                                        let fwd: ForwardedSource = callee_forwarded_identity_arg(program, facts, row, before, inst, cur_pos);
                                         transition fwd.val != 0u32 {
                                             false -> false,
                                             true -> {
