@@ -43,7 +43,7 @@ machine parameter_type(
         Formals::Parameters { first } -> {
             let slot: u64 = first +| index;
             match slot < program.locals.length && slot < (program.local_count as u64) && program.locals[slot].is_param {
-                true -> program.locals[slot].type_id,
+                true -> program.locals[slot].type_id as u32,
                 false -> |types|::TYPE_NONE
             }
         }

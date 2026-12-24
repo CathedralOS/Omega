@@ -386,7 +386,7 @@ public machine stable_collection_local(
             let row: |ir|::LoweredLocal = program.locals[slot - 1];
             match {
                 !row.is_mutable -> canonical_immutable_local(program, local, 4u64),
-                row.is_param && |types|::type_kind(@facts.pool, row.type_id) == |types|::TY_KIND_REFERENCE && (|types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, row.type_id)) == |types|::TY_KIND_SLICE || |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, row.type_id)) == |types|::TY_KIND_ARRAY) ->
+                row.is_param && |types|::type_kind(@facts.pool, row.type_id as u32) == |types|::TY_KIND_REFERENCE && (|types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, row.type_id as u32)) == |types|::TY_KIND_SLICE || |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, row.type_id as u32)) == |types|::TY_KIND_ARRAY) ->
                     local,
                 _ -> 0u32
             }
@@ -421,7 +421,7 @@ public machine widening_cast_source_local(
                     transition src == 0u64 || src > program.locals.length || program.locals[src - 1u64].is_mutable {
                         true -> 0u32,
                         false -> {
-                            let src_ty: u32 = unwrap_integer_carrier(facts, program.locals[src - 1u64].type_id);
+                            let src_ty: u32 = unwrap_integer_carrier(facts, program.locals[src - 1u64].type_id as u32);
                             let dst_ty: u32 = unwrap_integer_carrier(facts, inst.type_id as u32);
                             let src_int: bool8 = |types|::type_kind(@facts.pool, src_ty) == |types|::TY_KIND_INT;
                             let dst_int: bool8 = |types|::type_kind(@facts.pool, dst_ty) == |types|::TY_KIND_INT;

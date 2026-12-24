@@ -140,8 +140,8 @@ public machine receiver_is_clean(
             _ -> {
                 let read_local: |ir|::LoweredLocal = program.locals[read_slot];
                 let store_local: |ir|::LoweredLocal = program.locals[store_slot];
-                let read_is_ref: bool8 = |types|::type_kind(pool, read_local.type_id) == |types|::TY_KIND_REFERENCE;
-                let store_is_ref: bool8 = |types|::type_kind(pool, store_local.type_id) == |types|::TY_KIND_REFERENCE;
+                let read_is_ref: bool8 = |types|::type_kind(pool, read_local.type_id as u32) == |types|::TY_KIND_REFERENCE;
+                let store_is_ref: bool8 = |types|::type_kind(pool, store_local.type_id as u32) == |types|::TY_KIND_REFERENCE;
                 // Distinct parameters cannot alias under exclusivity; non-reference
                 // locals own disjoint stack slots.
                 (read_local.is_param && store_local.is_param) || !read_is_ref || !store_is_ref

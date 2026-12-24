@@ -1832,7 +1832,7 @@ machine proves_ensures_guards(
             true -> false,
             false -> {
                 let info: |lpir|::LoweredLocal = program.locals[local_id - 1u64];
-                let carrier: u32 = info.type_id;
+                let carrier: u32 = info.type_id as u32;
                 let unsigned_ok: bool8 = carrier == |lowered_types|::TYPE_ADDRESS || (|lowered_types|::type_kind(@facts.pool, carrier) == |lowered_types|::TY_KIND_INT
                     && |lowered_types|::type_data_a(@facts.pool, carrier) == 0u32 && |lowered_types|::type_data_b(@facts.pool, carrier) <= 64u32);
                 info.is_param && !info.is_mutable && unsigned_ok
@@ -1895,7 +1895,7 @@ machine proves_ensures_guards(
             transition offset >= count || start > 1048576u64 || offset > 1048576u64 || start + offset >= program.locals.length {
                 true -> false,
                 false -> {
-                    let ty: u32 = program.locals[start + offset].type_id;
+                    let ty: u32 = program.locals[start + offset].type_id as u32;
                     let ok: bool8 = |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_GENERIC_INSTANCE && |lowered_types|::type_data_c(
                         @facts.pool,
                         ty
@@ -2035,7 +2035,7 @@ machine proves_ensures_guards(
         transition small_id == 0u64 || large_id == 0u64 || small_id > program.locals.length || large_id > program.locals.length {
             true -> false,
             false -> {
-                let carrier: u32 = program.locals[small_id - 1u64].type_id;
+                let carrier: u32 = program.locals[small_id - 1u64].type_id as u32;
                 transition program.locals[large_id - 1u64].type_id != carrier {
                     true -> false,
                     false ->

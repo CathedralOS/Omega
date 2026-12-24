@@ -109,8 +109,8 @@ machine accepts_target(
     target: u32
 ) -> bool8 {
     let binding: u64 = local.sym_id as u64;
-    let alias: u64 = match |types|::type_kind(@typed.pool, local.type_id) == |types|::TY_KIND_DATA {
-        true -> |types|::type_data_a(@typed.pool, local.type_id) as u64,
+    let alias: u64 = match |types|::type_kind(@typed.pool, local.type_id as u32) == |types|::TY_KIND_DATA {
+        true -> |types|::type_data_a(@typed.pool, local.type_id as u32) as u64,
         false -> 0
     };
     let closed: bool8 = (binding > 0 && binding <= |types|::MAX_SYMBOLS && |types|::callable_contract_at(typed, binding - 1).plain_closed) || (alias > 0
@@ -226,7 +226,7 @@ machine bind_arguments(
     transition {
         index == call.imm_u64 -> true,
         formal >= program.locals.length || argument >= program.args.length || argument >= program.arg_count as u64 -> false,
-        signature(typed, program.locals[formal].type_id) == 0 -> bind_arguments(typed, program, bindings, slot, callee, call, index + 1),
+        signature(typed, program.locals[formal].type_id as u32) == 0 -> bind_arguments(typed, program, bindings, slot, callee, call, index + 1),
         _ -> {
             let value: u64 = program.args[argument] as u64;
             let actual_slot: u64 = value -| 1;
@@ -243,7 +243,7 @@ machine bind_arguments(
                     };
                     transition {
                         target == 0 || (bindings.target [formal] != 0 && bindings.target [formal] != target) -> false,
-                        signature(typed, source.type_id as u32) != signature(typed, program.locals[formal].type_id) -> false,
+                        signature(typed, source.type_id as u32) != signature(typed, program.locals[formal].type_id as u32) -> false,
                         !accepts_target(typed, program, program.locals[formal], target) -> false,
                         _ -> {
                             bindings.target [formal] = target;
@@ -266,8 +266,8 @@ public machine private_owner(
         machine_slot >= program.machines.length || machine_slot + 1 == bindings.entry || bindings.selected[machine_slot] -> false,
         _ -> {
             let symbol: u64 = program.machines[machine_slot].sym_id as u64;
-            symbol > 0 && symbol <= resolved.symbol_is_public.length && !resolved.symbol_is_public[symbol - 1] && program.entries.counts[machine_slot] == 0
-                && program.reach.counts[machine_slot] == 0
+            symbol > 0 && symbol <= resolved.symbol_flags.length && !|symbols|::symbol_flag_at(resolved, symbol - 1, |symbols|::PUB_FLAG_IS_PUBLIC)
+                && program.entries.counts[machine_slot] == 0 && program.reach.counts[machine_slot] == 0
         }
     }
 }

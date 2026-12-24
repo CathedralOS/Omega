@@ -197,7 +197,7 @@ machine is_disjoint_param_field_write(
     let valid_owner: bool8 = match param_local != 0u32 && param_slot < program.locals.length {
         false -> false,
         true -> {
-            let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, program.locals[param_slot].type_id);
+            let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, program.locals[param_slot].type_id as u32);
             let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
             let record_sym: u32 = |lowered_types|::type_data_a(@facts.pool, carrier);
             let record_slot: u64 = (record_sym as u64) -| 1u64;
@@ -348,7 +348,7 @@ machine root_param_local_of_val_or_clean_ref(
                     let row: |lpir|::LoweredLocal = program.locals[local_slot];
                     transition {
                         !row.is_mutable -> |branch_bounds|::canonical_local(program, local_id),
-                        row.is_param && |lowered_types|::type_kind(@facts.pool, row.type_id) == |lowered_types|::TY_KIND_REFERENCE && ref_param_unmodified_in_entry_block(program, facts, machine_idx, block_idx, before_inst, local_id, field_offset_plus_one) ->
+                        row.is_param && |lowered_types|::type_kind(@facts.pool, row.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE && ref_param_unmodified_in_entry_block(program, facts, machine_idx, block_idx, before_inst, local_id, field_offset_plus_one) ->
                             local_id,
                         _ -> 0u32
                     }
@@ -491,7 +491,7 @@ machine param_field_bound_holds(
                         // A branch may establish only one endpoint. Keep independent entry facts until a write invalidates them.
                         let via_branch: bool8 = r.known && |lpir|::field_range_holds(fb, r.minimum, r.maximum);
                         let via_preserved_param: bool8 = !via_branch && (arg_local as u64) <= program.locals.length && program.locals[(arg_local as u64) -| 1u64].is_param
-                            && |lowered_types|::type_kind(@facts.pool, program.locals[(arg_local as u64) -| 1u64].type_id) == |lowered_types|::TY_KIND_REFERENCE
+                            && |lowered_types|::type_kind(@facts.pool, program.locals[(arg_local as u64) -| 1u64].type_id as u32) == |lowered_types|::TY_KIND_REFERENCE
                             && program.param_field_bound_count <= program.param_field_bounds.length && |projection_bounds|::unchanged_with_types(
                             program,
                             facts,

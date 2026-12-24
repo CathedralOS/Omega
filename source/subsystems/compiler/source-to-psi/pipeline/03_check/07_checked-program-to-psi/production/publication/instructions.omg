@@ -42,7 +42,7 @@ machine erased_data_inst(
             let local_id: u64 = instruction.arg_a as u64;
             local_id > local_start && local_id <= local_start +| local_count && local_id <= program.locals.length && |typed_table|::is_erased_data_type(
                 typed,
-                program.locals[local_id - 1].type_id
+                program.locals[local_id - 1].type_id as u32
             )
         },
         opcode == |lowered_ir|::OP_PARAM || opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_STRUCT_INIT || opcode == |lowered_ir|::OP_CASE_INIT || opcode == |lowered_ir|::OP_CAST || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_DEREF || opcode == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
@@ -501,7 +501,7 @@ machine emit_block_ops(
                                     };
                                     transition cell_place_id != 0u64 {
                                         true -> {
-                                            let ref_ty: u32 = program.locals[local_slot].type_id;
+                                            let ref_ty: u32 = program.locals[local_slot].type_id as u32;
                                             let owned: bool8 = cell_place.access == |declaration|::ACCESS_OWNED && program.locals[local_slot].is_mutable
                                                 && |storage|::value_scalar(|storage|::scalar_type_for_type_id(typed, ref_ty));
                                             let referent_ty: u32 = match owned {
@@ -588,7 +588,7 @@ machine emit_block_ops(
                                             transition stored_value == 0u64 || !|storage|::value_scalar(stored_type) || (stored_type.width == 128u16
                                                     && !|scalar_body|::same_type(
                                                     stored_type,
-                                                    |storage|::scalar_type_for_type_id(typed, program.locals[local_slot].type_id)
+                                                    |storage|::scalar_type_for_type_id(typed, program.locals[local_slot].type_id as u32)
                                                 )) {
                                                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                                                 false -> {
@@ -600,7 +600,7 @@ machine emit_block_ops(
                                                     match state.entry_block && workspace.last_storage_use[local_slot] as u64 > inst_base +| inst_count
                                                             && !local.is_param && local.type_id == instruction.type_id && |scalar_body|::same_type(
                                                             stored_type,
-                                                            |storage|::scalar_type_for_type_id(typed, local.type_id)
+                                                            |storage|::scalar_type_for_type_id(typed, local.type_id as u32)
                                                         ) {
                                                         true -> {
                                                             let storage: u64 = |canonical_publish|::scalar_storage_type(

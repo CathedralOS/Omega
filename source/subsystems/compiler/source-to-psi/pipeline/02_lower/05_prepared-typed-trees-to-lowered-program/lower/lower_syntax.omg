@@ -1186,7 +1186,7 @@ machine append_mixed_value_arguments(
                 transition symbol == 0u32 || id == 0u32 || (id as u64) > program.locals.length {
                     true -> 0u32,
                     false -> {
-                        let ty: u32 = program.locals[(id - 1u32) as u64].type_id;
+                        let ty: u32 = program.locals[(id - 1u32) as u64].type_id as u32;
                         let field: u32 = typed.static_fields[slot];
                         transition {
                             !projected && ty == carrier -> |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, ty, id, 0u32, 0u64),
@@ -1293,7 +1293,7 @@ machine append_value_arguments(
                 transition {
                     symbol == 0 || id == 0 || (id as u64) > program.locals.length -> 0,
                     _ -> {
-                        let ty: u32 = program.locals[(id - 1) as u64].type_id;
+                        let ty: u32 = program.locals[(id - 1) as u64].type_id as u32;
                         let field: u32 = typed.static_fields[slot];
                         transition {
                             !projected && ty == carrier -> |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, ty, id, 0, 0),
@@ -4828,7 +4828,7 @@ machine emit_assign_store(
                                     // making the parameter assignable. A local holding a reference
                                     // follows the binding's own mutability at OP_STORE_LOCAL.
                                     let local: |lpir|::LoweredLocal = program.locals[(local_id - 1) as u64];
-                                    match local.is_param && |tside|::type_kind(@typed.pool, local.type_id) == |tside|::TY_KIND_REFERENCE {
+                                    match local.is_param && |tside|::type_kind(@typed.pool, local.type_id as u32) == |tside|::TY_KIND_REFERENCE {
                                         true ->
                                             |lpir|::record_refusal(
                                                 program,

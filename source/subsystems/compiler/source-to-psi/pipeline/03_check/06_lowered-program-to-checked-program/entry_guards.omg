@@ -62,7 +62,7 @@ machine actual(
                 false -> 0,
                 true -> {
                     let value: u32 = program.args[at];
-                    match |types|::accepts_call_argument(@program.types, program.locals[local - 1].type_id, instruction(program, value).type_id as u32) {
+                    match |types|::accepts_call_argument(@program.types, program.locals[local - 1].type_id as u32, instruction(program, value).type_id as u32) {
                         true -> value,
                         false -> 0
                     }

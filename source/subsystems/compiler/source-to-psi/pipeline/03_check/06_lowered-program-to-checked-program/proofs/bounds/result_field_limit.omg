@@ -60,8 +60,8 @@ machine proves_record(
                     let limit: |ir|::LoweredLocal = program.locals[param - 1];
                     match goal.value_param_is_length {
                         true -> {
-                            let ref_kind: u8 = |types|::type_kind(@facts.pool, limit.type_id);
-                            let elem_kind: u8 = |types|::type_kind(@facts.pool, |types|::reference_carrier(@facts.pool, limit.type_id));
+                            let ref_kind: u8 = |types|::type_kind(@facts.pool, limit.type_id as u32);
+                            let elem_kind: u8 = |types|::type_kind(@facts.pool, |types|::reference_carrier(@facts.pool, limit.type_id as u32));
                             limit.is_param && ref_kind == |types|::TY_KIND_REFERENCE && (elem_kind == |types|::TY_KIND_SLICE || elem_kind == |types|::TY_KIND_ARRAY)
                         },
                         false -> limit.is_param && !limit.is_mutable && limit.type_id == |types|::TYPE_U64
@@ -311,7 +311,7 @@ machine owned_record(
         false -> false,
         true -> {
             let local: |ir|::LoweredLocal = program.locals[id - 1];
-            local.is_mutable && !local.is_param && local.type_id == load.type_id && |types|::type_kind(@facts.pool, local.type_id) == |types|::TY_KIND_DATA
+            local.is_mutable && !local.is_param && local.type_id == load.type_id && |types|::type_kind(@facts.pool, local.type_id as u32) == |types|::TY_KIND_DATA
         }
     }
 }

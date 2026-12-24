@@ -815,15 +815,15 @@ machine emit_place(
             transition {
                 // A store through a reference replaces its referent. The binding
                 // and the access granted by the caller remain unchanged.
-                inst.op == |lowered_ir|::OP_STORE_LOCAL && |projection|::nominal(@typed.pool, inst.type_id as u32) && |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_REFERENCE -> {
+                inst.op == |lowered_ir|::OP_STORE_LOCAL && |projection|::nominal(@typed.pool, inst.type_id as u32) && |typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_REFERENCE -> {
                     let destination: |projection|::Place = workspace.local_places[a - 1];
-                    let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id));
+                    let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id as u32));
                     transition {
                         !local.is_param || inst.imm_u64 != 0 || inst.selection != 0 || b == 0 || b > slot -> invalid,
                         access != |declaration|::ACCESS_WRITE_ONLY_BORROW && access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
                         destination.storage == 0 || destination.storage > workspace.input.structural_types.length -> invalid,
                         workspace.input.structural_types[destination.storage - 1].multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED -> invalid,
-                        destination.access != access || |typed_table|::type_data_a(@typed.pool, local.type_id) != inst.type_id -> invalid,
+                        destination.access != access || |typed_table|::type_data_a(@typed.pool, local.type_id as u32) != inst.type_id -> invalid,
                         workspace.value_places[b - 1].access != |declaration|::ACCESS_OWNED || workspace.value_places[b - 1].storage != destination.storage ->
                             invalid,
                         _ -> |place_updates|::emit_replacement(typed, program, slot, |projection|::whole(destination), @empty, state, workspace)
@@ -834,7 +834,7 @@ machine emit_place(
                 workspace.local_places[a - 1].resident_source != 0 && (workspace.local_places[a - 1].resident_source as u64) <= block && !recast_resident(program, workspace.local_places[a - 1].resident_source) ->
                     invalid,
                 local.is_param && inst.op == |lowered_ir|::OP_STORE_LOCAL -> invalid,
-                !local.is_param && |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_REFERENCE && |storage|::scalar_referent(typed, |typed_table|::type_data_a(@typed.pool, local.type_id)) && ((local.is_mutable && |joins|::exclusive_integer(typed, local.type_id)) || workspace.local_places[a - 1].seg_count == 1 || (inst.op == |lowered_ir|::OP_STORE_LOCAL && b > 0 && b <= slot && workspace.value_places[b - 1].seg_count == 1)) -> {
+                !local.is_param && |typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_REFERENCE && |storage|::scalar_referent(typed, |typed_table|::type_data_a(@typed.pool, local.type_id as u32)) && ((local.is_mutable && |joins|::exclusive_integer(typed, local.type_id as u32)) || workspace.local_places[a - 1].seg_count == 1 || (inst.op == |lowered_ir|::OP_STORE_LOCAL && b > 0 && b <= slot && workspace.value_places[b - 1].seg_count == 1)) -> {
                     let home: |projection|::Place = workspace.local_places[a - 1];
                     transition {
                         inst.imm_u64 != 0 || inst.selection != 0 -> invalid,
@@ -853,7 +853,7 @@ machine emit_place(
                         inst.op != |lowered_ir|::OP_STORE_LOCAL || b == 0 || b != slot || b <= block -> invalid,
                         _ -> {
                             let place: |projection|::Place = workspace.value_places[b - 1];
-                            let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id));
+                            let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id as u32));
                             transition {
                                 place.id == 0 || place.access != access || program.insts[b - 1].type_id != local.type_id -> invalid,
                                 home.id != 0 && (!local.is_mutable || home.storage != place.storage || home.seg_count != 0) -> invalid,
@@ -871,7 +871,7 @@ machine emit_place(
                 },
                 // Zeroed storage is already a local place even when no
                 // borrow follows. The store below checks its producer.
-                !local.is_param && local.is_mutable && !|projection|::nominal(@typed.pool, local.type_id) && !(|typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_ARRAY && (local.defaulted || workspace.last_storage_use[a - 1] != 0)) ->
+                !local.is_param && local.is_mutable && !|projection|::nominal(@typed.pool, local.type_id as u32) && !(|typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_ARRAY && (local.defaulted || workspace.last_storage_use[a - 1] != 0)) ->
                     invalid,
                 inst.op == |lowered_ir|::OP_STORE_LOCAL -> {
                     transition {
@@ -879,7 +879,7 @@ machine emit_place(
                         _ -> {
                             let source: u64 = b - 1;
                             let original: |projection|::Place = workspace.value_places[source];
-                            let record: bool8 = |projection|::nominal(@typed.pool, local.type_id);
+                            let record: bool8 = |projection|::nominal(@typed.pool, local.type_id as u32);
                             let producer: u8 = program.insts[source].op;
                             let from_local: bool8 = record && producer == |lowered_ir|::OP_LOAD_LOCAL;
                             let fresh: bool8 = match {
@@ -890,7 +890,7 @@ machine emit_place(
                                         || producer == |lowered_ir|::OP_FIELD_READ || producer == |lowered_ir|::OP_INDEX_READ || producer == |lowered_ir|::OP_BLOCK_PARAM
                                         || (producer == |lowered_ir|::OP_CAST && program.insts[source].imm_u64 == 0u64)),
                                 local.defaulted -> b == slot && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
-                                |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_ARRAY && original.storage > 0 && original.storage <= workspace.input.structural_types.length && workspace.input.structural_types[original.storage - 1].multiplicity == |declaration|::MULTIPLICITY_AFFINE ->
+                                |typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_ARRAY && original.storage > 0 && original.storage <= workspace.input.structural_types.length && workspace.input.structural_types[original.storage - 1].multiplicity == |declaration|::MULTIPLICITY_AFFINE ->
                                     b == slot && producer == |lowered_ir|::OP_ARRAY_INIT,
                                 _ -> producer != |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
                             };
@@ -904,13 +904,13 @@ machine emit_place(
                                             invalid,
                                         |checked_verdict|::moved_into_local_at(verdict, source) != 0u32 -> {
                                             match (|checked_verdict|::moved_into_local_at(verdict, source) as u64) == slot + 1u64 && workspace.local_places[a - 1].id == 0 {
-                                                true -> |place_uses|::move_local(local.type_id, source, original, state, workspace),
+                                                true -> |place_uses|::move_local(local.type_id as u32, source, original, state, workspace),
                                                 false -> invalid
                                             }
                                         },
                                         _ ->
                                             |place_uses|::capture_field(
-                                                local.type_id,
+                                                local.type_id as u32,
                                                 |declaration|::ACCESS_OWNED,
                                                 source,
                                                 |projection|::whole(original),

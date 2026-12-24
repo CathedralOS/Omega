@@ -107,7 +107,7 @@ machine check_arg_list(
                     true -> {
                         let param_slot: u64 = (program.machines[callee_slot].param_start as u64) +| offset;
                         match param_slot < (program.local_count as u64) && param_slot < program.locals.length && program.locals[param_slot].is_param {
-                            true -> program.locals[param_slot].type_id,
+                            true -> program.locals[param_slot].type_id as u32,
                             false -> |lowered_types|::TYPE_NONE
                         }
                     },

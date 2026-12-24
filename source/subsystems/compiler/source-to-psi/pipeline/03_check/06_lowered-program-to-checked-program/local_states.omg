@@ -25,7 +25,7 @@ machine init_local_states(
     transition offset < count {
         true -> {
             let slot: u64 = local_start + offset;
-            let width: u32 = |scalar_facts|::int_type_bit_width(facts, program.locals[slot].type_id);
+            let width: u32 = |scalar_facts|::int_type_bit_width(facts, program.locals[slot].type_id as u32);
             let effective_width: u32 = match width == 0u32 {
                 true -> 64u32,
                 false -> width
@@ -35,7 +35,7 @@ machine init_local_states(
             match |lpir|::local_entry_range_at(program, slot) {
                 |lpir|::EntryRange::Unrestricted -> {},
                 |lpir|::EntryRange::Bounded { minimum, maximum } -> {
-                    let ty: u32 = program.locals[slot].type_id;
+                    let ty: u32 = program.locals[slot].type_id as u32;
                     let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, |scalar_facts|::int_type_is_signed(facts, ty));
                     let range: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum };
                     let inner_kind: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, ty));
@@ -75,7 +75,7 @@ machine init_local_states(
                     match dom_sym > 0u32 {
                         true -> {
                             let dom: |lpir|::DomainBounds = |lpir|::domain_bounds(program, dom_sym as u64);
-                            let ty: u32 = program.locals[slot].type_id;
+                            let ty: u32 = program.locals[slot].type_id as u32;
                             let is_bool_dom: bool8 = |lowered_types|::is_boolean_type(@facts.pool, ty);
                             let carrier: |cverdict|::Interval = match is_bool_dom {
                                 true -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 1i128 },
@@ -130,7 +130,7 @@ machine init_local_states(
                 false -> {}
             };
             let multiple: u64 = |lpir|::local_entry_multiple_at(program, slot);
-            match multiple != 0 && (!program.locals[slot].is_param || !|field_restoration|::unsigned_carrier(@facts.pool, program.locals[slot].type_id)
+            match multiple != 0 && (!program.locals[slot].is_param || !|field_restoration|::unsigned_carrier(@facts.pool, program.locals[slot].type_id as u32)
                     || multiple < 2 || (multiple & (multiple -| 1)) != 0 || multiple > |s6_kb|::all_bits_u64(width)) {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, 0, 0, program.locals[slot].sym_id),
                 false -> {}
@@ -193,11 +193,19 @@ machine tighten_immutable_param_comparisons(
                     right_slot - 1u64
                 ) && program.locals[right_slot - 1u64].is_param && (pair.right_length || !program.locals[right_slot - 1u64].is_mutable);
                 let left_inner: u8 = match left_valid {
-                    true -> |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[left_slot - 1u64].type_id)),
+                    true ->
+                        |lowered_types|::type_kind(
+                            @facts.pool,
+                            |lowered_types|::reference_carrier(@facts.pool, program.locals[left_slot - 1u64].type_id as u32)
+                        ),
                     false -> 0u8
                 };
                 let right_inner: u8 = match right_valid {
-                    true -> |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[right_slot - 1u64].type_id)),
+                    true ->
+                        |lowered_types|::type_kind(
+                            @facts.pool,
+                            |lowered_types|::reference_carrier(@facts.pool, program.locals[right_slot - 1u64].type_id as u32)
+                        ),
                     false -> 0u8
                 };
                 let left_is_col: bool8 = left_inner == |lowered_types|::TY_KIND_SLICE || left_inner == |lowered_types|::TY_KIND_ARRAY;
@@ -406,13 +414,13 @@ machine tighten_immutable_dominator_branches(
         match is_collection {
             false ->
                 match !local.is_mutable {
-                    true -> |branch_bounds|::unwrap_integer_carrier(facts, local.type_id),
+                    true -> |branch_bounds|::unwrap_integer_carrier(facts, local.type_id as u32),
                     false -> |lowered_types|::TYPE_NONE
                 },
             true -> {
-                let inner_kind: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, local.type_id));
+                let inner_kind: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, local.type_id as u32));
                 let is_col_type: bool8 = inner_kind == |lowered_types|::TY_KIND_SLICE || inner_kind == |lowered_types|::TY_KIND_ARRAY;
-                let ref_param: bool8 = local.is_param && |lowered_types|::type_kind(@facts.pool, local.type_id) == |lowered_types|::TY_KIND_REFERENCE;
+                let ref_param: bool8 = local.is_param && |lowered_types|::type_kind(@facts.pool, local.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE;
                 match is_col_type && (!local.is_mutable || ref_param) {
                     true -> |lowered_types|::TYPE_U64,
                     false -> |lowered_types|::TYPE_NONE

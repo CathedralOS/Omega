@@ -175,7 +175,7 @@ machine proves_binary(
         at == 0 || at > program.insts.length || end > start + (block.inst_count as u64) || left == 0 || left > program.locals.length -> false,
         goal.op < |ir|::OP_ADD || goal.op > |ir|::OP_GE || goal.suffix > 3 -> false,
         _ -> {
-            let carrier: u32 = program.locals[left - 1].type_id;
+            let carrier: u32 = program.locals[left - 1].type_id as u32;
             let inst: |ir|::LoweredInst = program.insts[at - 1];
             let result_ok: bool8 = match goal.op >= |ir|::OP_EQ {
                 true -> |types|::is_boolean_type(@facts.pool, row.return_type),
@@ -277,7 +277,7 @@ public machine parameter_argument(
         !program.locals[parameter - 1].is_param || program.locals[parameter - 1].is_mutable -> 0,
         _ -> {
             let position: u64 = (call.arg_b as u64) +| ((parameter - 1) - first);
-            actual_argument(program, position, before, program.locals[parameter - 1].type_id)
+            actual_argument(program, position, before, program.locals[parameter - 1].type_id as u32)
         }
     }
 }
@@ -610,7 +610,7 @@ machine proves_slice_length_identity(
     ) == |types|::TY_KIND_SLICE;
     let param_slot: u64 = (goal.parameter as u64) -| 1u64;
     let param_ok: bool8 = goal.parameter > 0u32 && param_slot < program.locals.length && (!program.locals[param_slot].is_mutable || (goal.source_has_field
-        && |types|::type_kind(@facts.pool, program.locals[param_slot].type_id) == |types|::TY_KIND_REFERENCE && param_field_unmodified(
+        && |types|::type_kind(@facts.pool, program.locals[param_slot].type_id as u32) == |types|::TY_KIND_REFERENCE && param_field_unmodified(
         program,
         start,
         start,

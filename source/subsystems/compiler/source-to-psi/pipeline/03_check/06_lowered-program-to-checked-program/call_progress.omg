@@ -133,7 +133,7 @@ machine literal_distance_fits(
     entry_range: |ir|::EntryRange,
     progress: |ir|::RankingComponent
 ) -> bool8 {
-    let carrier: |checked|::Interval = |branch_bounds|::carrier(|scalar_facts|::int_type_bit_width(facts, local.type_id), false);
+    let carrier: |checked|::Interval = |branch_bounds|::carrier(|scalar_facts|::int_type_bit_width(facts, local.type_id as u32), false);
     let limit: i128 = progress.fixed_limit as i128;
     let scale: i128 = progress.rank_scale as i128;
     let offset: i128 = progress.rank_offset as i128;
@@ -182,7 +182,7 @@ machine rank(
             Rank { .. },
         _ -> {
             let local: |ir|::LoweredLocal = program.locals[id - 1];
-            let ty: u32 = local.type_id;
+            let ty: u32 = local.type_id as u32;
             let is_unsigned_scalar: bool8 = ty == |types|::TYPE_U8 || ty == |types|::TYPE_U16 || ty == |types|::TYPE_U32 || ty == |types|::TYPE_U64;
             let upper_id: u64 = prog.rank_upper_local as u64;
             transition prog.bounded_distance || prog.fixed_limit != 0 || upper_id != 0u64 {
@@ -207,7 +207,7 @@ machine rank(
                             Rank { .. },
                         _ -> {
                             let upper_loc: |ir|::LoweredLocal = program.locals[upper_id - 1];
-                            let upper_ty: u32 = upper_loc.type_id;
+                            let upper_ty: u32 = upper_loc.type_id as u32;
                             let upper_is_ref: bool8 = |types|::type_kind(@facts.pool, upper_ty) == |types|::TY_KIND_REFERENCE;
                             let upper_kind: u8 = |types|::type_kind(@facts.pool, |types|::reference_carrier(@facts.pool, upper_ty));
                             let field: u32 = prog.rank_upper_path.field;

@@ -74,6 +74,18 @@ machine make_span(
     |rel|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
 }
 
+machine test_type_u16(
+    value: u32
+) -> u16
+    crashes? Trap {
+    match value <= 65535u32 {
+        true -> value as u16,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_machine_supply_precedes_instance_emission()
     satisfies LowerSyntaxTests::run
     crashes? Trap {
@@ -3680,7 +3692,7 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
     prepared.specs.arg_count[0] = 1;
     prepared.specs.type_args_count = 1;
     prepared.specs.structured_types[0] = |tside|::TYPE_I32;
-    program.locals[3].type_id = |tside|::TYPE_I32;
+    program.locals[3].type_id = test_type_u16(|tside|::TYPE_I32);
     |lpir|::set_local_entry_range(@mutable program, (3) as u64, |lpir|::EntryRange::Unrestricted);
     let generic_requirement: |pbounds|::Target = |pbounds|::Target::Machine { machine_index: 0, postcondition: false };
     |pbounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, make_span(2, 1), generic_requirement, @mutable program);
@@ -3697,7 +3709,7 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
     program.residual_requires[0] = false;
     program.machines[0].spec_id = 0;
     typed.expr_types[8] = |tside|::TYPE_U8;
-    program.locals[3].type_id = |tside|::TYPE_U8;
+    program.locals[3].type_id = test_type_u16(|tside|::TYPE_U8);
     |lpir|::set_local_entry_range(@mutable program, (3) as u64, |lpir|::EntryRange::Bounded { minimum: 1, maximum: 255 });
 
     // A reversed comparison sets the upper endpoint. The weaker inclusive

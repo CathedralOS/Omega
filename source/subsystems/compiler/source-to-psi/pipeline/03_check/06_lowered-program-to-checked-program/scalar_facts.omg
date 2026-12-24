@@ -207,30 +207,33 @@ machine store_value_kb(
                             let sign_known_zero: bool8 = (|s6_kb|::kb_known_zeros(known) & sign_bit) != 0u64;
                             let sign_known_one: bool8 = (|s6_kb|::kb_known_ones(known) & sign_bit) != 0u64;
                             match (!signed && lower_bound <= upper_bound) {
-    true -> |cverdict|::set_value_range(verdict, value_id, |cverdict|::unsigned_interval(lower_bound, upper_bound)),
-    false -> match (signed && lower_bound == upper_bound) {
-    true -> |cverdict|::set_value_range(verdict, value_id, |integer_bounds|::signed_word(lower_bound, known.width)),
-    false -> match (signed && sign_known_zero && lower_bound <= upper_bound) {
-    true -> |cverdict|::set_value_range(verdict, value_id, |cverdict|::unsigned_interval(lower_bound, upper_bound)),
-    false -> match (signed && sign_known_one && lower_bound <= upper_bound) {
-    true -> {
-                                    let lo_iv: |cverdict|::Interval = |integer_bounds|::signed_word(lower_bound, known.width);
-                                    let hi_iv: |cverdict|::Interval = |integer_bounds|::signed_word(upper_bound, known.width);
-                                    match lo_iv.known && hi_iv.known && lo_iv.minimum <= hi_iv.maximum {
-                                        true ->
-                                            |cverdict|::set_value_range(
-                                                verdict,
-                                                value_id,
-                                                |cverdict|::Interval { known: true, minimum: lo_iv.minimum, maximum: hi_iv.maximum }
-                                            ),
-                                        false -> {}
-                                    };
-                                },
-    false -> {}
-}
-}
-}
-};
+                                true -> |cverdict|::set_value_range(verdict, value_id, |cverdict|::unsigned_interval(lower_bound, upper_bound)),
+                                false ->
+                                    match (signed && lower_bound == upper_bound) {
+                                        true -> |cverdict|::set_value_range(verdict, value_id, |integer_bounds|::signed_word(lower_bound, known.width)),
+                                        false ->
+                                            match (signed && sign_known_zero && lower_bound <= upper_bound) {
+                                                true -> |cverdict|::set_value_range(verdict, value_id, |cverdict|::unsigned_interval(lower_bound, upper_bound)),
+                                                false ->
+                                                    match (signed && sign_known_one && lower_bound <= upper_bound) {
+                                                        true -> {
+                                                            let lo_iv: |cverdict|::Interval = |integer_bounds|::signed_word(lower_bound, known.width);
+                                                            let hi_iv: |cverdict|::Interval = |integer_bounds|::signed_word(upper_bound, known.width);
+                                                            match lo_iv.known && hi_iv.known && lo_iv.minimum <= hi_iv.maximum {
+                                                                true ->
+                                                                    |cverdict|::set_value_range(
+                                                                        verdict,
+                                                                        value_id,
+                                                                        |cverdict|::Interval { known: true, minimum: lo_iv.minimum, maximum: hi_iv.maximum }
+                                                                    ),
+                                                                false -> {}
+                                                            };
+                                                        },
+                                                        false -> {}
+                                                    }
+                                            }
+                                    }
+                            };
                         },
                         false -> {}
                     };
@@ -426,14 +429,14 @@ machine difference_order(
             let a_ok: bool8 = match left_is_length {
                 false -> program.locals[a - 1].type_id == carrier,
                 true -> {
-                    let k: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[a - 1].type_id));
+                    let k: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[a - 1].type_id as u32));
                     k == |lowered_types|::TY_KIND_SLICE || k == |lowered_types|::TY_KIND_ARRAY
                 }
             };
             let b_ok: bool8 = match right_is_length {
                 false -> program.locals[b - 1].type_id == carrier,
                 true -> {
-                    let k: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[b - 1].type_id));
+                    let k: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[b - 1].type_id as u32));
                     k == |lowered_types|::TY_KIND_SLICE || k == |lowered_types|::TY_KIND_ARRAY
                 }
             };

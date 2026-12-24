@@ -358,8 +358,8 @@ public data Publication {
     parameter_start: SparseU32MediumTable;
     parameter_count: [u32; MAX_SYMBOLS];
     lifetime_count: SparseU32MediumTable;
-    has_body: [bool8; MAX_SYMBOLS];
-    contract: [bool8; MAX_SYMBOLS];
+    // Packed per-symbol boolean flags (`PUB_FLAG_*`): replaces 7 separate bool8 arrays (-7.50 MiB).
+    symbol_flags: [u8; MAX_SYMBOLS];
     prefix: SparsePrefixTable;
     build_role: SparsePubU8Table;
     protocol_id: SparsePubU8Table;
@@ -368,11 +368,7 @@ public data Publication {
     symbol_kind: [u8; MAX_SYMBOLS];
     symbol_name: [u32; MAX_SYMBOLS];
     symbol_parent: [u32; MAX_SYMBOLS];
-    symbol_is_public: [bool8; MAX_SYMBOLS];
-    symbol_is_boundary_trait: [bool8; MAX_SYMBOLS];
-    module_is_toolchain: [bool8; MAX_SYMBOLS];
-    module_in_build_scope: [bool8; MAX_SYMBOLS];
-    has_applied_boundary_parent: [bool8; MAX_SYMBOLS];
+
     symbol_decl_index: [u32; MAX_SYMBOLS];
     module_filename: [u32; MAX_SYMBOLS];
     data_lifetime_count: SparseU32MediumTable;
@@ -430,12 +426,48 @@ public machine find_child_by_decl_and_kind(
     }
 }
 
+public const PUB_FLAG_HAS_BODY: u8 = 1u8;
+public const PUB_FLAG_CONTRACT: u8 = 2u8;
+public const PUB_FLAG_IS_PUBLIC: u8 = 4u8;
+public const PUB_FLAG_IS_BOUNDARY_TRAIT: u8 = 8u8;
+public const PUB_FLAG_MODULE_IS_TOOLCHAIN: u8 = 16u8;
+public const PUB_FLAG_MODULE_IN_BUILD_SCOPE: u8 = 32u8;
+public const PUB_FLAG_HAS_APPLIED_BOUNDARY_PARENT: u8 = 64u8;
+
+public machine symbol_flag_at(
+    facts: @Publication,
+    slot: u64,
+    flag: u8
+) -> bool8 {
+    transition slot < facts.symbol_flags.length {
+        true -> (facts.symbol_flags[slot] & flag) != 0u8,
+        false -> false
+    }
+}
+
+public machine set_symbol_flag(
+    facts: @mutable Publication,
+    slot: u64,
+    flag: u8,
+    value: bool8
+) {
+    transition slot < facts.symbol_flags.length {
+        true -> {
+            facts.symbol_flags[slot] = match value {
+                true -> facts.symbol_flags[slot] | flag,
+                false -> facts.symbol_flags[slot] & (flag ^ 255u8)
+            };
+        },
+        false -> {}
+    }
+}
+
 public machine contract_module(
     facts: @Publication,
     scope: u32
 ) -> bool8 {
     let id: u64 = scope as u64;
-    id > 0 && id <= MAX_SYMBOLS && scope <= facts.symbol_count && facts.contract[id - 1]
+    id > 0 && id <= MAX_SYMBOLS && scope <= facts.symbol_count && symbol_flag_at(facts, id - 1, PUB_FLAG_CONTRACT)
 }
 
 public machine symbol_vocabulary(
@@ -1427,10 +1459,7 @@ public machine has_body_at(
     facts: @Publication,
     slot: u64
 ) -> bool8 {
-    transition slot < facts.has_body.length {
-        true -> facts.has_body[slot],
-        false -> false
-    }
+    symbol_flag_at(facts, slot, PUB_FLAG_HAS_BODY)
 }
 
 public machine set_has_body(
@@ -1438,9 +1467,9 @@ public machine set_has_body(
     slot: u64,
     value: bool8
 ) -> bool8 {
-    transition slot < facts.has_body.length {
+    transition slot < facts.symbol_flags.length {
         true -> {
-            facts.has_body[slot] = value;
+            set_symbol_flag(facts, slot, PUB_FLAG_HAS_BODY, value);
             true
         },
         false -> false

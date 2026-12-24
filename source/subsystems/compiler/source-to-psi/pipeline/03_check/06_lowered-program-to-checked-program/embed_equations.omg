@@ -1392,7 +1392,7 @@ machine collect_active_polys(
             false -> {
                 let loc: |ir|::LoweredLocal = program.locals[param_start + offset];
                 let rec_ty: u32 = match !loc.is_mutable {
-                    true -> param_record_type(facts, loc.type_id),
+                    true -> param_record_type(facts, loc.type_id as u32),
                     false -> |types|::TYPE_NONE
                 };
                 match rec_ty != |types|::TYPE_NONE {
@@ -2323,7 +2323,7 @@ machine proves_mod_zero(
             false -> {
                 let loc: |ir|::LoweredLocal = program.locals[param_start + offset];
                 let rec_ty: u32 = match !loc.is_mutable {
-                    true -> param_record_type(facts, loc.type_id),
+                    true -> param_record_type(facts, loc.type_id as u32),
                     false -> |types|::TYPE_NONE
                 };
                 let hit: bool8 = match rec_ty != |types|::TYPE_NONE {
@@ -3131,7 +3131,7 @@ machine proves_merge_adj(
             false -> {
                 let loc: |ir|::LoweredLocal = program.locals[param_start + offset];
                 let rec_ty: u32 = match !loc.is_mutable {
-                    true -> param_record_type(facts, loc.type_id),
+                    true -> param_record_type(facts, loc.type_id as u32),
                     false -> |types|::TYPE_NONE
                 };
                 let hit: bool8 = match rec_ty != |types|::TYPE_NONE {

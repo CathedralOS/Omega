@@ -708,7 +708,8 @@ public machine publish(
                         transition {
                             member >= resolved.symbol_parent.length || resolved.symbol_parent[member] != owner || member >= resolved.symbol_kind.length || resolved.symbol_kind[member] != |symbols|::KIND_STATE ->
                                 false,
-                            owner == 0 || slot >= resolved.symbol_is_boundary_trait.length || !resolved.symbol_is_boundary_trait[slot] -> false,
+                            owner == 0 || slot >= resolved.symbol_flags.length || !|symbols|::symbol_flag_at(resolved, slot, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) ->
+                                false,
                             _ -> {
                                 let ok: bool8 = seen_before(rows, typed, owner, row.receiver, index, 0u64) || publish_one(
                                     program,

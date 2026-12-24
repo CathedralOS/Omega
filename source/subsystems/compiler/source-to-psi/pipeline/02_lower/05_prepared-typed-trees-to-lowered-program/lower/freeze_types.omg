@@ -125,11 +125,26 @@ machine symbols_into(
             output.publication.symbol_kind[index] = resolved.symbol_kind[index];
             output.publication.symbol_name[index] = resolved.symbol_name[index];
             output.publication.symbol_parent[index] = resolved.symbol_parent[index];
-            output.publication.symbol_is_public[index] = resolved.symbol_is_public[index];
-            output.publication.symbol_is_boundary_trait[index] = resolved.symbol_is_boundary_trait[index];
-            output.publication.module_is_toolchain[index] = resolved.module_is_toolchain[index];
-            output.publication.module_in_build_scope[index] = resolved.module_in_build_scope[index];
-            output.publication.has_applied_boundary_parent[index] = resolved.has_applied_boundary_parent[index];
+            |publication|::set_symbol_flag(@mutable output.publication, index, |publication|::PUB_FLAG_IS_PUBLIC, resolved.symbol_is_public[index]);
+            |publication|::set_symbol_flag(
+                @mutable output.publication,
+                index,
+                |publication|::PUB_FLAG_IS_BOUNDARY_TRAIT,
+                resolved.symbol_is_boundary_trait[index]
+            );
+            |publication|::set_symbol_flag(@mutable output.publication, index, |publication|::PUB_FLAG_MODULE_IS_TOOLCHAIN, resolved.module_is_toolchain[index]);
+            |publication|::set_symbol_flag(
+                @mutable output.publication,
+                index,
+                |publication|::PUB_FLAG_MODULE_IN_BUILD_SCOPE,
+                resolved.module_in_build_scope[index]
+            );
+            |publication|::set_symbol_flag(
+                @mutable output.publication,
+                index,
+                |publication|::PUB_FLAG_HAS_APPLIED_BOUNDARY_PARENT,
+                resolved.has_applied_boundary_parent[index]
+            );
             output.publication.symbol_decl_index[index] = resolved.symbol_decl_index[index];
             output.publication.module_filename[index] = resolved.module_filename[index];
             match resolved.data_lifetime_count[index] != 0u32 {
@@ -186,7 +201,12 @@ machine symbols_into(
                 },
                 false -> {}
             };
-            output.publication.contract[index] = |declarations|::contract_module(resolved, (index + 1) as u32);
+            |publication|::set_symbol_flag(
+                @mutable output.publication,
+                index,
+                |publication|::PUB_FLAG_CONTRACT,
+                |declarations|::contract_module(resolved, (index + 1) as u32)
+            );
             let m_origin: |publication|::Origin = origin(resolved.machine_name_spans[index]);
             match m_origin.source_id != 0u64 || m_origin.span.start != 0u64 || m_origin.span.end != 0u64 {
                 true -> {
@@ -485,7 +505,7 @@ machine clear_tail(
         true -> {
             output.publication.first_member[index] = 0u32;
             output.publication.next_member[index] = 0u32;
-            output.publication.has_body[index] = false;
+            output.publication.symbol_flags[index] = 0u8;
             output.sym_types[index] = 0;
             clear_tail(output, index + 1, count)
         }

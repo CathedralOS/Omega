@@ -353,7 +353,8 @@ public data TruthOnReturn [copy] {
 
 public data LoweredLocal [copy] {
     sym_id: u32;
-    type_id: u32;
+    // `MAX_TYPES` is 65,535 so every valid type ID fits in `u16` (packs LoweredLocal 20 B -> 16 B).
+    type_id: u16;
     truth_on_return: TruthOnReturn;
     numeric_policy: u8;
     // The closed interval alone cannot distinguish x < 8 from x <= 7.
@@ -3786,7 +3787,7 @@ public machine append_local(
     is_mutable: bool8
 ) -> u32 {
     let slot: u64 = program.local_count as u64;
-    transition slot < MAX_LOWERED_LOCALS {
+    transition slot < MAX_LOWERED_LOCALS && type_id <= 65535u32 {
         false -> {
             record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, sym_id);
             LOCAL_NONE
@@ -3800,7 +3801,7 @@ public machine append_local(
                 maximum_op: 0,
                 entry_byte_mask: 0u8,
                 sym_id: sym_id,
-                type_id: type_id,
+                type_id: type_id as u16,
                 is_param: is_param,
                 is_mutable: is_mutable
             };
