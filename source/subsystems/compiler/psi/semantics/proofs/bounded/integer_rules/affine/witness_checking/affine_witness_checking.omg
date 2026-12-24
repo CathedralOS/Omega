@@ -230,25 +230,6 @@ public machine check_definition_chain_order_slices(
     }
 }
 
-// 1:1 with canonical definition order + prior literal axiom checks.
-public machine check_definition_chain_order(
-    def_indices: [u64; 8],
-    lit_present: [bool8; 8],
-    lit_indices: [u64; 8],
-    def_count: u64,
-    lit_count: u64
-) -> u64 {
-    transition def_count != lit_count {
-        true -> ORDER_LITERAL_COUNT_MISMATCH,
-        false -> {
-            transition def_count > 8u64 {
-                true -> ORDER_NON_CANONICAL,
-                false -> check_definition_chain_order_slices(@def_indices[0u64..def_count], @lit_present[0u64..def_count], @lit_indices[0u64..def_count])
-            }
-        }
-    }
-}
-
 machine checked_add_i64(
     a: i64,
     b: i64
@@ -396,22 +377,5 @@ public machine evaluate_affine_chain_slices(
                 steps: 0u64
             },
         false -> fold_chain_slice_loop(step_kinds, literals, 0u64, 1i64, 0i64)
-    }
-}
-
-// 1:1 with `(coefficient, offset)` chain fold across `witness_checking.rs` + `definitions.rs`.
-public machine evaluate_affine_chain(
-    step_kinds: [u64; 8],
-    literals: [i64; 8],
-    count: u64
-) -> AffineFoldResult {
-    transition count > 8u64 {
-        true -> AffineFoldResult {
-                status: CHAIN_OVERFLOW,
-                coefficient: 1i64,
-                offset: 0i64,
-                steps: 0u64
-            },
-        false -> evaluate_affine_chain_slices(@step_kinds[0u64..count], @literals[0u64..count])
     }
 }

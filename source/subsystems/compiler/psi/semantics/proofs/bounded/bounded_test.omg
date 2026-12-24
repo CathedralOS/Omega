@@ -1117,9 +1117,10 @@ public machine test_kernel_bitwise_additive_and_quotient_rules()
         |kdr|::BitwiseOp { kind: |kdr|::BW_CONST, a: 0u8, b: 0u8, const_val: 16u64 },
         |kdr|::BitwiseOp { kind: |kdr|::BW_CONST, a: 0u8, b: 0u8, const_val: 0u64 }
     ];
-    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_LE, 8u16, false, 1u8, @mask_tape[..], 2u8, 1u8) == |kdr|::KERNEL_DECIDE_TRUE);
-    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_LT, 8u16, false, 1u8, @mask_tape[..], 2u8, 3u8) == |kdr|::KERNEL_DECIDE_TRUE);
-    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_LT, 8u16, false, 1u8, @mask_tape[..], 2u8, 1u8) == |kdr|::KERNEL_DECIDE_FALSE);
+    mutable bw_vals: [u64; 7];
+    require_true(|kdr|::decide_bitwise_relation_into(|kdr|::REL_LE, 8u16, false, 1u8, @mask_tape[..], 2u8, 1u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_TRUE);
+    require_true(|kdr|::decide_bitwise_relation_into(|kdr|::REL_LT, 8u16, false, 1u8, @mask_tape[..], 2u8, 3u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_TRUE);
+    require_true(|kdr|::decide_bitwise_relation_into(|kdr|::REL_LT, 8u16, false, 1u8, @mask_tape[..], 2u8, 1u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_FALSE);
 
     // De Morgan's law ~(x & y) == (~x | ~y) on u16.
     let demorgan: [|kdr|::BitwiseOp; 7] = [
@@ -1131,7 +1132,7 @@ public machine test_kernel_bitwise_additive_and_quotient_rules()
         |kdr|::BitwiseOp { kind: |kdr|::BW_NOT, a: 1u8, b: 0u8, const_val: 0u64 },
         |kdr|::BitwiseOp { kind: |kdr|::BW_OR, a: 4u8, b: 5u8, const_val: 0u64 }
     ];
-    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_EQ, 16u16, false, 2u8, @demorgan[..], 3u8, 6u8) == |kdr|::KERNEL_DECIDE_TRUE);
+    require_true(|kdr|::decide_bitwise_relation_into(|kdr|::REL_EQ, 16u16, false, 2u8, @demorgan[..], 3u8, 6u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_TRUE);
 
     // Signed i8: 0 <= (x & 0x7f) and (x | 0x80) < 0.
     let signed_tape: [|kdr|::BitwiseOp; 6] = [
@@ -1142,8 +1143,8 @@ public machine test_kernel_bitwise_additive_and_quotient_rules()
         |kdr|::BitwiseOp { kind: |kdr|::BW_OR, a: 0u8, b: 3u8, const_val: 0u64 },
         |kdr|::BitwiseOp { kind: |kdr|::BW_CONST, a: 0u8, b: 0u8, const_val: 0u64 }
     ];
-    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_LE, 8u16, true, 1u8, @signed_tape[..], 5u8, 2u8) == |kdr|::KERNEL_DECIDE_TRUE);
-    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_LT, 8u16, true, 1u8, @signed_tape[..], 4u8, 5u8) == |kdr|::KERNEL_DECIDE_TRUE);
+    require_true(|kdr|::decide_bitwise_relation_into(|kdr|::REL_LE, 8u16, true, 1u8, @signed_tape[..], 5u8, 2u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_TRUE);
+    require_true(|kdr|::decide_bitwise_relation_into(|kdr|::REL_LT, 8u16, true, 1u8, @signed_tape[..], 4u8, 5u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_TRUE);
 
     // 2. Carry/borrow additive DFA on u8:
     // a < 100 && b < 100 => wrapping_add(a, b) < 200 (true), < 198 (false).
@@ -1196,14 +1197,15 @@ public machine test_kernel_bitwise_additive_and_quotient_rules()
         |kdr|::AdditiveCmp { rel: |kdr|::REL_LT, left: 1u8, right: 2u8, state_bit: 4u16 },
         |kdr|::AdditiveCmp { rel: |kdr|::REL_LT, left: 5u8, right: 3u8, state_bit: 8u16 }
     ];
-    require_true(|kdr|::decide_additive_dfa(8u16, false, 2u8, 4u8, @add_terms[..], @add_cmps_ok[..], 6u16, 8u16) == |kdr|::KERNEL_DECIDE_TRUE);
+    mutable add_vals: [bool8; 6];
+    require_true(|kdr|::decide_additive_dfa_into(8u16, false, 2u8, 4u8, @add_terms[..], @add_cmps_ok[..], 6u16, 8u16, @mutable add_vals[..]) == |kdr|::KERNEL_DECIDE_TRUE);
 
     let add_cmps_bad: [|kdr|::AdditiveCmp; 3] = [
         |kdr|::AdditiveCmp { rel: |kdr|::REL_LT, left: 0u8, right: 2u8, state_bit: 2u16 },
         |kdr|::AdditiveCmp { rel: |kdr|::REL_LT, left: 1u8, right: 2u8, state_bit: 4u16 },
         |kdr|::AdditiveCmp { rel: |kdr|::REL_LT, left: 5u8, right: 4u8, state_bit: 8u16 }
     ];
-    require_true(|kdr|::decide_additive_dfa(8u16, false, 2u8, 4u8, @add_terms[..], @add_cmps_bad[..], 6u16, 8u16) == |kdr|::KERNEL_DECIDE_FALSE);
+    require_true(|kdr|::decide_additive_dfa_into(8u16, false, 2u8, 4u8, @add_terms[..], @add_cmps_bad[..], 6u16, 8u16, @mutable add_vals[..]) == |kdr|::KERNEL_DECIDE_FALSE);
 
     // Unsigned u8 subtraction: a <= b => wrapping_sub(b, a) <= b (true); unguarded (false).
     let sub_terms: [|kdr|::AdditiveOp; 3] = [
@@ -1233,8 +1235,8 @@ public machine test_kernel_bitwise_additive_and_quotient_rules()
         |kdr|::AdditiveCmp { rel: |kdr|::REL_LE, left: 0u8, right: 1u8, state_bit: 2u16 },
         |kdr|::AdditiveCmp { rel: |kdr|::REL_LE, left: 2u8, right: 1u8, state_bit: 4u16 }
     ];
-    require_true(|kdr|::decide_additive_dfa(8u16, false, 2u8, 3u8, @sub_terms[..], @sub_cmps[..], 2u16, 4u16) == |kdr|::KERNEL_DECIDE_TRUE);
-    require_true(|kdr|::decide_additive_dfa(8u16, false, 2u8, 3u8, @sub_terms[..], @sub_cmps[..], 0u16, 4u16) == |kdr|::KERNEL_DECIDE_FALSE);
+    require_true(|kdr|::decide_additive_dfa_into(8u16, false, 2u8, 3u8, @sub_terms[..], @sub_cmps[..], 2u16, 4u16, @mutable add_vals[..]) == |kdr|::KERNEL_DECIDE_TRUE);
+    require_true(|kdr|::decide_additive_dfa_into(8u16, false, 2u8, 3u8, @sub_terms[..], @sub_cmps[..], 0u16, 4u16, @mutable add_vals[..]) == |kdr|::KERNEL_DECIDE_FALSE);
 
     // 3. Quotient & remainder bound rules:
     require_true(|kdr|::decide_unconditional_remainder_bound(7i64, 6i64, true, false));
@@ -1736,16 +1738,18 @@ public machine test_root_modules_fail_closed_on_unknown_tags()
     require_true(|wft|::compute_affine_truth_bounds(false, 0i64, 255i64, @bad_truth[..]).status == |wft|::TRUTH_ERR_NO_TOTAL_IMAGE);
 
     // 5. kernel_decision_rules: unknown relation, unknown op kinds, OOB operands, out-of-mask state bits.
+    mutable bw_vals: [u64; 2];
     let good_bw: [|kdr|::BitwiseOp; 1] = [|kdr|::BitwiseOp { kind: |kdr|::BW_CONST, a: 0u8, b: 0u8, const_val: 0u64 }];
-    require_true(|kdr|::decide_bitwise_relation(9u8, 8u16, false, 1u8, @good_bw[..], 0u8, 0u8) == |kdr|::KERNEL_DECIDE_LIMIT);
+    require_true(|kdr|::decide_bitwise_relation_into(9u8, 8u16, false, 1u8, @good_bw[..], 0u8, 0u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_LIMIT);
     let bad_bw_kind: [|kdr|::BitwiseOp; 2] = [
         |kdr|::BitwiseOp { kind: |kdr|::BW_ATOM, a: 0u8, b: 0u8, const_val: 0u64 },
         |kdr|::BitwiseOp { kind: 9u8, a: 0u8, b: 0u8, const_val: 0u64 }
     ];
-    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_EQ, 8u16, false, 1u8, @bad_bw_kind[..], 1u8, 1u8) == |kdr|::KERNEL_DECIDE_LIMIT);
+    require_true(|kdr|::decide_bitwise_relation_into(|kdr|::REL_EQ, 8u16, false, 1u8, @bad_bw_kind[..], 1u8, 1u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_LIMIT);
     let bad_bw_oob: [|kdr|::BitwiseOp; 1] = [|kdr|::BitwiseOp { kind: |kdr|::BW_ATOM, a: 3u8, b: 0u8, const_val: 0u64 }];
-    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_EQ, 8u16, false, 1u8, @bad_bw_oob[..], 0u8, 0u8) == |kdr|::KERNEL_DECIDE_LIMIT);
+    require_true(|kdr|::decide_bitwise_relation_into(|kdr|::REL_EQ, 8u16, false, 1u8, @bad_bw_oob[..], 0u8, 0u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_LIMIT);
 
+    mutable add_vals: [bool8; 2];
     let bad_add_terms: [|kdr|::AdditiveOp; 2] = [
         |kdr|::AdditiveOp {
             kind: |kdr|::ADD_ATOM,
@@ -1763,13 +1767,13 @@ public machine test_root_modules_fail_closed_on_unknown_tags()
         }
     ];
     let ok_add_cmps: [|kdr|::AdditiveCmp; 1] = [|kdr|::AdditiveCmp { rel: |kdr|::REL_EQ, left: 0u8, right: 0u8, state_bit: 2u16 }];
-    require_true(|kdr|::decide_additive_dfa(8u16, false, 1u8, 2u8, @bad_add_terms[..], @ok_add_cmps[..], 0u16, 2u16) == |kdr|::KERNEL_DECIDE_LIMIT);
+    require_true(|kdr|::decide_additive_dfa_into(8u16, false, 1u8, 2u8, @bad_add_terms[..], @ok_add_cmps[..], 0u16, 2u16, @mutable add_vals[..]) == |kdr|::KERNEL_DECIDE_LIMIT);
 
     let ok_add_terms: [|kdr|::AdditiveOp; 1] = [|kdr|::AdditiveOp { kind: |kdr|::ADD_ATOM, a: 0u8, b: 0u8, carry_bit: 0u16, literal_val: 0u64 }];
     let bad_add_cmps: [|kdr|::AdditiveCmp; 1] = [|kdr|::AdditiveCmp { rel: 9u8, left: 0u8, right: 0u8, state_bit: 1u16 }];
-    require_true(|kdr|::decide_additive_dfa(8u16, false, 1u8, 2u8, @ok_add_terms[..], @bad_add_cmps[..], 0u16, 1u16) == |kdr|::KERNEL_DECIDE_LIMIT);
+    require_true(|kdr|::decide_additive_dfa_into(8u16, false, 1u8, 2u8, @ok_add_terms[..], @bad_add_cmps[..], 0u16, 1u16, @mutable add_vals[..]) == |kdr|::KERNEL_DECIDE_LIMIT);
     let oob_bit_cmps: [|kdr|::AdditiveCmp; 1] = [|kdr|::AdditiveCmp { rel: |kdr|::REL_EQ, left: 0u8, right: 0u8, state_bit: 16u16 }];
-    require_true(|kdr|::decide_additive_dfa(8u16, false, 1u8, 2u8, @ok_add_terms[..], @oob_bit_cmps[..], 0u16, 1u16) == |kdr|::KERNEL_DECIDE_LIMIT);
+    require_true(|kdr|::decide_additive_dfa_into(8u16, false, 1u8, 2u8, @ok_add_terms[..], @oob_bit_cmps[..], 0u16, 1u16, @mutable add_vals[..]) == |kdr|::KERNEL_DECIDE_LIMIT);
 
     // 6. float_meaning_and_denotation: unknown target_fmt, malformed FloatMeaningNode, unknown SubTermNode.kind.
     require_true(!|fmd|::check_integer_to_float_exact(16u16, false, false, 0u64, 9u8));
@@ -2181,7 +2185,6 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
     bw_tape[71u64] = |kdr|::BitwiseOp { kind: |kdr|::BW_AND, a: 70u8, b: 0u8, const_val: 0u64 };
     mutable bw_vals: [u64; 72];
 
-    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_EQ, 64u16, false, 1u8, @bw_tape[..], 71u8, 0u8) == |kdr|::KERNEL_DECIDE_LIMIT);
     require_true(|kdr|::decide_bitwise_relation_into(|kdr|::REL_EQ, 64u16, false, 1u8, @bw_tape[..], 71u8, 0u8, @mutable bw_vals[0u64..71u64]) == |kdr|::KERNEL_DECIDE_LIMIT);
     require_true(|kdr|::decide_bitwise_relation_into(|kdr|::REL_EQ, 64u16, false, 1u8, @bw_tape[..], 71u8, 0u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_TRUE);
     require_true(|kdr|::decide_bitwise_relation_into(|kdr|::REL_EQ, 64u16, false, 1u8, @bw_tape[..], 69u8, 0u8, @mutable bw_vals[..]) == |kdr|::KERNEL_DECIDE_FALSE);
@@ -2220,7 +2223,6 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
     let add_cmps: [|kdr|::AdditiveCmp; 1] = [|kdr|::AdditiveCmp { rel: |kdr|::REL_EQ, left: 71u8, right: 0u8, state_bit: 4u16 }];
     mutable add_vals: [bool8; 72];
 
-    require_true(|kdr|::decide_additive_dfa(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16) == |kdr|::KERNEL_DECIDE_LIMIT);
     require_true(|kdr|::decide_additive_dfa_into(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16, @mutable add_vals[0u64..71u64]) == |kdr|::KERNEL_DECIDE_LIMIT);
     require_true(|kdr|::decide_additive_dfa_into(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16, @mutable add_vals[..]) == |kdr|::KERNEL_DECIDE_TRUE);
     add_terms[1u64] = |kdr|::AdditiveOp {
