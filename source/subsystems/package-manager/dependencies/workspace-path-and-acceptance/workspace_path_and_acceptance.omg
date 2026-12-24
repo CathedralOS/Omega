@@ -219,10 +219,7 @@ machine seed_requester_into_loop(
                                         true -> PathStep { err: PATH_OK, seg_count: next_count },
                                         false -> {
                                             let next_pos: u64 = next_slash + 1u64;
-                                            transition (req.length - next_pos < req.length - pos) {
-                                                true -> seed_requester_into_loop(req, next_pos, segments_out, next_count),
-                                                false -> PathStep { err: PATH_NOT_PORTABLE, seg_count: next_count }
-                                            }
+                                            seed_requester_into_loop(req, next_pos, segments_out, next_count)
                                         }
                                     }
                                 }
@@ -284,10 +281,7 @@ machine apply_location_into_loop(
                                 true -> PathStep { err: PATH_OK, seg_count: seg_count },
                                 false -> {
                                     let next_pos: u64 = next_slash + 1u64;
-                                    transition (loc.length - next_pos < loc.length - pos) {
-                                        true -> apply_location_into_loop(loc, next_pos, segments_out, seg_count),
-                                        false -> PathStep { err: PATH_NOT_PORTABLE, seg_count: seg_count }
-                                    }
+                                    apply_location_into_loop(loc, next_pos, segments_out, seg_count)
                                 }
                             }
                         },
@@ -302,10 +296,7 @@ machine apply_location_into_loop(
                                                 true -> PathStep { err: PATH_OK, seg_count: dec_count },
                                                 false -> {
                                                     let next_pos: u64 = next_slash + 1u64;
-                                                    transition (loc.length - next_pos < loc.length - pos) {
-                                                        true -> apply_location_into_loop(loc, next_pos, segments_out, dec_count),
-                                                        false -> PathStep { err: PATH_NOT_PORTABLE, seg_count: dec_count }
-                                                    }
+                                                    apply_location_into_loop(loc, next_pos, segments_out, dec_count)
                                                 }
                                             }
                                         }
@@ -321,10 +312,7 @@ machine apply_location_into_loop(
                                                 true -> PathStep { err: PATH_OK, seg_count: inc_count },
                                                 false -> {
                                                     let next_pos: u64 = next_slash + 1u64;
-                                                    transition (loc.length - next_pos < loc.length - pos) {
-                                                        true -> apply_location_into_loop(loc, next_pos, segments_out, inc_count),
-                                                        false -> PathStep { err: PATH_NOT_PORTABLE, seg_count: inc_count }
-                                                    }
+                                                    apply_location_into_loop(loc, next_pos, segments_out, inc_count)
                                                 }
                                             }
                                         }
