@@ -126,6 +126,52 @@ fn push_callees(row: &DescriptorMachine, pending: &mut Vec<MachineId>) {
     }
 }
 
+fn warm_row_needs_write_frame_override(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    row: &DescriptorMachine,
+) -> bool {
+    use crate::descriptors::descriptor_results::{DescriptorInvocationOwner, ProviderWriteEffect};
+
+    let mut checked_non_opaque_receipts: Option<bool> = None;
+    for (_, call) in row.known_invocations() {
+        let DescriptorInvocationTarget::Provider { write_effect, .. } = call.target else {
+            continue;
+        };
+        if matches!(write_effect, ProviderWriteEffect::CheckedProvider(_)) {
+            return true;
+        }
+        if write_effect == ProviderWriteEffect::Opaque {
+            continue;
+        }
+        let has_receipts = *checked_non_opaque_receipts.get_or_insert_with(|| {
+            machine.operations().any(|operation| {
+                matches!(
+                    &operation.kind,
+                    terminal_psi::OperationKind::BoundaryCall {
+                        completion_receipts,
+                        ..
+                    } if !completion_receipts.is_empty()
+                )
+            })
+        });
+        if !has_receipts {
+            continue;
+        }
+        if let DescriptorInvocationOwner::Operation(operation_id) = call.owner
+            && let Some(operation) = machine
+                .operations()
+                .find(|operation| operation.id == operation_id)
+            && crate::descriptor_results::boundary_calls::boundary_call_write_effect_for_row(
+                module, machine, operation, false,
+            ) != write_effect
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Finds a machine's position in `module.machines` by its identity.
 ///
 /// The sorted roster supports sparse identities and iteration in identity order.
@@ -1675,6 +1721,34 @@ impl<'m> ModuleAnalyses<'m> {
 
     pub(crate) fn has_no_dynamic_calls(&self) -> bool {
         self.dynamic_slots().is_empty()
+    }
+
+    /// Marks every slot whose already-adapted `BorrowedStorage` row carries a
+    /// `CheckedProvider(_)` write effect or a non-`Opaque` provider effect that
+    /// no longer matches live `boundary_call_write_effect_for_row(..., false)`
+    /// (for example after `completion_receipts` are attached without
+    /// invalidating the row). Returns the number of newly marked slots.
+    pub(crate) fn mark_stale_write_frame_slots(&self, slots: &mut Vec<bool>) -> usize {
+        let Some(family) = self.rows[kind_index(DescriptorSlotKind::BorrowedStorage)].get() else {
+            return 0;
+        };
+        let mut marked = 0usize;
+        for (slot, machine) in self.module.machines.iter().enumerate() {
+            if slots.get(slot).copied().unwrap_or(false) {
+                continue;
+            }
+            let Some(row) = family.adapted(slot) else {
+                continue;
+            };
+            if warm_row_needs_write_frame_override(self.module, machine, row) {
+                if slots.is_empty() {
+                    slots.resize(self.module.machines.len(), false);
+                }
+                slots[slot] = true;
+                marked += 1;
+            }
+        }
+        marked
     }
 
     /// Build hybrid write-frame rows reusing the bundle's `BorrowedStorage`

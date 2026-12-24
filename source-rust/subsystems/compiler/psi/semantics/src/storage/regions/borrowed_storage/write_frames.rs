@@ -103,9 +103,8 @@ fn derive_write_frames(
     let can_use_bundle =
         analyses.is_some_and(crate::module_analyses::ModuleAnalyses::has_no_dynamic_calls);
     let can_reuse_shared_rows = if can_use_bundle {
-        if module.interfaces.provider_selections.is_empty() {
-            true
-        } else {
+        let analyses = analyses.expect("bundle guard checked analyses");
+        if !module.interfaces.provider_selections.is_empty() {
             let mut checked_ids: Vec<semantic_vocabulary::BoundaryMachineId> = module
                 .interfaces
                 .boundary_machines
@@ -116,9 +115,7 @@ fn derive_write_frames(
                 })
                 .map(|declaration| declaration.id)
                 .collect();
-            if checked_ids.is_empty() {
-                true
-            } else {
+            if !checked_ids.is_empty() {
                 checked_ids.sort_unstable();
                 checked_provider_slots = vec![false; module.machines.len()];
                 for (slot, machine) in module.machines.iter().enumerate() {
@@ -138,9 +135,16 @@ fn derive_write_frames(
                         checked_provider_count += 1;
                     }
                 }
-                checked_provider_count == 0
             }
         }
+        // A warm `BorrowedStorage` row adapted before `completion_receipts` were
+        // attached (or with an earlier provider selection) can retain
+        // `CheckedProvider(_)` or a stale non-`Opaque` effect even when the live
+        // `boundary_call_write_effect_for_row` now returns `Opaque`. Override
+        // every such row (and its reverse-caller closure) via `hybrid_write_frame_rows`.
+        checked_provider_count +=
+            analyses.mark_stale_write_frame_slots(&mut checked_provider_slots);
+        checked_provider_count == 0
     } else {
         false
     };
@@ -1169,5 +1173,345 @@ mod tests {
         let error = validate_write_frames(&module).unwrap_err();
         assert_eq!(error.machine, Some(MachineId::new(1).unwrap()));
         assert_eq!(error.detail, "published write frame differs from its body");
+    }
+
+    #[test]
+    fn stale_warm_checked_provider_row_after_completion_receipts_is_overridden() {
+        use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
+        use semantic_vocabulary::source_selections::CompositionMode;
+        use semantic_vocabulary::{
+            BlockId, BoundaryMachineId, ClaimId, ContractId, EdgeId, MachineId, OperationId,
+            PlaceId, ServiceId, StructuralPlaceKind, StructuralTypeId,
+        };
+        use service_surface::{ServiceReceiverApplication, ServiceSurface};
+        use terminal_psi::{
+            Block, BoundaryCompletion, BoundaryDeclarationRole, BoundaryMachineDeclaration,
+            BoundaryMachineResult, BoundaryParameterKind, BoundaryRequirementKind,
+            CheckedBoundaryCallable, CheckedBoundaryExecution, CheckedMachineDeclaration,
+            CompletionReceipt, MachineContract, NominalDeclarationIdentity, Operation,
+            OperationKind, OperationResult, ProviderCandidateConformance, ProviderRefinement,
+            ProviderSignature, RegisterTargetApplicability, ServiceDeclaration, StructuralAccess,
+            StructuralArgument, StructuralMultiplicity, StructuralParameterDeclaration,
+            StructuralPlaceDeclaration, StructuralRecordStorage, StructuralTypeDeclaration,
+            StructuralTypeShape, TerminalIdentityIndex, TerminalMachine, TerminalModule,
+            TerminalProviderSelection, TerminalServiceSchema, Terminator,
+        };
+
+        let service_id = ServiceId::new(1).unwrap();
+        let boundary_id = BoundaryMachineId::new(1).unwrap();
+        let provider_machine_id = MachineId::new(1).unwrap();
+        let caller_machine_id = MachineId::new(2).unwrap();
+        let struct_type_id = StructuralTypeId::new(1).unwrap();
+        let place_id = PlaceId::new(1).unwrap();
+        let block_id = BlockId::new(1).unwrap();
+        let edge_id = EdgeId::new(1).unwrap();
+        let op_id = OperationId::new(1).unwrap();
+        let claim_id = ClaimId::new(1).unwrap();
+
+        let service_name = TerminalIdentityIndex(1);
+        let boundary_name = TerminalIdentityIndex(2);
+        let provider_name = TerminalIdentityIndex(3);
+        let provider_decl_name = TerminalIdentityIndex(4);
+        let provider_callable_name = TerminalIdentityIndex(5);
+        let type_name = TerminalIdentityIndex(6);
+
+        let mut module = TerminalModule::declarations();
+        module.identities = vec![
+            String::new(),
+            "Host".into(),
+            "Host::release".into(),
+            "Impl".into(),
+            "Impl::release".into(),
+            "Impl::release_fn".into(),
+            "Token".into(),
+        ]
+        .into();
+
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: type_name,
+                quotient_carrier: None,
+                id: struct_type_id,
+                identity: type_name,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Affine,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: Vec::new(),
+                    storage: StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        module.interfaces.services.push(ServiceDeclaration {
+            id: service_id,
+            identity: service_name,
+            parents: Vec::new(),
+        });
+        let mut surface = ServiceSurface::default();
+        let host_id = surface.identities.intern("Host");
+        let release_id = surface.identities.intern("Host::release");
+        let token_id = surface.identities.intern("Token");
+        let empty_id = surface.identities.intern("");
+        surface.trait_name = host_id;
+        surface.receiver_applications = vec![ServiceReceiverApplication {
+            application: host_id,
+            trait_name: host_id,
+            trait_package_identity: None,
+            argument_identities: Vec::new(),
+            lifetime_argument_identities: Vec::new(),
+            requirement_identities: vec![release_id],
+        }];
+        surface.methods = vec![service_surface::ServiceMethod {
+            completion: BoundaryCompletion::NormalReturn,
+            name: "release".into(),
+            requirement_owner: "Host".into(),
+            requirement_owner_package_identity: None,
+            requirement_identity: release_id,
+            parameter_count: 1,
+            parameter_type_identities: vec![token_id],
+            declared_type_signature: [0; 32],
+            entry_claims: Vec::new(),
+            has_result: false,
+            result_type_identity: empty_id,
+            result_claims: Vec::new(),
+            domain_memberships: Vec::new(),
+            service_reach: Vec::new(),
+            synchronous_invocations: Vec::new(),
+            may_suspend: false,
+            may_block: false,
+            admitted_same_stack_bytes: 0,
+            terminates_guarantee: false,
+            termination_premises: Vec::new(),
+        }];
+        module
+            .interfaces
+            .service_schemas
+            .push(TerminalServiceSchema {
+                declaration: service_name,
+                application: service_name,
+                surface: surface.into(),
+            });
+
+        let structural_param = StructuralParameterDeclaration {
+            place: place_id,
+            position: 0,
+            structural_type: struct_type_id,
+            multiplicity: StructuralMultiplicity::Affine,
+            access: StructuralAccess::Owned,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        };
+        let checked_source = CheckedMachineDeclaration {
+            crypto_round: None,
+            machine: NominalDeclarationIdentity::new(provider_decl_name),
+            state: NominalDeclarationIdentity::new(provider_decl_name),
+            semantic_declaration: provider_decl_name,
+            parameter_types: vec![type_name],
+            callable: provider_callable_name,
+            result_type: TerminalIdentityIndex::ABSENT,
+            contract: [1; 32],
+            published_may_suspend: false,
+            published_may_block: false,
+            specialization: None,
+        };
+        module
+            .interfaces
+            .boundary_machines
+            .push(BoundaryMachineDeclaration {
+                id: boundary_id,
+                declaration: Some(CheckedBoundaryCallable {
+                    service_declaration: [2; 32],
+                    source: checked_source.clone(),
+                    execution: CheckedBoundaryExecution::Provider,
+                    method_arguments: Vec::new(),
+                    operational_dependencies: None,
+                }),
+                numeric_intrinsic: None,
+                role: BoundaryDeclarationRole::Callable,
+                kind: BoundaryRequirementKind::Trait,
+                completion: BoundaryCompletion::NormalReturn,
+                unconditional_termination: false,
+                identity: boundary_name,
+                owner: NominalDeclarationIdentity::new(service_name),
+                attachment: None,
+                parameter_order: vec![BoundaryParameterKind::Structural],
+                scalar_parameters: Vec::new(),
+                crash_routes: Vec::new(),
+                structural_parameters: vec![structural_param.clone()],
+                result: BoundaryMachineResult::Unit,
+                result_reference_regions: Vec::new(),
+                result_lifetimes: None,
+                requires: Vec::new(),
+                normal_qualifications: Vec::new(),
+                scalar_domain_requirements: Vec::new(),
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                scalar_requires: Vec::new(),
+                scalar_ensures: Vec::new(),
+                reference_outputs: Vec::new(),
+                program_local_root_introductions: Vec::new(),
+                content_guarantees: Vec::new(),
+                fixed_service_reach: Vec::new(),
+                service_reach_is_installation_bound: false,
+                owning_service: Some(service_id),
+                published_service_ceiling: vec![service_id],
+                published_synchronous_entries: Vec::new(),
+            });
+
+        let mut provider_contract = MachineContract::empty(ContractId::new(1).unwrap());
+        provider_contract.structural_parameters = vec![structural_param.clone()];
+        provider_contract.parameter_order = vec![BoundaryParameterKind::Structural];
+        provider_contract.declaration = Some(checked_source);
+        module.machines.push(TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: provider_machine_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: place_id,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }],
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: block_id,
+            blocks: vec![Block::plain(
+                block_id,
+                Vec::new(),
+                Terminator::ReturnUnit {
+                    edge: edge_id,
+                    cleanup_actions: Vec::new(),
+                },
+            )],
+            contract: provider_contract,
+        });
+
+        let mut caller_contract = MachineContract::empty(ContractId::new(2).unwrap());
+        caller_contract.structural_parameters = vec![structural_param];
+        caller_contract.parameter_order = vec![BoundaryParameterKind::Structural];
+        let mut caller_block = Block::plain(
+            block_id,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: edge_id,
+                cleanup_actions: Vec::new(),
+            },
+        );
+        caller_block.operations.push(Operation::unsuspended(
+            op_id,
+            OperationResult::Unit,
+            OperationKind::BoundaryCall {
+                boundary: boundary_id,
+                arguments: Vec::new(),
+                structural_arguments: vec![StructuralArgument {
+                    place: place_id,
+                    path: Vec::new(),
+                    access: StructuralAccess::Owned,
+                }],
+                completion_receipts: Vec::new(),
+                requirement_obligations: Vec::new(),
+            },
+        ));
+        module.machines.push(TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: caller_machine_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: place_id,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }],
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: block_id,
+            blocks: vec![caller_block],
+            contract: caller_contract,
+        });
+
+        module
+            .interfaces
+            .provider_selections
+            .push(TerminalProviderSelection {
+                target: "linux_x86_64".into(),
+                composition_mode: CompositionMode::Fused,
+                schema_declaration: service_name,
+                schema_application: service_name,
+                provider_declaration: provider_decl_name,
+                provider_identity: provider_name,
+                provider_application: None,
+                provider_package: None,
+                provider_custody: DeclarationCustody::Toolchain,
+            });
+        module
+            .interfaces
+            .provider_candidates
+            .push(ProviderCandidateConformance {
+                boundary: boundary_id,
+                requirement_identity: boundary_name,
+                source_requirement_identity: boundary_name,
+                declaration_application: TerminalIdentityIndex::ABSENT,
+                receiving_application: TerminalIdentityIndex::ABSENT,
+                receiving_region_arguments: Vec::new(),
+                provider_identity: provider_name,
+                provider_declaration: NominalDeclarationIdentity::new(provider_decl_name),
+                candidate_identity: provider_callable_name,
+                source_candidate_identity: provider_callable_name,
+                source_candidate_package_identity: None,
+                candidate: provider_machine_id,
+                signature: ProviderSignature::empty(),
+                refinement: ProviderRefinement::empty(),
+            });
+
+        // Warm the BorrowedStorage row while `completion_receipts` is empty,
+        // caching `CheckedProvider(provider_machine_id)` in the shared family.
+        let analyses = crate::module_analyses::ModuleAnalyses::new(&module).unwrap();
+        let rows = analyses
+            .descriptor_closure(
+                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                [caller_machine_id],
+            )
+            .unwrap();
+        let warm_row = rows.machine(caller_machine_id).unwrap();
+        assert!(warm_row.known_invocations().any(|(_, call)| matches!(
+            call.target,
+            DescriptorInvocationTarget::Provider {
+                write_effect: crate::descriptor_results::ProviderWriteEffect::CheckedProvider(id),
+                ..
+            } if id == provider_machine_id
+        )));
+        drop(rows);
+        let reusable = analyses.into_reusable();
+
+        // Simulate `claims::publish` attaching a completion receipt without
+        // marking `caller_machine_id` dirty in `from_reusable`.
+        if let OperationKind::BoundaryCall {
+            completion_receipts,
+            ..
+        } = &mut module.machines[1].blocks[0].operations[0].kind
+        {
+            completion_receipts.push(CompletionReceipt {
+                claim: claim_id,
+                argument_index: 0,
+                path: Vec::new(),
+            });
+        }
+        let rebound =
+            crate::module_analyses::ModuleAnalyses::from_reusable(&module, reusable, &[]).unwrap();
+        let shared = inferred_published_write_frames_in(&rebound, std::iter::empty()).unwrap();
+        let standalone = inferred_published_write_frames(&module, std::iter::empty()).unwrap();
+        assert_eq!(shared.get(caller_machine_id), Some(&None));
+        assert_eq!(shared, standalone);
     }
 }
