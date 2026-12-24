@@ -1327,31 +1327,37 @@ public machine narrow(
     match positive || destination == branch.negative {
         true -> {
             let direct: |checks|::Interval = narrow_operand(branch, positive, left, right, prior);
-            narrow_alt(branch, positive, local, direct)
+            let shifted: |checks|::Interval = match branch.left.delta != 0i128 || branch.right.delta != 0i128 {
+                true -> narrow_shifted_pair(branch.op, positive, branch.left, branch.right, local, direct),
+                false -> direct
+            };
+            narrow_alt(branch, positive, local, shifted)
         },
         false -> prior
     }
 }
 
-machine narrow_alt(
-    branch: Branch,
+machine narrow_shifted_pair(
+    op: u8,
     positive: bool8,
+    left_op: Operand,
+    right_op: Operand,
     local: u64,
     prior: |checks|::Interval
 ) -> |checks|::Interval {
-    let alt_left: bool8 = branch.alt_valid && (branch.alt_left.local as u64) == local;
-    let alt_right: bool8 = branch.alt_valid && (branch.alt_right.local as u64) == local;
+    let on_left: bool8 = (left_op.local as u64) == local;
+    let on_right: bool8 = (right_op.local as u64) == local;
     let bound_limit: i128 = 2000000000000000000000000i128;
-    let self_op: Operand = match alt_left {
-        true -> branch.alt_left,
-        false -> branch.alt_right
+    let self_op: Operand = match on_left {
+        true -> left_op,
+        false -> right_op
     };
-    let other_op: Operand = match alt_left {
-        true -> branch.alt_right,
-        false -> branch.alt_left
+    let other_op: Operand = match on_left {
+        true -> right_op,
+        false -> left_op
     };
     transition {
-        !branch.alt_valid || alt_left == alt_right || !self_op.range.known || !other_op.range.known -> prior,
+        on_left == on_right || self_op.float_kind != FLOAT_NONE || other_op.float_kind != FLOAT_NONE || !self_op.range.known || !other_op.range.known -> prior,
         self_op.delta < -DELTA_LIMIT || self_op.delta > DELTA_LIMIT -> prior,
         self_op.range.minimum < -bound_limit || self_op.range.minimum > bound_limit || self_op.range.maximum < -bound_limit || self_op.range.maximum > bound_limit ->
             prior,
@@ -1368,8 +1374,20 @@ machine narrow_alt(
                 minimum: other_op.range.minimum - self_op.delta,
                 maximum: other_op.range.maximum - self_op.delta
             };
-            narrow_ordered_intervals(branch.op, positive, alt_left, self_base, other_shifted, prior)
+            narrow_ordered_intervals(op, positive, on_left, self_base, other_shifted, prior)
         }
+    }
+}
+
+machine narrow_alt(
+    branch: Branch,
+    positive: bool8,
+    local: u64,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    match branch.alt_valid {
+        true -> narrow_shifted_pair(branch.op, positive, branch.alt_left, branch.alt_right, local, prior),
+        false -> prior
     }
 }
 
