@@ -447,7 +447,7 @@ machine inherited(
                 |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } if upper_prefix == 0 ->
                     !limit.length && lower.local == limit.record && lower.field == limit.value && !lower.is_length && upper.local == limit.upper
                         && upper.field == 0 && !upper.is_length,
-                |ir|::ScalarGuard::LengthBound { value, collection } ->
+                |ir|::ScalarGuard::LengthBound { value, collection,.. } ->
                     limit.length && limit.offset == 0 && value.local == limit.record && value.field == limit.value && !value.is_length && collection.local == limit.upper
                         && collection.field == 0 && !collection.is_length,
                 |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->

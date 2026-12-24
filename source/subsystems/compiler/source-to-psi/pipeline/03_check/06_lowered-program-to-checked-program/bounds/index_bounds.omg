@@ -1478,6 +1478,7 @@ machine guarded_index_below_length(
                 window_stop_index_below_length(program, facts, workspace, verdict, machine_idx, block, collection, index, index_op, width) -> true,
                 width == 1u64 && call_upper_below_slice_length(program, facts, workspace, verdict, machine_idx, block, index, receiver) -> true,
                 width == 1u64 && guarded_sub_index_below_slice(program, facts, workspace, verdict, block, index, receiver) -> true,
+                width == 1u64 && field_length_guard_bounds_index(program, facts, workspace, verdict, machine_idx, index, receiver) -> true,
                 guarded_const_below_via_branch_length(program, facts, workspace, verdict, block, index, width, receiver) -> true,
                 machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length -> false,
                 _ -> {
@@ -2325,7 +2326,7 @@ machine field_bounded_by_receiver_len(
                     let g: |lpir|::EntryGuard = program.guards[slot];
                     let guard_ok: bool8 = g.machine_id == machine_idx && base_local != 0u32 && frow.op == |lpir|::OP_FIELD_READ && frow.imm_u64 == 0u64
                         && frow.arg_b < 4294967295u32 && |projection_bounds|::unmodified(@workspace.history, f2_val) && match g.predicate {
-                        |lpir|::ScalarGuard::LengthBound { value, collection } ->
+                        |lpir|::ScalarGuard::LengthBound { value, collection,.. } ->
                             !value.is_length && value.local == base_local && value.field == frow.arg_b + 1u32 && collection.field == 0u32 && collection.local == receiver,
                         |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
                             upper_prefix == 0u32 && !lower.is_length && lower.local == base_local && lower.field == frow.arg_b + 1u32 && upper.is_length
@@ -2374,6 +2375,106 @@ machine upper_field_le_receiver_len(
                 @workspace.dominators[block].positive,
                 @workspace.dominators[block].negative
             ) || field_bounded_by_receiver_len(program, facts, workspace, verdict, machine_idx, block, f2, receiver, 0u64, glim)
+        }
+    }
+}
+
+// Discharge `receiver[rec.field]` from `LengthBound(rec.field, receiver, strict: true)`
+// or `receiver[rec.field - k]` (`k >= 1`, exact subtraction) from `LengthBound(rec.field, receiver, strict: _)`,
+// provided `rec.field` has not been mutated since machine entry.
+machine field_length_guard_bounds_index(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    machine_idx: u32,
+    index: u32,
+    receiver: u32
+) -> bool8 {
+    let idx_val: u32 = |branch_bounds|::unique_immutable_init(program, index);
+    let idx_id: u64 = idx_val as u64;
+    transition machine_idx == 0u32 || receiver == 0u32 || idx_id == 0u64 || idx_id > program.insts.length || program.guard_count == 0u64 || program.guard_count > program.guards.length {
+        true -> false,
+        false -> {
+            let row: |lpir|::LoweredInst = program.insts[idx_id - 1u64];
+            let sub_pos: bool8 = row.op == |lpir|::OP_SUB && row.imm_u64 == 0u64 && row.type_id == |lowered_types|::TYPE_U64 && idx_id <= verdict.exact_arithmetic_proved.length
+                && verdict.exact_arithmetic_proved[idx_id - 1u64] && row.arg_b > 0u32 && (row.arg_b as u64) <= |cverdict|::MAX_CHECKED_VALUES
+                && |cverdict|::range_known_at(verdict, (row.arg_b as u64) - 1u64) && |cverdict|::value_range_at(verdict, (row.arg_b as u64) - 1u64).minimum >= 1i128;
+            let field_val: u32 = match sub_pos {
+                true -> |branch_bounds|::unique_immutable_init(program, row.arg_a),
+                false -> idx_val
+            };
+            let need_strict: bool8 = !sub_pos;
+            let fid: u64 = field_val as u64;
+            transition fid == 0u64 || fid > program.insts.length {
+                true -> false,
+                false -> {
+                    let frow: |lpir|::LoweredInst = program.insts[fid - 1u64];
+                    let base_peeled: u32 = |branch_bounds|::unique_immutable_init(program, frow.arg_a);
+                    let base_local: u32 = match base_peeled > 0u32 && (base_peeled as u64) <= program.insts.length && program.insts[(base_peeled - 1u32) as u64].op == |lpir|::OP_BORROW {
+                        true -> |branch_bounds|::stable_local(program, program.insts[(base_peeled - 1u32) as u64].arg_a),
+                        false -> |branch_bounds|::stable_local(program, base_peeled)
+                    };
+                    let ok_read: bool8 = frow.op == |lpir|::OP_FIELD_READ && frow.imm_u64 == 0u64 && frow.type_id == |lowered_types|::TYPE_U64
+                        && frow.arg_b < 4294967295u32 && base_local != 0u32 && |projection_bounds|::unchanged_with_types(
+                        program,
+                        facts,
+                        @workspace.history,
+                        workspace.history.latest,
+                        0u32,
+                        base_local,
+                        (frow.arg_b as u64) + 1u64,
+                        |lpir|::MAX_LOWERED_INSTS
+                    );
+                    transition !ok_read {
+                        true -> false,
+                        false -> {
+                            let indexed: bool8 = |lpir|::guard_index_ready(program);
+                            let first: u64 = match indexed {
+                                true -> |lpir|::first_guard_for_machine(program, machine_idx),
+                                false -> program.guard_count
+                            };
+                            scan_guard(program, machine_idx, base_local, frow.arg_b +| 1u32, receiver, need_strict, indexed, first, program.guard_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_guard(
+        program: @|lpir|::LoweredProgram,
+        machine_idx: u32,
+        base_local: u32,
+        field_one: u32,
+        receiver: u32,
+        need_strict: bool8,
+        indexed: bool8,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
+            true -> false,
+            false -> {
+                let g: |lpir|::EntryGuard = program.guards[slot - 1u64];
+                let hit: bool8 = g.machine_id == machine_idx && g.carrier == |lowered_types|::TYPE_U64 && match g.predicate {
+                    |lpir|::ScalarGuard::LengthBound { value, collection, strict } ->
+                        (!need_strict || strict) && !value.is_length && value.local == base_local && value.field == field_one && !collection.is_length
+                            && collection.field == 0u32 && collection.local == receiver,
+                    _ -> false
+                };
+                transition hit {
+                    true -> true,
+                    false -> {
+                        let next_slot: u64 = match indexed {
+                            true -> |lpir|::next_guard_for_machine(program, slot),
+                            false -> slot - 1u64
+                        };
+                        scan_guard(program, machine_idx, base_local, field_one, receiver, need_strict, indexed, next_slot, remaining - 1u64)
+                    }
+                }
+            }
         }
     }
 }

@@ -456,8 +456,18 @@ public machine compound(
                 }
             }
         },
-        comparison == |ir|::OP_LE && typed.expr_types[test.left] == |tside|::TYPE_U64 && typed.expr_types[test.right] == |tside|::TYPE_U64 && test.right < typed.member_fields.length && typed.member_fields[test.right] == 0 && test.right < tables.expressions.nodes.length && tables.expressions.nodes[test.right] in |exprs|::ExpressionNode::Member -> {
-            let receiver: u64 = match tables.expressions.nodes[test.right] {
+        (comparison == |ir|::OP_LE || comparison == |ir|::OP_LT || comparison == |ir|::OP_GE || comparison == |ir|::OP_GT) && typed.expr_types[test.left] == |tside|::TYPE_U64 && typed.expr_types[test.right] == |tside|::TYPE_U64 && (match comparison == |ir|::OP_GE || comparison == |ir|::OP_GT { true -> test.left, false -> test.right }) < typed.member_fields.length && typed.member_fields[match comparison == |ir|::OP_GE || comparison == |ir|::OP_GT { true -> test.left, false -> test.right }] == 0 && (match comparison == |ir|::OP_GE || comparison == |ir|::OP_GT { true -> test.left, false -> test.right }) < tables.expressions.nodes.length && tables.expressions.nodes[match comparison == |ir|::OP_GE || comparison == |ir|::OP_GT { true -> test.left, false -> test.right }] in |exprs|::ExpressionNode::Member -> {
+            let flipped_len: bool8 = comparison == |ir|::OP_GE || comparison == |ir|::OP_GT;
+            let strict_len: bool8 = comparison == |ir|::OP_LT || comparison == |ir|::OP_GT;
+            let val_slot: u64 = match flipped_len {
+                true -> test.right,
+                false -> test.left
+            };
+            let len_slot: u64 = match flipped_len {
+                true -> test.left,
+                false -> test.right
+            };
+            let receiver: u64 = match tables.expressions.nodes[len_slot] {
                 |exprs|::ExpressionNode::Member { slot as member_slot } ->
                     match (member_slot as u64) < tables.expressions.member_expressions.length && tables.expressions.member_expressions[member_slot as u64].receiver.generation == tables.text.sources[0].generation {
                         true -> tables.expressions.member_expressions[member_slot as u64].receiver.arena_index as u64,
@@ -465,16 +475,77 @@ public machine compound(
                     },
                 _ -> 0
             };
-            transition receiver > 0 && receiver <= test.right && receiver <= typed.expr_types.length && |tside|::type_kind(
+            transition receiver > 0 && receiver <= len_slot && receiver <= typed.expr_types.length && |tside|::type_kind(
                     @typed.pool,
                     |tside|::reference_carrier(@typed.pool, typed.expr_types[receiver - 1])
                 ) == |tside|::TY_KIND_SLICE {
                 false -> false,
                 true -> {
-                    let value: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, test.left);
+                    let value: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, val_slot);
                     let collection: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, receiver - 1);
-                    value.local != 0 && value.field != 0 && collection.local != 0 && (collection.field != 0 || record_parameter_or_ref(program, typed, value))
-                        && retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::LengthBound { value: value, collection: collection })
+                    let direct_ok: bool8 = value.local != 0 && value.field != 0 && collection.local != 0 && (collection.field != 0 || record_parameter_or_ref(
+                        program,
+                        typed,
+                        value
+                    ));
+                    transition direct_ok {
+                        true ->
+                            retain_guard(
+                                program,
+                                target,
+                                |tside|::TYPE_U64,
+                                |ir|::ScalarGuard::LengthBound { value: value, collection: collection, strict: strict_len }
+                            ),
+                        false -> {
+                            // Exact unsigned `field - 1 < slice.length` is equivalent to `field >= 1 && field <= slice.length`.
+                            let sub_pair: Pair = binary_pair(tables, typed, val_slot);
+                            let sub_ok: bool8 = strict_len && sub_pair.valid && sub_pair.suffix == 0u64 && sub_pair.operator in |exprs|::BinaryOperator::Subtract
+                                && natural(prepared, sub_pair.right) == 1i128;
+                            transition sub_ok {
+                                false -> false,
+                                true -> {
+                                    let sub_value: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, sub_pair.left);
+                                    let sub_subjects_ok: bool8 = sub_value.local != 0 && sub_value.field != 0 && collection.local != 0 && (collection.field != 0
+                                        || record_parameter_or_ref(program, typed, sub_value));
+                                    transition target {
+                                        |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && sub_subjects_ok && machine_index < program.machines.length -> {
+                                            mutable ge_one: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+                                                is_length: false,
+                                                owner: machine_index,
+                                                lower: true,
+                                                upper: false,
+                                                strict: false,
+                                                endpoint: 1u64,
+                                                ..
+                                            };
+                                            transition |data_bounds|::param_projection(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    sub_pair.left,
+                                                    program.machines[machine_index],
+                                                    program,
+                                                    @mutable ge_one
+                                                ) && !(ge_one.is_length && ge_one.has_index) {
+                                                false -> false,
+                                                true -> {
+                                                    |data_bounds|::retain_param_field(program, ge_one);
+                                                    retain_guard(
+                                                        program,
+                                                        target,
+                                                        |tside|::TYPE_U64,
+                                                        |ir|::ScalarGuard::LengthBound { value: sub_value, collection: collection, strict: false }
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         },

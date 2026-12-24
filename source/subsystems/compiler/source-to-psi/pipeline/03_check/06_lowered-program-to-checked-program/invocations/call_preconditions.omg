@@ -3775,7 +3775,7 @@ machine scan_guards_for_col_min(
                 false -> 0u32,
                 true ->
                     match g.predicate {
-                        |lpir|::ScalarGuard::LengthBound { value, collection } ->
+                        |lpir|::ScalarGuard::LengthBound { value, collection,.. } ->
                             match !value.is_length && value.field > 0u32 && collection.field == 0u32 && collection.local == col_local {
                                 true -> value.local,
                                 false -> 0u32
