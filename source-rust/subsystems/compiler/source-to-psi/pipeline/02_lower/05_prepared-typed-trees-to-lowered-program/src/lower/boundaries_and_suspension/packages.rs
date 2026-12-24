@@ -1,6 +1,6 @@
 // Links checked package-opening evidence on source projections, stores, and
 // callback invocations to the emitted machine operations in `TerminalPackageCatalog`.
-use super::Lowering;
+use crate::lower::Lowering;
 use crate::read::field_openings::FieldOpening;
 use arena::IdTable;
 use semantic_vocabulary::{OperationId, StructuralFieldId, StructuralTypeId, ValueId};
@@ -11,7 +11,7 @@ use terminal_psi::{
 use typed_trees::package_openings::PackageOpeningHandle;
 
 #[derive(Default)]
-pub(super) struct PackageUses {
+pub(in crate::lower) struct PackageUses {
     openings: Vec<Option<(PackageOpeningHandle, u32)>>, // Indexed by `PackageOpeningHandle::arena_index()`; maps to opening index in `packages.openings`.
     descriptors: IdTable<ValueId, Option<u32>>, // Maps a projected callback descriptor's SSA `ValueId` back to its opening index.
 }
@@ -63,7 +63,7 @@ impl Lowering<'_> {
         Ok(opening)
     }
 
-    pub(super) fn package_store_site(
+    pub(in crate::lower) fn package_store_site(
         &mut self,
         source: FieldOpening,
         subject: StructuralArgument,
@@ -80,7 +80,7 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    pub(super) fn package_projection_site(
+    pub(in crate::lower) fn package_projection_site(
         &mut self,
         source: FieldOpening,
         subject: StructuralArgument,
@@ -112,7 +112,11 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    pub(super) fn package_invocation_site(&mut self, descriptor: ValueId, operation: OperationId) {
+    pub(in crate::lower) fn package_invocation_site(
+        &mut self,
+        descriptor: ValueId,
+        operation: OperationId,
+    ) {
         if let Some(&opening) = self
             .package_uses
             .descriptors

@@ -2,13 +2,13 @@
 // Updating a term leaves the original row and its probe slot intact.
 use semantic_vocabulary::{PlaceId, ScalarTerm, StructuralFieldId};
 
-use super::index_slots::{IndexSlots, Probe};
-use super::mix_lower_key_u64;
+use crate::lower::index_slots::{IndexSlots, Probe};
+use crate::lower::mix_lower_key_u64;
 
 type FieldKey = (PlaceId, StructuralFieldId);
 
 #[derive(Default)]
-pub(super) struct ErasedFieldIndexTable {
+pub(in crate::lower) struct ErasedFieldIndexTable {
     entries: Vec<(FieldKey, ScalarTerm)>,
     slots: IndexSlots,
 }
@@ -24,14 +24,14 @@ impl ErasedFieldIndexTable {
             .find(&self.entries, || key_hash(key), |row| row.0 == key)
     }
 
-    pub(super) fn get(&self, key: &FieldKey) -> Option<&ScalarTerm> {
+    pub(in crate::lower) fn get(&self, key: &FieldKey) -> Option<&ScalarTerm> {
         match self.find(*key) {
             Probe::Found(row) => Some(&self.entries[row].1),
             Probe::Vacant(_) | Probe::Missing => None,
         }
     }
 
-    pub(super) fn insert(&mut self, key: FieldKey, term: ScalarTerm) {
+    pub(in crate::lower) fn insert(&mut self, key: FieldKey, term: ScalarTerm) {
         let location = self.find(key);
         if let Probe::Found(row) = location {
             self.entries[row].1 = term;

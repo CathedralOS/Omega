@@ -17,7 +17,7 @@ pub(crate) enum Probe {
 }
 
 impl IndexSlots {
-    pub(super) fn clear(&mut self) {
+    pub(in crate::lower) fn clear(&mut self) {
         self.slots.clear();
     }
 
@@ -78,7 +78,7 @@ impl IndexSlots {
     }
 
     #[cfg(test)]
-    pub(super) fn len(&self) -> usize {
+    pub(in crate::lower) fn len(&self) -> usize {
         self.slots.len()
     }
 }

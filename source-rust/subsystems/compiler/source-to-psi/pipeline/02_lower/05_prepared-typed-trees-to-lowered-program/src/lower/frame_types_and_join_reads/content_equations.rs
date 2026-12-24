@@ -1,7 +1,7 @@
 // Binds authored content-conservation guarantees to the owner's normalized
 // structural-domain projection and appends them to `MachineContract::ensures`.
-use super::Lowering;
 use crate::body::ProjectedContent;
+use crate::lower::Lowering;
 use crate::{SourceOrigin, Unpositioned, reject};
 use semantic_vocabulary::{
     ContentAlgebra, ContentConservation, ContentTerm, MachineId, ObligationId, Proposition,
@@ -10,7 +10,10 @@ use terminal_check_tables::{Checked, Construct};
 use terminal_psi::{ContractClause, MachineContract};
 
 impl Lowering<'_> {
-    pub(super) fn qualify_content_equations(&self, contract: &mut MachineContract) -> Checked<()> {
+    pub(in crate::lower) fn qualify_content_equations(
+        &self,
+        contract: &mut MachineContract,
+    ) -> Checked<()> {
         if self.signature.content_ensures.is_empty() {
             return Ok(());
         }

@@ -1,5 +1,5 @@
 // Stage 05 content conservation equation qualification and structural projection binding.
-// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/content_equations.rs
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/frame_types_and_join_reads/content_equations.rs
 
 public data StructuralProjectionRow [copy] {
     domain_id: u64;

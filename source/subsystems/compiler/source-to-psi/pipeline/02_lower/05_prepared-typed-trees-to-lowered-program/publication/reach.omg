@@ -183,10 +183,10 @@ machine reach_sift_down_u64(
                     arr[best_child] = saved_root;
                     reach_sift_down_u64(arr, best_child, heap_len)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1565,7 +1565,7 @@ public machine build_closed_call_csr(
                 buf[i] = 0u32;
                 zero_u32(buf, i + 1u64, n)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1581,7 +1581,7 @@ public machine build_closed_call_csr(
                 buf[i] = false;
                 zero_bool(buf, i + 1u64, n)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1636,7 +1636,7 @@ public machine build_closed_call_csr(
                 offsets[slot + 1u64] = offsets[slot] +| offsets[slot + 1u64];
                 prefix_sum(spec_count, offsets, write, slot + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1679,7 +1679,7 @@ public machine build_closed_call_csr(
                 scatter_one(spec_count, pairs[i], write, targets);
                 scatter_pass(spec_count, pairs, pair_count, write, targets, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
