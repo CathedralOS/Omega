@@ -495,6 +495,16 @@ fn instruction(bytes: &[u8], offset: usize) -> Result<(usize, Effects, Control),
                         effects.read(register, true);
                     }
                 }
+                0xae if legacy.is_none()
+                    && (rex & 0b0100_1000) == 0
+                    && decoded.register.is_none()
+                    && matches!((modrm >> 3) & 7, 2 | 3) =>
+                {
+                    // `ldmxcsr m32` (`0F AE /2`) and `stmxcsr m32` (`0F AE /3`)
+                    // read/write MXCSR through a memory operand without touching
+                    // GPRs other than the address base/index registers.
+                    address(&mut effects, &decoded);
+                }
                 0xb6 | 0xb7 => {
                     if second == 0xb6 && rex == 0 && decoded.register.is_some_and(|code| code >= 4)
                     {

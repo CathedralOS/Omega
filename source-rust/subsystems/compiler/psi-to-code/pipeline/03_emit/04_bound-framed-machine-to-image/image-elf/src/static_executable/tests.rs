@@ -262,13 +262,15 @@ fn minimal_x86_64_elf_without_initialized_data_omits_page_padding_and_uses_4k_al
 #[test]
 fn empty_data_with_aligned_bss_preserves_alignment_padding_in_p_memsz() {
     let target = target::NativeTarget::linux_x64();
+    let page_size = elf_page_size(target.architecture);
+    let bss_alignment = usize::try_from(page_size * 2).expect("alignment fits usize");
     let mut image = FinalImage::with_capacity(
         target,
         image::FinalImageMemory {
             text: vec![0x90; 0x100],
             data: Vec::new(),
             bss_size: 64,
-            bss_alignment: 0x4000,
+            bss_alignment,
         },
         Handle::invalid(),
         0,
@@ -288,19 +290,24 @@ fn empty_data_with_aligned_bss_preserves_alignment_padding_in_p_memsz() {
     let bytes = &output.bytes;
     let field = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
     let data_header = 64 + 56;
+    let expected_data_address = 0x40_0000 + page_size;
+    let expected_bss_address = 0x40_0000 + page_size * 2;
 
     assert_eq!(bytes.len(), 0x1100);
     assert_eq!(field(data_header + 8), 0, "p_offset");
-    assert_eq!(field(data_header + 16), 0x40_2000, "p_vaddr");
+    assert_eq!(field(data_header + 16), expected_data_address, "p_vaddr");
     assert_eq!(field(data_header + 32), 0, "p_filesz");
     assert_eq!(
         field(data_header + 40),
-        0x2000 + 64,
+        (expected_bss_address - expected_data_address) + 64,
         "p_memsz must preserve (bss_address - data_address) padding"
     );
-    assert_eq!(field(data_header + 48), 0x1000, "p_align");
-    assert_eq!(output.final_image_layout.data_address, 0x40_2000);
-    assert_eq!(output.final_image_layout.bss_address, 0x40_4000);
+    assert_eq!(field(data_header + 48), page_size, "p_align");
+    assert_eq!(
+        output.final_image_layout.data_address,
+        expected_data_address
+    );
+    assert_eq!(output.final_image_layout.bss_address, expected_bss_address);
 }
 
 #[test]
