@@ -61,7 +61,10 @@ fn declared_type(source: &str) -> (String, String) {
 fn refusal(source: &str) -> (String, String) {
     let error = crate::tests::parse_error(source);
     let span = error.source_span.span;
-    (error.message, source[span.start..span.end].to_owned())
+    (
+        error.message.as_ref().to_owned(),
+        source[span.start..span.end].to_owned(),
+    )
 }
 
 #[test]

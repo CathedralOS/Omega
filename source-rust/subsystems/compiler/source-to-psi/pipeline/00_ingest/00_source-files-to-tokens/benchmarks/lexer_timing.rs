@@ -116,7 +116,7 @@ fn measure() -> Result<(), String> {
                 black_box(source.as_ref()),
                 &mut scratch,
             )
-            .map_err(|error| error.message)?;
+            .map_err(|error| error.message.to_string())?;
             checksum = checksum.wrapping_add(black_box(tokens.len()) as u64);
             black_box(tokens.kinds_raw());
             black_box(tokens.starts());
@@ -128,7 +128,7 @@ fn measure() -> Result<(), String> {
                     source.clone(),
                     &tokens,
                 )
-                .map_err(|error| error.message)?;
+                .map_err(|error| error.message.to_string())?;
                 checksum = checksum.wrapping_add(black_box(parsed.items.len()) as u64);
                 black_box(&syntax);
             }

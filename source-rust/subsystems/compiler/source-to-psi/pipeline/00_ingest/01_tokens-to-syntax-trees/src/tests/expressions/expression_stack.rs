@@ -312,7 +312,7 @@ fn two_greater_tokens_shift_only_when_they_touch() {
         let error = parse_expression_handle(&mut parsed, input)
             .err()
             .unwrap_or_else(|| panic!("`{source}` compares with nothing on the left"));
-        assert_eq!(error.message, "expected expression", "{source}");
+        assert_eq!(error.message.as_ref(), "expected expression", "{source}");
         assert_eq!(
             error.source_span.span,
             source_text::Span::new(second_greater, second_greater + 1),
@@ -739,7 +739,7 @@ fn cursor_depth_limit_preserves_context_and_refuses_at_the_token_or_source_end()
         assert_eq!(error.kind, kind);
         assert_eq!(error.source_span, span);
         assert_eq!(
-            error.message,
+            error.message.as_ref(),
             "expression or type nesting is too deep (exceeds the maximum of 1024 levels)"
         );
     }

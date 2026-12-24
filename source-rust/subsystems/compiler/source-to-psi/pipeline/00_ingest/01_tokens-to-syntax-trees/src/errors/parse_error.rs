@@ -7,9 +7,9 @@ use source_text::SourceSpan;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
     pub kind: ParseRefusalKind,
-    pub message: String,
+    pub message: std::sync::Arc<str>,
     pub source_span: SourceSpan,
-    pub(crate) location: Option<(std::path::PathBuf, source_text::SourcePosition)>, // Attached by the driver once source text and path are available.
+    pub(crate) location: Option<(std::sync::Arc<std::path::Path>, source_text::SourcePosition)>, // Attached by the driver once source text and path are available.
 }
 
 impl ParseError {
@@ -17,7 +17,7 @@ impl ParseError {
     #[inline(never)]
     pub(crate) fn with_kind(
         kind: ParseRefusalKind,
-        message: impl Into<String>,
+        message: impl Into<std::sync::Arc<str>>,
         source_span: SourceSpan,
     ) -> Self {
         Self {
@@ -30,7 +30,10 @@ impl ParseError {
 
     #[cold]
     #[inline(never)]
-    pub(crate) fn at_source_span(message: impl Into<String>, source_span: SourceSpan) -> Self {
+    pub(crate) fn at_source_span(
+        message: impl Into<std::sync::Arc<str>>,
+        source_span: SourceSpan,
+    ) -> Self {
         Self::with_kind(ParseRefusalKind::InvalidSyntax, message, source_span)
     }
 }
@@ -39,10 +42,10 @@ impl ParseError {
     /// Formats the source location captured by the stage with its error message.
     pub fn with_location(
         mut self,
-        path: std::path::PathBuf,
+        path: impl Into<std::sync::Arc<std::path::Path>>,
         position: source_text::SourcePosition,
     ) -> Self {
-        self.location = Some((path, position));
+        self.location = Some((path.into(), position));
         self
     }
 
@@ -54,7 +57,7 @@ impl ParseError {
                 Some((path, position)) => diagnostics::Diagnostic::error(
                     diagnostics::located_message(&path, position, &self.message),
                 ),
-                None => diagnostics::Diagnostic::error(self.message),
+                None => diagnostics::Diagnostic::error(self.message.as_ref()),
             };
         diagnostic.with_refusal_kind(self.kind)
     }

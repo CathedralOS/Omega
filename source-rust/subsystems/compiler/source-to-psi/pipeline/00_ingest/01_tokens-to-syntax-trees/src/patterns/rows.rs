@@ -681,7 +681,7 @@ mod tests {
         ] {
             let error = crate::tests::parse_error(source);
             assert_eq!(
-                error.message,
+                error.message.as_ref(),
                 format!("pattern binding `{name}` is introduced more than once in this arm")
             );
         }
@@ -708,7 +708,7 @@ mod tests {
         ] {
             let error = crate::tests::parse_error(source);
             assert_eq!(
-                error.message,
+                error.message.as_ref(),
                 format!(
                     "tuple destructure binding `{name}` is introduced by more than one subject; rename one binding with `as`"
                 )

@@ -494,7 +494,7 @@ mod tests {
             "machine inspect() { let { item, ignored as _, items, entry as item } = packet; }",
         );
         assert_eq!(
-            error.message,
+            error.message.as_ref(),
             "pattern binding `item` is introduced more than once in this pattern",
         );
         assert_eq!(error.source_span.span, source_text::Span::new(53, 58));

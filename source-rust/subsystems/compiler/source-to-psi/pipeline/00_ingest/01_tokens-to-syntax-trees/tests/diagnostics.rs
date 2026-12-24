@@ -327,7 +327,7 @@ fn plain_boolean_reports_storage_choices_at_the_type() {
     ] {
         assert_parse_refusal(source, ParseRefusalKind::RetiredSyntax, "bool");
         assert_eq!(
-            parse_error(source).message,
+            parse_error(source).message.as_ref(),
             "Plain `bool` is not supported. Use `bool8` for byte-sized storage or `bool1` for a single bit in a packed layout."
         );
     }

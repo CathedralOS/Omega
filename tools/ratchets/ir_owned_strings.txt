@@ -265,8 +265,6 @@
 1 source-rust/subsystems/compiler/source-to-psi/driver/preparation/package_handoff.rs
 4 source-rust/subsystems/compiler/source-to-psi/driver/side_table_pipeline/side_table_pipeline.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/stores/interface_summary_store.rs
-2 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/lexer.rs
-2 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/errors/parse_error.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts/accounting.rs
 6 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/compilation.rs
@@ -298,7 +296,6 @@
 1 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/files/parsed.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/statements/assembly.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/types/preparation.rs
-5 source-rust/subsystems/compiler/source-to-psi/source-syntax/source_syntax.rs
 3 source-rust/subsystems/compiler/source-to-psi/source_to_psi.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_effects/boundary_effects.rs
 2 source-rust/subsystems/interpreter/embedding/boundary_inputs/boundary_inputs.rs

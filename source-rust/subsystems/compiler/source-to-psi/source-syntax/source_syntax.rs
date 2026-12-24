@@ -27,7 +27,7 @@ pub struct FileImport<'source> {
     pub span: Span,
     pub package: Option<&'source str>, // Leading package qualifier when written; `None` for local file imports.
     pub alias: &'source str,
-    pub path: String, // Relative `.omg` path joined with `/` from the import components.
+    pub path: std::sync::Arc<str>, // Relative `.omg` path joined with `/` from the import components.
 }
 
 impl ParsedText<'_> {
@@ -99,7 +99,7 @@ impl ParsedText<'_> {
                 span: import.span.span,
                 alias: import.alias.as_str(syntax),
                 package: import.root.as_ref().map(|root| root.as_str(syntax)),
-                path,
+                path: std::sync::Arc::from(path),
             })
         })
     }
@@ -107,8 +107,14 @@ impl ParsedText<'_> {
 
 #[derive(Debug)]
 pub enum SourceParseError {
-    Lex { message: String, span: Span },
-    Parse { message: String, span: Span },
+    Lex {
+        message: std::sync::Arc<str>,
+        span: Span,
+    },
+    Parse {
+        message: std::sync::Arc<str>,
+        span: Span,
+    },
 }
 
 pub fn parse_text(text: &str) -> Result<ParsedText<'_>, SourceParseError> {
@@ -152,8 +158,8 @@ fn next_non_trivia(tokens: &TokenStream<'_>, mut index: usize) -> Option<usize> 
 /// Root-level `use` import discovered directly from the SIMD token stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScannedUseImport {
-    pub package: Option<String>,
-    pub path: String,
+    pub package: Option<std::sync::Arc<str>>,
+    pub path: std::sync::Arc<str>,
 }
 
 fn scan_use_imports_inner(
@@ -359,8 +365,8 @@ pub fn scan_use_imports_reusing(
     imports.clear();
     scan_use_imports_inner(text, scratch, true, |package, path| {
         imports.push(ScannedUseImport {
-            package: package.map(str::to_owned),
-            path,
+            package: package.map(std::sync::Arc::from),
+            path: std::sync::Arc::from(path),
         });
     })
 }
@@ -392,7 +398,7 @@ use trailing/local_helper.omg as helper;
         let expected: Vec<String> = parsed
             .imports()
             .filter(|import| import.package.is_none())
-            .map(|import| import.path)
+            .map(|import| import.path.as_ref().to_owned())
             .collect();
 
         let mut scratch = TokenScratch::default();
@@ -416,7 +422,7 @@ use trailing/local_helper.omg as helper;
         let expected_all: Vec<super::ScannedUseImport> = parsed
             .imports()
             .map(|import| super::ScannedUseImport {
-                package: import.package.map(str::to_owned),
+                package: import.package.map(std::sync::Arc::from),
                 path: import.path,
             })
             .collect();

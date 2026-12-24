@@ -158,7 +158,7 @@ fn render_expression(parsed: &SyntaxTrees, handle: ExpressionHandle, with_offset
 fn refusal(source: &str) -> (String, usize, usize) {
     let error = parse(source).expect_err("the parser refuses this source");
     let span = error.source_span.span;
-    (error.message, span.start, span.end)
+    (error.message.as_ref().to_owned(), span.start, span.end)
 }
 
 #[derive(Default)]
@@ -494,7 +494,11 @@ fn a_float_format_must_be_the_entire_suffix() {
         let source = format!("const V: f32 = {literal};");
         let error = parse(&source).expect_err(literal);
         assert_eq!(error.kind, parsing::ParseRefusalKind::InvalidFloatLiteral);
-        assert_eq!(error.message, "unknown float literal suffix", "{literal}");
+        assert_eq!(
+            error.message.as_ref(),
+            "unknown float literal suffix",
+            "{literal}"
+        );
         let span = error.source_span.span;
         assert_eq!(&source[span.start..span.end], literal);
     }

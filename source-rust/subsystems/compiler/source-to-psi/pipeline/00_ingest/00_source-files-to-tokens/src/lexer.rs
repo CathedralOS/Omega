@@ -786,15 +786,15 @@ const OUTSIDE_LEXICAL_PROFILE_MESSAGE: &str = "token is not valid in Omega synta
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LexError {
     pub kind: LexRefusalKind,
-    pub message: String,
+    pub message: std::sync::Arc<str>,
     pub span: Span,
-    location: Option<(std::path::PathBuf, SourcePosition)>,
+    location: Option<(std::sync::Arc<std::path::Path>, SourcePosition)>,
 }
 
 impl LexError {
     #[cold]
     #[inline(never)]
-    fn new(kind: LexRefusalKind, message: impl Into<String>, span: Span) -> Self {
+    fn new(kind: LexRefusalKind, message: impl Into<std::sync::Arc<str>>, span: Span) -> Self {
         Self {
             kind,
             message: message.into(),
@@ -816,8 +816,12 @@ impl LexError {
 
 impl LexError {
     /// Attaches source file path and line/column location for diagnostic formatting.
-    pub fn with_location(mut self, path: std::path::PathBuf, position: SourcePosition) -> Self {
-        self.location = Some((path, position));
+    pub fn with_location(
+        mut self,
+        path: impl Into<std::sync::Arc<std::path::Path>>,
+        position: SourcePosition,
+    ) -> Self {
+        self.location = Some((path.into(), position));
         self
     }
 
@@ -830,7 +834,7 @@ impl LexError {
                 Diagnostic::error(diagnostics::located_message(&path, position, &self.message))
                     .with_refusal_kind(self.kind)
             }
-            None => Diagnostic::error(self.message).with_refusal_kind(self.kind),
+            None => Diagnostic::error(self.message.as_ref()).with_refusal_kind(self.kind),
         }
     }
 }
