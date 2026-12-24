@@ -1,4 +1,5 @@
 use {omega}/language/core/memory/layout.omg;
+use {psi_layouts_geometry}/geometry.omg as geom;
 use {psi_layouts_geometry}/tagged.omg as tagged_geom;
 use tagged.omg as ft;
 
@@ -25,6 +26,70 @@ machine fixed_plan(
     size: u64
 ) -> |layout|::LayoutPlan {
     |layout|::LayoutPlan { size_fixed: size, align: 4, entry_count: count, .. }
+}
+
+machine resolve_tagged_plan_for_test(
+    plan: @|layout|::LayoutPlan,
+    common_fields: @[|ft|::SchemaFieldSpec],
+    cases: @[|ft|::SchemaCaseSpec],
+    case_payload_fields: @[|ft|::SchemaFieldSpec],
+    out_common: @mutable [|tagged_geom|::FieldRegion],
+    out_cases: @mutable [|tagged_geom|::CaseLayoutSlice],
+    out_payloads: @mutable [|tagged_geom|::FieldRegion]
+) -> |ft|::TaggedSumOutcome {
+    mutable tags: [|ft|::KeyValuePair; 16];
+    mutable offsets: [|ft|::KeyValuePair; 16];
+    mutable used_tags: [bool8; 16];
+    mutable used_offsets: [bool8; 16];
+    mutable field_order: [u64; 16];
+    mutable case_order: [u64; 16];
+    mutable live_scratch: [|tagged_geom|::ByteRange; 32];
+    mutable tag_scratch: [u64; 16];
+    transition {
+        plan.entry_count > plan.entries.length ->
+            |ft|::TaggedSumOutcome {
+                error: |ft|::FIXED_TAGGED_ERR_CAPACITY,
+                offending_key: 0u64,
+                storage: |geom|::storage_geometry(0u64, 1u64),
+                tag: |tagged_geom|::field_region(0u64, 0u64, 1u64),
+                common_count: 0u64,
+                case_count: 0u64,
+                payload_count: 0u64
+            },
+        plan.size_is_dynamic || !|geom|::is_aligned_pow2(plan.size_fixed, plan.align) ->
+            |ft|::TaggedSumOutcome {
+                error: |tagged_geom|::TAGGED_ERR_INVALID_EXTENT,
+                offending_key: 0u64,
+                storage: |geom|::storage_geometry(0u64, 1u64),
+                tag: |tagged_geom|::field_region(0u64, 0u64, 1u64),
+                common_count: 0u64,
+                case_count: 0u64,
+                payload_count: 0u64
+            },
+        _ ->
+            |ft|::resolve_tagged_sum_layout_slice(
+                |ft|::ReturnedPlanHeader {
+                    size: plan.size_fixed,
+                    align: plan.align,
+                    entry_count: plan.entry_count
+                },
+                @plan.entries[..],
+                common_fields,
+                cases,
+                case_payload_fields,
+                @mutable tags[..],
+                @mutable offsets[..],
+                @mutable used_tags[..],
+                @mutable used_offsets[..],
+                @mutable field_order[..],
+                @mutable case_order[..],
+                @mutable live_scratch[..],
+                @mutable tag_scratch[..],
+                out_common,
+                out_cases,
+                out_payloads
+            )
+    }
 }
 
 public machine test_semantic_order_restoration_and_validation()
@@ -68,7 +133,7 @@ public machine test_semantic_order_restoration_and_validation()
     mutable out_cases: [|tagged_geom|::CaseLayoutSlice; 4];
     mutable out_payloads: [|tagged_geom|::FieldRegion; 8];
 
-    let res: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout(
+    let res: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @plan,
         @common[..],
         @cases[..],
@@ -124,7 +189,7 @@ public machine test_reading_policy_shares_payload_storage_across_cases()
     mutable out_common: [|tagged_geom|::FieldRegion; 0];
     mutable out_cases: [|tagged_geom|::CaseLayoutSlice; 2];
     mutable out_payloads: [|tagged_geom|::FieldRegion; 2];
-    let result: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout(
+    let result: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @plan,
         @common[..],
         @cases[..],
@@ -186,7 +251,7 @@ public machine test_returned_policy_extent_and_active_prefix()
         ];
         mutable common: [|tagged_geom|::FieldRegion; 0];
         mutable payload: [|tagged_geom|::FieldRegion; 0];
-        |ft|::resolve_tagged_sum_layout(plan, @fields[..], @cases[..], @fields[..], @mutable common[..], @mutable result_cases[..], @mutable payload[..])
+        resolve_tagged_plan_for_test(plan, @fields[..], @cases[..], @fields[..], @mutable common[..], @mutable result_cases[..], @mutable payload[..])
     }
 }
 
@@ -206,7 +271,7 @@ public machine test_key_errors_and_tag_validation()
     // 1. Invalid tag width (12 bits, not multiple of 8).
     mutable bad_width: |layout|::LayoutPlan = fixed_plan(1, 8);
     bad_width.entries[0] = |ft|::returned_case_tag_entry(1u64, 0u64, 12u64, 0u64);
-    let r1: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout(
+    let r1: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @bad_width,
         @empty_fields[..],
         @cases[..],
@@ -221,7 +286,7 @@ public machine test_key_errors_and_tag_validation()
     mutable mismatch_loc: |layout|::LayoutPlan = fixed_plan(2, 8);
     mismatch_loc.entries[0] = |ft|::returned_case_tag_entry(1u64, 0u64, 8u64, 0u64);
     mismatch_loc.entries[1] = |ft|::returned_case_tag_entry(2u64, 1u64, 8u64, 1u64);
-    let r2: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout(
+    let r2: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @mismatch_loc,
         @empty_fields[..],
         @cases[..],
@@ -236,7 +301,7 @@ public machine test_key_errors_and_tag_validation()
     mutable dup_case: |layout|::LayoutPlan = fixed_plan(2, 8);
     dup_case.entries[0] = |ft|::returned_case_tag_entry(1u64, 0u64, 8u64, 0u64);
     dup_case.entries[1] = |ft|::returned_case_tag_entry(1u64, 0u64, 8u64, 1u64);
-    let r3: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout(
+    let r3: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @dup_case,
         @empty_fields[..],
         @cases[..],
@@ -254,7 +319,7 @@ public machine test_key_errors_and_tag_validation()
     dup_field.entries[1] = |ft|::returned_case_tag_entry(2u64, 0u64, 8u64, 1u64);
     dup_field.entries[2] = |ft|::returned_at_entry(10u64, 4u64);
     dup_field.entries[3] = |ft|::returned_at_entry(10u64, 4u64);
-    let r4: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout(
+    let r4: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @dup_field,
         @empty_fields[..],
         @cases[..],
@@ -269,7 +334,7 @@ public machine test_key_errors_and_tag_validation()
     // 5. Missing tag entirely.
     mutable no_tag: |layout|::LayoutPlan = fixed_plan(1, 8);
     no_tag.entries[0] = |ft|::returned_at_entry(10u64, 4u64);
-    let r5: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout(
+    let r5: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @no_tag,
         @empty_fields[..],
         @cases[..],
@@ -286,7 +351,7 @@ public machine test_key_errors_and_tag_validation()
     extra_tag.entries[1] = |ft|::returned_case_tag_entry(2u64, 0u64, 8u64, 1u64);
     extra_tag.entries[2] = |ft|::returned_case_tag_entry(99u64, 0u64, 8u64, 2u64);
     extra_tag.entries[3] = |ft|::returned_at_entry(10u64, 4u64);
-    let r6: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout(
+    let r6: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @extra_tag,
         @empty_fields[..],
         @cases[..],
@@ -304,7 +369,7 @@ public machine test_key_errors_and_tag_validation()
     extra_field.entries[1] = |ft|::returned_case_tag_entry(2u64, 0u64, 8u64, 1u64);
     extra_field.entries[2] = |ft|::returned_at_entry(10u64, 4u64);
     extra_field.entries[3] = |ft|::returned_at_entry(77u64, 4u64);
-    let r7: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout(
+    let r7: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @extra_field,
         @empty_fields[..],
         @cases[..],
@@ -322,7 +387,7 @@ public machine test_key_errors_and_tag_validation()
         key: 1,
         representation: |layout|::FieldPlan::Overlay { group: 1 }
     };
-    let r8: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout(
+    let r8: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @other_rep,
         @empty_fields[..],
         @cases[..],
@@ -352,7 +417,7 @@ public machine test_geometry_overlap_and_duplicate_tag_values()
     overlap_entries.entries[0] = |ft|::returned_case_tag_entry(1u64, 0u64, 8u64, 0u64);
     overlap_entries.entries[1] = |ft|::returned_case_tag_entry(2u64, 0u64, 8u64, 1u64);
     overlap_entries.entries[2] = |ft|::returned_at_entry(10u64, 0u64);
-    let r_ov: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout(
+    let r_ov: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @overlap_entries,
         @empty_fields[..],
         @cases[..],
@@ -368,7 +433,7 @@ public machine test_geometry_overlap_and_duplicate_tag_values()
     dup_wire_tag.entries[0] = |ft|::returned_case_tag_entry(1u64, 0u64, 8u64, 5u64);
     dup_wire_tag.entries[1] = |ft|::returned_case_tag_entry(2u64, 0u64, 8u64, 5u64);
     dup_wire_tag.entries[2] = |ft|::returned_at_entry(10u64, 4u64);
-    let r_dt: |ft|::TaggedSumOutcome = |ft|::resolve_tagged_sum_layout(
+    let r_dt: |ft|::TaggedSumOutcome = resolve_tagged_plan_for_test(
         @dup_wire_tag,
         @empty_fields[..],
         @cases[..],
