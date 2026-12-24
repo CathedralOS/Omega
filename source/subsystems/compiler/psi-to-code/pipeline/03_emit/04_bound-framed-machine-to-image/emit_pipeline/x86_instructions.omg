@@ -1674,7 +1674,8 @@ machine encode_x86_64_instruction(
                         slots > |bound_ir|::MAX_PARAMETERS || layout.shadow_bytes > 32 -> |text|::INVALID_OFFSET,
                         _ -> |frames|::emit_x86_adjust_rsp(text_store, true, slots * 8 + (layout.shadow_bytes as u64), returned)
                     };
-                    transition after_call > |text|::REL32_SPAN {
+                    transition after_call > |text|::REL32_SPAN || (!linux && iat_slot < slot_calls.length && (call_site_offset > 4294967295u64
+                            || import_idx > 4294967295u64)) {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1683,9 +1684,12 @@ machine encode_x86_64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            match !linux && iat_slot < slot_calls.length {
+                            match !linux && iat_slot < slot_calls.length && call_site_offset <= 4294967295u64 && import_idx <= 4294967295u64 {
                                 true -> {
-                                    slot_calls[iat_slot] = |thk|::SlotCallSite { text_offset: call_site_offset, import_index: import_idx };
+                                    slot_calls[iat_slot] = |thk|::SlotCallSite {
+                                        text_offset: call_site_offset as u32,
+                                        import_index: import_idx as u32
+                                    };
                                     workspace.slot_call_count = iat_slot + 1u64;
                                 },
                                 false -> {}

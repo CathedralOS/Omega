@@ -29,10 +29,10 @@ public data VisitNode [copy] {
 }
 
 public data DfsFrame [copy] {
-    func_idx: u64;
-    next_call: u64;
     peak: u64;
     peak_callee: u64;
+    func_idx: u32;
+    next_call: u32;
 }
 
 public data StackEntry [copy] {
@@ -227,6 +227,7 @@ public machine derive_physical_stack_demand(
     let n: u64 = functions.length;
     transition {
         expected != program_entry -> make_error(ERR_DIFFERENT_ENTRY, program_entry, expected, 0u64, program_target, requested),
+        n > 4294967295u64 || internal_calls.length > 4294967295u64 -> make_error(ERR_OVERFLOW, entry, 0u64, 0u64, program_target, requested),
         nodes.length < n || stack.length < n || peak_path_out.length < n || contributing_out.length < n ->
             make_error(ERR_BUFFER_TOO_SMALL, entry, 0u64, 0u64, program_target, requested),
         !ordered_privates(private_demands, 0u64) -> make_error(ERR_INVALID_PRIVATE_IDENTITY, entry, 0u64, 0u64, program_target, requested),
@@ -395,12 +396,12 @@ machine run_composition(
     peak_path_out: @mutable [u64],
     contributing_out: @mutable [u64]
 ) -> StackDemandResult
-    requires root < functions.length, nodes.length >= functions.length, stack.length >= functions.length, peak_path_out.length >= functions.length, contributing_out.length >= functions.length
+    requires root < functions.length, functions.length <= 4294967295u64, internal_calls.length <= 4294967295u64, nodes.length >= functions.length, stack.length >= functions.length, peak_path_out.length >= functions.length, contributing_out.length >= functions.length
     reaches none {
     nodes[root] = VisitNode { state: VISIT_ACTIVE, peak: 0u64, peak_callee: NO_CALLEE };
     stack[0] = DfsFrame {
-        func_idx: root,
-        next_call: 0u64,
+        func_idx: root as u32,
+        next_call: 0u32,
         peak: root_local_bytes,
         peak_callee: NO_CALLEE
     };
@@ -515,7 +516,9 @@ machine dfs_step(
     nodes: @mutable [VisitNode],
     stack: @mutable [DfsFrame]
 ) -> DfsOutcome
-    requires depth <= stack.length && nodes.length >= functions.length && stack.length >= functions.length
+    requires functions.length <= 4294967295u64, internal_calls.length <= 4294967295u64, depth <= stack.length
+        && nodes.length >= functions.length
+        && stack.length >= functions.length
     reaches none
     terminates by 0u128 + (rem_unvisited as u128) + (rem_unvisited as u128) + (rem_edges as u128) + (depth as u128) {
     transition depth == 0u64 {
@@ -534,7 +537,7 @@ machine dfs_step(
         false -> {
             let top_idx: u64 = depth - 1u64;
             let frame: DfsFrame = stack[top_idx];
-            transition frame.func_idx < functions.length {
+            transition (frame.func_idx as u64) < functions.length {
                 false ->
                     DfsOutcome {
                         status: ERR_ENTRY_MISSING,
@@ -548,11 +551,14 @@ machine dfs_step(
                         target_mismatch: target_mismatch
                     },
                 true -> {
-                    let func: |ps|::PhysicalStackFunction = functions[frame.func_idx];
-                    transition frame.next_call < func.call_count {
+                    let func: |ps|::PhysicalStackFunction = functions[frame.func_idx as u64];
+                    transition (frame.next_call as u64) < func.call_count {
                         true -> {
                             // Inspect next internal call edge.
-                            transition func.call_start <= internal_calls.length && frame.next_call < internal_calls.length - func.call_start {
+                            let next_call_u64: u64 = frame.next_call as u64;
+                            let call_idx: u64 = func.call_start +| next_call_u64;
+                            transition func.call_start <= internal_calls.length && next_call_u64 < internal_calls.length - func.call_start && call_idx < internal_calls.length
+                                    && frame.next_call < 4294967295u32 {
                                 false ->
                                     DfsOutcome {
                                         status: ERR_UNKNOWN_INTERNAL_TARGET,
@@ -566,7 +572,7 @@ machine dfs_step(
                                         target_mismatch: target_mismatch
                                     },
                                 true -> {
-                                    let call: |ps|::PhysicalStackCall = internal_calls[func.call_start + frame.next_call];
+                                    let call: |ps|::PhysicalStackCall = internal_calls[call_idx];
                                     let callee: u64 = find_function_index(functions, call.target);
                                     transition callee < functions.length {
                                         false ->
@@ -623,7 +629,7 @@ machine dfs_step(
                                                             };
                                                             stack[top_idx] = DfsFrame {
                                                                 func_idx: frame.func_idx,
-                                                                next_call: frame.next_call + 1u64,
+                                                                next_call: frame.next_call + 1u32,
                                                                 peak: next_peak,
                                                                 peak_callee: next_callee
                                                             };
@@ -708,8 +714,8 @@ machine dfs_step(
                                                                 true -> {
                                                                     nodes[callee] = VisitNode { state: VISIT_ACTIVE, peak: 0u64, peak_callee: NO_CALLEE };
                                                                     stack[depth] = DfsFrame {
-                                                                        func_idx: callee,
-                                                                        next_call: 0u64,
+                                                                        func_idx: callee as u32,
+                                                                        next_call: 0u32,
                                                                         peak: callee_fn.local.bytes,
                                                                         peak_callee: NO_CALLEE
                                                                     };
@@ -772,7 +778,7 @@ machine dfs_step(
                                         target_mismatch: fsum.target_mismatch
                                     },
                                 false -> {
-                                    nodes[frame.func_idx] = VisitNode {
+                                    nodes[frame.func_idx as u64] = VisitNode {
                                         state: VISIT_DONE,
                                         peak: fsum.peak,
                                         peak_callee: fsum.peak_callee

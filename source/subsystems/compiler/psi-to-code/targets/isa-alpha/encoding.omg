@@ -17,9 +17,9 @@ public data Outcome [copy] {
 // Exported or imported function symbol for relocatable Alpha package builds.
 public data AlphaPackageSymbol [copy] {
     machine_id: u64;
-    parameter_count: u64;
-    indirect_result: bool8;
     address: u64;
+    parameter_count: u8;
+    indirect_result: bool8;
 }
 
 public data PackageOutcome [copy] {
@@ -32,9 +32,9 @@ public data PackageOutcome [copy] {
 // Unresolved direct-call site emitted by `encode_package_relocatable` for
 // cross-package or multi-batch linking via `patch_package_calls`.
 public data AlphaCallPatch [copy] {
-    patch_offset: u64;
     target_machine_id: u64;
-    parameter_count: u64;
+    patch_offset: u32;
+    parameter_count: u8;
     indirect_result: bool8;
 }
 
@@ -151,8 +151,10 @@ public machine encode_package(
                             && t.length == end_address {
                         false -> PackageOutcome::Unsupported,
                         true -> {
-                            populate_exports(@t, program, exported_symbols, 0u64);
-                            PackageOutcome::Ready { length: length, symbol_count: program.function_count }
+                            match populate_exports(@t, program, exported_symbols, 0u64) {
+                                true -> PackageOutcome::Ready { length: length, symbol_count: program.function_count },
+                                false -> PackageOutcome::Unsupported
+                            }
                         }
                     }
                 }
@@ -209,11 +211,13 @@ public machine encode_package_relocatable(
                             && patch_cursor.count == expected_patches {
                         false -> RelocatablePackageOutcome::Unsupported,
                         true -> {
-                            populate_exports(@t, program, exported_symbols, 0u64);
-                            RelocatablePackageOutcome::Ready {
-                                length: length,
-                                symbol_count: program.function_count,
-                                patch_count: expected_patches
+                            match populate_exports(@t, program, exported_symbols, 0u64) {
+                                false -> RelocatablePackageOutcome::Unsupported,
+                                true -> RelocatablePackageOutcome::Ready {
+                                        length: length,
+                                        symbol_count: program.function_count,
+                                        patch_count: expected_patches
+                                    }
                             }
                         }
                     }
@@ -324,7 +328,7 @@ machine check_symbols(
             false -> {
                 let entry: AlphaPackageSymbol = rows[index];
                 transition {
-                    entry.address >= |tape|::MAX_BYTES || entry.parameter_count > |bound|::MAX_PARAMETERS -> SymbolOrder::Invalid,
+                    entry.address >= |tape|::MAX_BYTES || (entry.parameter_count as u64) > |bound|::MAX_PARAMETERS -> SymbolOrder::Invalid,
                     index == 0u64 || (prefix in SymbolOrder::Increasing && rows[index - 1u64].machine_id < entry.machine_id) ->
                         check(rows, index + 1u64, prefix),
                     find_import(@rows[..index], prefix, entry.machine_id).found -> SymbolOrder::Invalid,
@@ -370,7 +374,7 @@ machine find_import(
                 id == entry.machine_id ->
                     ResolvedCallee {
                         found: true,
-                        parameter_count: entry.parameter_count,
+                        parameter_count: entry.parameter_count as u64,
                         indirect_result: entry.indirect_result,
                         address: entry.address
                     },
@@ -397,10 +401,10 @@ machine validate_call_patches(
             let patch: AlphaCallPatch = patches[index];
             let resolved: ResolvedCallee = find_import(symbols, order, patch.target_machine_id);
             transition {
-                !resolved.found || resolved.parameter_count != patch.parameter_count || resolved.indirect_result != patch.indirect_result -> false,
-                patch.patch_offset < base_address -> false,
+                !resolved.found || resolved.parameter_count != (patch.parameter_count as u64) || resolved.indirect_result != patch.indirect_result -> false,
+                (patch.patch_offset as u64) < base_address -> false,
                 _ -> {
-                    let rel: u64 = patch.patch_offset - base_address;
+                    let rel: u64 = (patch.patch_offset as u64) - base_address;
                     transition rel > tape_length || tape_length - rel < 8u64 {
                         true -> false,
                         false -> validate_call_patches(tape_length, base_address, patches, symbols, order, index + 1u64)
@@ -442,10 +446,10 @@ machine apply_call_patches(
         false -> {
             let patch: AlphaCallPatch = patches[index];
             let resolved: ResolvedCallee = find_import(symbols, order, patch.target_machine_id);
-            transition !resolved.found || patch.patch_offset < base_address {
+            transition !resolved.found || (patch.patch_offset as u64) < base_address {
                 true -> false,
                 false -> {
-                    let rel: u64 = patch.patch_offset - base_address;
+                    let rel: u64 = (patch.patch_offset as u64) - base_address;
                     transition tape.length < 8u64 || rel > tape.length - 8u64 {
                         true -> false,
                         false -> {
@@ -507,20 +511,25 @@ machine populate_exports(
     program: @|bound|::BoundFramedMachineProgram,
     exported_symbols: @mutable [AlphaPackageSymbol],
     index: u64
-)
+) -> bool8
     requires index <= program.function_count && program.function_count <= program.functions.length && program.function_count <= exported_symbols.length
     terminates by program.function_count - index {
     transition index < program.function_count && index < t.functions.length {
-        false -> {},
+        false -> true,
         true -> {
             let func: |bound|::BoundFunctionEntry = program.functions[index];
-            exported_symbols[index] = AlphaPackageSymbol {
-                machine_id: func.machine_id,
-                parameter_count: func.parameter_count,
-                indirect_result: func.indirect_result,
-                address: t.functions[index]
-            };
-            populate_exports(t, program, exported_symbols, index + 1u64)
+            transition func.parameter_count <= 255u64 {
+                false -> false,
+                true -> {
+                    exported_symbols[index] = AlphaPackageSymbol {
+                        machine_id: func.machine_id,
+                        parameter_count: func.parameter_count as u8,
+                        indirect_result: func.indirect_result,
+                        address: t.functions[index]
+                    };
+                    populate_exports(t, program, exported_symbols, index + 1u64)
+                }
+            }
         }
     }
 }
@@ -1162,8 +1171,8 @@ machine instructions(
                     let unit: bool8 = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;
                     let invalid_pair: bool8 = op.high_result.present && (indirect || unit || (op.high_result.preg == op.destination_preg && op.high_result.spill_slot == op.destination_spill_slot));
                     let bad_callee: bool8 = match callee.found {
-                        true -> callee.parameter_count != (op.call_arg_count as u64) || callee.indirect_result != indirect,
-                        false -> !allow_unresolved || (op.call_arg_count as u64) > |bound|::MAX_PARAMETERS
+                        true -> op.call_arg_count > 255u16 || callee.parameter_count != (op.call_arg_count as u64) || callee.indirect_result != indirect,
+                        false -> !allow_unresolved || op.call_arg_count > 255u16 || (op.call_arg_count as u64) > |bound|::MAX_PARAMETERS
                     };
                     transition {
                         bad_callee || invalid_pair -> false,
@@ -1187,18 +1196,23 @@ machine instructions(
                                     |tape|::word(t, out, address);
                                     match deferred {
                                         false -> true,
-                                        true ->
-                                            record_call_patch(
-                                                t.writing,
-                                                patches,
-                                                patch_cursor,
-                                                AlphaCallPatch {
-                                                    patch_offset: patch_offset,
-                                                    target_machine_id: op.call_target_id,
-                                                    parameter_count: op.call_arg_count as u64,
-                                                    indirect_result: indirect
-                                                }
-                                            )
+                                        true -> {
+                                            match patch_offset <= 4294967295u64 && op.call_arg_count <= 255u16 {
+                                                false -> false,
+                                                true ->
+                                                    record_call_patch(
+                                                        t.writing,
+                                                        patches,
+                                                        patch_cursor,
+                                                        AlphaCallPatch {
+                                                            patch_offset: patch_offset as u32,
+                                                            target_machine_id: op.call_target_id,
+                                                            parameter_count: op.call_arg_count as u8,
+                                                            indirect_result: indirect
+                                                        }
+                                                    )
+                                            }
+                                        }
                                     }
                                 },
                                 false -> {
@@ -1218,18 +1232,23 @@ machine instructions(
                                     };
                                     let patch_ok: bool8 = match deferred {
                                         false -> true,
-                                        true ->
-                                            record_call_patch(
-                                                t.writing,
-                                                patches,
-                                                patch_cursor,
-                                                AlphaCallPatch {
-                                                    patch_offset: patch_offset,
-                                                    target_machine_id: op.call_target_id,
-                                                    parameter_count: op.call_arg_count as u64,
-                                                    indirect_result: indirect
-                                                }
-                                            )
+                                        true -> {
+                                            match patch_offset <= 4294967295u64 && op.call_arg_count <= 255u16 {
+                                                false -> false,
+                                                true ->
+                                                    record_call_patch(
+                                                        t.writing,
+                                                        patches,
+                                                        patch_cursor,
+                                                        AlphaCallPatch {
+                                                            patch_offset: patch_offset as u32,
+                                                            target_machine_id: op.call_target_id,
+                                                            parameter_count: op.call_arg_count as u8,
+                                                            indirect_result: indirect
+                                                        }
+                                                    )
+                                            }
+                                        }
                                     };
                                     match op.outgoing_bytes != 0 {
                                         true -> {

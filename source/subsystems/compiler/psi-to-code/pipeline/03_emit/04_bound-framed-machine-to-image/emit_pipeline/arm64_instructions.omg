@@ -1335,10 +1335,10 @@ machine emit_external_call(
                 _ -> {
                     let sequence: [u8; 12] = |thk|::arm64_slot_call();
                     let end: u64 = |text|::append_text_slice(@sequence[..], 12, offset, text_store);
-                    transition end <= |text|::REL32_SPAN {
+                    transition end <= |text|::REL32_SPAN && offset <= 4294967295u64 && index <= 4294967295u64 {
                         false -> |text|::INVALID_OFFSET,
                         true -> {
-                            slot_calls[slot] = |thk|::SlotCallSite { text_offset: offset, import_index: index };
+                            slot_calls[slot] = |thk|::SlotCallSite { text_offset: offset as u32, import_index: index as u32 };
                             workspace.slot_call_count = slot + 1;
                             end
                         }

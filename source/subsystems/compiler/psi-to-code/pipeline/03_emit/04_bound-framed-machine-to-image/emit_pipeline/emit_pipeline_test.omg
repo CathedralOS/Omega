@@ -7090,9 +7090,9 @@ public machine test_emit_windows_import_calls(
         require_ok(checked_word(image, 0x110) == 0x2000 && checked_word(image, 0x114) == 40);
         let iat: u64 = checked_word(image, 0x168) as u64;
         require_ok(iat > 0x2000 && iat % 8 == 0 && checked_word(image, 0x16c) == 24);
-        check_slot(image, arch, result_image.text_file_offset, state.workspace.slot_calls[0].text_offset, iat);
-        check_slot(image, arch, result_image.text_file_offset, state.workspace.slot_calls[1].text_offset, iat +| 8);
-        check_slot(image, arch, result_image.text_file_offset, state.workspace.slot_calls[256].text_offset, iat);
+        check_slot(image, arch, result_image.text_file_offset, (state.workspace.slot_calls[0].text_offset as u64), iat);
+        check_slot(image, arch, result_image.text_file_offset, (state.workspace.slot_calls[1].text_offset as u64), iat +| 8);
+        check_slot(image, arch, result_image.text_file_offset, (state.workspace.slot_calls[256].text_offset as u64), iat);
     }
 
     machine fill_calls(
@@ -7269,14 +7269,14 @@ public machine test_emit_macho_external_imports_and_refusals(
     require_ok(bufs.workspace.state.slot_call_count == 2);
     check_arm_slot(
         image,
-        arm.text_file_offset +| bufs.workspace.slot_calls[0].text_offset,
-        0x100000000u64 +| arm.text_file_offset +| bufs.workspace.slot_calls[0].text_offset,
+        arm.text_file_offset +| (bufs.workspace.slot_calls[0].text_offset as u64),
+        0x100000000u64 +| arm.text_file_offset +| (bufs.workspace.slot_calls[0].text_offset as u64),
         data
     );
     check_arm_slot(
         image,
-        arm.text_file_offset +| bufs.workspace.slot_calls[1].text_offset,
-        0x100000000u64 +| arm.text_file_offset +| bufs.workspace.slot_calls[1].text_offset,
+        arm.text_file_offset +| (bufs.workspace.slot_calls[1].text_offset as u64),
+        0x100000000u64 +| arm.text_file_offset +| (bufs.workspace.slot_calls[1].text_offset as u64),
         data + 8
     );
 

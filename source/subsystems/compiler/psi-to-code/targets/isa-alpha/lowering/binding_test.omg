@@ -411,25 +411,25 @@ machine test_alpha_link_bounds()
 machine test_alpha_link_symbol_order()
     crashes? Trap {
     let low: |enc|::AlphaPackageSymbol = |enc|::AlphaPackageSymbol { machine_id: 2, address: 41, .. };
-    let middle: |enc|::AlphaPackageSymbol = |enc|::AlphaPackageSymbol { machine_id: 101, address: 62, parameter_count: 3, .. };
+    let middle: |enc|::AlphaPackageSymbol = |enc|::AlphaPackageSymbol { machine_id: 101, address: 62, parameter_count: 3u8, .. };
     let high: |enc|::AlphaPackageSymbol = |enc|::AlphaPackageSymbol { machine_id: 4003, address: 89, indirect_result: true, .. };
     let ordered: [|enc|::AlphaPackageSymbol; 3] = [low, middle, high];
     let permuted: [|enc|::AlphaPackageSymbol; 3] = [high, low, middle];
     let repeated: [|enc|::AlphaPackageSymbol; 4] = [high, low, middle, high];
     mutable calls: [|enc|::AlphaCallPatch; 3] = [
         |enc|::AlphaCallPatch {
-            patch_offset: 100,
+            patch_offset: 100u32,
             target_machine_id: 4003,
             indirect_result: true,
             ..
         },
         |enc|::AlphaCallPatch {
-            patch_offset: 108,
+            patch_offset: 108u32,
             target_machine_id: 101,
-            parameter_count: 3,
+            parameter_count: 3u8,
             ..
         },
-        |enc|::AlphaCallPatch { patch_offset: 116, target_machine_id: 2, .. }
+        |enc|::AlphaCallPatch { patch_offset: 116u32, target_machine_id: 2, .. }
     ];
     mutable bytes: [u8; 24];
     bytes[0] = 170;

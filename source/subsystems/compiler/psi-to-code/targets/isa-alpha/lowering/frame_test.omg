@@ -8213,13 +8213,13 @@ public machine test_alpha_package_builds_and_linking()
             // Negative import validation: duplicate import ID, local collision, and arity/sret mismatch.
             let dup_imports: [|encoding|::AlphaPackageSymbol; 2] = [pkg_a_syms[0u64], pkg_a_syms[0u64]];
             require_true((|encoding|::encode_package(@app_pkg, app_base, @dup_imports[..], @mutable linked_tape[app_base..], @mutable app_syms[..]) in |encoding|::PackageOutcome::Unsupported) == true);
-            let colliding_imports: [|encoding|::AlphaPackageSymbol; 1] = [|encoding|::AlphaPackageSymbol { machine_id: 1u64, parameter_count: 0u64, indirect_result: false, address: 31u64 }];
+            let colliding_imports: [|encoding|::AlphaPackageSymbol; 1] = [|encoding|::AlphaPackageSymbol { machine_id: 1u64, parameter_count: 0u8, indirect_result: false, address: 31u64 }];
             require_true((|encoding|::encode_package(@app_pkg, app_base, @colliding_imports[..], @mutable linked_tape[app_base..], @mutable app_syms[..]) in |encoding|::PackageOutcome::Unsupported) == true);
             let bad_sret_imports: [|encoding|::AlphaPackageSymbol; 2] = [
                 pkg_a_syms[0u64],
                 |encoding|::AlphaPackageSymbol {
                     machine_id: 11u64,
-                    parameter_count: 1u64,
+                    parameter_count: 1u8,
                     indirect_result: false,
                     address: pkg_a_syms[1u64].address
                 }
@@ -8537,16 +8537,18 @@ public machine test_alpha_relocatable_forward_call_patching()
                     dup_syms[2u64].machine_id = 10u64;
                     require_true(!|encoding|::patch_package_calls(@mutable linked_tape[..total_len], 0u64, @all_patches[..total_patches], @dup_syms[..]));
                     mutable bad_arity_syms: [|encoding|::AlphaPackageSymbol; 3] = all_syms;
-                    bad_arity_syms[2u64].parameter_count = 2u64;
+                    bad_arity_syms[2u64].parameter_count = 2u8;
                     require_true(!|encoding|::patch_package_calls(@mutable linked_tape[..total_len], 0u64, @all_patches[..total_patches], @bad_arity_syms[..]));
                     mutable bad_sret_syms: [|encoding|::AlphaPackageSymbol; 3] = all_syms;
                     bad_sret_syms[2u64].indirect_result = true;
                     require_true(!|encoding|::patch_package_calls(@mutable linked_tape[..total_len], 0u64, @all_patches[..total_patches], @bad_sret_syms[..]));
                     mutable oob_patch: [|encoding|::AlphaCallPatch; 1];
+                    let oob_offset: u64 = total_len - 4u64;
+                    require_true(oob_offset <= 4294967295u64);
                     oob_patch[0u64] = |encoding|::AlphaCallPatch {
-                        patch_offset: total_len - 4u64,
+                        patch_offset: oob_offset as u32,
                         target_machine_id: 20u64,
-                        parameter_count: 1u64,
+                        parameter_count: 1u8,
                         indirect_result: false
                     };
                     require_true(!|encoding|::patch_package_calls(@mutable linked_tape[..total_len], 0u64, @oob_patch[..], @all_syms[..]));
