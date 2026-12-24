@@ -585,7 +585,22 @@ machine finish_expression_type(
                                                 false -> signature,
                                                 true -> {
                                                     let receiver: u32 = |queries|::get_expr_type(typed, value.receiver);
-                                                    |calls|::requirement_signature(resolved, receiver, callee_sym, signature, slot, typed)
+                                                    let req_sig: u32 = |calls|::requirement_signature(resolved, receiver, callee_sym, signature, slot, typed);
+                                                    match value.machine_arguments.count > 0u32 {
+                                                        true ->
+                                                            |calls|::requirement_member_signature(
+                                                                tables,
+                                                                resolved,
+                                                                callee_sym,
+                                                                value.machine_arguments,
+                                                                req_sig,
+                                                                slot,
+                                                                span_start,
+                                                                span_end,
+                                                                typed
+                                                            ),
+                                                        false -> req_sig
+                                                    }
                                                 }
                                             }
                                         }
@@ -657,11 +672,19 @@ machine finish_expression_type(
                                                         true -> |queries|::get_expr_type(typed, value.receiver),
                                                         false -> |tside|::TYPE_NONE
                                                     };
+                                                    let raw_member_args: u32 = typed.inferred_calls[slot];
+                                                    let member_args: u32 = match raw_member_args != |tside|::TYPE_NONE && |tside|::type_kind(
+                                                            @typed.pool,
+                                                            raw_member_args
+                                                        ) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_a(@typed.pool, raw_member_args) == effective_callee_sym {
+                                                        true -> raw_member_args,
+                                                        false -> |tside|::TYPE_NONE
+                                                    };
                                                     _ = |tside|::retain_boundary_application(
                                                         typed,
                                                         effective_callee_sym,
                                                         applied,
-                                                        0,
+                                                        member_args,
                                                         callee_ty,
                                                         span_start,
                                                         span_end

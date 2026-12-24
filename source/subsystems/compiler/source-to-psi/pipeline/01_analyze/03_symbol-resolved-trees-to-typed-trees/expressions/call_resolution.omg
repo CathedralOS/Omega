@@ -590,6 +590,50 @@ machine requirement_signature(
     }
 }
 
+// Instantiate a generic boundary requirement member application (e.g.
+// `WindowsFilesystemUtf8Io::utf8::<4096, 765>`) and record its applied
+// member instance in `inferred_calls[slot]` for Stage 04.
+machine requirement_member_signature(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    member: u32,
+    arguments: |rel|::PageHandleSpan,
+    signature: u32,
+    slot: u64,
+    start: u64,
+    end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let owner: u64 = member as u64;
+    transition {
+        arguments.count == 0u32 || owner == 0u64 || owner > |rside|::MAX_SYMBOLS || |tside|::boundary_signature(typed, member) == |tside|::TYPE_NONE ->
+            signature,
+        arguments.count != resolved.type_parameters[owner - 1u64].count -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, resolved.type_parameters[owner - 1u64].count, arguments.count);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            let member_instance: u32 = |type_declarations|::lower_type_or_application(tables, resolved, |rel|::PageHandle { .. }, member, arguments, typed);
+            transition {
+                !|tside|::is_ok(typed) || member_instance == |tside|::TYPE_NONE || |tside|::type_kind(@typed.pool, member_instance) != |tside|::TY_KIND_GENERIC_INSTANCE || |tside|::type_data_a(@typed.pool, member_instance) != member || |tside|::type_data_c(@typed.pool, member_instance) != arguments.count ->
+                    signature,
+                _ -> {
+                    let applied: u32 = |substitution|::instantiate(resolved, member_instance, signature, typed);
+                    let closed: u32 = close_widths(resolved, applied, typed);
+                    match |tside|::is_ok(typed) && closed != |tside|::TYPE_NONE && slot < typed.inferred_calls.length {
+                        true -> {
+                            typed.inferred_calls[slot] = member_instance;
+                            typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_INFERRED_CALLS;
+                        },
+                        false -> {}
+                    };
+                    closed
+                }
+            }
+        }
+    }
+}
+
 // Instantiate only this occurrence. A simple call without written arguments
 // resolves its callee name directly, leaving the group slot empty.
 machine direct_signature(

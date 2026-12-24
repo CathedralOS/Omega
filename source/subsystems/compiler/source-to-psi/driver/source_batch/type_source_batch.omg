@@ -13,6 +13,7 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 use driver/source_batch/resolve_source_batch.omg as resolve_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
+use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/types/types.omg as references;
@@ -729,11 +730,9 @@ machine type_signatures(
                         let id: u64 = symbol as u64;
                         match boundary && id > 0 && id <= typed.boundary_owner.length && id <= typed.boundary_crashes.length && id <= typed.callable_contracts.length {
                             true -> {
-                                let crash_mask: u8 = supported_requirement_crash_mask(
-                                    roots,
-                                    roots.signatures.items[slot],
-                                    resolved.generic_binders[id - 1].plain_types && !resolved.generic_binders[id - 1].bounded
-                                );
+                                let allow_generics: bool8 = !resolved.generic_binders[id - 1].bounded && (resolved.generic_binders[id - 1].plain_types
+                                    || const_only_type_parameters(roots, roots.signatures.items[slot].generics.type_parameters));
+                                let crash_mask: u8 = supported_requirement_crash_mask(roots, roots.signatures.items[slot], allow_generics);
                                 match crash_mask != 255u8 {
                                     true -> {
                                         |declared|::retain(source, roots, roots.signatures.items[slot], symbol, @mutable typed.boundary_types);
@@ -769,6 +768,35 @@ machine type_signatures(
     // and unconditional `Trap`/`Abort` crash clauses (verified by Stage 06 at
     // every `OP_BOUNDARY_CALL` site) are safe to admit.
     // Returns `255u8` when unsupported, otherwise the `BOUNDARY_CRASH_*` bitmask.
+    machine const_only_type_parameters(
+        roots: @|parser|::ParsedRootItems,
+        span: |rel|::PageHandleSpan
+    ) -> bool8 {
+        let first: u64 = span.start.arena_index as u64;
+        let count: u64 = span.count as u64;
+        let generation: u32 = roots.tables.text.sources[0].generation;
+        transition {
+            count == 0 -> false,
+            generation == 0 || span.start.generation != generation || first == 0 -> false,
+            first - 1 > roots.tables.generics.types.length || count > roots.tables.generics.types.length - (first - 1) -> false,
+            first - 1 >(roots.tables.generics.type_count as u64) || count >(roots.tables.generics.type_count as u64) - (first - 1) -> false,
+            _ -> scan_const_params(@roots.tables.generics.types[first - 1..first - 1 + count], 0u64)
+        }
+
+        machine scan_const_params(
+            params: @[|decl|::TypeParameter],
+            index: u64
+        ) -> bool8
+            requires index <= params.length
+            terminates by params.length - index {
+            transition {
+                index == params.length -> true,
+                params[index].kind in |decl|::TypeParameterKind::Const -> scan_const_params(params, index + 1u64),
+                _ -> false
+            }
+        }
+    }
+
     machine supported_requirement_crash_mask(
         roots: @|parser|::ParsedRootItems,
         signature: |machine_decl|::Machine,
