@@ -3495,34 +3495,48 @@ public machine spelling_equals(
     right: @[u8]
 ) -> bool8
     reaches none {
-    match left.length == right.length {
-        false -> false,
-        true -> compare_bytes(left, right, 0u64)
+    let size: u64 = left.length;
+    transition size != right.length {
+        true -> false,
+        false ->
+            match {
+                size >= 8u64 ->
+                    match |byte_obs|::load_u64_le(left, 0u64) == |byte_obs|::load_u64_le(right, 0u64) && |byte_obs|::load_u64_le(left, size - 8u64) == |byte_obs|::load_u64_le(
+                            right,
+                            size - 8u64
+                        ) {
+                        false -> false,
+                        true -> size <= 16u64 || compare_middle(left, right, 8u64, size - 8u64)
+                    },
+                size >= 4u64 ->
+                    |byte_obs|::load_u32_le(left, 0u64) == |byte_obs|::load_u32_le(right, 0u64) && |byte_obs|::load_u32_le(left, size - 4u64) == |byte_obs|::load_u32_le(
+                        right,
+                        size - 4u64
+                    ),
+                size == 0u64 -> true,
+                _ -> left[0u64] == right[0u64] && left[size - 1u64] == right[size - 1u64] && left[size / 2u64] == right[size / 2u64]
+            }
     }
 
-    machine compare_bytes(
+    machine compare_middle(
         left: @[u8],
         right: @[u8],
-        byte_index: u64
+        byte_index: u64,
+        end_index: u64
     ) -> bool8
-        requires left.length == right.length && byte_index <= left.length
+        requires left.length == right.length && end_index >= 8u64 && end_index <= left.length && byte_index <= end_index
         reaches none
-        terminates by left.length - byte_index {
+        terminates by end_index - byte_index {
         transition {
-            left.length - byte_index >= 8u64 ->
+            byte_index >= end_index -> true,
+            end_index - byte_index >= 8u64 && byte_index <= 18446744073709551607u64 ->
                 match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
-                    true -> compare_bytes(left, right, byte_index + 8u64),
+                    true -> compare_middle(left, right, byte_index + 8u64, end_index),
                     false -> false
                 },
-            left.length - byte_index >= 4u64 ->
-                match |byte_obs|::load_u32_le(left, byte_index) == |byte_obs|::load_u32_le(right, byte_index) {
-                    true -> compare_bytes(left, right, byte_index + 4u64),
-                    false -> false
-                },
-            byte_index == left.length -> true,
             _ ->
-                match left[byte_index] == right[byte_index] {
-                    true -> compare_bytes(left, right, byte_index + 1u64),
+                match |byte_obs|::load_u64_le(left, end_index - 8u64) == |byte_obs|::load_u64_le(right, end_index - 8u64) {
+                    true -> true,
                     false -> false
                 }
         }

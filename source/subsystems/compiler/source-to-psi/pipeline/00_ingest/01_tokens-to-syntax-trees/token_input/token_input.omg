@@ -145,14 +145,16 @@ public machine cursor_advance(
     cursor: ParserCursor
 ) -> ParserCursor {
     let stream_len: u64 = stream.token_len;
-    let limit: u64 = match cursor.end <= stream_len && stream_len <= |cm|::COMPACT_MAX_TOKENS {
-        true -> cursor.end,
-        false -> token_limit(stream, cursor.end)
+    let cur_end: u64 = cursor.end;
+    let cur_pos: u64 = cursor.pos;
+    let limit: u64 = match cur_end <= stream_len && stream_len <= |cm|::COMPACT_MAX_TOKENS {
+        true -> cur_end,
+        false -> token_limit(stream, cur_end)
     };
-    let next_position: u64 = match cursor.pos < limit {
+    let next_position: u64 = match cur_pos < limit {
         false -> limit,
         true -> {
-            let step_one: u64 = cursor.pos + 1u64;
+            let step_one: u64 = cur_pos + 1u64;
             match step_one < limit {
                 false -> limit,
                 true -> {
