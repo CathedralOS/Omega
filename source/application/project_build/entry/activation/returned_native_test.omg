@@ -245,3 +245,63 @@ public machine test_unpaused_native_declaration_keeps_no_execution_ticket(
     check(name != 0 && buffers.session.native.formations[0].declaration.operand.subject.name == name);
     check(buffers.session.native.formations[0].preparation == 1 && buffers.session.native.formations[0].site.operation_id == 9);
 }
+
+public machine test_ba1_10_foreign_export_table_validation(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ReturnedNativeTests::run
+    terminates?
+    crashes? Trap {
+    |returned|::clear(@mutable buffers.session.native);
+    let pool_bytes: @[u8] = "init_fn";
+    buffers.session.native.pool.bytes[0] = pool_bytes[0];
+    buffers.session.native.pool.bytes[1] = pool_bytes[1];
+    buffers.session.native.pool.bytes[2] = pool_bytes[2];
+    buffers.session.native.pool.bytes[3] = pool_bytes[3];
+    buffers.session.native.pool.bytes[4] = pool_bytes[4];
+    buffers.session.native.pool.bytes[5] = pool_bytes[5];
+    buffers.session.native.pool.bytes[6] = pool_bytes[6];
+    buffers.session.native.pool.used = 7u64;
+
+    let elf_export: |decoder|::DecodedExportLocator = |decoder|::DecodedExportLocator {
+        status: |decoder|::LOC_OK,
+        export_kind: |decoder|::EXPORT_ELF_VERSIONED,
+        ordinal: 0u16,
+        symbol: |decoder|::LocatorSpan { offset: 0u64, len: 7u64 },
+        ..
+    };
+    buffers.session.native.count = 1u64;
+    buffers.session.native.rows[0] = |returned|::Binding {
+        target: |catalog|::TARGET_LINUX_X86_64,
+        locator: |adapter|::Locator::Export { value: elf_export, end: 7u64 },
+        ..
+    };
+
+    // Negative twin: Application cannot emit non-Wasm foreign exports.
+    check(|returned|::validate_exports(@buffers.session.native, |catalog|::TARGET_LINUX_X86_64, false) == |decoder|::EXPORT_TABLE_ERR_NOT_SHARED_LIBRARY);
+    // Positive twin: SharedLibrary accepts valid ELF export on Linux.
+    check(|returned|::validate_exports(@buffers.session.native, |catalog|::TARGET_LINUX_X86_64, true) == |decoder|::EXPORT_TABLE_OK);
+    // Negative twin: ELF export rejected on PE target.
+    buffers.session.native.rows[0].target = |catalog|::TARGET_WINDOWS_X86_64;
+    check(|returned|::validate_exports(@buffers.session.native, |catalog|::TARGET_WINDOWS_X86_64, true) == |decoder|::EXPORT_TABLE_ERR_TARGET_MISMATCH);
+    // Negative twin: duplicate export symbol rejected.
+    buffers.session.native.count = 2u64;
+    buffers.session.native.rows[0].target = |catalog|::TARGET_LINUX_X86_64;
+    buffers.session.native.rows[1] = buffers.session.native.rows[0];
+    check(|returned|::validate_exports(@buffers.session.native, |catalog|::TARGET_LINUX_X86_64, true) == |decoder|::EXPORT_TABLE_ERR_DUPLICATE_SYMBOL);
+    // Positive twin: valid UTF-8 Wasm export allowed without SharedLibrary.
+    let wasm_export: |decoder|::DecodedExportLocator = |decoder|::DecodedExportLocator {
+        status: |decoder|::LOC_OK,
+        export_kind: |decoder|::EXPORT_WASM_EXPORT,
+        ordinal: 0u16,
+        symbol: |decoder|::LocatorSpan { offset: 0u64, len: 7u64 },
+        ..
+    };
+    buffers.session.native.count = 1u64;
+    buffers.session.native.rows[0] = |returned|::Binding {
+        target: |catalog|::TARGET_WASM32_WASI,
+        locator: |adapter|::Locator::Export { value: wasm_export, end: 7u64 },
+        ..
+    };
+    check(|returned|::validate_exports(@buffers.session.native, |catalog|::TARGET_WASM32_WASI, false) == |decoder|::EXPORT_TABLE_OK);
+}
