@@ -117,7 +117,7 @@ pub(crate) fn collect_shape(
                 };
                 retained.push(TerminalBuildValueField {
                     id: field.id,
-                    name: label(module, field.identity)?.to_owned(),
+                    name: Arc::from(label(module, field.identity)?),
                     shape,
                 });
             }
@@ -135,7 +135,7 @@ pub(crate) fn collect_shape(
                 .map(|case| {
                     Ok(TerminalBuildValueCase {
                         id: case.id,
-                        name: label(module, case.identity)?.to_owned(),
+                        name: Arc::from(label(module, case.identity)?),
                         fields: case
                             .fields
                             .iter()
@@ -167,7 +167,7 @@ pub(crate) fn collect_shape(
                                 };
                                 Ok(TerminalBuildValueField {
                                     id: field.id,
-                                    name: label(module, field.identity)?.to_owned(),
+                                    name: Arc::from(label(module, field.identity)?),
                                     shape,
                                 })
                             })

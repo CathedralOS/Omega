@@ -99,7 +99,7 @@ pub(super) fn declaration_query_shape(
         };
         retained.push(TerminalBuildValueField {
             id: field.id,
-            name: name.to_owned(),
+            name: Arc::from(name),
             shape: Arc::new(shape),
         });
     }

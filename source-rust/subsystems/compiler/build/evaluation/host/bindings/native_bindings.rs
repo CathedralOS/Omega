@@ -263,7 +263,7 @@ impl NativeLocatorValue for ValueRef<'_> {
                     path.push(Path::Case(selected));
                     path.push(Path::Field(field.id));
                     (
-                        field.name.as_str(),
+                        field.name.as_ref(),
                         Self {
                             shape: &field.shape,
                             values: self.values,
