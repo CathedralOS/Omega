@@ -199,19 +199,17 @@ public machine test_processor_state_and_descriptors()
     let port0: |proc|::PortEntry = |proc|::PortEntry { present: true, port: 1016u64, byte_value: 90u64 };
     let ports: [|proc|::PortEntry; 4] = [port0, empty_port, empty_port, empty_port];
 
-    let st0: |proc|::ProcessorState = |proc|::ProcessorState {
+    let st0: |proc|::ProcessorCoreState = |proc|::ProcessorCoreState {
         sysreg_present: [true, true, true, true],
         sysreg_values: [1u64, 8192u64, 32u64, 1281u64],
-        msrs: msrs,
-        ports: ports,
         supports_interrupt_control: true,
         interrupts_enabled: false,
         has_descriptor_tables: true,
         tables: base_tables
     };
-    let msr_res: |proc|::ProcessorReadResult = |proc|::read_msr(st0, 3221225600u64);
-    let port_res: |proc|::ProcessorReadResult = |proc|::read_port_input(st0, 1016u64);
-    let cr4_res: |proc|::ProcessorReadResult = |proc|::read_system_register(st0, |proc|::SYSREG_CR4);
+    let msr_res: |proc|::ProcessorReadResult = |proc|::read_msr_slice(@msrs[..], 4u64, 3221225600u64);
+    let port_res: |proc|::ProcessorReadResult = |proc|::read_port_input_slice(@ports[..], 4u64, 1016u64);
+    let cr4_res: |proc|::ProcessorReadResult = |proc|::read_core_system_register(st0, |proc|::SYSREG_CR4);
     assert_true(msr_res.status == |proc|::PROC_OK && msr_res.value == 1281u64);
     assert_true(port_res.status == |proc|::PROC_OK && port_res.value == 90u64);
     assert_true(cr4_res.status == |proc|::PROC_OK && cr4_res.value == 32u64);
@@ -220,35 +218,80 @@ public machine test_processor_state_and_descriptors()
     let data_desc: u64 = 146u64 << 40u64;
     let tss_lo: u64 = 103u64 | ((tss_addr & 65535u64) << 16u64) | (((tss_addr >> 16u64) & 255u64) << 32u64) | (137u64 << 40u64) | (((tss_addr >> 24u64) & 255u64) << 56u64);
     let tss_hi: u64 = (tss_addr >> 32u64) & 4294967295u64;
-    let gdt: |proc|::GdtMemory = |proc|::GdtMemory {
-        entries: [0u64, code_desc, data_desc, tss_lo, tss_hi, 0u64, 0u64, 0u64],
-        count: 5u64,
-        base_address: base_gdt_addr
-    };
+    mutable gdt_entries: [u64; 5] = [0u64, code_desc, data_desc, tss_lo, tss_hi];
 
-    let code_reload: |proc|::ProcessorUpdateResult = |proc|::execute_reload_segment_descriptors(st0, gdt, |proc|::RELOAD_CODE, 8u64);
-    let data_reload: |proc|::ProcessorUpdateResult = |proc|::execute_reload_segment_descriptors(code_reload.state, gdt, |proc|::RELOAD_DATA, 16u64);
-    let tss_res: |proc|::ProcessorUpdateResult = |proc|::execute_activate_task_register(data_reload.state, gdt, tss_addr, 24u64);
-    let tss_busy_reject: |proc|::ProcessorUpdateResult = |proc|::execute_activate_task_register(tss_res.state, tss_res.gdt, tss_addr, 24u64);
-    let irq_on: |proc|::ProcessorUpdateResult = |proc|::set_interrupt_flag(st0, true);
-    let irq_reject: |proc|::ProcessorUpdateResult = |proc|::execute_reload_segment_descriptors(irq_on.state, gdt, |proc|::RELOAD_CODE, 8u64);
+    let code_reload: |proc|::ProcessorSliceUpdateResult = |proc|::execute_reload_segment_descriptors_slice(
+        st0,
+        @gdt_entries[..],
+        5u64,
+        base_gdt_addr,
+        |proc|::RELOAD_CODE,
+        8u64
+    );
+    let data_reload: |proc|::ProcessorSliceUpdateResult = |proc|::execute_reload_segment_descriptors_slice(
+        code_reload.state,
+        @gdt_entries[..],
+        5u64,
+        base_gdt_addr,
+        |proc|::RELOAD_DATA,
+        16u64
+    );
+    // Out-of-u16-range task register selector (0x10018) fails closed instead of masking to 24.
+    let bad_tss_sel: |proc|::ProcessorSliceUpdateResult = |proc|::execute_activate_task_register_slice(
+        data_reload.state,
+        @mutable gdt_entries[..],
+        5u64,
+        base_gdt_addr,
+        tss_addr,
+        65560u64
+    );
+    assert_true(!bad_tss_sel.accepted);
+
+    let tss_res: |proc|::ProcessorSliceUpdateResult = |proc|::execute_activate_task_register_slice(
+        data_reload.state,
+        @mutable gdt_entries[..],
+        5u64,
+        base_gdt_addr,
+        tss_addr,
+        24u64
+    );
+    let tss_busy_reject: |proc|::ProcessorSliceUpdateResult = |proc|::execute_activate_task_register_slice(
+        tss_res.state,
+        @mutable gdt_entries[..],
+        5u64,
+        base_gdt_addr,
+        tss_addr,
+        24u64
+    );
+    let irq_on: |proc|::ProcessorSliceUpdateResult = |proc|::set_core_interrupt_flag(st0, true);
+    let irq_reject: |proc|::ProcessorSliceUpdateResult = |proc|::execute_reload_segment_descriptors_slice(
+        irq_on.state,
+        @gdt_entries[..],
+        5u64,
+        base_gdt_addr,
+        |proc|::RELOAD_CODE,
+        8u64
+    );
 
     assert_true(code_reload.status == |proc|::PROC_OK && code_reload.accepted);
     assert_true(data_reload.accepted);
     assert_true(data_reload.state.tables.fs_segment == 0u64 && data_reload.state.tables.gs_segment == 0u64);
     assert_true(data_reload.state.tables.data_segment == 16u64);
     assert_true(tss_res.accepted && tss_res.state.tables.task_register == 24u64);
-    assert_true(((tss_res.gdt.entries[3u64] >> 40u64) & 255u64) == 139u64);
+    assert_true(((gdt_entries[3u64] >> 40u64) & 255u64) == 139u64);
     assert_true(!tss_busy_reject.accepted);
     assert_true(irq_on.accepted && !irq_reject.accepted);
 
     // Unknown segment reload kind fails closed with PROC_MALFORMED instead of falling into RELOAD_DATA.
-    let bad_reload_kind: |proc|::ProcessorUpdateResult = |proc|::execute_reload_segment_descriptors(st0, gdt, 99u64, 16u64);
+    let bad_reload_kind: |proc|::ProcessorSliceUpdateResult = |proc|::execute_reload_segment_descriptors_slice(
+        st0,
+        @gdt_entries[..],
+        5u64,
+        base_gdt_addr,
+        99u64,
+        16u64
+    );
     assert_true(bad_reload_kind.status == |proc|::PROC_MALFORMED && !bad_reload_kind.accepted);
-
-    // Out-of-u16-range task register selector (0x10018) fails closed instead of masking to 24.
-    let bad_tss_sel: |proc|::ProcessorUpdateResult = |proc|::execute_activate_task_register(data_reload.state, gdt, tss_addr, 65560u64);
-    assert_true(!bad_tss_sel.accepted);
 
     // Overflow machine table deduplicates duplicate IDs and marks overflowed past capacity.
     let t_dup0: |vm|::MachineIndexTable = |vm|::register_machine(|vm|::empty_machine_table(), 50000u64, 2u64);
@@ -521,10 +564,10 @@ public machine test_unified_vm_and_processor_entrypoints()
     satisfies VmAndProcessorTests::run
     crashes? Trap {
     // processor_state: system register write/read round-trip + fail-closed out-of-range reg.
-    let st0: |proc|::ProcessorState = |entry|::empty_processor_state();
-    let st1: |proc|::ProcessorState = |entry|::write_system_register(st0, |proc|::SYSREG_CR3, 0xdeadbeefu64);
-    let rd_ok: |proc|::ProcessorReadResult = |entry|::read_system_register(st1, |proc|::SYSREG_CR3);
-    let rd_bad: |proc|::ProcessorReadResult = |entry|::read_system_register(st1, |proc|::SYSREG_COUNT);
+    let st0: |proc|::ProcessorCoreState = |entry|::empty_processor_core_state();
+    let st1: |proc|::ProcessorCoreState = |entry|::write_core_system_register(st0, |proc|::SYSREG_CR3, 0xdeadbeefu64);
+    let rd_ok: |proc|::ProcessorReadResult = |entry|::read_core_system_register(st1, |proc|::SYSREG_CR3);
+    let rd_bad: |proc|::ProcessorReadResult = |entry|::read_core_system_register(st1, |proc|::SYSREG_COUNT);
     assert_true(rd_ok.status == |proc|::PROC_OK && rd_ok.value == 0xdeadbeefu64);
     assert_true(rd_bad.status != |proc|::PROC_OK);
 

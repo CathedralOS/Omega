@@ -228,15 +228,21 @@ public machine execute_vm_scalar_step_and_edge(
                                         cr0_readback: 0u64
                                     },
                                 false -> {
-                                    mutable processor: |proc_state|::ProcessorState = |proc_state|::empty_processor_state();
+                                    mutable processor: |proc_state|::ProcessorCoreState = |proc_state|::empty_processor_core_state();
                                     processor.supports_interrupt_control = request.supports_interrupt_control;
-                                    let with_cr0: |proc_state|::ProcessorState = |proc_state|::write_system_register(
+                                    let with_cr0: |proc_state|::ProcessorCoreState = |proc_state|::write_core_system_register(
                                         processor,
                                         |proc_state|::SYSREG_CR0,
                                         request.cr0_value
                                     );
-                                    let cr0_read: |proc_state|::ProcessorReadResult = |proc_state|::read_system_register(with_cr0, |proc_state|::SYSREG_CR0);
-                                    let if_update: |proc_state|::ProcessorUpdateResult = |proc_state|::set_interrupt_flag(with_cr0, request.enable_interrupts);
+                                    let cr0_read: |proc_state|::ProcessorReadResult = |proc_state|::read_core_system_register(
+                                        with_cr0,
+                                        |proc_state|::SYSREG_CR0
+                                    );
+                                    let if_update: |proc_state|::ProcessorSliceUpdateResult = |proc_state|::set_core_interrupt_flag(
+                                        with_cr0,
+                                        request.enable_interrupts
+                                    );
                                     match cr0_read.status != |proc_state|::PROC_OK || if_update.status != |proc_state|::PROC_OK {
                                         true ->
                                             VmScalarDispatchOutcome {
