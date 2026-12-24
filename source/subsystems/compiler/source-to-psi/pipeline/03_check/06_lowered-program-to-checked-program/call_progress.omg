@@ -462,6 +462,56 @@ machine increasing_add(
     }
 }
 
+machine decreasing_upper_sub(
+    graph: @mutable CallGraph,
+    program: @|ir|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    source: Rank,
+    upper_id: u64
+) -> bool8 {
+    let slot: u64 = upper_id -| 1u64;
+    transition upper_id == 0u64 || slot >= program.insts.length || slot >= (program.inst_count as u64) || slot >= verdict.exact_arithmetic_proved.length
+            || !verdict.exact_arithmetic_proved[slot] {
+        true -> false,
+        false -> {
+            let inst: |ir|::LoweredInst = program.insts[slot];
+            let left_prod: u64 = immutable_producer(graph, program, inst.arg_a as u64);
+            let right_id: u64 = inst.arg_b as u64;
+            let positive_step: bool8 = (right_id > 0u64 && right_id <= program.insts.length && program.insts[right_id - 1u64].op == |ir|::OP_CONST_UINT
+                && program.insts[right_id - 1u64].type_id == source.carrier && program.insts[right_id - 1u64].imm_u64 >= 1u64) || (right_id > 0u64
+                && right_id <= verdict.ranges.length && verdict.ranges[right_id - 1u64].known && verdict.ranges[right_id - 1u64].minimum >= 1i128);
+            inst.op == |ir|::OP_SUB && inst.imm_u64 == 0u64 && inst.type_id == source.carrier && left_prod > 0u64 && left_prod <= program.insts.length
+                && reads_upper(program.insts[left_prod - 1u64], source) && positive_step
+        }
+    }
+}
+
+machine non_increasing_from_rank(
+    graph: @mutable CallGraph,
+    program: @|ir|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    source: Rank,
+    value_id: u64,
+    depth: u64
+) -> bool8
+    terminates by depth {
+    let prod: u64 = immutable_producer(graph, program, value_id);
+    let slot: u64 = prod -| 1u64;
+    transition prod == 0u64 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
+        true -> false,
+        false -> {
+            let inst: |ir|::LoweredInst = program.insts[slot];
+            transition {
+                reads_rank(inst, source) -> true,
+                depth == 0u64 -> false,
+                inst.op == |ir|::OP_SUB && inst.type_id == source.carrier && (inst.imm_u64 == 2u64 || (inst.imm_u64 == 0u64 && slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot])) ->
+                    non_increasing_from_rank(graph, program, verdict, source, inst.arg_a as u64, depth - 1u64),
+                _ -> false
+            }
+        }
+    }
+}
+
 machine compare_affine_difference(
     graph: @mutable CallGraph,
     program: @|ir|::LoweredProgram,
@@ -498,16 +548,12 @@ machine compare_affine_difference(
                     let value: |ir|::LoweredInst = program.insts[cursor_slot];
                     transition {
                         !upper_matches ->
-                            match !fixed && source.positive_distance && source.offset >= target.offset && reads_rank(value, source) && is_midpoint_of_rank(
-                                    graph,
-                                    program,
-                                    verdict,
-                                    source,
-                                    upper_id,
-                                    false
-                                ) {
-                                true -> Comparison::Decreasing,
-                                false -> Comparison::Unknown
+                            match {
+                                !fixed && source.positive_distance && source.offset >= target.offset && reads_rank(value, source) && is_midpoint_of_rank(graph, program, verdict, source, upper_id, false) ->
+                                    Comparison::Decreasing,
+                                !fixed && (!source.bounded_distance || source.positive_distance) && source.offset >= target.offset && reads_rank(value, source) && decreasing_upper_sub(graph, program, verdict, source, upper_id) ->
+                                    Comparison::Decreasing,
+                                _ -> Comparison::Unknown
                             },
                         reads_rank(value, source) ->
                             match {
@@ -613,7 +659,7 @@ machine compare(
                             Comparison::Decreasing,
                         value.op != |ir|::OP_SUB || value.imm_u64 > 3 || value.type_id != source.carrier || left == 0 || left > program.insts.length || right == 0 || right > program.insts.length ->
                             Comparison::Unknown,
-                        !reads_rank(program.insts[left - 1], source) -> Comparison::Unknown,
+                        !non_increasing_from_rank(graph, program, verdict, source, left, 4u64) -> Comparison::Unknown,
                         _ -> {
                             let step: |ir|::LoweredInst = program.insts[right - 1];
                             let positive_exact: bool8 = step.type_id == source.carrier && value.imm_u64 == 0 && slot < verdict.exact_arithmetic_proved.length
