@@ -757,7 +757,7 @@ public machine finish_application<'input>(
     work: @|children|::Workspace,
     plan: @mutable |planner|::ValidatedBuildPlan
 ) -> Status {
-    finish(result, issuer, host, work, plan, true)
+    finish(result, issuer, host, work, plan, true, false)
 }
 
 // Registered tests can use ordinary package imports. Unlike an Application,
@@ -770,7 +770,24 @@ public machine finish_test_package(
     plan: @mutable |planner|::ValidatedBuildPlan
 ) -> Status {
     let status: Status = match |paths|::canonical_host_root(directory) {
-        true -> finish(result, Issuer::Local { directory: directory }, host, work, plan, false),
+        true -> finish(result, Issuer::Local { directory: directory }, host, work, plan, false, false),
+        false -> Status::Invalid
+    };
+    result.status = status;
+    status
+}
+
+// Standalone `--check` of a Package product validates its dependency closure
+// including service reach ceilings, providers, and native requests.
+public machine finish_checked_package(
+    result: @mutable Closure,
+    directory: @[u8],
+    host: @|requests|::Host,
+    work: @|children|::Workspace,
+    plan: @mutable |planner|::ValidatedBuildPlan
+) -> Status {
+    let status: Status = match |paths|::canonical_host_root(directory) {
+        true -> finish(result, Issuer::Local { directory: directory }, host, work, plan, false, true),
         false -> Status::Invalid
     };
     result.status = status;
@@ -783,7 +800,8 @@ machine finish<'input>(
     host: @|requests|::Host,
     work: @|children|::Workspace,
     plan: @mutable |planner|::ValidatedBuildPlan,
-    application: bool8
+    application: bool8,
+    allow_package_requests: bool8
 ) -> Status {
     let kind: u8 = match application {
         true -> |planner|::PRODUCT_KIND_APPLICATION,
@@ -811,8 +829,9 @@ machine finish<'input>(
                 }
             };
             let status: Status = match {
-                !application && (result.requires_admission || result.has_service_or_unsafe_requests || result.ceilings.count != 0 || result.child_providers != 0 || result.child_natives != 0) ->
+                !application && !allow_package_requests && (result.requires_admission || result.has_service_or_unsafe_requests || result.ceilings.count != 0 || result.child_providers != 0 || result.child_natives != 0) ->
                     Status::Invalid,
+                !application && allow_package_requests && result.requires_admission -> Status::Invalid,
                 _ -> validate(result, role)
             };
             match status {
