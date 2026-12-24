@@ -41,15 +41,6 @@ public machine payload_contracts_intersect_scalar_observations(
     |predicates|::intersect_scalar_observations(retained, ret_len, incoming)
 }
 
-public machine payload_contracts_expand_scalar_expression_limits(
-    nodes: @[|predicates|::ExprExpandNode],
-    root_idx: u64,
-    max_depth: u64,
-    max_nodes: u64
-) -> bool8 {
-    |predicates|::expand_scalar_expression_limits(nodes, root_idx, max_depth, max_nodes)
-}
-
 public machine payload_contracts_expand_scalar_expression_limits_with_scratch(
     nodes: @[|predicates|::ExprExpandNode],
     root_idx: u64,

@@ -66,20 +66,59 @@ public machine membership_presentation_leaf_and_parent_chain_test()
         req_len: 1u64
     };
 
+    mutable pending: [|mp|::TheoryFrame; 8];
+    mutable marks: [u8; 8];
+
     // Leaf fast-path: D1 -> D3.
-    let r_leaf: |mp|::PresentDomainResult = |mp|::present_domain_for_carrier(@domains[..], 4u64, @reqs[..], 1u32, 2u32, true);
+    let r_leaf: |mp|::PresentDomainResult = |mp|::present_domain_for_carrier_with_scratch(
+        @domains[..],
+        4u64,
+        @reqs[..],
+        1u32,
+        2u32,
+        true,
+        @mutable pending[..],
+        @mutable marks[..]
+    );
     expect(r_leaf.status == |mp|::MP_OK && r_leaf.domain_id == 3u32);
 
     // Parent-chain DFS: D2 -> D4.
-    let r_chain: |mp|::PresentDomainResult = |mp|::present_domain_for_carrier(@domains[..], 4u64, @reqs[..], 2u32, 2u32, true);
+    let r_chain: |mp|::PresentDomainResult = |mp|::present_domain_for_carrier_with_scratch(
+        @domains[..],
+        4u64,
+        @reqs[..],
+        2u32,
+        2u32,
+        true,
+        @mutable pending[..],
+        @mutable marks[..]
+    );
     expect(r_chain.status == |mp|::MP_OK && r_chain.domain_id == 4u32);
 
     // Same carrier identity fast-path.
-    let r_same: |mp|::PresentDomainResult = |mp|::present_domain_for_carrier(@domains[..], 4u64, @reqs[..], 2u32, 1u32, false);
+    let r_same: |mp|::PresentDomainResult = |mp|::present_domain_for_carrier_with_scratch(
+        @domains[..],
+        4u64,
+        @reqs[..],
+        2u32,
+        1u32,
+        false,
+        @mutable pending[..],
+        @mutable marks[..]
+    );
     expect(r_same.status == |mp|::MP_OK && r_same.domain_id == 2u32);
 
     // Changed carrier presentation rejected.
-    let r_chg: |mp|::PresentDomainResult = |mp|::present_domain_for_carrier(@domains[..], 4u64, @reqs[..], 2u32, 2u32, false);
+    let r_chg: |mp|::PresentDomainResult = |mp|::present_domain_for_carrier_with_scratch(
+        @domains[..],
+        4u64,
+        @reqs[..],
+        2u32,
+        2u32,
+        false,
+        @mutable pending[..],
+        @mutable marks[..]
+    );
     expect(r_chg.status == |mp|::MP_ERR_CARRIER_CHANGED);
 }
 
@@ -109,7 +148,9 @@ public machine membership_presentation_cycle_and_ambiguity_rejection_test()
         req_start: 1u64,
         req_len: 1u64
     };
-    expect(!|mp|::same_presented_theory(@cyc[..], 2u64, @reqs[..], 0u64, 1u64));
+    mutable pending: [|mp|::TheoryFrame; 8];
+    mutable marks: [u8; 8];
+    expect(!|mp|::same_presented_theory_with_scratch(@cyc[..], 2u64, @reqs[..], 0u64, 1u64, @mutable pending[..], @mutable marks[..]));
 
     // Theory digest mismatch rejected.
     cyc[0u64] = |mp|::DomainDeclRow {
@@ -130,7 +171,7 @@ public machine membership_presentation_cycle_and_ambiguity_rejection_test()
         req_start: 0u64,
         req_len: 0u64
     };
-    expect(|mp|::present_domain_for_carrier(@cyc[..], 2u64, @reqs[..], 1u32, 2u32, true).status == |mp|::MP_ERR_NO_DEST_THEORY);
+    expect(|mp|::present_domain_for_carrier_with_scratch(@cyc[..], 2u64, @reqs[..], 1u32, 2u32, true, @mutable pending[..], @mutable marks[..]).status == |mp|::MP_ERR_NO_DEST_THEORY);
 
     // Out-of-bounds req_start with req_len == 0 rejected.
     cyc[0u64] = |mp|::DomainDeclRow {
@@ -151,7 +192,7 @@ public machine membership_presentation_cycle_and_ambiguity_rejection_test()
         req_start: 0u64,
         req_len: 0u64
     };
-    expect(!|mp|::same_presented_theory(@cyc[..], 2u64, @reqs[..], 0u64, 1u64));
+    expect(!|mp|::same_presented_theory_with_scratch(@cyc[..], 2u64, @reqs[..], 0u64, 1u64, @mutable pending[..], @mutable marks[..]));
 
     // Duplicate domain_id rejected as ambiguous source.
     cyc[0u64] = |mp|::DomainDeclRow {
@@ -172,8 +213,8 @@ public machine membership_presentation_cycle_and_ambiguity_rejection_test()
         req_start: 0u64,
         req_len: 0u64
     };
-    expect(|mp|::present_domain_for_carrier(@cyc[..], 2u64, @reqs[..], 7u32, 2u32, true).status == |mp|::MP_ERR_AMBIGUOUS_SOURCE);
-    expect(!|mp|::same_presented_theory(@cyc[..], 2u64, @reqs[..], 0u64, 1u64));
+    expect(|mp|::present_domain_for_carrier_with_scratch(@cyc[..], 2u64, @reqs[..], 7u32, 2u32, true, @mutable pending[..], @mutable marks[..]).status == |mp|::MP_ERR_AMBIGUOUS_SOURCE);
+    expect(!|mp|::same_presented_theory_with_scratch(@cyc[..], 2u64, @reqs[..], 0u64, 1u64, @mutable pending[..], @mutable marks[..]));
 }
 
 public machine byte_carriers_layout_width_and_bounds_test()
@@ -388,8 +429,7 @@ public machine membership_presentation_unbounded_scratch_past_64_test()
     mutable marks: [u8; 160];
     dirty_marks_step(@mutable marks[..], 0u64);
 
-    // 80-deep parent chain (160 total domains) exceeds the legacy 64-entry fixed arrays.
-    expect(!|ep|::same_presented_theory(@domains[..], 160u64, @reqs[..], 79u64, 159u64));
+    // 80-deep parent chain (160 total domains) exceeds the old 64-entry fixed arrays.
     expect(|ep|::same_presented_theory_with_scratch(@domains[..], 160u64, @reqs[..], 79u64, 159u64, @mutable pending[..], @mutable marks[..]));
 
     // Reuse the same dirty scratch buffers for full carrier presentation past 64 domains.

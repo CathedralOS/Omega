@@ -391,14 +391,3 @@ public machine expand_scalar_expression_limits_with_scratch(
         }
     }
 }
-
-// Mirrors `scalar_payload_expression` bounded denotation expansion.
-public machine expand_scalar_expression_limits(
-    nodes: @[ExprExpandNode],
-    root_idx: u64,
-    max_depth: u64,
-    max_nodes: u64
-) -> bool8 {
-    mutable stack: [ExpandFrame; 65];
-    expand_scalar_expression_limits_with_scratch(nodes, root_idx, max_depth, max_nodes, @mutable stack[..])
-}

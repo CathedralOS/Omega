@@ -794,16 +794,3 @@ public machine select_element_memberships_with_epoch_marks(
         }
     }
 }
-
-public machine select_element_memberships(
-    carrier_shape: u8,
-    actual_element: u64,
-    requested_element: u64,
-    array_length: u64,
-    projected: @[ProjectedQualRow],
-    out: @mutable [u64]
-) -> IncomingSelectResult
-    ensures result.qual_count <= out.length {
-    mutable marks: [u32; 4096];
-    select_element_memberships_with_epoch_marks(carrier_shape, actual_element, requested_element, array_length, projected, out, @mutable marks[..])
-}
