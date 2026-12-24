@@ -1,0 +1,919 @@
+// Low-level worklist, refusal, name-interning, symbol-insertion, and body-demand
+// primitives for Stage 02 syntax resolution (`resolve_syntax.omg`).
+
+use build_prelude.omg;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use declaration_lookup.omg as declarations;
+use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/intrinsics/builtin_function.omg as functions;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {stage02_declared_types}/declared_types.omg as decl_types;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+
+public const MAX_NAME_BYTES: u64 = |rside|::MAX_NAME_BYTES;
+
+public const MAX_NAMES: u64 = |rside|::MAX_NAMES;
+
+public const MAX_SYMBOLS: u64 = |rside|::MAX_SYMBOLS;
+
+public const MAX_TYPE_SYMS: u64 = |rside|::MAX_TYPE_SYMS;
+
+public const MAX_EXPR_SYMS: u64 = |rside|::MAX_EXPR_SYMS;
+
+public const MAX_WALK_DEPTH: u64 = |rside|::MAX_WALK_DEPTH;
+
+public const WORKLIST_CAP: u64 = 256u64;
+
+// One walk can cross the syntax pages. The stack separately
+// limits the number of pending siblings.
+public const WORKLIST_FUEL: u64 = MAX_TYPE_SYMS + MAX_EXPR_SYMS + |exprs|::STATIC_ARGUMENT_CAPACITY + |flow|::STATEMENT_CAPACITY;
+
+public const SYMBOL_NONE: u32 = |rside|::SYMBOL_NONE;
+
+public const ROOT_SYMBOL: u32 = |rside|::ROOT_SYMBOL;
+
+public const KIND_TYPE_ALIAS: u8 = |rside|::KIND_TYPE_ALIAS;
+
+public const KIND_CONSTANT: u8 = |rside|::KIND_CONSTANT;
+
+public const KIND_CAPABILITY: u8 = |rside|::KIND_CAPABILITY;
+
+public const KIND_GENERIC_PARAM: u8 = |rside|::KIND_GENERIC_PARAM;
+
+public const KIND_PARAMETER: u8 = |rside|::KIND_PARAMETER;
+
+public const KIND_LOCAL: u8 = |rside|::KIND_LOCAL;
+
+public const KIND_VARIANT: u8 = |rside|::KIND_VARIANT;
+
+public const KIND_FIELD: u8 = |rside|::KIND_FIELD;
+
+public const KIND_LIFETIME_PARAM: u8 = |rside|::KIND_LIFETIME_PARAM;
+
+public const KIND_BLOCK_SCOPE: u8 = |rside|::KIND_BLOCK_SCOPE;
+
+public const KIND_SIGNATURE_SCOPE: u8 = |rside|::KIND_SIGNATURE_SCOPE;
+
+public const NS_TYPE: u32 = |rside|::NS_TYPE;
+
+public const NS_VALUE: u32 = |rside|::NS_VALUE;
+
+public const NS_DOMAIN: u32 = |rside|::NS_DOMAIN;
+
+public const REFUSAL_NONE: u8 = |rside|::REFUSAL_NONE;
+
+public const REFUSAL_DUPLICATE_DECLARATION: u8 = |rside|::REFUSAL_DUPLICATE_DECLARATION;
+
+public const REFUSAL_UNDECLARED_TYPE: u8 = |rside|::REFUSAL_UNDECLARED_TYPE;
+
+public const REFUSAL_UNDECLARED_IDENTIFIER: u8 = |rside|::REFUSAL_UNDECLARED_IDENTIFIER;
+
+public const REFUSAL_AMBIGUOUS_NAME: u8 = |rside|::REFUSAL_AMBIGUOUS_NAME;
+
+public const REFUSAL_CAPACITY: u8 = |rside|::REFUSAL_CAPACITY;
+
+public const REFUSAL_INVALID_HANDLE: u8 = |rside|::REFUSAL_INVALID_HANDLE;
+
+public const REFUSAL_DEPTH_LIMIT: u8 = |rside|::REFUSAL_DEPTH_LIMIT;
+
+public const REFUSAL_BINDING_NAME_CONFLICT: u8 = |rside|::REFUSAL_BINDING_NAME_CONFLICT;
+
+public const REFUSAL_DUPLICATE_PARAMETER: u8 = |rside|::REFUSAL_DUPLICATE_PARAMETER;
+
+public const REFUSAL_AMBIGUOUS_MEMBERSHIP: u8 = |rside|::REFUSAL_AMBIGUOUS_MEMBERSHIP;
+
+public const REFUSAL_DUPLICATE_MEMBER: u8 = |rside|::REFUSAL_DUPLICATE_MEMBER;
+
+// Worklist item kinds for flat iterative traversal.
+public const WORK_EXPR: u8 = 1u8;
+
+public const WORK_STMT: u8 = 2u8;
+
+public const WORK_TYPE: u8 = 3u8;
+
+public const WORK_BIND_LOCAL: u8 = 4u8;
+
+public const WORK_MATCH_ARM: u8 = 5u8;
+
+public const WORK_DISPATCH_ARM: u8 = 6u8;
+
+public const WORK_STATIC_TYPE: u8 = 7u8;
+
+public const WORK_PATTERN_HEAD: u8 = 8u8;
+
+public const WORK_BLOCK_STMT: u8 = 9u8;
+
+public const WORK_STATIC_ARGUMENT: u8 = 10u8;
+
+public const WORK_SHARED_REFEREE: u8 = 11u8;
+
+public const WORK_CALLEE: u8 = 12u8;
+
+public const WORK_CONST_ARG: u8 = 13u8;
+
+public const WORK_WITNESS_SLOT: u8 = 14u8;
+
+public const WORK_VALUE_PATTERN: u8 = 15u8;
+
+public const WORK_PROVIDER_ARGUMENTS: u8 = 16u8;
+
+public data NamePool = |rside|::NamePool;
+
+public data ResolveRefusal = |rside|::ResolveRefusal;
+
+public data ResolvedSyntaxSideTable = |rside|::ResolvedSyntaxSideTable;
+
+public data WorkItem [copy] {
+    kind: u8;
+    handle: |rel|::PageHandle;
+    scope_symbol: u32;
+    // The next sibling in the expression handle page, if any.
+    next: u32;
+    remaining: u32;
+}
+
+public data WorkStack {
+    in_contract: bool8;
+    postcondition_owner: u32;
+    deferred_guarantee: bool8;
+    lexicographic: bool8;
+    items: [WorkItem; WORKLIST_CAP];
+    len: u64;
+}
+
+public data MachineWorkItem [copy] {
+    parent_symbol: u32;
+    machine_slot: u32;
+    machine_sym: u32;
+}
+
+public data MachineWorkStack {
+    items: [MachineWorkItem; WORKLIST_CAP];
+    len: u64;
+}
+
+public machine is_ok(
+    resolved: @ResolvedSyntaxSideTable
+) -> bool8 {
+    |rside|::is_ok(resolved)
+}
+
+public machine record_refusal(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    kind: u8,
+    span_start: u64,
+    span_end: u64,
+    existing_symbol: u32,
+    related_symbol: u32
+) {
+    |rside|::record_refusal(resolved, kind, span_start, span_end, existing_symbol, related_symbol);
+}
+
+public machine push_work(
+    stack: @mutable WorkStack,
+    kind: u8,
+    handle: |rel|::PageHandle,
+    scope_symbol: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    transition handle.arena_index == 0u32 || !is_ok(resolved) {
+        true -> {},
+        false -> {
+            let slot: u64 = stack.len;
+            transition slot < WORKLIST_CAP {
+                true -> {
+                    stack.items[slot] = WorkItem { kind: kind, handle: handle, scope_symbol: scope_symbol, .. };
+                    stack.len = slot + 1u64;
+                },
+                false -> record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+            }
+        }
+    }
+}
+
+public machine push_machine_work(
+    stack: @mutable MachineWorkStack,
+    parent_symbol: u32,
+    machine_slot: u32,
+    machine_sym: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    transition is_ok(resolved) {
+        false -> {},
+        true -> {
+            let slot: u64 = stack.len;
+            transition slot < WORKLIST_CAP {
+                true -> {
+                    stack.items[slot] = MachineWorkItem {
+                        parent_symbol: parent_symbol,
+                        machine_slot: machine_slot,
+                        machine_sym: machine_sym
+                    };
+                    stack.len = slot + 1u64;
+                },
+                false -> record_refusal(resolved, REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+            }
+        }
+    }
+}
+
+public machine lookup_name_id(
+    pool: @NamePool,
+    text: @[u8]
+) -> u32 {
+    |rside|::lookup_name_id(pool, text)
+}
+
+public machine intern_name(
+    pool: @mutable NamePool,
+    text: @[u8]
+) -> u32 {
+    |rside|::intern_name(pool, text)
+}
+
+public machine intern_identifier(
+    source: @[u8],
+    owned_arena: @|ids|::IdentifierTextArena,
+    identifier: |ids|::Identifier,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    |declarations|::identifier_name(source, owned_arena, identifier, true, resolved)
+}
+
+// declarations/builtin_type_names.rs. A type declaration competes with
+// builtin spellings even when no use on this page requested the carrier.
+// Value binders and file aliases still use ordinary identifier interning.
+public machine intern_type_binder(
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    identifier: |ids|::Identifier,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let name: u32 = intern_identifier(source, arena, identifier, resolved);
+    transition name > 0 && (name as u64) <= |rside|::MAX_NAMES {
+        false -> 0,
+        true -> {
+            let slot: u64 = (name - 1) as u64;
+            let start: u64 = resolved.names.starts[slot] as u64;
+            let end: u64 = start + (resolved.names.lengths[slot] as u64);
+            let span: |rel|::SyntaxSpan = identifier.source_span.span;
+            transition {
+                start >= end || end > resolved.names.bytes.length -> {
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0);
+                    0
+                },
+                |builtin|::atom_is_builtin_type_spelling(@resolved.names.bytes[start..end]) -> {
+                    record_refusal(resolved, REFUSAL_BINDING_NAME_CONFLICT, span.start as u64, span.end as u64, 0, 0);
+                    0
+                },
+                _ -> name
+            }
+        }
+    }
+}
+
+public machine find_direct_child_in_namespace(
+    resolved: @ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    name_id: u32,
+    namespace_mask: u32
+) -> u32 {
+    |rside|::find_direct_child_in_namespace(resolved, parent_symbol, name_id, namespace_mask)
+}
+
+public machine lookup_lexical(
+    resolved: @ResolvedSyntaxSideTable,
+    scope_symbol: u32,
+    name_id: u32,
+    namespace_mask: u32
+) -> u32 {
+    |rside|::lookup_lexical(resolved, scope_symbol, name_id, namespace_mask)
+}
+
+public machine insert_symbol_raw(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    kind: u8,
+    parent_symbol: u32,
+    name_id: u32,
+    is_public: bool8,
+    decl_index: u32,
+    span_start: u64,
+    span_end: u64
+) -> u32 {
+    |rside|::insert_symbol_raw(resolved, kind, parent_symbol, name_id, is_public, decl_index, span_start, span_end)
+}
+
+// A named opening introduces a type in this scope. It has no declaration
+// row in the package's generic parameter span.
+public machine bind_opened_witness(
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    name: |ids|::Identifier,
+    scope: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let name_id: u32 = intern_type_binder(source, arena, name, resolved);
+    transition name_id == 0 || !is_ok(resolved) {
+        true -> SYMBOL_NONE,
+        false -> {
+            let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, scope, name_id, KIND_GENERIC_PARAM);
+            let span: |rel|::SyntaxSpan = name.source_span.span;
+            transition prior == SYMBOL_NONE {
+                true -> insert_symbol_raw(resolved, KIND_GENERIC_PARAM, scope, name_id, false, |rside|::NO_ROOT_DECLARATION, span.start as u64, span.end as u64),
+                false -> {
+                    record_refusal(resolved, REFUSAL_BINDING_NAME_CONFLICT, span.start as u64, span.end as u64, prior, SYMBOL_NONE);
+                    SYMBOL_NONE
+                }
+            }
+        }
+    }
+}
+
+public machine bind_runtime_name(
+    source: @[u8],
+    owned: @|ids|::IdentifierTextArena,
+    name: |ids|::Identifier,
+    kind: u8,
+    scope: u32,
+    index: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let name_id: u32 = intern_identifier(source, owned, name, resolved);
+    transition name_id != 0u32 && is_ok(resolved) {
+        true -> {
+            let prior: u32 = |rside|::live_binding(resolved, scope, name_id);
+            let span: |rel|::SyntaxSpan = name.source_span.span;
+            transition prior == SYMBOL_NONE {
+                true -> {
+                    _ = insert_symbol_raw(resolved, kind, scope, name_id, false, index, span.start as u64, span.end as u64);
+                },
+                false -> {
+                    let reason: u8 = match kind == KIND_PARAMETER {
+                        true -> REFUSAL_DUPLICATE_PARAMETER,
+                        false -> REFUSAL_BINDING_NAME_CONFLICT
+                    };
+                    record_refusal(resolved, reason, span.start as u64, span.end as u64, prior, SYMBOL_NONE)
+                }
+            }
+        },
+        false -> {}
+    }
+}
+
+const REDECLARABLE_CORE_TYPES: u64 = 2;
+
+// A standalone file shares the root with the implicit core names.
+// Its own data declaration wins there, just as it does inside a
+// source module. Keep one binding for both direct and lexical lookup.
+//
+// Rebinding rebuilds the symbol index, which few files need. Machines with a
+// loop are never inlined, so the walk over the core names also keeps that
+// path out of insert_unique_symbol.
+machine redeclare_core_type(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    kind: u8,
+    name_id: u32,
+    is_public: bool8,
+    decl_index: u32,
+    span_start: u64,
+    span_end: u64,
+    existing: u32,
+    candidate: u64
+) -> u32
+    requires candidate <= REDECLARABLE_CORE_TYPES
+    terminates by REDECLARABLE_CORE_TYPES - candidate {
+    transition candidate < REDECLARABLE_CORE_TYPES {
+        false -> {
+            record_refusal(resolved, REFUSAL_DUPLICATE_DECLARATION, span_start, span_end, existing, SYMBOL_NONE);
+            SYMBOL_NONE
+        },
+        true -> {
+            let core_name: @[u8] = match candidate == 0 {
+                true -> "Never",
+                false -> "Unit"
+            };
+            transition |rside|::name_equals(@resolved.names, name_id, core_name) {
+                true -> {
+                    |rside|::rebind_symbol_kind_and_decl(resolved, (existing as u64) -| 1, kind, is_public, decl_index);
+                    existing
+                },
+                false -> redeclare_core_type(resolved, kind, name_id, is_public, decl_index, span_start, span_end, existing, candidate + 1)
+            }
+        }
+    }
+}
+
+public machine insert_unique_symbol(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    kind: u8,
+    parent_symbol: u32,
+    name_id: u32,
+    namespace_mask: u32,
+    is_public: bool8,
+    decl_index: u32,
+    span_start: u64,
+    span_end: u64
+) -> u32 {
+    let duplicate: u32 = find_direct_child_in_namespace(resolved, parent_symbol, name_id, namespace_mask);
+    let slot: u64 = (duplicate as u64) -| 1;
+    transition {
+        duplicate == SYMBOL_NONE -> insert_symbol_raw(resolved, kind, parent_symbol, name_id, is_public, decl_index, span_start, span_end),
+        parent_symbol == ROOT_SYMBOL && kind == |rside|::KIND_DATA && slot < |rside|::MAX_SYMBOLS && resolved.symbol_kind[slot] == |rside|::KIND_BUILTIN_TYPE && resolved.symbol_decl_index[slot] == |rside|::NO_ROOT_DECLARATION ->
+            redeclare_core_type(resolved, kind, name_id, is_public, decl_index, span_start, span_end, duplicate, 0),
+        _ -> {
+            record_refusal(resolved, REFUSAL_DUPLICATE_DECLARATION, span_start, span_end, duplicate, SYMBOL_NONE);
+            SYMBOL_NONE
+        }
+    }
+}
+
+public machine init_side_table(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    match |rside|::has_intact_builtin_seed(resolved) {
+        true -> |rside|::reset_preserving_builtins(resolved),
+        false -> {
+            |rside|::init_side_table(resolved);
+            seed_functions(resolved, 0);
+            seed_core(resolved, 0);
+            address_member(resolved);
+            seed_standard_builtins(resolved);
+            quotient_members(resolved);
+            let mc_name: u32 = lookup_name_id(@resolved.names, "MachineControl");
+            let mc_sym: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, mc_name, NS_TYPE);
+            let mc_slot: u32 = match mc_sym > 0u32 && (mc_sym as u64) <= MAX_SYMBOLS {
+                true -> mc_sym - 1u32,
+                false -> MAX_SYMBOLS as u32
+            };
+            |rside|::record_builtin_seed(resolved, mc_slot);
+        }
+    };
+
+    machine seed_if_absent(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        kind: u8,
+        namespace_mask: u32,
+        name_text: @[u8],
+        mark_boundary_trait: bool8
+    ) {
+        let name: u32 = |rside|::intern_name(@mutable resolved.names, name_text);
+        let existing: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, name, namespace_mask);
+        transition name == 0 || existing != SYMBOL_NONE || !is_ok(resolved) {
+            true -> {},
+            false -> {
+                let sym: u32 = insert_symbol_raw(resolved, kind, ROOT_SYMBOL, name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+                match mark_boundary_trait && sym > 0 && (sym as u64) <= resolved.symbol_is_boundary_trait.length {
+                    true -> {
+                        |rside|::mark_cold(resolved, |rside|::COLD_IS_BOUNDARY_TRAIT, (sym - 1) as u64);
+                        resolved.symbol_is_boundary_trait[(sym - 1) as u64] = true;
+                    },
+                    false -> {}
+                };
+            }
+        }
+    }
+
+    machine seed_standard_builtins(
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        // Built-in authority/service trait used by checked inline assembly.
+        seed_if_absent(resolved, |rside|::KIND_TRAIT, NS_TYPE, "MachineControl", true);
+
+        // Built-in scalar/atomic types matching Rust Stage 02 STANDARD_BUILTIN_TYPES.
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "char", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "i", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "u", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "Atomic", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "Never", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "Unit", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicBool", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicU8", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicU16", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicU32", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicU64", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicU128", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicI8", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicI16", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicI32", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicI64", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicI128", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicAddress", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicUsize", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicIsize", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "Quotient", false);
+
+        // Built-in atomic ordering atoms matching Rust Stage 02 STANDARD_BUILTIN_ORDERINGS.
+        seed_if_absent(resolved, KIND_CONSTANT, NS_VALUE, "GlobalOrder", false);
+        seed_if_absent(resolved, KIND_CONSTANT, NS_VALUE, "NoOrdering", false);
+        seed_if_absent(resolved, KIND_CONSTANT, NS_VALUE, "ReceivePublish", false);
+        seed_if_absent(resolved, KIND_CONSTANT, NS_VALUE, "Publish", false);
+        seed_if_absent(resolved, KIND_CONSTANT, NS_VALUE, "Receive", false);
+
+        // Extra built-in layout query functions matching Rust Stage 02 EXTRA_BUILTIN_FUNCTIONS.
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_FUNCTION, |rside|::NS_BUILTIN_FUNCTION, "size_of", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_FUNCTION, |rside|::NS_BUILTIN_FUNCTION, "align_of", false);
+
+        // Built-in core domain and data access policies from core/memory/layout.omg.
+        seed_if_absent(resolved, |rside|::KIND_CONFORMANCE, |rside|::NS_CONFORMANCE, "IssuedBy", false);
+        seed_if_absent(resolved, |rside|::KIND_CONFORMANCE, |rside|::NS_CONFORMANCE, "IssuedByAny", false);
+        seed_if_absent(resolved, |rside|::KIND_CONFORMANCE, |rside|::NS_CONFORMANCE, "ConsumedBy", false);
+        seed_if_absent(resolved, |rside|::KIND_CONFORMANCE, |rside|::NS_CONFORMANCE, "ConsumedByAny", false);
+        seed_if_absent(resolved, |rside|::KIND_CONFORMANCE, |rside|::NS_CONFORMANCE, "DroppedBy", false);
+    }
+
+    // source_symbols/builtin.rs installs the function roster before fixed
+    // declarations. The call resolver consults it only after lexical lookup.
+    machine seed_functions(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        index: u64
+    )
+        requires index <= |functions|::BUILTIN_FUNCTION_COUNT
+        terminates by |functions|::BUILTIN_FUNCTION_COUNT - index {
+        transition index < |functions|::BUILTIN_FUNCTION_COUNT && is_ok(resolved) {
+            true -> {
+                let name: u32 = |rside|::intern_name(@mutable resolved.names, |functions|::builtin_fn_name(index));
+                _ = insert_symbol_raw(resolved, |rside|::KIND_BUILTIN_FUNCTION, ROOT_SYMBOL, name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+                seed_functions(resolved, index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine address_member(
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        let atom: u32 = lookup_name_id(@resolved.names, "address");
+        let owner: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, atom, NS_TYPE);
+        match owner > 0 && (owner as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_BUILTIN_TYPE {
+            true -> {
+                let name: u32 = |rside|::intern_name(@mutable resolved.names, "Bound");
+                _ = insert_symbol_raw(resolved, |rside|::KIND_MATHEMATICAL_DEFINITION, owner, name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+            },
+            false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
+        };
+    }
+
+    machine quotient_members(
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        let atom: u32 = lookup_name_id(@resolved.names, "Quotient");
+        let owner: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, atom, NS_TYPE);
+        match owner > 0 && (owner as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_BUILTIN_TYPE {
+            true -> {
+                let lift_name: u32 = |rside|::intern_name(@mutable resolved.names, "lift");
+                _ = insert_symbol_raw(resolved, |rside|::KIND_BUILTIN_FUNCTION, owner, lift_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+                let define_name: u32 = |rside|::intern_name(@mutable resolved.names, "define");
+                _ = insert_symbol_raw(resolved, |rside|::KIND_BUILTIN_FUNCTION, owner, define_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+            },
+            false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
+        };
+    }
+
+    // FixedCoreDeclaration::ALL reserves one root slot per kernel declaration.
+    // Only an import of the installed foundation makes those slots addressable.
+    machine seed_core(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        index: u64
+    )
+        requires index <= |builtin|::CORE_DECL_COUNT
+        terminates by |builtin|::CORE_DECL_COUNT - index {
+        transition index < |builtin|::CORE_DECL_COUNT && is_ok(resolved) {
+            true -> {
+                let decl: u8 = |builtin|::core_decl_from_ordinal(index);
+                let name: u32 = |rside|::intern_name(@mutable resolved.names, |builtin|::core_decl_name(decl));
+                let symbol: u32 = insert_symbol_raw(
+                    resolved,
+                    |rside|::KIND_MATHEMATICAL_DEFINITION,
+                    ROOT_SYMBOL,
+                    name,
+                    true,
+                    |rside|::NO_ROOT_DECLARATION,
+                    0,
+                    0
+                );
+                match index == 0 {
+                    true -> {
+                        resolved.first_fixed_core = symbol;
+                    },
+                    false -> {}
+                };
+                seed_core(resolved, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine install_build_prelude(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    |build_prelude|::install_build_prelude(resolved);
+}
+
+public machine init_build_side_table(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    init_side_table(resolved);
+    |build_prelude|::install_build_prelude(resolved);
+}
+
+public machine valid_span(
+    span: |rel|::PageHandleSpan,
+    used: u32,
+    capacity: u64
+) -> bool8 {
+    span.count == 0 || (span.start.arena_index != 0 && (used as u64) <= capacity && (span.start.arena_index as u64) + (span.count as u64) <= (used as u64) + 1)
+}
+
+public machine request_operator(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    expression: |exprs|::TableBinaryExpression
+) {
+    match |rside|::uses_body_demand(resolved) && expression.policy == |numeric|::ARITH_EXACT {
+        false -> {},
+        true -> {
+            let key: u64 = |exprs|::binary_spelling(expression.operator) as u64;
+            match key < resolved.operator_heads.length {
+                false -> {},
+                true -> {
+                    let head: u32 = resolved.operator_heads[key];
+                    resolved.operator_heads[key] = SYMBOL_NONE;
+                    visit(resolved, head, MAX_SYMBOLS)
+                }
+            };
+        }
+    }
+
+    machine visit(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        symbol: u32,
+        fuel: u64
+    )
+        terminates by fuel {
+        transition {
+            symbol == SYMBOL_NONE -> {},
+            fuel == 0 || symbol as u64 > resolved.operator_next.length -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, symbol, 0),
+            _ -> {
+                let next: u32 = resolved.operator_next[(symbol - 1) as u64];
+                request_body(resolved, symbol, true, BodyDemand::Call { count: 2 });
+                visit(resolved, next, fuel - 1)
+            }
+        }
+    }
+}
+
+// An ordinary free call can only select a header with the written
+// argument count. Keep all candidates of that arity for Stage 03.
+// A machine reference has no argument list and needs the whole group.
+public data BodyDemand [copy] {
+    case Reference;
+    case Call(count: u32);
+    // A free call without an overload group is resolved via its callee
+    // expression. It still has a typed call site in the caller's body.
+    case Callee;
+}
+
+// A recursive edge cannot enqueue a machine a second time.
+public machine request_body(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    symbol: u32,
+    public_only: bool8,
+    demand: BodyDemand
+) {
+    let member: u64 = symbol as u64;
+    match !(demand in BodyDemand::Reference) && member > 0 && member <= MAX_SYMBOLS && resolved.symbol_kind[member - 1] == |rside|::KIND_STATE {
+        true -> {
+            |rside|::mark_cold(resolved, |rside|::COLD_INVOKED_REQUIREMENTS, member - 1);
+            resolved.invoked_requirements[member - 1] = true;
+        },
+        false -> {}
+    };
+    transition {
+        !|rside|::uses_body_demand(resolved) || symbol == 0 || (symbol as u64) > MAX_SYMBOLS -> {},
+        |rside|::overloaded(resolved, symbol) -> {
+            let owner: u32 = resolved.machine_overloads[(symbol - 1) as u64].group;
+            group(resolved, owner, public_only, demand, 0)
+        },
+        _ -> request(resolved, (symbol - 1) as u64, demand)
+    }
+
+    machine request(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        slot: u64,
+        demand: BodyDemand
+    )
+        requires slot < MAX_SYMBOLS {
+        // References and implicit selection helpers have no ordinary
+        // call site. Keep them even if another use was a direct call.
+        match demand in BodyDemand::Reference {
+            true -> {
+                |rside|::mark_cold(resolved, |rside|::COLD_CALL_DEMANDED, slot);
+                resolved.call_demanded[slot] = false;
+            },
+            false -> {}
+        };
+        transition resolved.machine_bodies[slot] in |rside|::MachineBody::Deferred {
+            true -> {
+                |rside|::mark_cold(resolved, |rside|::COLD_MACHINE_BODIES, slot);
+                resolved.machine_bodies[slot] = |rside|::MachineBody::Requested;
+                resolved.outstanding_bodies = resolved.outstanding_bodies +| 1;
+            },
+            false -> {}
+        }
+    }
+
+    machine group(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        owner: u32,
+        public_only: bool8,
+        demand: BodyDemand,
+        slot: u64
+    )
+        requires slot <= MAX_SYMBOLS {
+        let owner_u64: u64 = owner as u64;
+        transition slot == 0 && owner_u64 > 0 && owner_u64 <= MAX_SYMBOLS && |rside|::child_list_ready(resolved) && resolved.symbol_name[owner_u64 - 1] != 0u32 {
+            true -> {
+                let parent: u32 = resolved.symbol_parent[owner_u64 - 1];
+                let name: u32 = resolved.symbol_name[owner_u64 - 1];
+                let first_sym: u32 = |rside|::first_parent_name_symbol(resolved, parent, name);
+                group_chain(resolved, owner, public_only, demand, first_sym, MAX_SYMBOLS)
+            },
+            false -> group_scan(resolved, owner, public_only, demand, slot)
+        }
+    }
+
+    machine group_chain(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        owner: u32,
+        public_only: bool8,
+        demand: BodyDemand,
+        symbol: u32,
+        remaining: u64
+    )
+        terminates by remaining {
+        transition symbol == SYMBOL_NONE || remaining == 0 {
+            true -> {},
+            false -> {
+                let slot: u64 = (symbol - 1) as u64;
+                let next_sym: u32 = |rside|::next_parent_name_symbol(resolved, symbol);
+                match slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
+                    true -> {
+                        let header: |rside|::MachineOverload = resolved.machine_overloads[slot];
+                        let applicable: bool8 = match demand {
+                            BodyDemand::Reference -> true,
+                            BodyDemand::Callee -> true,
+                            BodyDemand::Call { count } -> header.parameter_count == count
+                        };
+                        match header.group == owner && applicable && (!public_only || resolved.symbol_is_public[slot]) {
+                            true -> request(resolved, slot, demand),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                group_chain(resolved, owner, public_only, demand, next_sym, remaining - 1)
+            }
+        }
+    }
+
+    machine group_scan(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        owner: u32,
+        public_only: bool8,
+        demand: BodyDemand,
+        slot: u64
+    )
+        requires slot <= MAX_SYMBOLS
+        terminates by MAX_SYMBOLS - slot {
+        transition slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
+            false -> {},
+            true -> {
+                let header: |rside|::MachineOverload = resolved.machine_overloads[slot];
+                let applicable: bool8 = match demand {
+                    BodyDemand::Reference -> true,
+                    BodyDemand::Callee -> true,
+                    BodyDemand::Call { count } -> header.parameter_count == count
+                };
+                match header.group == owner && applicable && (!public_only || resolved.symbol_is_public[slot]) {
+                    true -> request(resolved, slot, demand),
+                    false -> {}
+                };
+                group_scan(resolved, owner, public_only, demand, slot + 1)
+            }
+        }
+    }
+}
+
+// A concrete implementation argument keeps its own machines alive.
+// No ordinary call site need name them. A requirement on the trait alone
+// does not identify any one of its implementations.
+public machine request_implementation(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    owner: u32
+) {
+    let slot: u64 = (owner as u64) -| 1;
+    transition (!|rside|::uses_body_demand(resolved) || !is_ok(resolved) || owner == 0) {
+        true -> {},
+        false -> {
+            transition (slot >= MAX_SYMBOLS) {
+                true -> {},
+                false -> {
+                    transition (resolved.symbol_kind[slot] == |rside|::KIND_CONFORMANCE) {
+                        true -> children(resolved, owner, 0),
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+
+    machine children(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        owner: u32,
+        slot: u64
+    )
+        requires slot <= MAX_SYMBOLS
+        terminates by MAX_SYMBOLS - slot {
+        transition slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
+            false -> {},
+            true -> {
+                match resolved.symbol_parent[slot] == owner && resolved.symbol_kind[slot] == |rside|::KIND_MACHINE {
+                    true -> request_body(resolved, (slot + 1) as u32, false, BodyDemand::Reference),
+                    false -> {}
+                };
+                children(resolved, owner, slot + 1)
+            }
+        }
+    }
+}
+
+public machine reset_work_stack(
+    stack: @mutable WorkStack
+) {
+    stack.in_contract = false;
+    stack.postcondition_owner = 0u32;
+    stack.deferred_guarantee = false;
+    stack.lexicographic = false;
+    stack.len = 0u64;
+}
+
+// Translate alias validation into a resolver refusal. Direct applications
+// select their witness slots in enqueue_application.
+public machine resolve_alias_package_opening_slots(
+    declared_lifetimes: u64,
+    supplied_lifetimes: u64,
+    parameter_roles: @[|decl_types|::GenericParamRole],
+    argument_kinds: @[|decl_types|::TypeArgKind],
+    declaration_id: u64,
+    active_declarations: @[u64],
+    span_start: u64,
+    span_end: u64,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> |decl_types|::AliasCheckOutcome {
+    let outcome: |decl_types|::AliasCheckOutcome = |decl_types|::validate_alias_application(
+        declared_lifetimes,
+        supplied_lifetimes,
+        parameter_roles,
+        argument_kinds,
+        declaration_id,
+        active_declarations
+    );
+    match {
+        outcome in |decl_types|::AliasCheckOutcome::Valid -> {},
+        outcome in |decl_types|::AliasCheckOutcome::RecursiveCycle -> record_refusal(resolved, REFUSAL_DEPTH_LIMIT, span_start, span_end, 0, 0),
+        _ -> record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span_start, span_end, 0, 0)
+    };
+    outcome
+}
+
+public data ResolveWorkKind [copy] {
+    case TypeLike;
+    case StaticArgument;
+    case StaticType;
+    case ExprLike;
+    case StmtLike;
+    case BindLocal;
+    case MatchArm;
+    case DispatchArm;
+    case Other;
+}
+
+public machine decode_resolve_work_kind(
+    kind: u8
+) -> ResolveWorkKind {
+    match {
+        kind == WORK_TYPE || kind == WORK_SHARED_REFEREE || kind == WORK_CONST_ARG || kind == WORK_WITNESS_SLOT || kind == WORK_PROVIDER_ARGUMENTS ->
+            ResolveWorkKind::TypeLike,
+        kind == WORK_STATIC_ARGUMENT -> ResolveWorkKind::StaticArgument,
+        kind == WORK_STATIC_TYPE -> ResolveWorkKind::StaticType,
+        kind == WORK_EXPR || kind == WORK_PATTERN_HEAD || kind == WORK_VALUE_PATTERN || kind == WORK_CALLEE -> ResolveWorkKind::ExprLike,
+        kind == WORK_STMT || kind == WORK_BLOCK_STMT -> ResolveWorkKind::StmtLike,
+        kind == WORK_BIND_LOCAL -> ResolveWorkKind::BindLocal,
+        kind == WORK_MATCH_ARM -> ResolveWorkKind::MatchArm,
+        kind == WORK_DISPATCH_ARM -> ResolveWorkKind::DispatchArm,
+        _ -> ResolveWorkKind::Other
+    }
+}
