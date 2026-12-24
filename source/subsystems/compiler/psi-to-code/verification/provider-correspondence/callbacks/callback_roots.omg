@@ -108,7 +108,7 @@ machine find_three_helper_apps_iter(
                                         cnt3: acc.cnt3,
                                         idx3: acc.idx3
                                     },
-                                _ -> ThreeHelperApps {
+                                false -> ThreeHelperApps {
                                         cnt1: 2u64,
                                         idx1: acc.idx1,
                                         cnt2: acc.cnt2,
@@ -117,7 +117,7 @@ machine find_three_helper_apps_iter(
                                         idx3: acc.idx3
                                     }
                             },
-                        _ ->
+                        false ->
                             match app.static_machine_ordinal == 2u32 {
                                 true ->
                                     match acc.cnt2 == 0u64 {
@@ -129,7 +129,7 @@ machine find_three_helper_apps_iter(
                                                 cnt3: acc.cnt3,
                                                 idx3: acc.idx3
                                             },
-                                        _ -> ThreeHelperApps {
+                                        false -> ThreeHelperApps {
                                                 cnt1: acc.cnt1,
                                                 idx1: acc.idx1,
                                                 cnt2: 2u64,
@@ -138,7 +138,7 @@ machine find_three_helper_apps_iter(
                                                 idx3: acc.idx3
                                             }
                                     },
-                                _ ->
+                                false ->
                                     match app.static_machine_ordinal == 3u32 {
                                         true ->
                                             match acc.cnt3 == 0u64 {
@@ -151,7 +151,7 @@ machine find_three_helper_apps_iter(
                                                         cnt3: 1u64,
                                                         idx3: idx
                                                     },
-                                                _ ->
+                                                false ->
                                                     ThreeHelperApps {
                                                         cnt1: acc.cnt1,
                                                         idx1: acc.idx1,
@@ -161,7 +161,7 @@ machine find_three_helper_apps_iter(
                                                         idx3: acc.idx3
                                                     }
                                             },
-                                        _ -> acc
+                                        false -> acc
                                     }
                             }
                     }
@@ -197,37 +197,37 @@ machine find_three_helper_bodies_iter(
                         true ->
                             match acc.cnt1 == 0u64 {
                                 true -> 1u64,
-                                _ -> 2u64
+                                false -> 2u64
                             },
-                        _ -> acc.cnt1
+                        false -> acc.cnt1
                     };
                     let m1: u32 = match hit1 && acc.cnt1 == 0u64 {
                         true -> m.machine_id,
-                        _ -> acc.m1
+                        false -> acc.m1
                     };
                     let c2: u64 = match hit2 {
                         true ->
                             match acc.cnt2 == 0u64 {
                                 true -> 1u64,
-                                _ -> 2u64
+                                false -> 2u64
                             },
-                        _ -> acc.cnt2
+                        false -> acc.cnt2
                     };
                     let m2: u32 = match hit2 && acc.cnt2 == 0u64 {
                         true -> m.machine_id,
-                        _ -> acc.m2
+                        false -> acc.m2
                     };
                     let c3: u64 = match hit3 {
                         true ->
                             match acc.cnt3 == 0u64 {
                                 true -> 1u64,
-                                _ -> 2u64
+                                false -> 2u64
                             },
-                        _ -> acc.cnt3
+                        false -> acc.cnt3
                     };
                     let m3: u32 = match hit3 && acc.cnt3 == 0u64 {
                         true -> m.machine_id,
-                        _ -> acc.m3
+                        false -> acc.m3
                     };
                     ThreeHelperBodies { cnt1: c1, m1: m1, cnt2: c2, m2: m2, cnt3: c3, m3: m3 }
                 }
@@ -278,11 +278,11 @@ machine resolve_registration_helpers(
                     let has3: bool8 = apps.cnt3 == 1u64 && apps.idx3 < applications.length;
                     let b2: |cb|::CallbackBodyIdentity = match has2 {
                         true -> applications[apps.idx2].body_identity,
-                        _ -> b1
+                        false -> b1
                     };
                     let b3: |cb|::CallbackBodyIdentity = match has3 {
                         true -> applications[apps.idx3].body_identity,
-                        _ -> b1
+                        false -> b1
                     };
                     let empty_bodies: ThreeHelperBodies = ThreeHelperBodies {
                         cnt1: 0u64,
@@ -386,7 +386,7 @@ machine is_strictly_sorted_helper_entries(
         false ->
             match helper_entry_lt(buf[entry_index - 1u64], buf[entry_index]) {
                 true -> is_strictly_sorted_helper_entries(buf, len, entry_index + 1u64),
-                _ -> false
+                false -> false
             }
     }
 }
@@ -408,10 +408,10 @@ machine sift_down_helper_entry(
                     let right_child: u64 = heap_size - (tail_count - 1u64);
                     match helper_entry_lt(buf[left_child], buf[right_child]) {
                         true -> right_child,
-                        _ -> left_child
+                        false -> left_child
                     }
                 },
-                _ -> left_child
+                false -> left_child
             };
             transition heap_size - largest_child < heap_size - root_index && helper_entry_lt(buf[root_index], buf[largest_child]) {
                 true -> {
@@ -420,10 +420,10 @@ machine sift_down_helper_entry(
                     buf[largest_child] = saved_root;
                     sift_down_helper_entry(buf, largest_child, heap_size)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -440,7 +440,7 @@ machine build_helper_heap(
             sift_down_helper_entry(buf, root_index, heap_size);
             build_helper_heap(buf, heap_size, root_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -459,7 +459,7 @@ machine drain_helper_heap(
             sift_down_helper_entry(buf, 0u64, last_index);
             drain_helper_heap(buf, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -470,7 +470,7 @@ machine heapsort_helper_entries(
     requires len <= buf.length {
     match len <= 1u64 {
         true -> {},
-        _ -> {
+        false -> {
             build_helper_heap(buf, len, len / 2u64);
             drain_helper_heap(buf, len)
         }
@@ -552,7 +552,7 @@ public machine installed_helper_roots(
                                 false ->
                                     match is_strictly_sorted_helper_entries(@out_entries[..], total, 1u64) {
                                         true -> InstalledHelperRootsOutcome { status: CBROOT_OK, count: total },
-                                        _ -> {
+                                        false -> {
                                             heapsort_helper_entries(out_entries, total);
                                             let dedup_len: u64 = dedup_and_mark_duplicates_iter(out_entries, total, 1u64, 1u64);
                                             InstalledHelperRootsOutcome { status: CBROOT_OK, count: dedup_len }

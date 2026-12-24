@@ -130,7 +130,7 @@ machine sat_add_u64(
 ) -> u64 {
     match right <= U64_MAX - left {
         true -> left + right,
-        _ -> U64_MAX
+        false -> U64_MAX
     }
 }
 
@@ -252,7 +252,7 @@ public machine report_preserved_count(
 ) -> u64 {
     let non_commuted_exact: u64 = match report.exact_tokens_retained >= report.exact_tokens_commuted {
         true -> report.exact_tokens_retained - report.exact_tokens_commuted,
-        _ -> 0u64
+        false -> 0u64
     };
     let s1: u64 = sat_add_u64(report.entry_ranges_preserved, report.parameter_orders_preserved);
     let s2: u64 = sat_add_u64(s1, report.sealed_index_orders_preserved);
@@ -343,10 +343,10 @@ public machine classify_range(
 ) -> u8 {
     match !has_actual {
         true -> RANGE_LOST,
-        _ ->
+        false ->
             match signed_range_equal(expected, actual) {
                 true -> RANGE_PRESERVED,
-                _ ->
+                false ->
                     match signed_128_less(actual.min_hi, actual.min_lo, expected.min_hi, expected.min_lo) || signed_128_less(
                             expected.max_hi,
                             expected.max_lo,
@@ -354,7 +354,7 @@ public machine classify_range(
                             actual.max_lo
                         ) {
                         true -> RANGE_WIDENED,
-                        _ -> RANGE_OVER_NARROWED
+                        false -> RANGE_OVER_NARROWED
                     }
             }
     }
@@ -368,13 +368,13 @@ public machine classify_order(
 ) -> u8 {
     match !has_actual {
         true -> ORDER_LOST,
-        _ ->
+        false ->
             match actual_mask == expected_mask {
                 true -> ORDER_PRESERVED,
-                _ ->
+                false ->
                     match (actual_mask & expected_mask) != actual_mask {
                         true -> ORDER_WIDENED,
-                        _ -> ORDER_STRENGTHENED
+                        false -> ORDER_STRENGTHENED
                     }
             }
     }
@@ -394,54 +394,54 @@ public machine check_exact_operands(
 ) -> u8 {
     match !valid_exact_operator(operator_kind) {
         true -> OPERAND_MISMATCH,
-        _ ->
+        false ->
             match (!has_downstream_left && !has_downstream_right) || (!has_upstream_left && !has_upstream_right) {
                 true -> OPERAND_EXACT,
-                _ ->
+                false ->
                     match has_upstream_left && has_upstream_right && has_downstream_left && has_downstream_right {
                         true ->
                             match downstream_left == upstream_left && downstream_right == upstream_right {
                                 true -> OPERAND_EXACT,
-                                _ ->
+                                false ->
                                     match upstream_left != upstream_right && downstream_left == upstream_right && downstream_right == upstream_left {
                                         true ->
                                             match exact_arithmetic_is_commutative(operator_kind) {
                                                 true -> OPERAND_COMMUTED,
-                                                _ -> OPERAND_MISMATCH
+                                                false -> OPERAND_MISMATCH
                                             },
-                                        _ -> OPERAND_MISMATCH
+                                        false -> OPERAND_MISMATCH
                                     }
                             },
-                        _ ->
+                        false ->
                             match has_upstream_left && !has_upstream_right && has_downstream_left && !has_downstream_right {
                                 true ->
                                     match downstream_left == upstream_left {
                                         true -> OPERAND_EXACT,
-                                        _ -> OPERAND_MISMATCH
+                                        false -> OPERAND_MISMATCH
                                     },
-                                _ ->
+                                false ->
                                     match has_upstream_left && has_upstream_right && has_downstream_left && !has_downstream_right {
                                         true ->
                                             match downstream_left == upstream_left {
                                                 true -> OPERAND_EXACT,
-                                                _ ->
+                                                false ->
                                                     match exact_arithmetic_is_commutative(operator_kind) && downstream_left == upstream_right {
                                                         true -> OPERAND_COMMUTED,
-                                                        _ -> OPERAND_MISMATCH
+                                                        false -> OPERAND_MISMATCH
                                                     }
                                             },
-                                        _ ->
+                                        false ->
                                             match has_upstream_left && has_upstream_right && !has_downstream_left && has_downstream_right {
                                                 true ->
                                                     match downstream_right == upstream_right {
                                                         true -> OPERAND_EXACT,
-                                                        _ ->
+                                                        false ->
                                                             match exact_arithmetic_is_commutative(operator_kind) && downstream_right == upstream_left {
                                                                 true -> OPERAND_COMMUTED,
-                                                                _ -> OPERAND_MISMATCH
+                                                                false -> OPERAND_MISMATCH
                                                             }
                                                     },
-                                                _ -> OPERAND_MISMATCH
+                                                false -> OPERAND_MISMATCH
                                             }
                                     }
                             }
@@ -465,9 +465,9 @@ machine digest32_is_zero(
             true ->
                 match digest[byte_index] == 0u8 {
                     true -> walk(digest, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -489,13 +489,13 @@ machine digest32_cmp(
             true ->
                 match left[byte_index] < right[byte_index] {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match left[byte_index] > right[byte_index] {
                             true -> 1i8,
-                            _ -> walk(left, right, byte_index + 1u64)
+                            false -> walk(left, right, byte_index + 1u64)
                         }
                 },
-            _ -> 0i8
+            false -> 0i8
         }
     }
 }
@@ -529,7 +529,7 @@ machine sort_tokens_heapsort(
     requires token_count <= tokens.length {
     match token_count <= 1u64 {
         true -> {},
-        _ -> {
+        false -> {
             build_heap(tokens, token_count, token_count / 2u64);
             drain_heap(tokens, token_count);
         }
@@ -552,10 +552,10 @@ machine sort_tokens_heapsort(
                         let right_child: u64 = heap_count - (tail_count - 1u64);
                         match token_key_lt(@tokens[left_child], @tokens[right_child]) {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 match best_child < heap_count && heap_count - best_child < heap_count - root_index && token_key_lt(@tokens[root_index], @tokens[best_child]) {
                     true -> {
@@ -564,10 +564,10 @@ machine sort_tokens_heapsort(
                         tokens[best_child] = saved;
                         sift_down(tokens, heap_count, best_child)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -584,7 +584,7 @@ machine sort_tokens_heapsort(
                 sift_down(tokens, heap_count, parent_index);
                 build_heap(tokens, heap_count, parent_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -603,7 +603,7 @@ machine sort_tokens_heapsort(
                 sift_down(tokens, last_index, 0u64);
                 drain_heap(tokens, last_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -644,12 +644,12 @@ machine token_lower_bound(
                                     false -> low_index
                                 }
                             },
-                            _ -> search(sorted_tokens, token_count, target, low_index, half_span)
+                            false -> search(sorted_tokens, token_count, target, low_index, half_span)
                         }
                     }
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 }
@@ -679,7 +679,7 @@ public machine audit_exact_token_records(
     mutable report: FactTransportAuditReport = empty_fact_transport_audit_report();
     match upstream_count == 0u64 && downstream_count == 0u64 {
         true -> report,
-        _ -> {
+        false -> {
             sort_tokens_heapsort(upstream_tokens, upstream_count);
             clear_flags(retained_flags, upstream_count, 0u64);
             clear_flags(upstream_invalid, upstream_count, 0u64);
@@ -701,11 +701,11 @@ public machine audit_exact_token_records(
             report.exact_tokens_retained = retained_count;
             let valid_upstream_count: u64 = match upstream_count >= upstream_invalid_count {
                 true -> upstream_count - upstream_invalid_count,
-                _ -> 0u64
+                false -> 0u64
             };
             let absent_count: u64 = match valid_upstream_count >= retained_count {
                 true -> valid_upstream_count - retained_count,
-                _ -> 0u64
+                false -> 0u64
             };
             report.exact_tokens_absent = absent_count;
             report.exact_tokens_in = sat_add_u64(upstream_count, downstream_substituted);
@@ -713,7 +713,7 @@ public machine audit_exact_token_records(
                 true -> {
                     report.unexplained_loss_violations = sat_add_u64(report.unexplained_loss_violations, absent_count);
                 },
-                _ -> {}
+                false -> {}
             };
             report
         }
@@ -731,7 +731,7 @@ public machine audit_exact_token_records(
                 flags[flag_index] = false;
                 clear_flags(flags, flag_count, flag_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -756,11 +756,11 @@ public machine audit_exact_token_records(
                         report.exact_tokens_substituted = sat_inc_u64(report.exact_tokens_substituted);
                         report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 mark_invalid_upstream(tokens, token_count, invalid_flags, report, invalid_count, token_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -790,7 +790,7 @@ public machine audit_exact_token_records(
                             matched_index: best_index,
                             commuted: best_commuted
                         },
-                    _ ->
+                    true ->
                         match upstream_invalid[cursor] || sorted_upstream[cursor].operator_kind != downstream.operator_kind {
                             true ->
                                 match_candidate_run(
@@ -804,7 +804,7 @@ public machine audit_exact_token_records(
                                     best_index,
                                     best_commuted
                                 ),
-                            _ -> {
+                            false -> {
                                 let candidate: ExactOperationTokenRecord = sorted_upstream[cursor];
                                 let operand_outcome: u8 = check_exact_operands(
                                     candidate.operator_kind,
@@ -830,11 +830,11 @@ public machine audit_exact_token_records(
                                             best_index,
                                             best_commuted
                                         ),
-                                    _ -> {
+                                    false -> {
                                         let is_commuted: bool8 = operand_outcome == OPERAND_COMMUTED;
                                         match !retained_flags[cursor] {
                                             true -> TokenMatchOutcome { matched: true, matched_index: cursor, commuted: is_commuted },
-                                            _ ->
+                                            false ->
                                                 match !found_any {
                                                     true ->
                                                         match_candidate_run(
@@ -848,7 +848,7 @@ public machine audit_exact_token_records(
                                                             cursor,
                                                             is_commuted
                                                         ),
-                                                    _ ->
+                                                    false ->
                                                         match_candidate_run(
                                                             sorted_upstream,
                                                             upstream_count,
@@ -867,7 +867,7 @@ public machine audit_exact_token_records(
                             }
                         }
                 },
-            _ -> TokenMatchOutcome {
+            false -> TokenMatchOutcome {
                     matched: found_any,
                     matched_index: best_index,
                     commuted: best_commuted
@@ -900,7 +900,7 @@ public machine audit_exact_token_records(
                         report.exact_tokens_substituted = sat_inc_u64(report.exact_tokens_substituted);
                         report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
                     },
-                    _ -> {
+                    false -> {
                         let start: u64 = token_lower_bound(sorted_upstream, upstream_count, @downstream_tokens[downstream_index]);
                         let outcome: TokenMatchOutcome = match_candidate_run(
                             sorted_upstream,
@@ -922,12 +922,12 @@ public machine audit_exact_token_records(
                                             true -> {
                                                 report.exact_tokens_commuted = sat_inc_u64(report.exact_tokens_commuted);
                                             },
-                                            _ -> {}
+                                            false -> {}
                                         }
                                     },
-                                    _ -> {}
+                                    false -> {}
                                 },
-                            _ -> {
+                            false -> {
                                 $downstream_substituted = sat_inc_u64($downstream_substituted);
                                 report.exact_tokens_substituted = sat_inc_u64(report.exact_tokens_substituted);
                                 report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
@@ -947,7 +947,7 @@ public machine audit_exact_token_records(
                     downstream_index + 1u64
                 )
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -963,11 +963,11 @@ public machine audit_exact_token_records(
             true -> {
                 let next_total: u64 = match flags[flag_index] {
                     true -> sat_inc_u64(total),
-                    _ -> total
+                    false -> total
                 };
                 count_true_flags(flags, flag_count, flag_index + 1u64, next_total)
             },
-            _ -> total
+            false -> total
         }
     }
 }
@@ -994,7 +994,7 @@ machine sort_and_dedup_provenance_keys(
     ensures result <= key_count {
     match key_count <= 1u64 {
         true -> key_count,
-        _ -> {
+        false -> {
             build_heap(keys, key_count, key_count / 2u64);
             drain_heap(keys, key_count);
             dedup_sorted(keys, key_count, 1u64, 0u64)
@@ -1018,10 +1018,10 @@ machine sort_and_dedup_provenance_keys(
                         let right_child: u64 = heap_count - (tail_count - 1u64);
                         match provenance_key_lt(keys[left_child], keys[right_child]) {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 match best_child < heap_count && heap_count - best_child < heap_count - root_index && provenance_key_lt(keys[root_index], keys[best_child]) {
                     true -> {
@@ -1030,10 +1030,10 @@ machine sort_and_dedup_provenance_keys(
                         keys[best_child] = saved;
                         sift_down(keys, heap_count, best_child)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1050,7 +1050,7 @@ machine sort_and_dedup_provenance_keys(
                 sift_down(keys, heap_count, parent_index);
                 build_heap(keys, heap_count, parent_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1069,7 +1069,7 @@ machine sort_and_dedup_provenance_keys(
                 sift_down(keys, last_index, 0u64);
                 drain_heap(keys, last_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1086,13 +1086,13 @@ machine sort_and_dedup_provenance_keys(
             true ->
                 match provenance_key_eq(keys[write_index], keys[read_index]) {
                     true -> dedup_sorted(keys, limit, read_index + 1u64, write_index),
-                    _ -> {
+                    false -> {
                         let next_write: u64 = write_index + 1u64;
                         keys[next_write] = keys[read_index];
                         dedup_sorted(keys, limit, read_index + 1u64, next_write)
                     }
                 },
-            _ -> {
+            false -> {
                 write_index + 1u64
             }
         }
@@ -1134,7 +1134,7 @@ machine find_provenance_key(
                         let current: ObligationProvenanceKey = sorted_keys[middle_index];
                         match provenance_key_eq(current, target) {
                             true -> ProvenanceLookup { found: true, position: middle_index },
-                            _ ->
+                            false ->
                                 match provenance_key_lt(current, target) {
                                     true -> {
                                         let next_low: u64 = middle_index + 1u64;
@@ -1144,13 +1144,13 @@ machine find_provenance_key(
                                             false -> ProvenanceLookup { found: false, position: 0u64 }
                                         }
                                     },
-                                    _ -> search(sorted_keys, key_count, target, low_index, half_span)
+                                    false -> search(sorted_keys, key_count, target, low_index, half_span)
                                 }
                         }
                     }
                 }
             },
-            _ -> ProvenanceLookup { found: false, position: 0u64 }
+            false -> ProvenanceLookup { found: false, position: 0u64 }
         }
     }
 }
@@ -1171,7 +1171,7 @@ public machine audit_selected_provenance_obligations(
     mutable report: FactTransportAuditReport = empty_fact_transport_audit_report();
     match upstream_count == 0u64 && downstream_count == 0u64 {
         true -> report,
-        _ -> {
+        false -> {
             let unique_upstream: u64 = sort_and_dedup_provenance_keys(upstream_obligations, upstream_count);
             let unique_downstream: u64 = sort_and_dedup_provenance_keys(downstream_provenance, downstream_count);
             clear_observed(observed_flags, unique_upstream, 0u64);
@@ -1179,7 +1179,7 @@ public machine audit_selected_provenance_obligations(
             let retained: u64 = count_observed(observed_flags, unique_upstream, 0u64, 0u64);
             let absent: u64 = match unique_upstream >= retained {
                 true -> unique_upstream - retained,
-                _ -> 0u64
+                false -> 0u64
             };
             report.provenance_obligations_retained = retained;
             report.provenance_obligations_absent = absent;
@@ -1188,7 +1188,7 @@ public machine audit_selected_provenance_obligations(
                 true -> {
                     report.unexplained_loss_violations = sat_add_u64(report.unexplained_loss_violations, absent);
                 },
-                _ -> {}
+                false -> {}
             };
             report
         }
@@ -1206,7 +1206,7 @@ public machine audit_selected_provenance_obligations(
                 flags[flag_index] = false;
                 clear_observed(flags, flag_count, flag_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1231,14 +1231,14 @@ public machine audit_selected_provenance_obligations(
                     true -> {
                         observed_flags[lookup.position] = true;
                     },
-                    _ -> {
+                    false -> {
                         report.provenance_obligations_substituted = sat_inc_u64(report.provenance_obligations_substituted);
                         report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
                     }
                 };
                 walk_downstream_provenance(sorted_upstream, upstream_len, sorted_downstream, downstream_len, observed_flags, report, downstream_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1254,11 +1254,11 @@ public machine audit_selected_provenance_obligations(
             true -> {
                 let next_total: u64 = match flags[flag_index] {
                     true -> sat_inc_u64(total),
-                    _ -> total
+                    false -> total
                 };
                 count_observed(flags, flag_count, flag_index + 1u64, next_total)
             },
-            _ -> total
+            false -> total
         }
     }
 }
@@ -1348,7 +1348,7 @@ public machine audit_sealed_index_orders_across_stages(
                 0u64
             );
         },
-        _ -> {}
+        false -> {}
     };
 
     walk_abstract_seals(
@@ -1380,7 +1380,7 @@ public machine audit_sealed_index_orders_across_stages(
                 flags[flag_index] = false;
                 clear_bools(flags, flag_count, flag_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1398,9 +1398,9 @@ public machine audit_sealed_index_orders_across_stages(
             true ->
                 match !matched[seal_index] && seal_exact_eq(@seals[seal_index], target) {
                     true -> SealMatch { found: true, position: seal_index },
-                    _ -> find_unmatched_exact(target, seals, seal_count, matched, seal_index + 1u64)
+                    false -> find_unmatched_exact(target, seals, seal_count, matched, seal_index + 1u64)
                 },
-            _ -> SealMatch { found: false, position: 0u64 }
+            false -> SealMatch { found: false, position: 0u64 }
         }
     }
 
@@ -1418,9 +1418,9 @@ public machine audit_sealed_index_orders_across_stages(
             true ->
                 match !matched[seal_index] && seal_same_site(@seals[seal_index], target) {
                     true -> SealMatch { found: true, position: seal_index },
-                    _ -> find_unmatched_same_site(target, seals, seal_count, matched, seal_index + 1u64)
+                    false -> find_unmatched_same_site(target, seals, seal_count, matched, seal_index + 1u64)
                 },
-            _ -> SealMatch { found: false, position: 0u64 }
+            false -> SealMatch { found: false, position: 0u64 }
         }
     }
 
@@ -1436,7 +1436,7 @@ public machine audit_sealed_index_orders_across_stages(
             true -> {
                 matched[found.position] = true;
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1456,10 +1456,10 @@ public machine audit_sealed_index_orders_across_stages(
                 match !matched[seal_index] && candidate.machine_id == expected.machine_id && candidate.operation_id == expected.operation_id && candidate.obligation_id == expected.obligation_id
                         && candidate.index_value_id == expected.index_value_id && candidate.length_value_id == expected.length_value_id && !digest32_is_zero(@abstract_seals[seal_index].accepted_fact) {
                     true -> SealMatch { found: true, position: seal_index },
-                    _ -> find_stage00_exact_match(expected, abstract_seals, abstract_count, matched, seal_index + 1u64)
+                    false -> find_stage00_exact_match(expected, abstract_seals, abstract_count, matched, seal_index + 1u64)
                 }
             },
-            _ -> SealMatch { found: false, position: 0u64 }
+            false -> SealMatch { found: false, position: 0u64 }
         }
     }
 
@@ -1478,10 +1478,10 @@ public machine audit_sealed_index_orders_across_stages(
                 let candidate: SealedIndexOrderRecord = abstract_seals[seal_index];
                 match !matched[seal_index] && candidate.machine_id == expected.machine_id && candidate.operation_id == expected.operation_id && candidate.obligation_id == expected.obligation_id {
                     true -> SealMatch { found: true, position: seal_index },
-                    _ -> find_stage00_site_match(expected, abstract_seals, abstract_count, matched, seal_index + 1u64)
+                    false -> find_stage00_site_match(expected, abstract_seals, abstract_count, matched, seal_index + 1u64)
                 }
             },
-            _ -> SealMatch { found: false, position: 0u64 }
+            false -> SealMatch { found: false, position: 0u64 }
         }
     }
 
@@ -1518,7 +1518,7 @@ public machine audit_sealed_index_orders_across_stages(
                     true -> {
                         abstract_matched[exact.position] = true;
                     },
-                    _ -> {
+                    false -> {
                         let altered: SealMatch = find_stage00_site_match(
                             @stage00_expected[expected_index],
                             abstract_seals,
@@ -1536,7 +1536,7 @@ public machine audit_sealed_index_orders_across_stages(
                                 consume_exact_copy(@abstract_seals[altered.position], legalized_seals, legalized_count, legalized_matched);
                                 consume_exact_copy(@abstract_seals[altered.position], selected_seals, selected_count, selected_matched);
                             },
-                            _ -> {
+                            false -> {
                                 report.sealed_index_orders_in = sat_inc_u64(report.sealed_index_orders_in);
                                 report.sealed_index_orders_lost = sat_inc_u64(report.sealed_index_orders_lost);
                                 report.unexplained_loss_violations = sat_inc_u64(report.unexplained_loss_violations);
@@ -1561,7 +1561,7 @@ public machine audit_sealed_index_orders_across_stages(
                     expected_index + 1u64
                 )
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1599,7 +1599,7 @@ public machine audit_sealed_index_orders_across_stages(
                         consume_exact_copy(@abstract_seals[seal_index], legalized_seals, legalized_count, legalized_matched);
                         consume_exact_copy(@abstract_seals[seal_index], selected_seals, selected_count, selected_matched);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 flag_forged_stage02(
                     abstract_seals,
@@ -1616,7 +1616,7 @@ public machine audit_sealed_index_orders_across_stages(
                     seal_index + 1u64
                 )
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1632,9 +1632,9 @@ public machine audit_sealed_index_orders_across_stages(
             true ->
                 match seal_same_site(@abstract_seals[prior_index], target) {
                     true -> true,
-                    _ -> has_prior_same_site(abstract_seals, limit_index, target, prior_index + 1u64)
+                    false -> has_prior_same_site(abstract_seals, limit_index, target, prior_index + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -1663,7 +1663,7 @@ public machine audit_sealed_index_orders_across_stages(
             true -> {
                 match abstract_flagged[upstream_index] {
                     true -> {},
-                    _ -> {
+                    false -> {
                         report.sealed_index_orders_in = sat_inc_u64(report.sealed_index_orders_in);
                         match digest32_is_zero(@abstract_seals[upstream_index].accepted_fact) || has_prior_same_site(
                                 abstract_seals,
@@ -1677,7 +1677,7 @@ public machine audit_sealed_index_orders_across_stages(
                                 consume_exact_copy(@abstract_seals[upstream_index], legalized_seals, legalized_count, legalized_matched);
                                 consume_exact_copy(@abstract_seals[upstream_index], selected_seals, selected_count, selected_matched);
                             },
-                            _ -> {
+                            false -> {
                                 let leg_exact: SealMatch = find_unmatched_exact(
                                     @abstract_seals[upstream_index],
                                     legalized_seals,
@@ -1700,7 +1700,7 @@ public machine audit_sealed_index_orders_across_stages(
                                                 selected_matched[sel_exact.position] = true;
                                                 report.sealed_index_orders_preserved = sat_inc_u64(report.sealed_index_orders_preserved);
                                             },
-                                            _ -> {
+                                            false -> {
                                                 let sel_altered: SealMatch = find_unmatched_same_site(
                                                     @abstract_seals[upstream_index],
                                                     selected_seals,
@@ -1714,7 +1714,7 @@ public machine audit_sealed_index_orders_across_stages(
                                                         report.sealed_index_orders_substituted = sat_inc_u64(report.sealed_index_orders_substituted);
                                                         report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
                                                     },
-                                                    _ -> {
+                                                    false -> {
                                                         report.sealed_index_orders_lost = sat_inc_u64(report.sealed_index_orders_lost);
                                                         report.unexplained_loss_violations = sat_inc_u64(report.unexplained_loss_violations);
                                                     }
@@ -1722,7 +1722,7 @@ public machine audit_sealed_index_orders_across_stages(
                                             }
                                         }
                                     },
-                                    _ -> {
+                                    false -> {
                                         let leg_altered: SealMatch = find_unmatched_same_site(
                                             @abstract_seals[upstream_index],
                                             legalized_seals,
@@ -1737,7 +1737,7 @@ public machine audit_sealed_index_orders_across_stages(
                                                 report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
                                                 consume_exact_copy(@legalized_seals[leg_altered.position], selected_seals, selected_count, selected_matched);
                                             },
-                                            _ -> {
+                                            false -> {
                                                 report.sealed_index_orders_lost = sat_inc_u64(report.sealed_index_orders_lost);
                                                 report.unexplained_loss_violations = sat_inc_u64(report.unexplained_loss_violations);
                                             }
@@ -1762,7 +1762,7 @@ public machine audit_sealed_index_orders_across_stages(
                     upstream_index + 1u64
                 )
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1791,7 +1791,7 @@ public machine audit_sealed_index_orders_across_stages(
                         report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
                         consume_exact_copy(@legalized_seals[seal_index], selected_seals, selected_count, selected_matched);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 flag_unmatched_legalized(
                     legalized_seals,
@@ -1804,7 +1804,7 @@ public machine audit_sealed_index_orders_across_stages(
                     seal_index + 1u64
                 )
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1824,11 +1824,11 @@ public machine audit_sealed_index_orders_across_stages(
                         report.sealed_index_orders_substituted = sat_inc_u64(report.sealed_index_orders_substituted);
                         report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 flag_unmatched_selected(selected_count, selected_matched, report, seal_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

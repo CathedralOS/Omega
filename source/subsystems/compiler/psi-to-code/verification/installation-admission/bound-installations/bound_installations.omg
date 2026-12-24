@@ -85,7 +85,7 @@ public machine x86_vector_has_error_code(
 ) -> bool8 {
     match vector < 32u32 {
         true -> ((X86_ERROR_CODE_VECTOR_MASK >> vector) & 1u32) != 0u32,
-        _ -> false
+        false -> false
     }
 }
 
@@ -97,7 +97,7 @@ public machine is_acknowledgement_application(
 ) -> bool8 {
     match inst.acknowledgement_application == application {
         true -> true,
-        _ -> scan(ack_entries, application, 0u64)
+        false -> scan(ack_entries, application, 0u64)
     }
 
     machine scan(
@@ -111,9 +111,9 @@ public machine is_acknowledgement_application(
             true ->
                 match entries[i].application == app {
                     true -> true,
-                    _ -> scan(entries, app, i + 1u64)
+                    false -> scan(entries, app, i + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -142,14 +142,14 @@ public machine find_unique_installation(
                     true ->
                         match matches > 0u64 {
                             true -> |cb|::OptU64 { some: false, value: 0u64 },
-                            _ -> scan(rows, m, op, i + 1u64, 1u64, i)
+                            false -> scan(rows, m, op, i + 1u64, 1u64, i)
                         },
-                    _ -> scan(rows, m, op, i + 1u64, matches, found_idx)
+                    false -> scan(rows, m, op, i + 1u64, matches, found_idx)
                 },
-            _ ->
+            false ->
                 match matches == 1u64 {
                     true -> |cb|::OptU64 { some: true, value: found_idx },
-                    _ -> |cb|::OptU64 { some: false, value: 0u64 }
+                    false -> |cb|::OptU64 { some: false, value: 0u64 }
                 }
         }
     }
@@ -188,11 +188,11 @@ machine gather_matching_entries(
                             dst[w] = entry;
                             gather_matching_entries(src, m, op, dst, i + 1u64, w + 1u64, entry.application, next_sorted)
                         },
-                        _ -> GatherEntriesResult { count: w, already_sorted: already_sorted, overflow: true }
+                        false -> GatherEntriesResult { count: w, already_sorted: already_sorted, overflow: true }
                     },
-                _ -> gather_matching_entries(src, m, op, dst, i + 1u64, w, last_app, already_sorted)
+                false -> gather_matching_entries(src, m, op, dst, i + 1u64, w, last_app, already_sorted)
             },
-        _ -> GatherEntriesResult { count: w, already_sorted: already_sorted, overflow: false }
+        false -> GatherEntriesResult { count: w, already_sorted: already_sorted, overflow: false }
     }
 }
 
@@ -210,11 +210,11 @@ machine insertion_sort_entries_by_app(
                     let hole_index: u64 = shift_down(xs, entry_index, candidate);
                     xs[hole_index] = candidate;
                 },
-                _ -> {}
+                false -> {}
             };
             insertion_sort_entries_by_app(xs, entry_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 
     machine shift_down(
@@ -233,10 +233,10 @@ machine insertion_sort_entries_by_app(
                         arr[hole_index] = previous_entry;
                         shift_down(arr, hole_index - 1u64, candidate)
                     },
-                    _ -> hole_index
+                    false -> hole_index
                 }
             },
-            _ -> 0u64
+            false -> 0u64
         }
     }
 }
@@ -254,7 +254,7 @@ machine copy_entry_range(
             dst[idx] = src[idx];
             copy_entry_range(dst, src, idx + 1u64, end)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -293,26 +293,26 @@ machine merge_entry_runs(
                                         dst[out_i] = src[left];
                                         merge_loop(src, dst, left + 1u64, mid_bound, right, hi_bound, out_i + 1u64)
                                     },
-                                    _ -> {
+                                    false -> {
                                         dst[out_i] = src[right];
                                         merge_loop(src, dst, left, mid_bound, right + 1u64, hi_bound, out_i + 1u64)
                                     }
                                 },
-                            _ -> {
+                            false -> {
                                 dst[out_i] = src[left];
                                 merge_loop(src, dst, left + 1u64, mid_bound, right, hi_bound, out_i + 1u64)
                             }
                         },
-                    _ ->
+                    false ->
                         match right < hi_bound {
                             true -> {
                                 dst[out_i] = src[right];
                                 merge_loop(src, dst, left, mid_bound, right + 1u64, hi_bound, out_i + 1u64)
                             },
-                            _ -> {}
+                            false -> {}
                         }
                 },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -325,7 +325,7 @@ machine stable_merge_sort_entries(
     requires n <= xs.length && n <= scratch.length {
     transition n <= 1u64 {
         true -> {},
-        _ -> merge_sort_pass(xs, scratch, n, 1u64)
+        false -> merge_sort_pass(xs, scratch, n, 1u64)
     }
 
     machine merge_all_pairs(
@@ -353,18 +353,18 @@ machine stable_merge_sort_entries(
                                         merge_entry_runs(arr, buf, low_index, mid_index, high_index);
                                         merge_all_pairs(arr, buf, len, width, high_index)
                                     },
-                                    _ -> {}
+                                    false -> {}
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 merge_entry_runs(arr, buf, low_index, mid_index, len);
                             }
                         }
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -382,14 +382,14 @@ machine stable_merge_sort_entries(
                 let remaining_width: u64 = len - width;
                 let next_width: u64 = match width <= remaining_width {
                     true -> len - (remaining_width - width),
-                    _ -> len
+                    false -> len
                 };
                 transition next_width <= len && len - next_width < len - width {
                     true -> merge_sort_pass(arr, buf, len, next_width),
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -414,16 +414,16 @@ public machine collect_installation_entries_sorted_into(
                 false ->
                     match res.already_sorted || res.count <= 1u64 {
                         true -> res.count,
-                        _ ->
+                        false ->
                             match res.count <= INSERTION_SORT_LIMIT {
                                 true -> {
                                     insertion_sort_entries_by_app(@mutable out[0u64..res.count], 1u64);
                                     res.count
                                 },
-                                _ ->
+                                false ->
                                     match res.count > scratch.length {
                                         true -> COLLECT_ENTRIES_OVERFLOW,
-                                        _ -> {
+                                        false -> {
                                             stable_merge_sort_entries(out, scratch, res.count);
                                             res.count
                                         }
@@ -445,10 +445,10 @@ public machine require_helper(
 ) -> u8 {
     match kind == |arch|::STATIC_INT_INSTALL {
         true -> REQUIRE_ERR_INSTALL_NOT_HELPER,
-        _ ->
+        false ->
             match kind > |arch|::STATIC_INT_ARRIVAL_FRAME {
                 true -> REQUIRE_ERR_CHANGED_KIND_OR_DUP_ROOT,
-                _ -> scan(helpers, machine_id, operation_id, kind, 0u64, 0u64, 0u64)
+                false -> scan(helpers, machine_id, operation_id, kind, 0u64, 0u64, 0u64)
             }
     }
 
@@ -470,17 +470,17 @@ public machine require_helper(
                     true ->
                         match matches > 0u64 {
                             true -> REQUIRE_ERR_NO_ASSOCIATION,
-                            _ -> scan(rows, m, op, expected_kind, i + 1u64, 1u64, i)
+                            false -> scan(rows, m, op, expected_kind, i + 1u64, 1u64, i)
                         },
-                    _ -> scan(rows, m, op, expected_kind, i + 1u64, matches, found_idx)
+                    false -> scan(rows, m, op, expected_kind, i + 1u64, matches, found_idx)
                 },
-            _ ->
+            false ->
                 match matches == 1u64 {
                     false -> REQUIRE_ERR_NO_ASSOCIATION,
                     true ->
                         match rows[found_idx].kind != expected_kind {
                             true -> REQUIRE_ERR_CHANGED_KIND_OR_DUP_ROOT,
-                            _ -> rows[found_idx].refusal_code
+                            false -> rows[found_idx].refusal_code
                         }
                 }
         }
@@ -513,14 +513,14 @@ public machine find_unique_stack_requirement(
                     true ->
                         match matches > 0u64 {
                             true -> |cb|::OptU64 { some: false, value: 0u64 },
-                            _ -> scan(rows, m, op, p, i + 1u64, 1u64, i)
+                            false -> scan(rows, m, op, p, i + 1u64, 1u64, i)
                         },
-                    _ -> scan(rows, m, op, p, i + 1u64, matches, found_idx)
+                    false -> scan(rows, m, op, p, i + 1u64, matches, found_idx)
                 },
-            _ ->
+            false ->
                 match matches == 1u64 {
                     true -> |cb|::OptU64 { some: true, value: found_idx },
-                    _ -> |cb|::OptU64 { some: false, value: 0u64 }
+                    false -> |cb|::OptU64 { some: false, value: 0u64 }
                 }
         }
     }

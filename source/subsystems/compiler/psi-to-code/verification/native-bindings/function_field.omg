@@ -37,7 +37,7 @@ public machine resolve_function_field_candidate(
 ) -> FunctionFieldResult {
     match !owner_matches {
         true -> FunctionFieldResult { status: FF_OWNER_MISMATCH, byte_offset: 0u32 },
-        _ -> scan(candidates, target_member_hash, pointer_bytes, require_readable, 0, 0, 0)
+        false -> scan(candidates, target_member_hash, pointer_bytes, require_readable, 0, 0, 0)
     }
 
     machine scan(
@@ -58,36 +58,36 @@ public machine resolve_function_field_candidate(
                     true ->
                         match matches == 0 {
                             true -> scan(cs, target, ptr_bytes, req_read, i + 1, 1, i),
-                            _ -> FunctionFieldResult { status: FF_MEMBER_NOT_UNIQUE, byte_offset: 0u32 }
+                            false -> FunctionFieldResult { status: FF_MEMBER_NOT_UNIQUE, byte_offset: 0u32 }
                         },
-                    _ -> scan(cs, target, ptr_bytes, req_read, i + 1, matches, matched_idx)
+                    false -> scan(cs, target, ptr_bytes, req_read, i + 1, matches, matched_idx)
                 },
-            _ ->
+            false ->
                 match matches == 1 && matched_idx < cs.length {
                     true -> {
                         let f: FunctionFieldCandidate = cs[matched_idx];
                         match !f.is_address || f.is_erased {
                             true -> FunctionFieldResult { status: FF_NOT_LIVE_ADDRESS, byte_offset: 0u32 },
-                            _ ->
+                            false ->
                                 match req_read && !f.readable {
                                     true -> FunctionFieldResult { status: FF_NOT_READABLE, byte_offset: 0u32 },
-                                    _ ->
+                                    false ->
                                         match f.is_repeated {
                                             true -> FunctionFieldResult { status: FF_REPEATED_STORAGE, byte_offset: 0u32 },
-                                            _ ->
+                                            false ->
                                                 match ptr_bytes == 0u64 || f.byte_length != ptr_bytes {
                                                     true -> FunctionFieldResult { status: FF_POINTER_WIDTH_MISMATCH, byte_offset: 0u32 },
-                                                    _ ->
+                                                    false ->
                                                         match f.byte_offset <= U32_MAX_AS_U64 {
                                                             true -> FunctionFieldResult { status: FF_OK, byte_offset: f.byte_offset as u32 },
-                                                            _ -> FunctionFieldResult { status: FF_OFFSET_OVERFLOW, byte_offset: 0u32 }
+                                                            false -> FunctionFieldResult { status: FF_OFFSET_OVERFLOW, byte_offset: 0u32 }
                                                         }
                                                 }
                                         }
                                 }
                         }
                     },
-                    _ -> FunctionFieldResult { status: FF_MEMBER_MISSING, byte_offset: 0u32 }
+                    false -> FunctionFieldResult { status: FF_MEMBER_MISSING, byte_offset: 0u32 }
                 }
         }
     }
@@ -211,7 +211,7 @@ public machine compute_function_field_dispatch(
                 table_operand: 0u32,
                 dispatch_only: false
             },
-        _ ->
+        false ->
             FunctionFieldDispatchResult {
                 status: DISPATCH_OK,
                 byte_offset: byte_offset,
@@ -241,30 +241,30 @@ public machine verify_wrapper_closure_ops(
                 let op: WrapperClosureOp = ops[i];
                 match op.is_indirect_call_or_borrow_at || op.constructs_extent {
                     true -> false,
-                    _ ->
+                    false ->
                         match op.is_boundary_call {
                             true ->
                                 match op.boundary_returns_extent {
                                     true -> false,
-                                    _ ->
+                                    false ->
                                         match op.boundary_returns_carrier {
                                             true ->
                                                 match op.boundary_is_allowed_view {
                                                     true -> scan(ops, i + 1u64, true),
-                                                    _ -> false
+                                                    false -> false
                                                 },
-                                            _ ->
+                                            false ->
                                                 match op.boundary_is_allowed_view {
                                                     true -> scan(ops, i + 1u64, true),
-                                                    _ -> scan(ops, i + 1u64, invoked_view)
+                                                    false -> scan(ops, i + 1u64, invoked_view)
                                                 }
                                         }
                                 },
-                            _ -> scan(ops, i + 1u64, invoked_view)
+                            false -> scan(ops, i + 1u64, invoked_view)
                         }
                 }
             },
-            _ -> invoked_view
+            false -> invoked_view
         }
     }
 }
@@ -280,10 +280,10 @@ public machine admits_sealed_table_domain(
 ) -> bool8 {
     match !carrier_matches || !has_sealed_routes {
         true -> false,
-        _ ->
+        false ->
             match routes.length == 0u64 {
                 true -> external_entry_supplies,
-                _ -> all_routes_admitted(routes, 0u64)
+                false -> all_routes_admitted(routes, 0u64)
             }
     }
 
@@ -309,9 +309,9 @@ public machine admits_sealed_table_domain(
             true ->
                 match route_admitted(routes[i]) {
                     false -> false,
-                    _ -> all_routes_admitted(routes, i + 1u64)
+                    true -> all_routes_admitted(routes, i + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 }

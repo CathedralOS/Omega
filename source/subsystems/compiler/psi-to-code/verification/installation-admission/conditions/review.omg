@@ -60,7 +60,7 @@ public machine profile_to_review_tag(
     let tag: u16 = |tp|::profile_identity_tag(profile) as u16;
     match tag > 0u16 && tag <= REVIEW_PROFILE_COUNT {
         true -> tag,
-        _ -> INVALID_PROFILE_TAG
+        false -> INVALID_PROFILE_TAG
     }
 }
 
@@ -69,7 +69,7 @@ public machine review_tag_to_profile(
 ) -> u8 {
     match tag > 0u16 && tag <= REVIEW_PROFILE_COUNT {
         true -> tag as u8,
-        _ -> |tp|::PROFILE_NONE
+        false -> |tp|::PROFILE_NONE
     }
 }
 
@@ -84,10 +84,10 @@ machine write_span_str(
             let sr: |lim|::RecordStatus = |rw|::rw_write_fixed_u64_str(w, out, @arena[span.start..span.end]);
             match sr.code == |lim|::REC_OK {
                 true -> review_ok(w.pos),
-                _ -> review_err(REVIEW_ERR_RECORD, sr.code)
+                false -> review_err(REVIEW_ERR_RECORD, sr.code)
             }
         },
-        _ -> review_err(REVIEW_ERR_SPAN_OOB, 0u8)
+        false -> review_err(REVIEW_ERR_SPAN_OOB, 0u8)
     }
 }
 
@@ -102,30 +102,30 @@ public machine write_assumption(
     let tag: u16 = profile_to_review_tag(row.profile);
     match tag == INVALID_PROFILE_TAG {
         true -> review_err(REVIEW_ERR_UNKNOWN_PROFILE, 0u8),
-        _ ->
+        false ->
             match row.condition_tag > 1u8 {
                 true -> review_err(REVIEW_ERR_UNKNOWN_CONDITION, 0u8),
-                _ ->
+                false ->
                     match !|pid|::vocabulary_marker_is_current(row.psi.vocabulary_marker) {
                         true -> review_err(REVIEW_ERR_FOREIGN_VOCABULARY, 0u8),
-                        _ ->
+                        false ->
                             match row.entry == 0u64 {
                                 true -> review_err(REVIEW_ERR_INVALID_MACHINE_ID, 0u8),
-                                _ ->
+                                false ->
                                     match row.installation == 0u64 {
                                         true -> review_err(REVIEW_ERR_INVALID_OPERATION_ID, 0u8),
-                                        _ ->
+                                        false ->
                                             match row.interval != 0u8 {
                                                 true -> review_err(REVIEW_ERR_UNKNOWN_INTERVAL, row.interval),
-                                                _ ->
+                                                false ->
                                                     match row.condition_tag == 1u8 && row.delivery != 0u8 {
                                                         true -> review_err(REVIEW_ERR_UNKNOWN_DELIVERY, row.delivery),
-                                                        _ -> {
+                                                        false -> {
                                                             let spans_ok: bool8 = row.source_provenance.start <= row.source_provenance.end && row.source_provenance.end <= arena.length
                                                                 && row.caller_provenance.start <= row.caller_provenance.end && row.caller_provenance.end <= arena.length;
                                                             match spans_ok {
                                                                 true -> write_fields(row, tag, arena, w, out),
-                                                                _ -> review_err(REVIEW_ERR_SPAN_OOB, 0u8)
+                                                                false -> review_err(REVIEW_ERR_SPAN_OOB, 0u8)
                                                             }
                                                         }
                                                     }
@@ -146,7 +146,7 @@ public machine write_assumption(
         let s0: |lim|::RecordStatus = |rw|::rw_write_u8(w, out, row.condition_tag);
         match s0.code == |lim|::REC_OK {
             true -> write_psi(row, tag, arena, w, out),
-            _ -> review_err(REVIEW_ERR_RECORD, s0.code)
+            false -> review_err(REVIEW_ERR_RECORD, s0.code)
         }
     }
 
@@ -163,10 +163,10 @@ public machine write_assumption(
                 let s2: |lim|::RecordStatus = |rw|::rw_extend(w, out, @row.psi.program_fingerprint.bytes[..]);
                 match s2.code == |lim|::REC_OK {
                     true -> write_ids(row, tag, arena, w, out),
-                    _ -> review_err(REVIEW_ERR_RECORD, s2.code)
+                    false -> review_err(REVIEW_ERR_RECORD, s2.code)
                 }
             },
-            _ -> review_err(REVIEW_ERR_RECORD, s1.code)
+            false -> review_err(REVIEW_ERR_RECORD, s1.code)
         }
     }
 
@@ -186,13 +186,13 @@ public machine write_assumption(
                         let s5: |lim|::RecordStatus = |rw|::rw_write_u64(w, out, row.installation);
                         match s5.code == |lim|::REC_OK {
                             true -> write_interval(row, arena, w, out),
-                            _ -> review_err(REVIEW_ERR_RECORD, s5.code)
+                            false -> review_err(REVIEW_ERR_RECORD, s5.code)
                         }
                     },
-                    _ -> review_err(REVIEW_ERR_RECORD, s4.code)
+                    false -> review_err(REVIEW_ERR_RECORD, s4.code)
                 }
             },
-            _ -> review_err(REVIEW_ERR_RECORD, s3.code)
+            false -> review_err(REVIEW_ERR_RECORD, s3.code)
         }
     }
 
@@ -210,12 +210,12 @@ public machine write_assumption(
                         let s7: |lim|::RecordStatus = |rw|::rw_write_u8(w, out, 0u8);
                         match s7.code == |lim|::REC_OK {
                             true -> write_tail(row, arena, w, out),
-                            _ -> review_err(REVIEW_ERR_RECORD, s7.code)
+                            false -> review_err(REVIEW_ERR_RECORD, s7.code)
                         }
                     },
-                    _ -> write_tail(row, arena, w, out)
+                    false -> write_tail(row, arena, w, out)
                 },
-            _ -> review_err(REVIEW_ERR_RECORD, s6.code)
+            false -> review_err(REVIEW_ERR_RECORD, s6.code)
         }
     }
 
@@ -231,10 +231,10 @@ public machine write_assumption(
                 let s9: ReviewStatus = write_span_str(w, out, arena, row.source_provenance);
                 match s9.code == REVIEW_OK {
                     true -> write_span_str(w, out, arena, row.caller_provenance),
-                    _ -> s9
+                    false -> s9
                 }
             },
-            _ -> review_err(REVIEW_ERR_RECORD, s8.code)
+            false -> review_err(REVIEW_ERR_RECORD, s8.code)
         }
     }
 }
@@ -258,7 +258,7 @@ machine copy_digest_from_slice(
                 out[i] = src[i];
                 walk(src, out, i + 1u64)
             },
-            _ -> done()
+            false -> done()
         }
     }
 
@@ -283,12 +283,12 @@ machine read_digest(
                             copy_digest_from_slice(@bytes[tr.start..tr.end], out);
                             tr.status
                         },
-                        _ -> |lim|::status_err(|lim|::REC_ERR_TRUNCATED, r.position)
+                        false -> |lim|::status_err(|lim|::REC_ERR_TRUNCATED, r.position)
                     },
-                _ -> tr.status
+                false -> tr.status
             }
         },
-        _ -> alloc
+        false -> alloc
     }
 }
 
@@ -325,15 +325,15 @@ public machine read_assumption(
                                     out_row.caller_provenance = staged.caller_provenance;
                                     res
                                 },
-                                _ -> res
+                                false -> res
                             }
                         },
-                        _ -> review_err(REVIEW_ERR_RECORD, enter.code)
+                        false -> review_err(REVIEW_ERR_RECORD, enter.code)
                     }
                 },
-                _ -> review_err(REVIEW_ERR_UNKNOWN_CONDITION, kr.value)
+                false -> review_err(REVIEW_ERR_UNKNOWN_CONDITION, kr.value)
             },
-        _ -> review_err(REVIEW_ERR_RECORD, kr.status.code)
+        false -> review_err(REVIEW_ERR_RECORD, kr.status.code)
     }
 
     machine read_body(
@@ -358,12 +358,12 @@ public machine read_assumption(
                                 };
                                 read_profile_and_ids(kind, r, bytes, out_row)
                             },
-                            _ -> review_err(REVIEW_ERR_RECORD, df.code)
+                            false -> review_err(REVIEW_ERR_RECORD, df.code)
                         }
                     },
-                    _ -> review_err(REVIEW_ERR_FOREIGN_VOCABULARY, 0u8)
+                    false -> review_err(REVIEW_ERR_FOREIGN_VOCABULARY, 0u8)
                 },
-            _ -> review_err(REVIEW_ERR_RECORD, vr.status.code)
+            false -> review_err(REVIEW_ERR_RECORD, vr.status.code)
         }
     }
 
@@ -394,20 +394,20 @@ public machine read_assumption(
                                                         out_row.installation = ir.value;
                                                         read_interval_and_tail(kind, r, bytes, out_row)
                                                     },
-                                                    _ -> review_err(REVIEW_ERR_INVALID_OPERATION_ID, 0u8)
+                                                    false -> review_err(REVIEW_ERR_INVALID_OPERATION_ID, 0u8)
                                                 },
-                                            _ -> review_err(REVIEW_ERR_RECORD, ir.status.code)
+                                            false -> review_err(REVIEW_ERR_RECORD, ir.status.code)
                                         }
                                     },
-                                    _ -> review_err(REVIEW_ERR_INVALID_MACHINE_ID, 0u8)
+                                    false -> review_err(REVIEW_ERR_INVALID_MACHINE_ID, 0u8)
                                 },
-                            _ -> review_err(REVIEW_ERR_RECORD, er.status.code)
+                            false -> review_err(REVIEW_ERR_RECORD, er.status.code)
                         }
                     },
-                    _ -> review_err(REVIEW_ERR_UNKNOWN_PROFILE, 0u8)
+                    false -> review_err(REVIEW_ERR_UNKNOWN_PROFILE, 0u8)
                 }
             },
-            _ -> review_err(REVIEW_ERR_RECORD, pr.status.code)
+            false -> review_err(REVIEW_ERR_RECORD, pr.status.code)
         }
     }
 
@@ -429,16 +429,16 @@ public machine read_assumption(
                                     true ->
                                         match del.value == 0u8 {
                                             true -> read_digest_and_provenance(r, bytes, out_row),
-                                            _ -> review_err(REVIEW_ERR_UNKNOWN_DELIVERY, del.value)
+                                            false -> review_err(REVIEW_ERR_UNKNOWN_DELIVERY, del.value)
                                         },
-                                    _ -> review_err(REVIEW_ERR_RECORD, del.status.code)
+                                    false -> review_err(REVIEW_ERR_RECORD, del.status.code)
                                 }
                             },
-                            _ -> read_digest_and_provenance(r, bytes, out_row)
+                            false -> read_digest_and_provenance(r, bytes, out_row)
                         },
-                    _ -> review_err(REVIEW_ERR_UNKNOWN_INTERVAL, intv.value)
+                    false -> review_err(REVIEW_ERR_UNKNOWN_INTERVAL, intv.value)
                 },
-            _ -> review_err(REVIEW_ERR_RECORD, intv.status.code)
+            false -> review_err(REVIEW_ERR_RECORD, intv.status.code)
         }
     }
 
@@ -464,13 +464,13 @@ public machine read_assumption(
                                 out_row.caller_provenance = |env|::TextSpan { start: caller.start, end: caller.end };
                                 review_ok(r.position)
                             },
-                            _ -> review_err(REVIEW_ERR_RECORD, caller.status.code)
+                            false -> review_err(REVIEW_ERR_RECORD, caller.status.code)
                         }
                     },
-                    _ -> review_err(REVIEW_ERR_RECORD, src.status.code)
+                    false -> review_err(REVIEW_ERR_RECORD, src.status.code)
                 }
             },
-            _ -> review_err(REVIEW_ERR_RECORD, dd.code)
+            false -> review_err(REVIEW_ERR_RECORD, dd.code)
         }
     }
 }
@@ -496,13 +496,13 @@ public machine encode_installation_assumptions(
                     let sq: |lim|::RecordStatus = |rw|::rw_fixed_u64_sequence(w, out, count);
                     match sq.code == |lim|::REC_OK {
                         true -> write_all(rows, count, arena, w, out, 0u64),
-                        _ -> review_err(REVIEW_ERR_RECORD, sq.code)
+                        false -> review_err(REVIEW_ERR_RECORD, sq.code)
                     }
                 },
-                _ -> review_err(REVIEW_ERR_RECORD, sh.code)
+                false -> review_err(REVIEW_ERR_RECORD, sh.code)
             }
         },
-        _ -> review_err(REVIEW_ERR_INVALID_DESCRIPTION, v_err)
+        false -> review_err(REVIEW_ERR_INVALID_DESCRIPTION, v_err)
     }
 
     machine validate_all(
@@ -519,10 +519,10 @@ public machine encode_installation_assumptions(
                 let err: u8 = |env|::validate_assumption_in_arena(@rows[i], arena, host_fallback);
                 match err == |env|::DESC_OK {
                     true -> validate_all(rows, count, arena, host_fallback, i + 1u64),
-                    _ -> err
+                    false -> err
                 }
             },
-            _ -> |env|::DESC_OK
+            false -> |env|::DESC_OK
         }
     }
 
@@ -541,10 +541,10 @@ public machine encode_installation_assumptions(
                 let st: ReviewStatus = write_assumption(@rows[i], arena, w, out);
                 match st.code == REVIEW_OK {
                     true -> write_all(rows, count, arena, w, out, i + 1u64),
-                    _ -> st
+                    false -> st
                 }
             },
-            _ -> review_ok(w.pos)
+            false -> review_ok(w.pos)
         }
     }
 }
@@ -556,7 +556,7 @@ machine schema_matches(
 ) -> bool8 {
     match start <= end && end <= bytes.length && end - start == 8u64 {
         true -> walk(@bytes[start..end], 0u64),
-        _ -> false
+        false -> false
     }
 
     machine walk(
@@ -569,9 +569,9 @@ machine schema_matches(
             true ->
                 match hdr[i] == REVIEW_SCHEMA[i] {
                     true -> walk(hdr, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -600,26 +600,26 @@ public machine decode_installation_assumptions(
                                     |rr|::rr_leave_record(r);
                                     match seq_res.code == REVIEW_OK && seq_res.row_count <= out_rows.length {
                                         true -> finish_and_validate(bytes, host_fallback, r, out_rows, seq_res.row_count),
-                                        _ -> seq_res
+                                        false -> seq_res
                                     }
                                 },
-                                _ -> DecodeAssumptionsResult { code: REVIEW_ERR_RECORD, detail: enter.code, row_count: 0u64 }
+                                false -> DecodeAssumptionsResult { code: REVIEW_ERR_RECORD, detail: enter.code, row_count: 0u64 }
                             }
                         },
-                        _ -> DecodeAssumptionsResult {
+                        false -> DecodeAssumptionsResult {
                                 code: REVIEW_ERR_FOREIGN_SCHEMA,
                                 detail: 0u8,
                                 row_count: 0u64
                             }
                     },
-                _ -> DecodeAssumptionsResult {
+                false -> DecodeAssumptionsResult {
                         code: REVIEW_ERR_RECORD,
                         detail: hdr.status.code,
                         row_count: 0u64
                     }
             }
         },
-        _ -> DecodeAssumptionsResult { code: REVIEW_ERR_RECORD, detail: init.code, row_count: 0u64 }
+        false -> DecodeAssumptionsResult { code: REVIEW_ERR_RECORD, detail: init.code, row_count: 0u64 }
     }
 
     machine read_rows_seq(
@@ -634,9 +634,9 @@ public machine decode_installation_assumptions(
             true ->
                 match seq.value <= out_rows.length {
                     true -> read_loop(bytes, host_fallback, r, out_rows, seq.value, 0u64),
-                    _ -> DecodeAssumptionsResult { code: REVIEW_ERR_ROW_CAPACITY, detail: 0u8, row_count: 0u64 }
+                    false -> DecodeAssumptionsResult { code: REVIEW_ERR_ROW_CAPACITY, detail: 0u8, row_count: 0u64 }
                 },
-            _ -> DecodeAssumptionsResult {
+            false -> DecodeAssumptionsResult {
                     code: REVIEW_ERR_RECORD,
                     detail: seq.status.code,
                     row_count: 0u64
@@ -659,10 +659,10 @@ public machine decode_installation_assumptions(
                 let st: ReviewStatus = read_assumption(r, bytes, @mutable out_rows[i]);
                 match st.code == REVIEW_OK {
                     true -> read_loop(bytes, host_fallback, r, out_rows, count, i + 1u64),
-                    _ -> DecodeAssumptionsResult { code: st.code, detail: st.detail, row_count: 0u64 }
+                    false -> DecodeAssumptionsResult { code: st.code, detail: st.detail, row_count: 0u64 }
                 }
             },
-            _ -> DecodeAssumptionsResult { code: REVIEW_OK, detail: 0u8, row_count: count }
+            false -> DecodeAssumptionsResult { code: REVIEW_OK, detail: 0u8, row_count: count }
         }
     }
 
@@ -677,7 +677,7 @@ public machine decode_installation_assumptions(
         let fin: |lim|::RecordStatus = |rr|::rr_finish(r, bytes);
         match fin.code == |lim|::REC_OK {
             true -> validate_decoded(bytes, host_fallback, out_rows, count, 0u64),
-            _ -> DecodeAssumptionsResult { code: REVIEW_ERR_RECORD, detail: fin.code, row_count: 0u64 }
+            false -> DecodeAssumptionsResult { code: REVIEW_ERR_RECORD, detail: fin.code, row_count: 0u64 }
         }
     }
 
@@ -695,14 +695,14 @@ public machine decode_installation_assumptions(
                 let err: u8 = |env|::validate_assumption_in_arena(@out_rows[i], bytes, host_fallback);
                 match err == |env|::DESC_OK {
                     true -> validate_decoded(bytes, host_fallback, out_rows, count, i + 1u64),
-                    _ -> DecodeAssumptionsResult {
+                    false -> DecodeAssumptionsResult {
                             code: REVIEW_ERR_INVALID_DESCRIPTION,
                             detail: err,
                             row_count: 0u64
                         }
                 }
             },
-            _ -> DecodeAssumptionsResult { code: REVIEW_OK, detail: 0u8, row_count: count }
+            false -> DecodeAssumptionsResult { code: REVIEW_OK, detail: 0u8, row_count: count }
         }
     }
 }

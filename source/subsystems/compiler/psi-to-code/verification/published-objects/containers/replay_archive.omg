@@ -46,13 +46,13 @@ public machine cmp_key32(
             true ->
                 match x[i] < y[i] {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match x[i] > y[i] {
                             true -> 1i8,
-                            _ -> scan(x, y, i + 1)
+                            false -> scan(x, y, i + 1)
                         }
                 },
-            _ -> 0i8
+            false -> 0i8
         }
     }
 }
@@ -62,7 +62,7 @@ public machine validate_sorted_private_bodies(
 ) -> u8 {
     match entries.length <= 1u64 {
         true -> REPLAY_OK,
-        _ -> scan(entries, 1u64)
+        false -> scan(entries, 1u64)
     }
 
     machine scan(
@@ -76,14 +76,14 @@ public machine validate_sorted_private_bodies(
                 let cmp: i8 = cmp_key32(@es[i - 1].identity, @es[i].identity);
                 match cmp == 0i8 {
                     true -> REPLAY_DUPLICATE_PRIVATE,
-                    _ ->
+                    false ->
                         match cmp > 0i8 {
                             true -> REPLAY_UNSORTED,
-                            _ -> scan(es, i + 1)
+                            false -> scan(es, i + 1)
                         }
                 }
             },
-            _ -> REPLAY_OK
+            false -> REPLAY_OK
         }
     }
 }
@@ -113,7 +113,7 @@ public machine lookup_private_body(
                         let cmp: i8 = cmp_key32(@es[mid].identity, key);
                         match cmp == 0i8 {
                             true -> LookupResult { found: true, index: mid },
-                            _ ->
+                            false ->
                                 match cmp < 0i8 {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
@@ -123,13 +123,13 @@ public machine lookup_private_body(
                                             false -> LookupResult { found: false, index: low_index }
                                         }
                                     },
-                                    _ -> bsearch(es, key, low_index, half_span)
+                                    false -> bsearch(es, key, low_index, half_span)
                                 }
                         }
                     }
                 }
             },
-            _ -> LookupResult { found: false, index: low_index }
+            false -> LookupResult { found: false, index: low_index }
         }
     }
 }
@@ -142,7 +142,7 @@ public machine validate_sorted_components(
 ) -> u8 {
     match entries.length <= 1u64 {
         true -> REPLAY_OK,
-        _ -> scan(entries, 1u64)
+        false -> scan(entries, 1u64)
     }
 
     machine scan(
@@ -156,14 +156,14 @@ public machine validate_sorted_components(
                 let cmp: i8 = cmp_key32(@es[i - 1].slot, @es[i].slot);
                 match cmp > 0i8 {
                     true -> REPLAY_UNSORTED,
-                    _ ->
+                    false ->
                         match cmp == 0i8 && has_same_encoding_before(es, i, es[i].encoding_id, i) {
                             true -> REPLAY_DUPLICATE_COMPONENT,
-                            _ -> scan(es, i + 1)
+                            false -> scan(es, i + 1)
                         }
                 }
             },
-            _ -> REPLAY_OK
+            false -> REPLAY_OK
         }
     }
 
@@ -183,12 +183,12 @@ public machine validate_sorted_components(
                     true ->
                         match es[prev].encoding_id == enc_id {
                             true -> true,
-                            _ -> has_same_encoding_before(es, cur, enc_id, prev)
+                            false -> has_same_encoding_before(es, cur, enc_id, prev)
                         },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -202,7 +202,7 @@ public machine lookup_component_body(
     let start: u64 = lower_bound(entries, slot, 0u64, entries.length);
     match start <= entries.length {
         true -> scan_run(entries, slot, physical_id, encoding_id, start),
-        _ -> LookupResult { found: false, index: 0 }
+        false -> LookupResult { found: false, index: 0 }
     }
 
     machine lower_bound(
@@ -230,12 +230,12 @@ public machine lookup_component_body(
                                     false -> low_index
                                 }
                             },
-                            _ -> lower_bound(es, key, low_index, half_span)
+                            false -> lower_bound(es, key, low_index, half_span)
                         }
                     }
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 
@@ -254,11 +254,11 @@ public machine lookup_component_body(
                     true ->
                         match es[i].physical_id == phys_id && es[i].encoding_id == enc_id {
                             true -> LookupResult { found: true, index: i },
-                            _ -> scan_run(es, key, phys_id, enc_id, i + 1)
+                            false -> scan_run(es, key, phys_id, enc_id, i + 1)
                         },
-                    _ -> LookupResult { found: false, index: i }
+                    false -> LookupResult { found: false, index: i }
                 },
-            _ -> LookupResult { found: false, index: i }
+            false -> LookupResult { found: false, index: i }
         }
     }
 }
@@ -272,12 +272,12 @@ public machine check_selected_optimization_replay(
         true ->
             match replay_valid {
                 true -> OPT_VERIFIED,
-                _ -> OPT_REPLAY_INVALID
+                false -> OPT_REPLAY_INVALID
             },
-        _ ->
+        false ->
             match is_rewritten {
                 true -> OPT_REPLAY_UNAVAILABLE,
-                _ -> OPT_NOT_REWRITTEN
+                false -> OPT_NOT_REWRITTEN
             }
     }
 }

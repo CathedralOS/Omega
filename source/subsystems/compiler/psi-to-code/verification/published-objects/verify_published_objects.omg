@@ -102,10 +102,10 @@ public machine check_object_originals(
 ) -> u8 {
     match !has_original_encoding {
         true -> AUDIT_ERR_REPLAY_UNAVAILABLE,
-        _ ->
+        false ->
             match original_identity != machine_identity || !encoding_ptr_eq {
                 true -> AUDIT_ERR_OBJECT_MISMATCH,
-                _ -> AUDIT_OK
+                false -> AUDIT_OK
             }
     }
 }
@@ -119,16 +119,16 @@ public machine verify_physical_origins_gates(
 ) -> u8 {
     match !has_original_encoding {
         true -> AUDIT_ERR_REPLAY_UNAVAILABLE,
-        _ ->
+        false ->
             match !emission_facts_ok {
                 true -> AUDIT_ERR_STAGE_FAILED,
-                _ ->
+                false ->
                     match !cpu_origins_match {
                         true -> AUDIT_ERR_CPU_ORIGINS_MISMATCH,
-                        _ ->
+                        false ->
                             match !fault_origins_match {
                                 true -> AUDIT_ERR_FAULT_ORIGINS_MISMATCH,
-                                _ -> AUDIT_OK
+                                false -> AUDIT_OK
                             }
                     }
             }
@@ -141,7 +141,7 @@ public machine check_retained_target_join(
 ) -> u8 {
     match j.belongs_to_semantic && j.alloc_unit_id == j.opt_unit_id && j.alloc_selection_id == j.opt_selection_id && j.alloc_budget_per_pass == j.opt_budget_per_pass {
         true -> AUDIT_OK,
-        _ -> AUDIT_ERR_TARGET_JOIN_MISMATCH
+        false -> AUDIT_ERR_TARGET_JOIN_MISMATCH
     }
 }
 
@@ -159,7 +159,7 @@ public machine verify_function_abis(
 ) -> u8 {
     let strictly_sorted: bool8 = match targeted.length <= 1u64 {
         true -> true,
-        _ -> check_strictly_increasing(targeted, 1u64)
+        false -> check_strictly_increasing(targeted, 1u64)
     };
     loop_emitted(emitted, targeted, strictly_sorted, 0u64)
 
@@ -173,9 +173,9 @@ public machine verify_function_abis(
             true ->
                 match targeted[function_index - 1u64].machine < targeted[function_index].machine {
                     true -> check_strictly_increasing(targeted, function_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -187,7 +187,7 @@ public machine verify_function_abis(
         let direct_index: u64 = machine_id as u64;
         transition direct_index < targeted.length && targeted[direct_index].machine == machine_id {
             true -> UniqueLowered { unique: true, index: direct_index },
-            _ -> bsearch_lowered(targeted, machine_id, 0u64, targeted.length)
+            false -> bsearch_lowered(targeted, machine_id, 0u64, targeted.length)
         }
 
         machine bsearch_lowered(
@@ -212,7 +212,7 @@ public machine verify_function_abis(
 
                             match cur == machine_id {
                                 true -> UniqueLowered { unique: true, index: mid },
-                                _ ->
+                                false ->
                                     match cur < machine_id {
                                         true -> {
                                             let next_low: u64 = mid + 1u64;
@@ -222,13 +222,13 @@ public machine verify_function_abis(
                                                 false -> UniqueLowered { unique: false, index: 0u64 }
                                             }
                                         },
-                                        _ -> bsearch_lowered(targeted, machine_id, low_index, half_span)
+                                        false -> bsearch_lowered(targeted, machine_id, low_index, half_span)
                                     }
                             }
                         }
                     }
                 },
-                _ -> UniqueLowered { unique: false, index: 0u64 }
+                false -> UniqueLowered { unique: false, index: 0u64 }
             }
         }
     }
@@ -249,14 +249,14 @@ public machine verify_function_abis(
                     true ->
                         match seen {
                             true -> UniqueLowered { unique: false, index: 0u64 },
-                            _ -> find_unique_lowered(targeted, machine_id, function_index + 1u64, true, function_index)
+                            false -> find_unique_lowered(targeted, machine_id, function_index + 1u64, true, function_index)
                         },
-                    _ -> find_unique_lowered(targeted, machine_id, function_index + 1u64, seen, found_index)
+                    false -> find_unique_lowered(targeted, machine_id, function_index + 1u64, seen, found_index)
                 },
-            _ ->
+            false ->
                 match seen {
                     true -> UniqueLowered { unique: true, index: found_index },
-                    _ -> UniqueLowered { unique: false, index: 0u64 }
+                    false -> UniqueLowered { unique: false, index: 0u64 }
                 }
         }
     }
@@ -274,11 +274,11 @@ public machine verify_function_abis(
                 let ef: EmittedFunctionAbi = emitted[function_index];
                 let lk: UniqueLowered = match strictly_sorted {
                     true -> find_sorted_lowered(targeted, ef.machine),
-                    _ -> find_unique_lowered(targeted, ef.machine, 0u64, false, 0u64)
+                    false -> find_unique_lowered(targeted, ef.machine, 0u64, false, 0u64)
                 };
                 match lk.unique {
                     false -> AUDIT_ERR_FUNCTION_NOT_UNIQUE,
-                    _ -> {
+                    true -> {
                         let lf: LoweredFunctionAbi = targeted[lk.index];
                         let scalar_ok: bool8 = ef.has_scalar_abi == lf.has_scalar_abi && (!ef.has_scalar_abi || ef.scalar_abi_hash == lf.scalar_abi_hash);
                         let mixed_ok: bool8 = ef.has_mixed_abi == lf.has_mixed_abi && (!ef.has_mixed_abi || ef.mixed_abi_hash == lf.mixed_abi_hash);
@@ -286,12 +286,12 @@ public machine verify_function_abis(
                             && ef.scalar_params_hash == lf.scalar_params_hash));
                         match scalar_ok && mixed_ok && param_ok {
                             false -> AUDIT_ERR_FUNCTION_ABI_MISMATCH,
-                            _ -> loop_emitted(emitted, targeted, strictly_sorted, function_index + 1u64)
+                            true -> loop_emitted(emitted, targeted, strictly_sorted, function_index + 1u64)
                         }
                     }
                 }
             },
-            _ -> AUDIT_OK
+            false -> AUDIT_OK
         }
     }
 }
@@ -302,20 +302,20 @@ public machine verify_physical_originals_gates(
 ) -> u8 {
     match !g.allocation_publication_ok || !g.allocation_roots_ok || !g.current_program_ok {
         true -> AUDIT_ERR_STAGE_FAILED,
-        _ ->
+        false ->
             match !g.belongs_to_layout {
                 true -> AUDIT_ERR_ROOT_MISMATCH,
-                _ ->
+                false ->
                     match !g.encoding_ok || !g.resolved_layout_ok || !g.layout_opt_ok {
                         true -> AUDIT_ERR_STAGE_FAILED,
-                        _ -> {
+                        false -> {
                             let bytes_needed: bool8 = !g.has_threading && !g.has_elision;
                             match (bytes_needed && !g.resolved_layout_bytes_ok) || !g.callee_saved_ok {
                                 true -> AUDIT_ERR_STAGE_FAILED,
-                                _ ->
+                                false ->
                                     match !g.fragment_origins_match || !g.exits_match || !g.frame_demands_match {
                                         true -> AUDIT_ERR_ROOT_MISMATCH,
-                                        _ -> AUDIT_OK
+                                        false -> AUDIT_OK
                                     }
                             }
                         }
